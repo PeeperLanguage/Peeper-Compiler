@@ -202,16 +202,3 @@ pub(crate) fn position(file: &SourceFile, offset: usize) -> Position {
     let (line, column) = file.utf16_position(offset);
     Position::new(line as u32 - 1, column as u32 - 1)
 }
-/// The byte offset of LSP `position` in `file`, the inverse of `position`. A
-/// column past its line's end is at the end.
-pub(crate) fn offset(file: &SourceFile, position: Position) -> usize {
-    let line = file.line_span(position.line as usize + 1);
-    let mut units = 0;
-    for (index, character) in file.slice(line).char_indices() {
-        if units >= position.character as usize {
-            return line.start as usize + index;
-        }
-        units += character.len_utf16();
-    }
-    line.end as usize
-}

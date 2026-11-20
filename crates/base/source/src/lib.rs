@@ -106,6 +106,20 @@ impl SourceFile {
         (line, self.text[start..end].encode_utf16().count() + 1)
     }
 
+    /// The offset of the 1-based `line` and UTF-16 `column`, the inverse of
+    /// `utf16_position`. A column past its line's end is at the end.
+    pub fn utf16_offset(&self, line: usize, column: usize) -> usize {
+        let line = self.line_span(line);
+        let mut units = 1;
+        for (index, character) in self.slice(line).char_indices() {
+            if units >= column {
+                return line.start as usize + index;
+            }
+            units += character.len_utf16();
+        }
+        line.end as usize
+    }
+
     /// The span of the 1-based line `n` without its line end, or an empty span
     /// at the end of the text when the file has no such line.
     pub fn line_span(&self, n: usize) -> Span {
@@ -127,6 +141,34 @@ impl SourceFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Line 2 is "çd𝄞x": `ç` is 2 bytes and 1 unit, `𝄞` 4 bytes and 2 units.
+    #[test]
+    fn utf16_positions() {
+        let file = SourceFile::new("t.peep", "a\nçd𝄞x\r\nlast");
+        for (offset, line, column) in [
+            (0, 1, 1),
+            (2, 2, 1),
+            (4, 2, 2),
+            (5, 2, 3),
+            (7, 2, 3), // inside `𝄞`: counted up to its start
+            (9, 2, 5),
+            (10, 2, 6),
+            (12, 3, 1),
+            (16, 3, 5),
+        ] {
+            assert_eq!(
+                file.utf16_position(offset),
+                (line, column),
+                "offset {offset}"
+            );
+            if offset != 7 {
+                let back = file.utf16_offset(line, column);
+                assert_eq!(back, offset, "back from {line}:{column}");
+            }
+        }
+        assert_eq!(file.utf16_offset(2, 99), 10, "past the line's end");
+    }
 
     #[test]
     fn position() {

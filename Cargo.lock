@@ -49,11 +49,13 @@ version = "0.3.1"
 dependencies = [
  "compile",
  "diagnostics",
+ "editor",
  "eval",
  "lexer",
  "model",
  "project",
  "serde_json",
+ "source",
  "test_programs",
 ]
 
@@ -186,6 +188,18 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn",
+]
+
+[[package]]
+name = "editor"
+version = "0.3.1"
+dependencies = [
+ "arena",
+ "compile",
+ "lexer",
+ "model",
+ "source",
+ "tree",
 ]
 
 [[package]]
@@ -457,6 +471,7 @@ dependencies = [
  "arena",
  "compile",
  "diagnostics",
+ "editor",
  "lexer",
  "lsp-server",
  "lsp-types",

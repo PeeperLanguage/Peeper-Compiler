@@ -26,12 +26,11 @@ use tree::operators::UnaryOp;
 
 use crate::DEBOUNCE;
 use crate::OpenFile;
-use crate::checked::CachedKind;
 use crate::convert::lsp_diagnostics;
-use crate::convert::offset;
 use crate::convert::position;
 use crate::serve_connection;
 use crate::server::Server;
+use editor::facts;
 
 /// The request params of the place of `uri`'s `text` at the `nth` `needle`:
 /// at the character it underlines with U+0332, else at its start.
@@ -58,36 +57,12 @@ const MAIN_FILE: &str = "/app/main.peep";
 #[cfg(windows)]
 const MAIN_FILE: &str = "C:/app/main.peep";
 
+/// LSP counts lines and columns from 0, the compiler from 1.
 #[test]
-fn positions_count_utf16_units() {
-    // Line 2 is "çd𝄞x": `ç` is 2 bytes and 1 unit, `𝄞` 4 bytes and 2 units.
-    let file = SourceFile::new("t.peep", "a\nçd𝄞x\r\nlast");
-    for (offset, line, character) in [
-        (0, 0, 0),
-        (2, 1, 0),
-        (4, 1, 1),
-        (5, 1, 2),
-        (7, 1, 2), // inside `𝄞`: counted up to its start
-        (9, 1, 4),
-        (10, 1, 5),
-        (12, 2, 0),
-        (16, 2, 4),
-    ] {
-        assert_eq!(
-            position(&file, offset),
-            Position::new(line, character),
-            "offset {offset}"
-        );
-        if offset != 7 {
-            let back = crate::convert::offset(&file, Position::new(line, character));
-            assert_eq!(back, offset, "back from {line}:{character}");
-        }
-    }
-    assert_eq!(
-        offset(&file, Position::new(1, 99)),
-        10,
-        "past the line's end"
-    );
+fn positions_count_from_zero() {
+    let file = SourceFile::new("t.peep", "a\nçd𝄞x");
+    assert_eq!(position(&file, 0), Position::new(0, 0));
+    assert_eq!(position(&file, 9), Position::new(1, 4));
 }
 
 #[test]
@@ -708,10 +683,10 @@ const NAME: &str = \"Ada\";
     );
     // What is known of a variable is kept once, with its declaration:
     // `count`, `total`, `sum`, `wide`, `wrong`, `ratio`, `broken`.
-    let facts = &server.checked[&folder].facts[&main_file];
+    let facts = &server.checked[&folder].found.facts[&main_file];
     let variables = facts
         .iter()
-        .filter(|fact| matches!(fact.kind, CachedKind::Variable { .. }));
+        .filter(|fact| matches!(fact.kind, facts::CachedKind::Variable { .. }));
     assert_eq!(variables.count(), 7);
     assert_eq!(
         hover(&server, "utils", 1),
@@ -1021,10 +996,10 @@ fn main() {
             shown("const COUNT: usize", 16)
         );
         // Each name once: the copies of `Pick` add none.
-        let facts = &server.checked[&folder].facts[&utils_file];
+        let facts = &server.checked[&folder].found.facts[&utils_file];
         let declarations = facts
             .iter()
-            .filter(|fact| matches!(fact.kind, CachedKind::Declaration { .. }));
+            .filter(|fact| matches!(fact.kind, facts::CachedKind::Declaration { .. }));
         assert_eq!(declarations.count(), 10); // `Caller` calls two, `Fits` asks two, `Calls` one
     }
     // What a body with no type for its `T` reports is not shown.

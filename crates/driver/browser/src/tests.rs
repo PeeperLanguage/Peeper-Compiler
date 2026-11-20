@@ -546,3 +546,47 @@ fn a_project_needs_its_manifest() {
         "no peeper.toml in this project"
     );
 }
+
+/// Hover and go to definition at a place: a call's copy shows the type it
+/// gives, a keyword its doc, and a name is declared in a page file. A
+/// built-in name is declared nowhere, and a declaration in a bundled
+/// library the page does not have is no place either.
+#[test]
+fn a_place_answers_hover_and_definition() {
+    let main = "import \"playground:other\";\nimport \"core:memory\";\n\
+        fn Positive<T>(const n: T) -> bool {\n    return n > 0;\n}\n\
+        fn main() {\n    println(Positive(5), other::Value());\n    let mut x = 1;\n    \
+        memory::Replace(i32, &mut x, 2);\n}\n";
+    let other = "fn Value() -> i32 {\n    return 1;\n}\n";
+    let pages = files(&[("main.peep", main), ("other.peep", other)]);
+    let at = |line, column| at_place(pages.clone(), "src/main.peep", line, column);
+    let place = |file: &str, line: usize, start: usize, end: usize| {
+        let start = json!({ "line": line, "column": start });
+        let end = json!({ "line": line, "column": end });
+        json!({ "file": file, "start": start, "end": end })
+    };
+    // `Positive` in `println(Positive(5), ...)`.
+    let copy = at(7, 13);
+    let hover = copy["hover"].as_str().expect("a call's copy has a hover");
+    assert!(
+        hover.contains("fn Positive(const n: i32 = 5) -> bool\n\n// from\n"),
+        "{hover}"
+    );
+    assert_eq!(copy["definition"], place("src/main.peep", 3, 4, 12));
+    // `Value` in `other::Value()`, declared in the other page file.
+    assert_eq!(at(7, 33)["definition"], place("src/other.peep", 1, 4, 9));
+    // `return`, a keyword: its doc, declared nowhere.
+    let keyword = at(4, 5);
+    let hover = keyword["hover"].as_str().expect("a keyword has a hover");
+    assert!(hover.starts_with("```peeper\nreturn\n```"), "{hover}");
+    assert_eq!(keyword["definition"], Value::Null);
+    // `println`, a built-in name, and `Replace`, declared in the bundled
+    // core library.
+    for (line, column) in [(7, 5), (9, 13)] {
+        let library = at(line, column);
+        assert!(library["hover"].is_string(), "{library}");
+        assert_eq!(library["definition"], Value::Null, "{line}:{column}");
+    }
+    // Nothing on the empty last line.
+    assert_eq!(at(11, 1), json!({ "hover": null, "definition": null }));
+}
