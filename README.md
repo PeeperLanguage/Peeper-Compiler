@@ -77,7 +77,8 @@ sequenceDiagram
 The callback can update state captured from its caller. The
 [`CLI closure`](crates/driver/peeper/src/driver.rs) keeps generated text; the
 [`LSP closure`](crates/driver/lsp/src/checked.rs) keeps name locations and
-display text. Neither needs to retain every function's IR. Types remain owned
+display text (`editor::facts::output_facts`, which the web page's hover uses
+too). Neither needs to retain every function's IR. Types remain owned
 by the compile for its whole duration; a callback must copy any information it
 needs afterward into its own storage.
 

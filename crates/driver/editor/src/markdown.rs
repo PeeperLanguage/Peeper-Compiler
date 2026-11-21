@@ -1,17 +1,14 @@
-//! Hover text: what a name declares, and the docs of a keyword or built-in.
+//! What hover shows, as Markdown: what a name declares, and the docs of a
+//! keyword or built-in.
 
 use std::fmt::Write;
 
 use arena::Id;
-use lsp_types::Hover;
-use lsp_types::HoverContents;
-use lsp_types::MarkupContent;
-use lsp_types::MarkupKind;
 use source::SourceFile;
 use source::Span;
 use tree::ast;
 
-use crate::checked::ConstantText;
+use crate::facts;
 
 /// What hover writes in place of what it leaves out, as a function's body.
 const HIDDEN: &str = "/* ... */";
@@ -27,7 +24,7 @@ pub(crate) fn declaration_hover(
     tree: &ast::Tree,
     declaration: Id<ast::Decl>,
     module: &str,
-    constant: Option<&ConstantText>,
+    constant: Option<&facts::ConstantText>,
     copy: Option<&str>,
     from_elsewhere: bool,
 ) -> String {
@@ -51,7 +48,7 @@ pub(crate) fn declaration_hover(
                 value: Some(value),
                 ..
             },
-            Some(ConstantText { ty, value: checked }),
+            Some(facts::ConstantText { ty, value: checked }),
         ) => {
             let mut facts = written(span.start).to_string(); // the attributes
             if !facts.is_empty() {
@@ -162,15 +159,4 @@ pub(crate) fn hover_text(
 /// Markdown.
 pub(crate) fn doc_hover(word: &str, doc: &str) -> String {
     format!("```peeper\n{word}\n```\n\n---\n\n{doc}\n")
-}
-/// A hover answer holding `value`, Markdown.
-pub(crate) fn markdown_hover(value: String) -> Option<serde_json::Value> {
-    let hover = Hover {
-        contents: HoverContents::Markup(MarkupContent {
-            kind: MarkupKind::Markdown,
-            value,
-        }),
-        range: None,
-    };
-    serde_json::to_value(hover).ok()
 }

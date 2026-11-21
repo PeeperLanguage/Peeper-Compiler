@@ -40,6 +40,7 @@ llvm = { path = "crates/backend/llvm" }
 compile = { path = "crates/driver/compile" }
 project = { path = "crates/driver/project" }
 lsp = { path = "crates/driver/lsp" }
+editor = { path = "crates/driver/editor" }
 unicode-general-category = "1.1.0"
 stacker = "0.1.25"
 lsp-server = "0.7.9"

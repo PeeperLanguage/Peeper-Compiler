@@ -1,7 +1,7 @@
 // Runs the built checker as a page would, with Node's WASI. It proves what the
 // native tests cannot: that wasm loads two files with no threads, finds the core
-// library inside the wasm file, survives a runaway recursion in a constant, and
-// runs a program.
+// library inside the wasm file, survives a runaway recursion in a constant,
+// runs a program, and answers hover and go to definition.
 // node crates/driver/browser/smoke.mjs <browser.wasm>
 import assert from "node:assert/strict";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -92,4 +92,18 @@ assert.match(failed.diagnostics, /src\/main\.peep:2:18/);
 assert.equal(failed.run, null);
 const [badName] = await send({ files: { "peeper.toml": 'name = "my-app"\n' } });
 assert.equal(badName.place.file, "peeper.toml");
-console.log("the wasm checker found every error and ran the programs");
+// Hover and go to definition at a place, which needs no host machine.
+const at = await send({
+    place: { file: "src/main.peep", line: 5, column: 13 },
+    files: project({
+        "main.peep":
+            "fn Positive<T>(const n: T) -> bool {\n    return n > 0;\n}\nfn main() {\n    println(Positive(5));\n}\n",
+    }),
+});
+assert.match(at.hover, /fn Positive\(const n: i32 = 5\) -> bool/);
+assert.deepEqual(at.definition, {
+    file: "src/main.peep",
+    start: { line: 1, column: 4 },
+    end: { line: 1, column: 12 },
+});
+console.log("the wasm checker found every error, ran the programs and answered hover");

@@ -114,7 +114,7 @@ impl Server<'_> {
     fn projects_holding(&self, file: &Path) -> Vec<(PathBuf, project::Project)> {
         let holding = (self.checked.iter())
             .filter(|(_, checked)| {
-                let program = checked.program.as_ref();
+                let program = checked.found.program.as_ref();
                 program.is_some_and(|program| program.module_of(file).is_some())
             })
             .map(|(key, _)| key.as_path());
@@ -167,7 +167,7 @@ impl Server<'_> {
         checked.published = published;
         checked.fix_all = fix_all;
         if program.checkable {
-            checked.program = Some(program);
+            checked.found.program = Some(program);
         }
         self.checked.insert(key, checked);
         Ok(())

@@ -9,7 +9,6 @@
 
 mod checked;
 mod convert;
-mod hover;
 mod server;
 
 use std::error::Error;

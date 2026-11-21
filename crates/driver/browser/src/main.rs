@@ -1,7 +1,9 @@
 //! The checker a web page runs, built for `wasm32-wasip1`: reads a request from
 //! stdin as a JSON object, with `files`, an object from file path to text, and
-//! `run`, true to run the program as well. It writes the program's diagnostics
-//! to stdout as a JSON list, or for a run an object (`run`). The files are a
+//! `run`, true to run the program as well, or `place`, a place in one file to
+//! answer hover and go to definition at. It writes the program's diagnostics
+//! to stdout as a JSON list, for a run an object (`run`), and for a place an
+//! object (`at_place`). The files are a
 //! project, as on a disk: peeper.toml and src/main.peep at the least, and a file
 //! imports another by the name in peeper.toml, as "name:path", so a message names
 //! a file as the page does. Nothing is read from a disk. The compiler can
@@ -24,6 +26,7 @@ use model::machine::Machine;
 use project::manifest;
 use serde_json::Value;
 use serde_json::json;
+use source::SourceFile;
 
 /// Every file of the bundled libraries, by its path in `_builtin_library`
 /// (`core/src/global.peep`), since there is no disk to find them on;
@@ -45,16 +48,30 @@ fn main() -> ExitCode {
     let request = serde_json::from_str::<Value>(&input).and_then(|mut request| {
         let files = request.get_mut("files").map(Value::take);
         let files = serde_json::from_value(files.unwrap_or_default())?;
-        Ok((files, request["run"] == true))
+        Ok((files, request))
     });
-    match request {
-        Ok((files, false)) => println!("{}", check(files)),
-        Ok((files, true)) => println!("{}", run(files)),
+    let (files, request) = match request {
+        Ok(read) => read,
         Err(error) => {
             eprintln!("the request is not an object with `files` of texts: {error}");
             return ExitCode::FAILURE;
         }
-    }
+    };
+    let Some(place) = request.get("place") else {
+        let answer = if request["run"] == true {
+            run(files)
+        } else {
+            check(files)
+        };
+        println!("{answer}");
+        return ExitCode::SUCCESS;
+    };
+    let place = (place["file"].as_str()).zip(place["line"].as_u64().zip(place["column"].as_u64()));
+    let Some((file, (line, column))) = place else {
+        eprintln!("the request's `place` is not an object with a `file`, `line` and `column`");
+        return ExitCode::FAILURE;
+    };
+    println!("{}", at_place(files, file, line as usize, column as usize));
     ExitCode::SUCCESS
 }
 
@@ -149,6 +166,52 @@ fn run(files: HashMap<String, String>) -> Value {
     json!({ "diagnostics": String::from_utf8_lossy(&printed), "run": ran })
 }
 
+/// What hover shows at the 1-based `line` and UTF-16 `column` of `file`, one
+/// of `files`, in the program they make up (`editor::hover`), as Markdown,
+/// and where the name there is declared (`editor::definition`): its `file`
+/// with its `start` and `end`. Each is null when nothing is there, and a
+/// declaration in a bundled library, which the page does not have, is too.
+fn at_place(files: HashMap<String, String>, file: &str, line: usize, column: usize) -> Value {
+    let nothing = json!({ "hover": null, "definition": null });
+    let Ok(project) = project_of(&files) else {
+        return nothing; // `check` reports why
+    };
+    let page_files: Vec<String> = files.keys().cloned().collect();
+    let program = load(&project, files);
+    let target = Machine::named(TARGET).expect("the target is a machine");
+    let mut found = editor::Found::default();
+    compile::run(
+        &program,
+        target,
+        compile::Results::default(),
+        compile::Options {
+            record_facts: true,
+            ..compile::Options::default()
+        },
+        &mut |output| {
+            let (file, facts) = editor::facts::output_facts(&program, output);
+            found.facts.entry(file).or_default().extend(facts);
+        },
+    );
+    found.program = Some(program);
+    let program = found.program.as_ref().expect("the program was just kept");
+    let Some(module) = program.module_of(Path::new(file)) else {
+        return nothing;
+    };
+    let modules = [(&found, module)];
+    let hover = editor::hover(&modules, line, column, target.pointer_bits);
+    let definition = editor::definition(&modules, line, column)
+        .filter(|(file, _)| page_files.contains(&file.path))
+        .map(|(file, declared)| {
+            json!({
+                "file": file.path,
+                "start": position(file, declared.start),
+                "end": position(file, declared.end),
+            })
+        });
+    json!({ "hover": hover, "definition": definition })
+}
+
 /// Every diagnostic of `program` and `results`, the loader's first.
 fn all_diagnostics<'a>(
     program: &'a model::program::Program,
@@ -165,8 +228,8 @@ fn diagnostics_json(program: &model::program::Program, results: &compile::Result
     let place = |label: &Label| {
         json!({
             "file": label.file.path,
-            "start": position(label, label.span.start),
-            "end": position(label, label.span.end),
+            "start": position(&label.file, label.span.start),
+            "end": position(&label.file, label.span.end),
             "message": label.message,
         })
     };
@@ -203,9 +266,9 @@ fn manifest_entry(message: &str) -> Value {
     })
 }
 
-/// The 1-based line and UTF-16 column of `offset` in `label`'s file.
-fn position(label: &Label, offset: u32) -> Value {
-    let (line, column) = label.file.utf16_position(offset as usize);
+/// The 1-based line and UTF-16 column of `offset` in `file`.
+fn position(file: &SourceFile, offset: u32) -> Value {
+    let (line, column) = file.utf16_position(offset as usize);
     json!({ "line": line, "column": column })
 }
 
