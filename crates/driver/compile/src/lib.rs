@@ -84,10 +84,9 @@ struct ModuleResults {
     /// The files of the modules whose functions its constants ran at compile
     /// time (`Checker::ran_modules`): it is reused only if they are.
     ran_modules: Vec<String>,
-    /// The loan summary of each function it declares with no `const`
-    /// parameter, by declaration position (`Checker::loan_summaries`): a
+    /// Its functions' loan summaries (`ModuleChecks::loan_summaries`): a
     /// reused module's bodies are not checked, and its callers need them.
-    loan_summaries: Vec<(u32, LoanSummary)>,
+    loan_summaries: Vec<State<Option<LoanSummary>>>,
 }
 
 impl ModuleResults {
@@ -312,17 +311,7 @@ pub fn run(
         {
             // Its scope's errors come from the same text, so are the same;
             // what asking for its declarations found again is dropped.
-            for (position, summary) in &cached.loan_summaries {
-                let definition = DefId {
-                    module: id,
-                    index: *position,
-                };
-                let copy = DeclarationCopy {
-                    definition,
-                    arguments: ConstArguments::NONE,
-                };
-                checker.loan_summaries.insert(copy, summary.clone());
-            }
+            checker.module_checks[index].loan_summaries = cached.loan_summaries.clone();
             results[index] = ModuleResults {
                 file: module.ast.file.clone(),
                 reused: true,
@@ -357,19 +346,7 @@ pub fn run(
         found.ran_modules = ran
             .map(|ran| modules[ran.index()].ast.file.path.clone())
             .collect();
-        found.loan_summaries = (0..tree.declarations().count() as u32)
-            .filter_map(|position| {
-                let definition = DefId {
-                    module: id,
-                    index: position,
-                };
-                let copy = DeclarationCopy {
-                    definition,
-                    arguments: ConstArguments::NONE,
-                };
-                Some((position, checker.loan_summaries.get(&copy)?.clone()))
-            })
-            .collect();
+        found.loan_summaries = checked.loan_summaries.clone();
     }
     let mut entry_point = None;
     // A syntax error the parser read past is the loader's, and leaves a
@@ -595,18 +572,14 @@ fn interface(checker: &Checker, id: ModuleId, done: &[ModuleResults]) -> u64 {
                     .slice(tree.decls.span(declaration))
                     .hash(&mut hasher);
             }
-            let definition = DefId {
-                module: id,
-                index: index as u32,
-            };
-            let copy = DeclarationCopy {
-                definition,
-                arguments: ConstArguments::NONE,
-            };
             // A body with an error has none, and its program does not run:
             // its callers are checked again once it has one.
-            let summary = checker.loan_summaries.get(&copy);
-            summary.cloned().unwrap_or_default().hash(&mut hasher);
+            let none = LoanSummary::default();
+            let summary = match &checked.loan_summaries[index] {
+                State::Done(Some(summary)) => summary,
+                State::Done(None) | State::NotStarted => &none,
+            };
+            summary.hash(&mut hasher);
         }
         // A declaration's result is in one table; the other slots are
         // `NotStarted`.

@@ -4,6 +4,7 @@
 use diagnostics::Diagnostic;
 use eval::interpreter;
 use flow::loans::CalleeLoans;
+use flow::loans::LoanSummary;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
@@ -15,6 +16,7 @@ use rustc_hash::FxHashSet;
 use source::Span;
 
 use crate::Checker;
+use crate::State;
 
 /// How far the body of a function is built (`Checker::build_function`),
 /// once it is.
@@ -54,18 +56,30 @@ impl Checker<'_> {
         let checked = self.check_body(copy, used_at, thir, records_facts);
         let mir = checked.then(|| self.lower_function(copy.definition, ty, thir));
         // A later build finds what the first did: a summary, or a wait.
-        if first && let Some(Some(body)) = &mir {
-            self.check_loans(copy, body);
+        if first {
+            match &mir {
+                Some(Some(body)) => self.check_loans(copy, body),
+                Some(None) | None => self.record_loan_summary(copy, None),
+            }
         }
         let found = &mut self.module_checks[module].diagnostics;
         let failed = found[reported..].iter().any(Diagnostic::is_error);
-        if !first {
+        if first {
+            self.report_from_body(copy, reported);
+        } else {
             found.truncate(reported);
-        } else if copy.arguments != ConstArguments::NONE {
+        }
+        mir.map(|mir| mir.filter(|_| !failed))
+    }
+
+    /// Reports what checking the body of `copy` found, the diagnostics of
+    /// its declaration's module past the first `reported`: a copy's where it
+    /// was made (`Copied::reported_in`), a function's where they are.
+    fn report_from_body(&mut self, copy: DeclarationCopy, reported: usize) {
+        if copy.arguments != ConstArguments::NONE {
             let into = self.internals.copies[&copy].reported_in;
             self.report_from_copy(copy, reported, into);
         }
-        mir.map(|mir| mir.filter(|_| !failed))
     }
 
     /// The MIR of the checked THIR `thir` of the function `definition`, of
@@ -100,33 +114,64 @@ impl Checker<'_> {
     /// end when it must wait for a body it calls (`finish_loan_checks`). A
     /// summary restored from an earlier compile stands.
     fn check_loans(&mut self, copy: DeclarationCopy, mir: &mir::Body) {
-        if self.loan_summaries.contains_key(&copy) {
+        if !matches!(self.callee_loans(copy), CalleeLoans::Unchecked) {
             return;
         }
-        let modules = self.modules;
-        let summaries = &self.loan_summaries;
         let module = copy.definition.module.index();
-        let callee_loans = |callee: DeclarationCopy| match summaries.get(&callee) {
-            Some(summary) => CalleeLoans::Summary(summary),
-            None if model::program::function_declaration(modules, callee.definition)
-                .body
-                .is_none() =>
-            {
-                CalleeLoans::Signature
-            }
-            None => CalleeLoans::Unchecked,
-        };
+        let mut found = Vec::new();
         let summary = flow::loans::report_loan_errors(
             mir,
             self.target.pointer_bytes(),
-            &callee_loans,
-            &modules[module].ast.file,
-            &mut self.module_checks[module].diagnostics,
+            &|callee| self.callee_loans(callee),
+            &self.modules[module].ast.file,
+            &mut found,
         );
+        self.module_checks[module].diagnostics.extend(found);
         match summary {
-            Some(summary) => _ = self.loan_summaries.insert(copy, summary),
+            Some(summary) => self.record_loan_summary(copy, Some(summary)),
             None => self.internals.waiting_loan_checks.push((copy, mir.clone())),
         }
+    }
+
+    /// What a caller's loan check knows of the function `callee`, from its
+    /// loan summary, kept by its module, or by its copy, which is removed
+    /// when it has an error (`copy_type`).
+    fn callee_loans(&self, callee: DeclarationCopy) -> CalleeLoans<'_> {
+        let definition = callee.definition;
+        let summary = if callee.arguments == ConstArguments::NONE {
+            let module = &self.module_checks[definition.module.index()];
+            Some(&module.loan_summaries[definition.index as usize])
+        } else {
+            (self.internals.copies.get(&callee)).map(|copied| &copied.loan_summary)
+        };
+        match summary {
+            Some(State::Done(Some(summary))) => CalleeLoans::Summary(summary),
+            Some(State::Done(None)) | None => CalleeLoans::Signature,
+            Some(State::NotStarted)
+                if model::program::function_declaration(self.modules, definition)
+                    .body
+                    .is_none() =>
+            {
+                CalleeLoans::Signature
+            }
+            Some(State::NotStarted) => CalleeLoans::Unchecked,
+        }
+    }
+
+    /// Keeps `summary` as the loan summary of the function `copy`
+    /// (`callee_loans`), `None` when none will come.
+    fn record_loan_summary(&mut self, copy: DeclarationCopy, summary: Option<LoanSummary>) {
+        let definition = copy.definition;
+        let kept = if copy.arguments == ConstArguments::NONE {
+            let module = &mut self.module_checks[definition.module.index()];
+            &mut module.loan_summaries[definition.index as usize]
+        } else {
+            match self.internals.copies.get_mut(&copy) {
+                Some(copied) => &mut copied.loan_summary,
+                None => return, // removed with its error
+            }
+        };
+        *kept = State::Done(summary);
     }
 
     /// Runs the loan checks of the bodies that waited for each other
@@ -135,22 +180,22 @@ impl Checker<'_> {
     pub fn finish_loan_checks(&mut self) {
         let waiting = std::mem::take(&mut self.internals.waiting_loan_checks);
         let modules = self.modules;
-        let summaries = &self.loan_summaries;
+        let summary_of = |callee| match self.callee_loans(callee) {
+            CalleeLoans::Summary(summary) => Some(summary),
+            CalleeLoans::Signature | CalleeLoans::Unchecked => None,
+        };
         let found = flow::loans::report_waiting_loan_errors(
             &waiting,
             self.target.pointer_bytes(),
-            &|callee| summaries.get(&callee),
+            &summary_of,
             &|copy| &modules[copy.definition.module.index()].ast.file,
         );
         for (&(copy, _), (summary, found)) in waiting.iter().zip(found) {
-            self.loan_summaries.insert(copy, summary);
+            self.record_loan_summary(copy, Some(summary));
             let module = copy.definition.module.index();
             let reported = self.module_checks[module].diagnostics.len();
             self.module_checks[module].diagnostics.extend(found);
-            if copy.arguments != ConstArguments::NONE {
-                let into = self.internals.copies[&copy].reported_in;
-                self.report_from_copy(copy, reported, into);
-            }
+            self.report_from_body(copy, reported);
         }
     }
 

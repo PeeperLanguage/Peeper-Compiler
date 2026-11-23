@@ -22,6 +22,7 @@ use crate::COPY_DEPTH_LIMIT;
 use crate::Checker;
 use crate::Checking;
 use crate::Copied;
+use crate::State;
 use crate::structs;
 
 impl Checker<'_> {
@@ -97,6 +98,7 @@ impl Checker<'_> {
                 reported_in,
                 used_in: self.current_module(),
                 used_at,
+                loan_summary: State::NotStarted,
             },
         );
         let module = copy.definition.module.index();

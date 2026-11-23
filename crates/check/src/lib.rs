@@ -110,10 +110,6 @@ pub struct Checker<'p> {
     /// The machine the program is for: the width of `isize` and `usize` is
     /// its `pointer_bits`, and a value may take its `largest_object` bytes.
     pub target: &'static Machine,
-    /// What each function body loan-checked does with what its callers
-    /// lend, so a call of it needs only that (`check_loans`). A compile
-    /// that reuses a module puts back those of its functions.
-    pub loan_summaries: FxHashMap<DeclarationCopy, LoanSummary>,
     internals: CheckerInternals,
 }
 
@@ -171,6 +167,8 @@ struct Copied {
     /// The use it was made for, a call or a type, in the module `used_in`.
     used_in: ModuleId,
     used_at: Span,
+    /// A function copy's loan summary, as `ModuleChecks::loan_summaries`.
+    loan_summary: State<Option<LoanSummary>>,
 }
 
 /// How deep copies may be made inside each other (`Copied::depth`): a
@@ -235,6 +233,11 @@ pub struct ModuleChecks<'p> {
     facts: FxHashMap<DefId, Vec<Fact>>,
     /// What checking it reported, in order.
     pub diagnostics: Vec<Diagnostic>,
+    /// Each function's loan summary, what its body does with what its
+    /// callers lend (`check_loans`): `Done(None)` when none will come, as
+    /// its body had an error first. A compile that reuses the module puts
+    /// them back.
+    pub loan_summaries: Vec<State<Option<LoanSummary>>>,
 }
 
 /// Where the check of one declaration is.
@@ -266,6 +269,7 @@ impl<'p> Checker<'p> {
                     ran_modules: Vec::new(),
                     facts: FxHashMap::default(),
                     diagnostics,
+                    loan_summaries: vec![State::NotStarted; declarations],
                 }
             })
             .collect();
@@ -275,7 +279,6 @@ impl<'p> Checker<'p> {
             types: Types::new(target.pointer_bits),
             debug_types: ProgramDebugTypes::default(),
             target,
-            loan_summaries: FxHashMap::default(),
             internals: CheckerInternals {
                 known_implementations: FxHashMap::default(),
                 records_editor_facts: record_facts,
