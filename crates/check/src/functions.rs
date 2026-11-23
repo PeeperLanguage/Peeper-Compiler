@@ -337,7 +337,10 @@ impl Checker<'_> {
         if result == semantic_types::TypeId::INVALID {
             return Some(Box::default());
         }
-        if self.types.holds_loans(result).is_none() {
+        // Whether an open type holds references, each copy decides, and
+        // checks its `in` again; here an `in` is checked only as names.
+        let copies_decide = self.types.is_open(result) && !signature.origins.is_empty();
+        if self.types.holds_loans(result).is_none() && !copies_decide {
             if let Some(origin) = names.next() {
                 let span = tree.children.names.span(origin);
                 self.error(
@@ -373,6 +376,10 @@ impl Checker<'_> {
                 Some(position) if parameters[position] == semantic_types::TypeId::INVALID => None,
                 // `Some(whether it can lend mutably)` for a parameter that lends.
                 Some(position) => match self.types.holds_loans(parameters[position]) {
+                    None if self.types.is_open(parameters[position]) => {
+                        origins.push(position as u32);
+                        None
+                    }
                     None => Some((
                         diagnostics::INVALID_RETURN,
                         format!(
