@@ -1,0 +1,18 @@
+// A function run while compiling is loan-checked as any other, and its
+// errors are reported once. Here its check waits for `Add`, declared later.
+const N: i32 = Twice(6);
+
+fn main() {
+    println(N);
+}
+
+fn Twice(x: i32) -> i32 {
+    let mut y = x;
+    let r = &y;
+    y = 1; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    return Add(r.*, x);
+}
+
+fn Add(a: i32, b: i32) -> i32 {
+    return a + b;
+}

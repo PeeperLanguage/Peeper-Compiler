@@ -64,7 +64,7 @@ fn OnePath(flag: bool) {
 // The caller's slice would outlive `a` unseen.
 fn ThroughSlice(values: &mut []&i32) {
     let a = 1;
-    values[0] = &a; //~ error[T0043]: assignments of references through a reference are not supported yet
+    values[0] = &a; //~ error[T0036]: stores a reference to `a` in what `values` points to, which outlives it
 }
 
 fn MoveOut() {
@@ -109,12 +109,6 @@ fn ImmutableView() {
     let numbers = [1]i32{ 1 };
     let view: &[]i32 = &numbers;
     let place = &mut view; //~ error[T0007]: cannot mutably borrow immutable `view`
-}
-
-// A slice repointed while its index is worked out would be read past the
-// length checked before.
-fn Repoint(view: &mut &[]i32, other: &[]i32) {
-    view.* = other; //~ error[T0043]: assignments of references through a reference are not supported yet
 }
 
 // The same constant index twice is one place.

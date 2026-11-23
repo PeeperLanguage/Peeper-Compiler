@@ -103,6 +103,7 @@ dependencies = [
  "check",
  "diagnostics",
  "eval",
+ "flow",
  "lower",
  "model",
  "parser",
@@ -254,6 +255,7 @@ dependencies = [
  "arena",
  "diagnostics",
  "model",
+ "rustc-hash",
  "source",
 ]
 

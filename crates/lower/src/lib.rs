@@ -149,6 +149,7 @@ pub fn lower(
                 class,
                 place: mir::Place::whole(slot),
                 value: mir::Operand::Parameter(index as u32),
+                holds_loans: !lowering.mir.slots[slot].holders.is_empty(),
             };
             lowering.emit(kind, lowering.mir.slots.span(slot));
         }
@@ -351,11 +352,26 @@ impl Lowering<'_> {
         self.emit(mir::InstructionKind::Load { class, place }, span)
     }
 
+    /// Stores `value`, which holds no loan: a number, a flag, a length, a
+    /// method table or a raw pointer.
     fn store(&mut self, class: mir::Class, place: mir::Place, value: mir::Operand, span: Span) {
         let kind = mir::InstructionKind::Store {
             class,
             place,
             value,
+            holds_loans: false,
+        };
+        self.emit(kind, span);
+    }
+
+    /// Stores `value`, a reference or the address word of a slice or
+    /// interface, whose loan the loan check follows.
+    fn store_reference(&mut self, place: mir::Place, value: mir::Operand, span: Span) {
+        let kind = mir::InstructionKind::Store {
+            class: mir::Class::Pointer,
+            place,
+            value,
+            holds_loans: true,
         };
         self.emit(kind, span);
     }
@@ -366,8 +382,12 @@ impl Lowering<'_> {
     fn put(&mut self, place: mir::Place, value: Value, ty: semantic_types::TypeId, span: Span) {
         let (from, moved_at) = match value {
             Value::Register(value) => {
-                let class = self.class(ty).expect("a register has a class");
-                self.store(class, place, value, span);
+                if self.types.holds_loans(ty).is_some() {
+                    self.store_reference(place, value, span);
+                } else {
+                    let class = self.class(ty).expect("a register has a class");
+                    self.store(class, place, value, span);
+                }
                 return;
             }
             Value::Memory(from) => (from, None),
@@ -382,6 +402,7 @@ impl Lowering<'_> {
             to: place,
             from: from.clone(),
             size,
+            holds_loans: self.types.holds_loans(ty).is_some(),
         };
         self.emit(kind, span);
         if let Some(read) = moved_at {

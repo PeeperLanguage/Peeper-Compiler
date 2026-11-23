@@ -92,11 +92,13 @@ impl Lowering<'_> {
                         // One store with the statement's span, as an
                         // assignment's: a warning underlines the whole `let`.
                         Some(value)
-                            if let Some(class) =
-                                self.class(self.types.real(self.thir.exprs[value].ty)) =>
+                            if self
+                                .class(self.types.real(self.thir.exprs[value].ty))
+                                .is_some() =>
                         {
-                            let value = self.lower_expr(value)?.register();
-                            self.store(class, Place::whole(declared), value, span);
+                            let ty = self.thir.exprs[value].ty;
+                            let value = Value::Register(self.lower_expr(value)?.register());
+                            self.put(Place::whole(declared), value, ty, span);
                         }
                         Some(value) => self.lower_into(value, Place::whole(declared))?,
                         None => {}

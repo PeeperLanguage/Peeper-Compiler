@@ -1,0 +1,147 @@
+// What a reference stored through a reference may not do: one error per
+// function. `run_references_through_references` has what is safe.
+struct Holder { item: &i32 }
+
+fn make(v: &i32) -> Holder in v {
+    return Holder.{ item = v };
+}
+
+iface Shape {
+    fn area(&self) -> i32
+}
+
+struct Square { side: i32 }
+
+fn Square::area(&self) -> i32 {
+    return self.side * self.side;
+}
+
+struct Framed { shape: Shape }
+
+// `holder` now holds `&y`.
+fn ChangeAfterStore() {
+    let z = 0;
+    let mut y = 2;
+    let mut holder = Holder.{ item = &z };
+    let lent = &mut holder;
+    lent.item = &y;
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(holder.item.*);
+}
+
+// So does `lent`, which points at `holder`.
+fn ReadThroughPointer() {
+    let z = 0;
+    let mut y = 2;
+    let mut holder = Holder.{ item = &z };
+    let lent = &mut holder;
+    lent.item = &y;
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(lent.item.*);
+}
+
+// `y` ends at its block while `holder` still holds `&y`.
+fn Dangling() {
+    let z = 0;
+    let mut holder = Holder.{ item = &z };
+    {
+        let y = 2;
+        let lent = &mut holder;
+        lent.item = &y;
+    } //~ error[T0037]: `y` is gone while a reference to it is still in use
+    println(holder.item.*);
+}
+
+// `lent` may point at either holder, so both may hold `&y`.
+fn EitherPlace() {
+    let z = 0;
+    let mut y = 2;
+    let mut first = Holder.{ item = &z };
+    let mut second = Holder.{ item = &z };
+    let mut lent = &mut first;
+    if y > 1 {
+        lent = &mut second;
+    }
+    lent.item = &y;
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(second.item.*);
+}
+
+// An element picked when the program runs: any element may hold `&y`.
+fn ElementThroughPointer() {
+    let z = 0;
+    let mut y = 2;
+    let mut refs = [2]&i32{ &z, &z };
+    let lent = &mut refs;
+    let i: usize = 1;
+    lent.*[i] = &y;
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(refs[0].*);
+}
+
+// A whole struct replaced through a pointer.
+fn WholeStruct() {
+    let z = 0;
+    let mut y = 2;
+    let mut holder = Holder.{ item = &z };
+    let lent = &mut holder;
+    lent.* = Holder.{ item = &y };
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(holder.item.*);
+}
+
+// An element of a slice of the array.
+fn SliceElement() {
+    let z = 0;
+    let mut y = 2;
+    let mut refs = [2]&i32{ &z, &z };
+    let part = &mut refs[..];
+    part[1] = &y;
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(refs[1].*);
+}
+
+// A call's result written whole holds what its `in` names.
+fn CallResult() {
+    let z = 0;
+    let mut y = 2;
+    let mut holder = Holder.{ item = &z };
+    let lent = &mut holder;
+    lent.* = make(&y);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(holder.item.*);
+}
+
+// So does an array literal.
+fn ArrayLiteral() {
+    let z = 0;
+    let mut y = 2;
+    let mut refs = [2]&i32{ &z, &z };
+    let lent = &mut refs;
+    lent.* = [2]&i32{ &y, &z };
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(refs[0].*);
+}
+
+// Behind a reference, the new struct is a temporary that ends with its
+// statement, while `framed` keeps it.
+fn InterfaceTemporary() {
+    let mut framed = Framed.{ shape = Square.{ side = 1 } };
+    let lent = &mut framed;
+    lent.shape = Square.{ side = 3 }; //~ error[T0037]: a temporary value is gone while a `&mut` reference to it is still in use
+    println(framed.shape.area());
+}
+
+// shortcut: a store two pointers deep is not followed.
+// A pointer to a pointer.
+fn PointerToPointer() {
+    let z = 0;
+    let y = 2;
+    let mut holder = Holder.{ item = &z };
+    let mut lent = &mut holder;
+    let outer = &mut lent;
+    outer.*.item = &y; //~ error[T0043]: storing a reference here is not supported yet
+    println(holder.item.*);
+}
+
+fn main() {}

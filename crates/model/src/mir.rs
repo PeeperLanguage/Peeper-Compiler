@@ -111,6 +111,7 @@ impl std::fmt::Display for Class {
 /// `Operand::Parameter` as the body starts; one passed in memory is the
 /// caller's copy, at the address it passed (`parameter_in_memory`). The
 /// first block is the entry.
+#[derive(Clone)]
 pub struct Body {
     pub blocks: Arena<Block>,             // with where each starts
     pub instructions: Arena<Instruction>, // with the code each comes from
@@ -422,12 +423,14 @@ impl Passing {
     }
 }
 
+#[derive(Clone)]
 pub struct Block {
     pub instructions: List<Instruction>,
     pub terminator: Terminator,
     pub debug_scope: Id<DebugScope>, // where the terminator is written
 }
 
+#[derive(Clone)]
 pub struct Instruction {
     pub kind: InstructionKind,
     pub debug_scope: Id<DebugScope>, // the block of the source it is written in
@@ -521,7 +524,7 @@ impl PlaceRef<'_> {
 
     /// Whether it is memory a pointer leads to, not a slot's own.
     pub fn is_behind_pointer(self) -> bool {
-        matches!(self.root, Root::At(_) | Root::Result) || self.steps.contains(&Step::Through)
+        matches!(self.root, Root::At(_) | Root::Result) || self.steps.iter().any(Step::is_through)
     }
 
     /// The values finding it reads: the address it starts at, and each
@@ -533,7 +536,7 @@ impl PlaceRef<'_> {
         };
         let indexes = self.steps.iter().filter_map(|step| match *step {
             Step::Index { index, .. } => Some(index),
-            Step::Offset(_) | Step::Through => None,
+            Step::Offset(_) | Step::Through { .. } => None,
         });
         root.into_iter().chain(indexes)
     }
@@ -555,8 +558,12 @@ pub enum Root {
 pub enum Step {
     /// This many bytes further in.
     Offset(u64),
-    /// What the pointer here points to.
-    Through,
+    /// What the pointer here points to. `shared`: the pointer is a shared
+    /// reference, slice or interface reference, so what it points to cannot
+    /// change and what it holds can be copied out; the loan check lets a
+    /// borrow past it outlive the pointers before it. `false` when not
+    /// known, which keeps them.
+    Through { shared: bool },
     /// The element `index`, a pointer-wide integer that lowering checked
     /// to be inside, of `size` bytes each. `count` is how many elements
     /// there are from here, for the path checks; `None` when only the
@@ -566,6 +573,12 @@ pub enum Step {
         size: u64,
         count: Option<u64>,
     },
+}
+
+impl Step {
+    pub fn is_through(&self) -> bool {
+        matches!(self, Step::Through { .. })
+    }
 }
 
 /// What an `Integer` instruction does to two registers of its class, the
@@ -680,16 +693,22 @@ pub enum InstructionKind {
         class: Class,
         place: Place,
     },
+    /// `holds_loans`: the value may be a reference, slice or interface,
+    /// whose loan the loan check follows where it is stored. A raw pointer
+    /// has the same class and holds none.
     Store {
         class: Class,
         place: Place,
         value: Operand,
+        holds_loans: bool,
     },
-    /// `size` bytes from `from` to `to`, which do not overlap.
+    /// `size` bytes from `from` to `to`, which do not overlap;
+    /// `holds_loans` as for `Store`.
     Copy {
         to: Place,
         from: Place,
         size: u64,
+        holds_loans: bool,
     },
     /// The place's address: a pointer that holds no loan. `size` is how
     /// many bytes are there, for the path checks.
@@ -814,7 +833,7 @@ impl InstructionKind {
             InstructionKind::Store { class, place, .. } => {
                 on(place, AccessWidth::Register(*class), AccessKind::Write);
             }
-            InstructionKind::Copy { to, from, size } => {
+            InstructionKind::Copy { to, from, size, .. } => {
                 on(from, bytes(size), AccessKind::Read);
                 on(to, bytes(size), AccessKind::Write);
             }
@@ -896,6 +915,7 @@ impl InstructionKind {
     }
 }
 
+#[derive(Clone)]
 pub enum Terminator {
     Jump(Id<Block>),
     /// To `then` when the `I8` condition, written at `span`, is not 0.
@@ -1178,13 +1198,14 @@ impl Printer<'_> {
                 class,
                 place,
                 value,
+                ..
             } => {
                 _ = write!(self.out, "store {class} ");
                 self.write_place(place);
                 self.out.push_str(", ");
                 self.write_operand(value);
             }
-            InstructionKind::Copy { to, from, size } => {
+            InstructionKind::Copy { to, from, size, .. } => {
                 _ = write!(self.out, "copy {size} ");
                 self.write_place(to);
                 self.out.push_str(", ");
@@ -1341,7 +1362,7 @@ impl Printer<'_> {
             }
             match *step {
                 Step::Offset(bytes) => _ = write!(self.out, "+{bytes}"),
-                Step::Through => self.out.push('*'),
+                Step::Through { .. } => self.out.push('*'),
                 Step::Index { index, size, count } => {
                     self.write_operand(&index);
                     _ = write!(self.out, " * {size}");

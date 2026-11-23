@@ -1,28 +1,14 @@
-// What a struct holding references cannot do yet, or ever. A reference stored
-// behind a reference would outlive what it borrows unseen, so it is refused
-// for now, however it is written.
+// What a struct holding references cannot do yet, or ever. What a reference
+// stored through a reference may do is in `run_references_through_references`
+// and `run_references_through_parameters`.
 struct Pair { first: &i32, second: &i32 }
-struct Text { input: &[]u8 }
 struct Counter { value: &mut i32 }
 struct Grid { cells: &mut []i32 }
 struct Wrap { inner: &Pair }
 struct Link { next: &Link } //~ error[T0013]: `Link` holds itself
 
-fn set(p: &mut Pair, x: &i32) {
-    p.first = x; //~ error[T0043]: assignments of references through a reference are not supported yet
-}
-
-fn replace(p: &mut Pair, q: Pair) {
-    p.* = q; //~ error[T0043]: assignments of references through a reference are not supported yet
-}
-
 fn set_through_field(w: &mut Wrap, x: &i32) {
     w.inner.first = x; //~ error[T0007]: cannot assign to `w.inner.first` through shared reference `w.inner`
-}
-
-// So a parser keeps its position next to an input that never changes.
-fn advance(text: &mut Text) {
-    text.input = &text.input[1..]; //~ error[T0043]: assignments of references through a reference are not supported yet
 }
 
 fn through_shared(c: &Counter) {

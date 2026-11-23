@@ -1,0 +1,160 @@
+//@ run
+
+// A function may store a reference through a parameter. The check finds what
+// each body stores from the body itself, and the caller adds it to what the
+// argument points to. Each of these is safe.
+// `negative_references_through_parameters` has what is refused.
+struct Holder { item: &i32 }
+
+struct Pair { a: &i32, b: &i32 }
+
+struct Text { input: &[]u8 }
+
+struct Ref { h: &mut Holder }
+
+struct Box<T> { value: T }
+
+fn make(v: &i32) -> Holder in v {
+    return Holder.{ item = v };
+}
+
+fn Store(h: &mut Holder, v: &i32) {
+    h.item = v;
+}
+
+fn Replace(h: &mut Holder, other: Holder) {
+    h.* = other;
+}
+
+fn CallResult(h: &mut Holder, v: &i32) {
+    h.* = make(v);
+}
+
+// The second store finds `v` where the first put it, not where `h` points.
+fn Twice(h: &mut Holder, v: &i32) {
+    h.item = v;
+    h.item = v;
+}
+
+fn ParameterCopy(h: &mut Holder, v: &i32) {
+    let lent = h;
+    lent.item = v;
+}
+
+// The rest of the input stays in what `text` points to.
+fn Advance(text: &mut Text) {
+    text.input = &text.input[1..];
+}
+
+// The input lent again whole, through a shared slice.
+fn LendAgain(text: &mut Text) {
+    let view: &[]u8 = text.input;
+    text.input = view;
+}
+
+fn Repoint(view: &mut &[]i32, other: &[]i32) {
+    view.* = other;
+}
+
+fn Swap(p: &mut Pair) {
+    let t = p.a;
+    p.a = p.b;
+    p.b = t;
+}
+
+fn Fill(all: &mut []Holder, v: &i32) {
+    all[0].item = v;
+}
+
+fn ThroughStruct(r: Ref, v: &i32) {
+    r.h.item = v;
+}
+
+fn Put<T>(b: &mut Box<T>, v: T) {
+    b.value = v;
+}
+
+// Through another function, declared after this one.
+fn Outer(h: &mut Holder, v: &i32) {
+    Later(h, v);
+}
+
+// Functions that call each other.
+fn Even(h: &mut Holder, v: &i32, n: i32) {
+    if n == 0 {
+        h.item = v;
+    } else {
+        Odd(h, v, n - 1);
+    }
+}
+
+fn Odd(h: &mut Holder, v: &i32, n: i32) {
+    Even(h, v, n - 1);
+}
+
+// `y` may change once `holder` is no longer read.
+fn ChangeAfterLastRead() {
+    let z = 0;
+    let mut y = 3;
+    let mut holder = Holder.{ item = &z };
+    Store(&mut holder, &y);
+    println(holder.item.*);
+    y = 4;
+    println(y);
+}
+
+// A reborrow points where the reference it came through does.
+fn Reborrow() {
+    let z = 0;
+    let y = 5;
+    let mut holder = Holder.{ item = &z };
+    let lent = &mut holder;
+    let again = &mut lent.*;
+    again.item = &y;
+    println(holder.item.*);
+}
+
+fn main() {
+    let z = 0;
+    let y = 1;
+    let mut holder = Holder.{ item = &z };
+    Store(&mut holder, &y);
+    println(holder.item.*);
+    Replace(&mut holder, Holder.{ item = &z });
+    println(holder.item.*);
+    CallResult(&mut holder, &y);
+    ParameterCopy(&mut holder, &z);
+    println(holder.item.*);
+    Twice(&mut holder, &y);
+    println(holder.item.*);
+    let all = [3]u8{ 7, 8, 9 };
+    let mut text = Text.{ input = &all[..] };
+    Advance(&mut text);
+    LendAgain(&mut text);
+    println(text.input[0]);
+    let numbers = [2]i32{ 2, 3 };
+    let mut view: &[]i32 = &numbers[..1];
+    Repoint(&mut view, &numbers[1..]);
+    println(view[0]);
+    let mut pair = Pair.{ a = &z, b = &y };
+    Swap(&mut pair);
+    println(pair.a.*, pair.b.*);
+    let mut holders = [1]Holder{ Holder.{ item = &z } };
+    Fill(&mut holders[..], &y);
+    println(holders[0].item.*);
+    ThroughStruct(Ref.{ h = &mut holder }, &y);
+    println(holder.item.*);
+    let mut boxed = Box::<&i32>.{ value = &z };
+    Put(&mut boxed, &y);
+    println(boxed.value.*);
+    Outer(&mut holder, &z);
+    println(holder.item.*);
+    Even(&mut holder, &y, 4);
+    println(holder.item.*);
+    ChangeAfterLastRead();
+    Reborrow();
+}
+
+fn Later(h: &mut Holder, v: &i32) {
+    h.item = v;
+}

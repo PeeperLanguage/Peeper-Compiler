@@ -52,6 +52,10 @@ impl Checker<'_> {
         let reported = self.module_checks[module].diagnostics.len();
         let checked = self.check_body(copy, used_at, thir, records_facts);
         let mir = checked.then(|| self.lower_function(copy.definition, ty, thir));
+        // A later build finds what the first did: a summary, or a wait.
+        if first && let Some(Some(body)) = &mir {
+            self.check_loans(copy, body);
+        }
         let found = &mut self.module_checks[module].diagnostics;
         let failed = found[reported..].iter().any(Diagnostic::is_error);
         if !first {
@@ -64,7 +68,8 @@ impl Checker<'_> {
     }
 
     /// The MIR of the checked THIR `thir` of the function `definition`, of
-    /// type `ty`, path-checked; `None` when it has an error.
+    /// type `ty`, path-checked but for its loans; `None` when it has an
+    /// error.
     fn lower_function(
         &mut self,
         definition: DefId,
@@ -82,13 +87,64 @@ impl Checker<'_> {
         let diagnostics = &mut self.module_checks[module].diagnostics;
         let types = &self.types;
         flow::variable_state::report_variable_state_errors(&mir, file, diagnostics);
-        let pointer_bytes = self.target.pointer_bytes();
-        flow::loans::report_loan_errors(&mir, pointer_bytes, file, diagnostics);
         flow::unreachable::warn_unreachable_code(&mir, file, diagnostics);
         // Last: it points at the closing brace.
         let result_text = || model::program::type_text(modules, types, *result);
         flow::missing_return::report_missing_return(&mir, file, result_text, diagnostics);
         Some(mir)
+    }
+
+    /// Runs the loan check of the body `mir` of `copy` and keeps its
+    /// summary for the calls of it, or keeps the body until the module's
+    /// end when it must wait for a body it calls (`finish_loan_checks`). A
+    /// summary restored from an earlier compile stands.
+    fn check_loans(&mut self, copy: DeclarationCopy, mir: &mir::Body) {
+        if self.loan_summaries.contains_key(&copy) {
+            return;
+        }
+        let modules = self.modules;
+        let summaries = &self.loan_summaries;
+        let module = copy.definition.module.index();
+        let summary = flow::loans::report_loan_errors(
+            mir,
+            self.target.pointer_bytes(),
+            &|callee| summaries.get(&callee),
+            &|callee| {
+                !model::program::is_extern(modules, callee.definition)
+                    && !model::program::is_builtin(modules, callee.definition)
+            },
+            &modules[module].ast.file,
+            &mut self.module_checks[module].diagnostics,
+        );
+        match summary {
+            Some(summary) => _ = self.loan_summaries.insert(copy, summary),
+            None => self.internals.waiting_loan_checks.push((copy, mir.clone())),
+        }
+    }
+
+    /// Runs the loan checks of the bodies that waited for each other
+    /// (`check_loans`), keeps each one's summary for the calls of it, and
+    /// reports what each found: a copy's where it was made.
+    pub fn finish_loan_checks(&mut self) {
+        let waiting = std::mem::take(&mut self.internals.waiting_loan_checks);
+        let modules = self.modules;
+        let summaries = &self.loan_summaries;
+        let found = flow::loans::report_waiting_loan_errors(
+            &waiting,
+            self.target.pointer_bytes(),
+            &|callee| summaries.get(&callee),
+            &|copy| &modules[copy.definition.module.index()].ast.file,
+        );
+        for (&(copy, _), (summary, found)) in waiting.iter().zip(found) {
+            self.loan_summaries.insert(copy, summary);
+            let module = copy.definition.module.index();
+            let reported = self.module_checks[module].diagnostics.len();
+            self.module_checks[module].diagnostics.extend(found);
+            if copy.arguments != ConstArguments::NONE {
+                let into = self.internals.copies[&copy].reported_in;
+                self.report_from_copy(copy, reported, into);
+            }
+        }
     }
 
     /// What the call of `function` with `arguments`, written at `span`,

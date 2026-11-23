@@ -19,6 +19,8 @@ use crate::Bits;
 use crate::loans::Holder;
 use crate::loans::Holders;
 use crate::loans::Loan;
+use crate::loans::ParameterHolder;
+use crate::loans::ParameterLoan;
 use crate::loans::holder_ids;
 use crate::loans::places::names_exactly;
 
@@ -75,8 +77,8 @@ impl Held {
 /// What a loan lent (`Holders::lent`).
 pub(super) enum Lent<'b> {
     Borrow(Borrowed<'b>),
-    /// What the caller lent the written parameter at this position.
-    Parameter(usize),
+    /// What the caller lent through a parameter.
+    Parameter(ParameterLoan),
 }
 
 /// A `Borrow`, the instruction a loan is.
@@ -103,7 +105,7 @@ impl<'b> Holders<'b> {
     }
 
     /// The holders of the `index`th of `holder_starts`.
-    fn holders_at(&self, index: usize) -> Range<usize> {
+    pub(super) fn holders_at(&self, index: usize) -> Range<usize> {
         self.holder_starts[index]..self.holder_starts[index + 1]
     }
 
@@ -125,6 +127,19 @@ impl<'b> Holders<'b> {
     /// The holder of a result kept in memory, if it may hold a loan.
     pub(super) fn result_holders(&self) -> Range<usize> {
         self.holders_at(self.body.slots.len() + self.body.instructions.len())
+    }
+
+    /// The holder of what stores through the parameter holder `of` put
+    /// where it points, the caller's memory, which no slot here is.
+    pub(super) fn pointee_holder(&self, of: ParameterHolder) -> Id<Holder> {
+        let parameters = self.holders_at(self.body.slots.len() + self.body.instructions.len() + 1);
+        let holder =
+            parameters.start + self.holder_starts[of.position as usize] + of.holder as usize;
+        assert!(
+            holder < parameters.end,
+            "a parameter holder has a pointee holder"
+        );
+        Id::from_index(holder)
     }
 
     /// The holders of `slot` whose offset is in `bytes`.
@@ -178,7 +193,7 @@ impl<'b> Holders<'b> {
 
     /// The holders a call's argument passes: a register's, or those of the
     /// memory a copy passed by its address is in.
-    fn argument_holders(&self, argument: Operand) -> Range<usize> {
+    pub(super) fn argument_holders(&self, argument: Operand) -> Range<usize> {
         match argument {
             Operand::Value(id) => match &self.body.instructions[id].kind {
                 InstructionKind::Address { place, size } => {
@@ -265,19 +280,33 @@ impl<'b> Holders<'b> {
         Id::from_index(loan)
     }
 
-    /// The parameter loan of the written parameter at `position`.
-    pub(super) fn parameter_loan(&self, position: usize) -> Id<Loan> {
-        Id::from_index(self.borrows.len() + position)
+    /// The two loans of `holder`, one of a parameter's: what the caller
+    /// passed in it, then what that points to holds (`ParameterLoan`).
+    pub(super) fn parameter_loans(&self, holder: Id<Holder>) -> [Id<Loan>; 2] {
+        let first = self.borrows.len() + 2 * holder.index();
+        [Id::from_index(first), Id::from_index(first + 1)]
     }
 
-    /// How many loans there are: the borrows, then the parameter loans.
+    /// How many loans there are: the borrows, then two for each holder of
+    /// a parameter (`parameter_loans`).
     pub(super) fn loan_count(&self) -> usize {
-        self.borrows.len() + self.body.signature.parameters.len()
+        let parameters = self.body.signature.parameters.len();
+        self.borrows.len() + 2 * self.holder_starts[parameters]
     }
 
     pub(super) fn lent(&self, loan: Id<Loan>) -> Lent<'b> {
         let Some(&instruction) = self.borrows.get(loan.index()) else {
-            return Lent::Parameter(loan.index() - self.borrows.len());
+            let index = loan.index() - self.borrows.len();
+            let holder = index / 2;
+            // A parameter's slot is the one at its position.
+            let position = self.holder_starts.partition_point(|&start| start <= holder) - 1;
+            return Lent::Parameter(ParameterLoan {
+                of: ParameterHolder {
+                    position: position as u32,
+                    holder: (holder - self.holder_starts[position]) as u32,
+                },
+                pointee: index % 2 == 1,
+            });
         };
         let InstructionKind::Borrow {
             place,

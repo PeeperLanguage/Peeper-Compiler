@@ -13,9 +13,9 @@ use crate::loans::Holders;
 /// Whether the steps name their bytes exactly up to the first `Through`:
 /// each index is known while compiling.
 pub(super) fn known_until_through(steps: &[Step]) -> bool {
-    (steps.iter().take_while(|&&step| step != Step::Through)).all(|step| match step {
+    (steps.iter().take_while(|step| !step.is_through())).all(|step| match step {
         Step::Index { index, .. } => matches!(index, Operand::Constant { .. }),
-        Step::Offset(_) | Step::Through => true,
+        Step::Offset(_) | Step::Through { .. } => true,
     })
 }
 
@@ -25,7 +25,7 @@ pub(super) fn known_until_through(steps: &[Step]) -> bool {
 /// program runs may be any element.
 pub(super) fn names_exactly(place: PlaceRef) -> bool {
     matches!(place.root, Root::Slot(_))
-        && !place.steps.contains(&Step::Through)
+        && !place.steps.iter().any(Step::is_through)
         && known_until_through(place.steps)
 }
 
@@ -114,7 +114,7 @@ impl<'b> Holders<'b> {
             let mut to_the_end = false; // a second index the program picks
             for &step in steps.by_ref() {
                 match step {
-                    Step::Through => {
+                    Step::Through { .. } => {
                         if !to_the_end {
                             bytes.width = pointer_bytes;
                         }

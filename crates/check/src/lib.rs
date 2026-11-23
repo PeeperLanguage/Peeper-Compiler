@@ -68,6 +68,7 @@ use arena::Id;
 use diagnostics::Code;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
+use flow::loans::LoanSummary;
 use functions::bodies;
 use lower::ProgramDebugTypes;
 use model::ConstArguments;
@@ -75,6 +76,7 @@ use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
 use model::machine::Machine;
+use model::mir;
 use model::semantic_types::CheckedConstant;
 use model::semantic_types::ConstArgument;
 use model::semantic_types::Constant;
@@ -108,6 +110,10 @@ pub struct Checker<'p> {
     /// The machine the program is for: the width of `isize` and `usize` is
     /// its `pointer_bits`, and a value may take its `largest_object` bytes.
     pub target: &'static Machine,
+    /// What each function body loan-checked does with what its callers
+    /// lend, so a call of it needs only that (`check_loans`). A compile
+    /// that reuses a module puts back those of its functions.
+    pub loan_summaries: FxHashMap<DeclarationCopy, LoanSummary>,
     internals: CheckerInternals,
 }
 
@@ -141,6 +147,9 @@ struct CheckerInternals {
     /// function that makes two copies inside each would make twice as many
     /// at each depth. Copies grown from other roots still are.
     roots_too_deep: FxHashSet<DeclarationCopy>,
+    /// Bodies of the module being compiled whose loan check waits for a
+    /// body they call, until its end (`check_loans`).
+    waiting_loan_checks: Vec<(DeclarationCopy, mir::Body)>,
 }
 
 /// A copy of a declaration with type or `const` parameters
@@ -266,11 +275,13 @@ impl<'p> Checker<'p> {
             types: Types::new(target.pointer_bits),
             debug_types: ProgramDebugTypes::default(),
             target,
+            loan_summaries: FxHashMap::default(),
             internals: CheckerInternals {
                 known_implementations: FxHashMap::default(),
                 records_editor_facts: record_facts,
                 declarations_being_checked: Vec::new(),
                 built_bodies: FxHashMap::default(),
+                waiting_loan_checks: Vec::new(),
                 copies: FxHashMap::default(),
                 copies_to_build: Vec::new(),
                 open_struct_fields: FxHashMap::default(),

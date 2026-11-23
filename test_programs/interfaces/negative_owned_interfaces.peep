@@ -100,7 +100,7 @@ fn element_moved_out() {
 }
 
 fn set_through(h: &mut Holder) {
-    h.shape = Square.{ side = 2 }; //~ error[T0043]: assignments of references through a reference are not supported yet
+    h.shape = Square.{ side = 2 }; //~ error[T0036]: stores a reference to a temporary value in what `h` points to, which outlives it
 }
 
 fn each_pass() {

@@ -1,0 +1,207 @@
+// What a function storing a reference through a parameter may not do, and
+// what its callers may not do after: one error per function.
+// `run_references_through_parameters` has what is safe.
+struct Holder { item: &i32, value: i32 }
+
+struct Pair { a: &i32, b: &i32 }
+
+struct Ref { h: &mut Holder }
+
+struct Box<T> { value: T }
+
+iface Setter {
+    fn set(&mut self, v: &i32)
+}
+
+fn Holder::set(&mut self, v: &i32) {
+    self.item = v;
+}
+
+fn Store(h: &mut Holder, v: &i32) {
+    h.item = v;
+}
+
+fn Swap(p: &mut Pair) {
+    let t = p.a;
+    p.a = p.b;
+    p.b = t;
+}
+
+fn ThroughStruct(r: Ref, v: &i32) {
+    r.h.item = v;
+}
+
+fn Put<T>(b: &mut Box<T>, v: T) {
+    b.value = v;
+}
+
+fn CopyItem(to: &mut Holder, from: &Holder) {
+    to.item = from.item;
+}
+
+// What `h` points to holds `w` once stored, so `out` gets it too.
+fn Relay(out: &mut Holder, h: &mut Holder, w: &i32) {
+    h.item = w;
+    out.item = h.item;
+}
+
+fn Back(h: &mut Holder, w: &i32) -> &i32 in (h, w) {
+    h.item = w;
+    return h.item;
+}
+
+fn Keep(h: &mut Holder, w: &i32) -> &i32 in h {
+    let old = h.item;
+    h.item = w;
+    return old;
+}
+
+// What `h` points to would hold a reference to itself.
+fn Link(h: &mut Holder) {
+    h.item = &h.value; //~ error[T0007]: stores `h` in what `h` points to
+}
+
+fn Leak(h: &mut Holder) {
+    let x = 1;
+    h.item = &x; //~ error[T0036]: stores a reference to `x` in what `h` points to, which outlives it
+}
+
+// The callee keeps its `v`, here `&x`, in what `h` points to.
+fn CalleeKeepsLocal(h: &mut Holder) {
+    let x = 1;
+    Store(h, &x); //~ error[T0036]: stores a reference to `x` in what `h` points to, which outlives it
+}
+
+fn SelfRecursion(h: &mut Holder, v: &i32, n: i32) {
+    if n == 0 {
+        h.item = v;
+        return;
+    }
+    let x = 1;
+    SelfRecursion(h, &x, n - 1); //~ error[T0036]: stores a reference to `x` in what `h` points to, which outlives it
+}
+
+// shortcut: a store two pointers deep is not followed.
+fn PointerToPointer(outer: &mut &mut Holder, v: &i32) {
+    outer.*.item = v; //~ error[T0043]: storing a reference here is not supported yet
+}
+
+// A call through the interface's table would not show the store.
+fn ThroughInterface() {
+    let z = 0;
+    let mut holder = Holder.{ item = &z, value = 0 };
+    let setter: &mut Setter = &mut holder; //~ error[T0043]: a function that stores a reference through a parameter cannot be called through its address yet
+    setter.set(&z);
+}
+
+fn ChangedAfterStore() {
+    let z = 0;
+    let mut y = 2;
+    let mut holder = Holder.{ item = &z, value = 0 };
+    Store(&mut holder, &y);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(holder.item.*);
+}
+
+fn Swapped() {
+    let x = 1;
+    let mut y = 2;
+    let mut pair = Pair.{ a = &x, b = &y };
+    Swap(&mut pair);
+    y = 5; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(pair.a.*);
+}
+
+fn StoredThroughStruct() {
+    let z = 0;
+    let mut y = 2;
+    let mut holder = Holder.{ item = &z, value = 0 };
+    ThroughStruct(Ref.{ h = &mut holder }, &y);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(holder.item.*);
+}
+
+fn StoredByCopy() {
+    let z = 0;
+    let mut y = 2;
+    let mut boxed = Box::<&i32>.{ value = &z };
+    Put(&mut boxed, &y);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(boxed.value.*);
+}
+
+fn CopiedBetweenParameters() {
+    let z = 0;
+    let mut y = 2;
+    let mut a = Holder.{ item = &z, value = 0 };
+    let b = Holder.{ item = &y, value = 0 };
+    CopyItem(&mut a, &b);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(a.item.*);
+}
+
+// `CopyItem` may not store, so `a` may still hold `&z`.
+fn MayNotStore() {
+    let mut z = 0;
+    let y = 2;
+    let mut a = Holder.{ item = &z, value = 0 };
+    let b = Holder.{ item = &y, value = 0 };
+    CopyItem(&mut a, &b);
+    z = 1; //~ error[T0037]: `z` is changed while a reference to it is still in use
+    println(a.item.*);
+}
+
+// What `Keep` returns is what `holder` held, `&z`.
+fn KeptAndReturned() {
+    let mut z = 0;
+    let y = 2;
+    let mut holder = Holder.{ item = &z, value = 0 };
+    let old = Keep(&mut holder, &y);
+    z = 4; //~ error[T0037]: `z` is changed while a reference to it is still in use
+    println(old.*, holder.item.*);
+}
+
+fn ReadBack() {
+    let z = 0;
+    let mut y = 2;
+    let mut a = Holder.{ item = &z, value = 0 };
+    let mut b = Holder.{ item = &z, value = 0 };
+    Relay(&mut b, &mut a, &y);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(b.item.*);
+}
+
+fn ReturnedAfterStore() {
+    let z = 0;
+    let mut y = 2;
+    let mut a = Holder.{ item = &z, value = 0 };
+    let got = Back(&mut a, &y);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(got.*);
+}
+
+// Through functions declared later, which call each other: `Odd` is checked
+// first, before `Even` has a summary, so it learns of the store only when
+// it is checked again.
+fn ThroughLaterCycle() {
+    let z = 0;
+    let mut y = 2;
+    let mut holder = Holder.{ item = &z, value = 0 };
+    Odd(&mut holder, &y, 5);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(holder.item.*);
+}
+
+fn Even(h: &mut Holder, v: &i32, n: i32) {
+    if n == 0 {
+        h.item = v;
+    } else {
+        Odd(h, v, n - 1);
+    }
+}
+
+fn Odd(h: &mut Holder, v: &i32, n: i32) {
+    Even(h, v, n - 1);
+}
+
+fn main() {}

@@ -6,10 +6,12 @@ use std::sync::Arc;
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use model::DeclarationCopy;
 use model::mir;
 use model::mir::AccessKind;
 use model::mir::InstructionKind;
 use model::mir::LoanWords;
+use model::mir::Operand;
 use model::mir::PlaceRef;
 use model::mir::REFERENCE_WORDS;
 use model::mir::Root;
@@ -21,9 +23,62 @@ use crate::Bits;
 use crate::loans::Holder;
 use crate::loans::Holders;
 use crate::loans::Loan;
+use crate::loans::LoanSummary;
 use crate::loans::Loans;
+use crate::loans::ParameterLoan;
+use crate::loans::ParameterStore;
+use crate::loans::holder_ids;
 use crate::loans::holders::Held;
 use crate::loans::holders::Lent;
+use crate::loans::passes::loan_stored_behind_pointer;
+
+/// Adds to `diagnostics` an error for each table of function addresses
+/// `body` makes, as a function value or an interface's methods, that holds
+/// a function whose summary stores through a parameter: a call through an
+/// address has no summary, so the caller would not see the stores.
+pub(super) fn function_value_errors<'b>(
+    body: &mir::Body,
+    summary_of: &dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
+    file: &Arc<SourceFile>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for (index, global) in body.globals.iter().enumerate() {
+        let mir::Global::Functions(functions) = global else {
+            continue;
+        };
+        let stores = |&(function, _): &(DeclarationCopy, _)| {
+            summary_of(function).is_some_and(|summary| !summary.stores.is_empty())
+        };
+        if !functions.iter().any(stores) {
+            continue;
+        }
+        let names = |operand| operand == Operand::Global(index as u32);
+        let used = (body.instructions.ids()).find(|&id| {
+            let mut found = false;
+            body.instructions[id]
+                .kind
+                .operands(|operand| found |= names(operand));
+            found
+        });
+        let span = used.map(|id| body.instructions.span(id)).or_else(|| {
+            (body.blocks.ids()).find_map(|block| match body.blocks[block].terminator {
+                mir::Terminator::Return {
+                    value: Some(value),
+                    span,
+                } if names(value) => Some(span),
+                _ => None,
+            })
+        });
+        let Some(span) = span else {
+            unreachable!("a table of functions is made to be used")
+        };
+        let message = "a function that stores a reference through a parameter cannot be called through its address yet";
+        let error = Diagnostic::new(diagnostics::NOT_SUPPORTED_YET, message)
+            .label(file, span, "")
+            .note("a call through an address does not see what the function stores");
+        diagnostics.push(error);
+    }
+}
 
 /// What an instruction does to a place, as the loan rules see it.
 pub(super) struct Access<'p> {
@@ -59,8 +114,8 @@ impl<'b> Holders<'b> {
             return self.body.slots[Id::from_index(index)].holders[holder.index() - first].words;
         }
         let instruction = index - slots;
-        if instruction == self.body.instructions.len() {
-            return &REFERENCE_WORDS; // a result kept in memory
+        if instruction >= self.body.instructions.len() {
+            return &REFERENCE_WORDS; // a result kept in memory, or a parameter's pointee
         }
         match &self.body.instructions[Id::from_index(instruction)].kind {
             InstructionKind::Borrow { words, .. } => words,
@@ -160,15 +215,16 @@ impl<'b> Loans<'b> {
                         error
                     }
                 }
-                Lent::Parameter(position) => {
-                    if self
-                        .holders
-                        .body
-                        .signature
-                        .origins
-                        .contains(&(position as u32))
-                    {
+                Lent::Parameter(parameter) => {
+                    let position = parameter.of.position as usize;
+                    if (self.holders.body.signature.origins).contains(&parameter.of.position) {
                         continue;
+                    }
+                    // One error for the parameter, whichever of its loans.
+                    for holder in holder_ids(self.holders.holders_at(position)) {
+                        for loan in self.holders.parameter_loans(holder) {
+                            reported.set(loan);
+                        }
                     }
                     let name = file.slice(self.holders.body.slots.span(Id::from_index(position)));
                     let message = format!("returns {returned} `{name}`, which `in` does not name");
@@ -179,6 +235,111 @@ impl<'b> Loans<'b> {
             };
             reported.set(loan);
             errors.push((span.start, error));
+        }
+    }
+
+    /// Adds to `errors` the error of the instruction `id`'s stores of values
+    /// that may hold a loan behind a pointer, its own or, for a call, its
+    /// callee's, and to `stores` each store through a parameter. A store
+    /// where neither a variable here nor what a parameter points to is
+    /// cannot be followed (T0043); one into what a parameter points to may
+    /// not hold the function's own storage, gone once it returns (T0036),
+    /// nor that parameter's own loan, which would make what it points to
+    /// hold itself (T0007).
+    pub(super) fn store_errors(
+        &self,
+        held: &Held,
+        id: Id<mir::Instruction>,
+        file: &Arc<SourceFile>,
+        errors: &mut Vec<(u32, Diagnostic)>,
+        stores: &mut Vec<ParameterStore>,
+    ) {
+        let holders = &self.holders;
+        let kind = &holders.body.instructions[id].kind;
+        let mut made = Vec::new(); // (where it lands, the loans it stores)
+        if let Some((place, width)) = loan_stored_behind_pointer(kind, holders.pointer_bytes) {
+            let (pointer, after) = holders.written_through(place, width);
+            let loans = match kind {
+                InstructionKind::Store { value, .. } => {
+                    let mut loans = held.loans_of(holders.operand_holders(*value));
+                    loans.extend(holders.given_loans(*value));
+                    loans
+                }
+                InstructionKind::Copy { from, size, .. } => {
+                    holders.read_loans(held, from.as_place_ref(), *size)
+                }
+                _ => unreachable!("only a store or a copy stores behind a pointer"),
+            };
+            made.push((
+                holders.stored_through(held, pointer, after, Some(width)),
+                loans,
+            ));
+        } else if let InstructionKind::Call {
+            callee, arguments, ..
+        } = kind
+            && let Some(summary) = holders.summary(callee)
+        {
+            for store in &summary.stores {
+                let pointer = holders.argument_holder(arguments, store.into).index();
+                let reached = holders.stored_through(held, pointer..pointer + 1, &[], None);
+                made.push((reached, holders.passed_loans(held, arguments, store.loan)));
+            }
+        }
+        let span = holders.body.instructions.span(id);
+        let parameter_name =
+            |position: u32| file.slice(holders.body.slots.span(Id::from_index(position as usize)));
+        for (reached, loans) in made {
+            let Some(reached) = reached else {
+                let message = "storing a reference here is not supported yet";
+                let note = "the loan check follows a store only into a variable of this function or into what a parameter points to";
+                let error = Diagnostic::new(diagnostics::NOT_SUPPORTED_YET, message)
+                    .label(file, span, "")
+                    .note(note);
+                errors.push((span.start, error));
+                return;
+            };
+            for &into in &reached.parameters {
+                for &loan in &loans {
+                    let error = match holders.lent(loan) {
+                        Lent::Parameter(lent)
+                            if lent
+                                == (ParameterLoan {
+                                    of: into,
+                                    pointee: false,
+                                }) =>
+                        {
+                            let name = parameter_name(into.position);
+                            let message = format!("stores `{name}` in what `{name}` points to");
+                            Diagnostic::new(diagnostics::INVALID_ASSIGNMENT, message)
+                                .label(file, span, "")
+                                .note("what it points to would then hold a reference to itself")
+                        }
+                        Lent::Parameter(lent) => {
+                            stores.push(ParameterStore { into, loan: lent });
+                            continue;
+                        }
+                        // Through a pointer: what it points into is checked
+                        // by the loans it holds.
+                        Lent::Borrow(borrow) => {
+                            let Root::Slot(slot) = borrow.place.root else {
+                                continue;
+                            };
+                            if borrow.place.is_behind_pointer() {
+                                continue;
+                            }
+                            let name = holders.slot_name(slot, file);
+                            let into = parameter_name(into.position);
+                            let message = format!(
+                                "stores a reference to {name} in what `{into}` points to, which outlives it"
+                            );
+                            Diagnostic::new(diagnostics::LOCAL_ADDRESS_RETURNED, message)
+                                .label(file, span, "")
+                        }
+                    };
+                    errors.push((span.start, error));
+                    return;
+                }
+            }
         }
     }
 

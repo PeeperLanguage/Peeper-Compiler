@@ -102,13 +102,14 @@ impl Interpreter<'_, '_> {
                 class,
                 place,
                 value,
+                ..
             } => {
                 let address = self.address(place, id)?;
                 let value = self.operand(*value);
                 self.store(*class, address, value, id)?;
                 return Ok(None);
             }
-            mir::InstructionKind::Copy { to, from, size } => {
+            mir::InstructionKind::Copy { to, from, size, .. } => {
                 let (to, from) = (self.address(to, id)?, self.address(from, id)?);
                 self.count_copy(*size, id)?;
                 let copied = self.memory.copy(from, to, *size);
@@ -180,7 +181,7 @@ impl Interpreter<'_, '_> {
         for &step in &place.steps {
             address = match step {
                 mir::Step::Offset(bytes) => address.wrapping_add(bytes) & wrap,
-                mir::Step::Through => self.load(mir::Class::Pointer, address, id)? as u64,
+                mir::Step::Through { .. } => self.load(mir::Class::Pointer, address, id)? as u64,
                 mir::Step::Index { index, size, .. } => {
                     let offset = (self.operand(index) as u64).wrapping_mul(size);
                     address.wrapping_add(offset) & wrap

@@ -550,7 +550,9 @@ impl Writer<'_, '_, '_> {
                         "  {to} = getelementptr inbounds i8, ptr {at}, i64 {bytes}{location}"
                     );
                 }
-                mir::Step::Through => _ = writeln!(out, "  {to} = load ptr, ptr {at}{location}"),
+                mir::Step::Through { .. } => {
+                    _ = writeln!(out, "  {to} = load ptr, ptr {at}{location}");
+                }
                 // Lowering checked the index is inside.
                 mir::Step::Index { index, size, .. } => {
                     _ = writeln!(
@@ -780,6 +782,7 @@ impl Writer<'_, '_, '_> {
                 class,
                 place,
                 value,
+                ..
             } => {
                 let address = self.write_place(out, place, &name, &location);
                 _ = writeln!(
@@ -789,7 +792,7 @@ impl Writer<'_, '_, '_> {
                     self.operand(*value)
                 );
             }
-            mir::InstructionKind::Copy { to, from, size } => {
+            mir::InstructionKind::Copy { to, from, size, .. } => {
                 let to = self.write_place(out, to, &format!("{name}.t"), &location);
                 let from = self.write_place(out, from, &format!("{name}.f"), &location);
                 self.module.declare(MEMCPY, || {

@@ -583,8 +583,8 @@ taking `self` whole moves `s` and gets the struct's address. A struct
 field, an array or slice element holds a `Shape` as it holds any loan
 holder (`Types::holders_in`, `layout`): `h.shape = Circle.{ radius = 1 };`
 and `all[1] = Circle.{ radius = 1 };` keep the new struct as long as `h`
-and `all`. A `Shape` is not yet a type argument, reached through a raw
-pointer, or set through a reference (T0043), the rules of any loan holder.
+and `all`. A `Shape` is not yet a type argument or reached through a raw
+pointer, and is set through a reference as any loan holder is.
 
 `&a[i..j]` (or `&mut`, or `..=`) is THIR's `Slice` of the array place `a`,
 each end left out or an integer of any type, as an index is; ends known at
@@ -656,11 +656,29 @@ loan of a place through it, which now names what the new reference points
 to. An index known only when the program runs may be any element: a read
 uses that part of every element's holders and a store adds to each; a
 spread of a length known while compiling writes each element exactly
-(owner, 2026-11-11). No loan is stored behind a reference (T0043, "assignments of
-references through a reference"): it would outlive what it borrows unseen. So
-`p.input = &p.input[1..]` through `p: &mut Parser` is refused, though Rust
-accepts it, until a signature can say that two parameters share an origin; a
-parser keeps its position next to an input that does not change. Nothing
+(owner, 2026-11-11). A loan stored behind a reference to a variable of the
+function, or a field or element of one, is added to the holders of each
+place the reference may point to, as its own borrows say (owner,
+2026-11-23). Lowering marks each `store` and `copy` whose value may hold a
+loan (`holds_loans`), since a raw pointer has the class of a reference and
+holds none. A store behind a parameter's reference goes in the function's
+loan summary (`flow::loans::LoanSummary`), found from its body with no
+annotation (owner, 2026-11-23): each call adds the stored loans to what the
+argument points to, so `p.input = &p.input[1..]` through `p: &mut Parser`
+is accepted, and a caller's check changes when the body does. It may not
+store a reference to the function's own storage (T0036) or to what that
+parameter points to, which would then hold itself (T0007). A store two
+pointers deep is refused (T0043, "storing a reference here is not
+supported yet"): it would outlive what it borrows unseen. A function whose
+summary stores may not be called through its address, as a function value
+or an interface's method (T0043), since that call has no summary. The
+checker runs a body's loan check when it builds it (`check_loans`), and
+flow decides the order: a body that calls a function with a body and no
+summary yet waits (`flow::loans::report_loan_errors`), and the module's
+waiting bodies are checked together at its end, callees first, those that
+call each other again until their summaries stop changing
+(`report_waiting_loan_errors`). A reused module keeps its summaries, and
+they are part of its interface. Nothing
 goes through a raw pointer to a value that holds a reference nor takes its
 address (T0043), since no pointer says what it may point into; a written
 `*T` only names `T`, unless `T` is itself a reference, slice or interface

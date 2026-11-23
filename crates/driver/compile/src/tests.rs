@@ -1058,6 +1058,44 @@ fn a_reused_module_reports_its_errors_once() {
     assert_eq!(messages(&second), found);
 }
 
+const STORE_CALLER: (&str, &str) = (
+    "app:main",
+    "import \"app:utils\";
+        fn main() { let z = 0; let mut y = 2; let mut r = &z; utils::Store(&mut r, &y); y = 3; let read = r.*; }",
+);
+
+const STORE_CHANGED: &str = "`y` is changed while a reference to it is still in use";
+
+/// A body that starts storing a reference through a parameter changes its
+/// loan summary, so its unchanged callers are checked again.
+#[test]
+fn a_store_added_to_a_body_checks_its_callers() {
+    let keeps = ("app:utils", "fn Store(r: &mut &i32, v: &i32) {}");
+    let (first, _) = recompile(&[keeps, STORE_CALLER], Results::default());
+    assert!(messages(&first).is_empty(), "{:?}", messages(&first));
+    let stores = ("app:utils", "fn Store(r: &mut &i32, v: &i32) { r.* = v; }");
+    let (second, checked) = recompile(&[stores, STORE_CALLER], first);
+    assert_eq!(checked, ["app:utils", "app:main"]);
+    assert_eq!(messages(&second), [STORE_CHANGED]);
+}
+
+/// A reused module's bodies are not checked, so the loan summaries of its
+/// functions come from the compile that checked them.
+#[test]
+fn a_reused_module_keeps_its_loan_summaries() {
+    let stores = ("app:utils", "fn Store(r: &mut &i32, v: &i32) { r.* = v; }");
+    let (first, _) = recompile(&[stores, STORE_CALLER], Results::default());
+    assert_eq!(messages(&first), [STORE_CHANGED]);
+    let edited = (
+        "app:main",
+        "import \"app:utils\";
+        fn main() { let z = 0; let mut y = 2; let mut r = &z; utils::Store(&mut r, &y); y = 4; let read = r.*; }",
+    );
+    let (second, checked) = recompile(&[stores, edited], first);
+    assert_eq!(checked, ["app:main"]);
+    assert_eq!(messages(&second), [STORE_CHANGED]);
+}
+
 /// A function run at compile time and then compiled records its facts
 /// once, each with the declaration it is found in, so a function's locals
 /// go with its body; a declaration first checked while another is

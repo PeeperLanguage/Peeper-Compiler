@@ -5,9 +5,9 @@
 //!
 //! A compile can reuse what the previous one found: a module whose text and
 //! imported interfaces are unchanged keeps its diagnostics, and its bodies are
-//! not checked again. Only each module's source file, interface hash and
-//! diagnostics are kept between compiles; ids, types, THIR and MIR are
-//! rebuilt, since their numbering shifts.
+//! not checked again. Only each module's source file, interface hash,
+//! diagnostics and loan summaries are kept between compiles; ids, types, THIR
+//! and MIR are rebuilt, since their numbering shifts.
 
 use std::collections::HashMap;
 use std::hash::DefaultHasher;
@@ -21,6 +21,7 @@ use diagnostics::Diagnostic;
 use eval::interpreter::Failure;
 use eval::interpreter::program::Stream;
 use eval::interpreter::program::Written;
+use flow::loans::LoanSummary;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
@@ -83,6 +84,10 @@ struct ModuleResults {
     /// The files of the modules whose functions its constants ran at compile
     /// time (`Checker::ran_modules`): it is reused only if they are.
     ran_modules: Vec<String>,
+    /// The loan summary of each function it declares with no `const`
+    /// parameter, by declaration position (`Checker::loan_summaries`): a
+    /// reused module's bodies are not checked, and its callers need them.
+    loan_summaries: Vec<(u32, LoanSummary)>,
 }
 
 impl ModuleResults {
@@ -95,6 +100,7 @@ impl ModuleResults {
             reused: false,
             changed: true,
             ran_modules: Vec::new(),
+            loan_summaries: Vec::new(),
         }
     }
 }
@@ -306,6 +312,17 @@ pub fn run(
         {
             // Its scope's errors come from the same text, so are the same;
             // what asking for its declarations found again is dropped.
+            for (position, summary) in &cached.loan_summaries {
+                let definition = DefId {
+                    module: id,
+                    index: *position,
+                };
+                let copy = DeclarationCopy {
+                    definition,
+                    arguments: ConstArguments::NONE,
+                };
+                checker.loan_summaries.insert(copy, summary.clone());
+            }
             results[index] = ModuleResults {
                 file: module.ast.file.clone(),
                 reused: true,
@@ -339,6 +356,19 @@ pub fn run(
         let ran = checked.ran_modules.iter();
         found.ran_modules = ran
             .map(|ran| modules[ran.index()].ast.file.path.clone())
+            .collect();
+        found.loan_summaries = (0..tree.declarations().count() as u32)
+            .filter_map(|position| {
+                let definition = DefId {
+                    module: id,
+                    index: position,
+                };
+                let copy = DeclarationCopy {
+                    definition,
+                    arguments: ConstArguments::NONE,
+                };
+                Some((position, checker.loan_summaries.get(&copy)?.clone()))
+            })
             .collect();
     }
     let mut entry_point = None;
@@ -479,6 +509,7 @@ fn compile_module(
     while let Some(copy) = checker.next_copy() {
         build_function(checker, module, copy, thir, use_output);
     }
+    checker.finish_loan_checks();
     let facts = checker.other_facts(module);
     use_output(Output::Facts {
         module,
@@ -531,12 +562,13 @@ fn hash_type(checker: &Checker, ty: TypeId, hasher: &mut DefaultHasher) {
 /// checked: its imports, with their interfaces (`done`, by module) so a
 /// change reaches every module that can see it through a type, and each
 /// declaration's kind, name, and type, value or struct fields. Its bodies are
-/// not part of it.
-fn interface(checker: &Checker, module: ModuleId, done: &[ModuleResults]) -> u64 {
+/// not part of it, but a function's loan summary, which its callers' checks
+/// read, is.
+fn interface(checker: &Checker, id: ModuleId, done: &[ModuleResults]) -> u64 {
     let modules = checker.modules;
-    let checked = &checker.module_checks[module.index()];
+    let checked = &checker.module_checks[id.index()];
     let (declared_types, constants) = (&checked.declared_types, &checked.constants);
-    let module = &modules[module.index()];
+    let module = &modules[id.index()];
     let tree = &module.ast;
     let mut hasher = DefaultHasher::new();
     for import in &module.imports {
@@ -563,6 +595,18 @@ fn interface(checker: &Checker, module: ModuleId, done: &[ModuleResults]) -> u64
                     .slice(tree.decls.span(declaration))
                     .hash(&mut hasher);
             }
+            let definition = DefId {
+                module: id,
+                index: index as u32,
+            };
+            let copy = DeclarationCopy {
+                definition,
+                arguments: ConstArguments::NONE,
+            };
+            // A body with an error has none, and its program does not run:
+            // its callers are checked again once it has one.
+            let summary = checker.loan_summaries.get(&copy);
+            summary.cloned().unwrap_or_default().hash(&mut hasher);
         }
         // A declaration's result is in one table; the other slots are
         // `NotStarted`.

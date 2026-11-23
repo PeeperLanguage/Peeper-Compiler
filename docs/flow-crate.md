@@ -8,8 +8,15 @@ The path checks: errors that depend on which routes execution can take
 through one function. Source: `crates/flow/src/`: `lib.rs` (the
 shared engine), `missing_return.rs`, `unreachable.rs`, `variable_state.rs`,
 and `loans/` (`mod.rs`, `places.rs`, `holders.rs`, `two_phase.rs`,
-`passes.rs`, `errors.rs`). Each check only reads one function's
-`mir::Body` and pushes `Diagnostic`s.
+`passes.rs`, `errors.rs`, `callees.rs`). Each check reads one function's
+`mir::Body` and pushes `Diagnostic`s; the loan check also reads the
+summaries of the functions it calls and gives the function's own
+(`LoanSummary`).
+
+> The diagrams below show the loan check before summaries: its entry now
+> takes `summary_of` and `has_body` and gives `Option<LoanSummary>`, `None`
+> when the body waits for one it calls; the waiting bodies of a module are
+> checked together at its end by `report_waiting_loan_errors`.
 
 ## 1. Who calls it, what it gives
 
@@ -125,7 +132,8 @@ file adds the methods of its job in its own `impl` block.
 
 | File | Holds |
 | --- | --- |
-| `mod.rs` | `Holder`, `Loan`, `Holders`, `Loans`, `report_loan_errors`, `holder_ids`, the walk `Loans::report` |
+| `mod.rs` | `Holder`, `Loan`, `Holders`, `Loans`, the summary types, `report_loan_errors`, `report_waiting_loan_errors`, `holder_ids`, the walk `Loans::report` |
+| `callees.rs` | `callee_groups`: the waiting bodies that call each other, callees first |
 | `places.rs` | `Bytes`, `Holders::levels`, `Holders::first_level`, `known_until_through`, `names_exactly`, the `Bytes` test |
 | `holders.rs` | numbering (`holder_count` ... `lent`), `uses`, `defines`, `Held`, `Lent`, `Borrowed` |
 | `two_phase.rs` | `Reservation`, `Holders::reserved_loans` |

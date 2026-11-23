@@ -172,13 +172,15 @@ impl Lowering<'_> {
                 }
                 Part::Value(value)
                     if spread
-                        && matches!(self.types[part_type], semantic_types::Type::Slice { .. }) =>
+                        && let semantic_types::Type::Slice { element, .. } =
+                            self.types[part_type] =>
                 {
                     let (to, room) = at(&position);
                     let count = count.expect_err("a slice is counted when the program runs");
                     let count = self.as_usize(count, wide, span);
-                    let from = value.memory().then(mir::Step::Through);
-                    self.copy_elements(to, room, from, count, size, span);
+                    let from = value.memory().then(mir::Step::Through { shared: false });
+                    let holds_loans = self.types.holds_loans(element).is_some();
+                    self.copy_elements(to, room, from, count, size, holds_loans, span);
                 }
                 // A value in memory is read by its copy, at the part's own
                 // span; a register was read there already, and the literal
@@ -287,7 +289,9 @@ impl Lowering<'_> {
 
     /// Copies `count` elements of `size` bytes from `from`, a slice's
     /// elements, to `to`, which has `room` elements to its array's end: a
-    /// loop, so the code does not grow with the count.
+    /// loop, so the code does not grow with the count. `holds_loans`: an
+    /// element may hold a reference (`InstructionKind::Copy`).
+    #[expect(clippy::too_many_arguments, reason = "each is one fact of the copy")]
     fn copy_elements(
         &mut self,
         to: mir::Place,
@@ -295,6 +299,7 @@ impl Lowering<'_> {
         from: mir::Place,
         count: mir::Operand,
         size: u64,
+        holds_loans: bool,
         span: Span,
     ) {
         self.for_each_index(count, span, |lowering, at| {
@@ -310,6 +315,7 @@ impl Lowering<'_> {
                     count: None,
                 }),
                 size,
+                holds_loans,
             };
             lowering.emit(kind, span);
         });
@@ -772,7 +778,9 @@ impl Lowering<'_> {
             &semantic_types::Type::Slice { element, .. } => {
                 let length = self.second_word(place.clone());
                 let read = self.load(self.usize, length, span);
-                place = place.then(mir::Step::Through);
+                place = place.then(mir::Step::Through {
+                    shared: self.is_shared(array),
+                });
                 (element, expression::Length::Read(read))
             }
             _ => unreachable!("the checker slices only an array or a slice"),

@@ -288,7 +288,8 @@ impl Lowering<'_> {
                     outer = value;
                 }
                 thir::ExprKind::Dereference(reference) => {
-                    steps.push(Ok(mir::Step::Through));
+                    let shared = self.is_shared(reference);
+                    steps.push(Ok(mir::Step::Through { shared }));
                     outer = reference;
                 }
                 thir::ExprKind::Index { array, .. } => {
@@ -296,7 +297,8 @@ impl Lowering<'_> {
                     // A slice's elements are behind its first word.
                     let array_type = self.types.real(self.thir.exprs[array].ty);
                     if self.types[array_type].is_slice_shaped() {
-                        steps.push(Ok(mir::Step::Through));
+                        let shared = self.is_shared(array);
+                        steps.push(Ok(mir::Step::Through { shared }));
                     }
                     outer = array;
                 }
@@ -323,7 +325,7 @@ impl Lowering<'_> {
                     Value::Memory(place) => break place,
                     Value::Moving(..) => unreachable!("a variable's value is read in place"),
                     Value::Register(address) => {
-                        let Some(Ok(mir::Step::Through)) = steps.pop() else {
+                        let Some(Ok(mir::Step::Through { .. })) = steps.pop() else {
                             unreachable!("only a reference's value is a register here")
                         };
                         break mir::Place {
@@ -344,6 +346,13 @@ impl Lowering<'_> {
             place = place.then(step);
         }
         Some(place)
+    }
+
+    /// Whether `pointer`, a reference, slice or raw pointer, is a shared
+    /// one (`mir::Step::Through`).
+    pub(super) fn is_shared(&self, pointer: Id<thir::Expr>) -> bool {
+        let ty = self.types.real(self.thir.exprs[pointer].ty);
+        self.types[ty].borrows() == Some(false)
     }
 
     /// The element `indexing` (`thir::ExprKind::Index`) takes of the
@@ -1040,7 +1049,8 @@ impl Lowering<'_> {
                 } else {
                     let length = self.second_word(place.clone());
                     let length = self.load(self.usize, length, span);
-                    (place.then(mir::Step::Through), None, length)
+                    let shared = self.is_shared(borrowed);
+                    (place.then(mir::Step::Through { shared }), None, length)
                 };
                 let address = self.borrow(elements, size, mutable, &mir::SLICE_WORDS, span);
                 self.slice_words(address, length, to, span);
@@ -1054,14 +1064,17 @@ impl Lowering<'_> {
                 semantic_types::Type::InterfaceReference { .. },
             ) => {
                 let (words, struct_place) = match place.steps.last() {
-                    Some(mir::Step::Through) => (
+                    Some(mir::Step::Through { .. }) => (
                         mir::Place {
                             root: place.root,
                             steps: place.steps[..place.steps.len() - 1].into(),
                         },
                         place,
                     ),
-                    _ => (place.clone(), place.then(mir::Step::Through)),
+                    _ => (
+                        place.clone(),
+                        place.then(mir::Step::Through { shared: false }),
+                    ),
                 };
                 // Only the program knows which struct it views.
                 let address = self.borrow(struct_place, None, mutable, &mir::REFERENCE_WORDS, span);
@@ -1102,7 +1115,7 @@ impl Lowering<'_> {
         place: mir::Place,
         span: Span,
     ) {
-        self.store(mir::Class::Pointer, place.clone(), address, span);
+        self.store_reference(place.clone(), address, span);
         let table_place = self.second_word(place);
         self.store(mir::Class::Pointer, table_place, table, span);
     }
@@ -1115,7 +1128,7 @@ impl Lowering<'_> {
         place: mir::Place,
         span: Span,
     ) {
-        self.store(mir::Class::Pointer, place.clone(), address, span);
+        self.store_reference(place.clone(), address, span);
         let length_place = self.second_word(place);
         self.store(self.usize, length_place, length, span);
     }
