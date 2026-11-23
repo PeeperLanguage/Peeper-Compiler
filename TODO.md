@@ -104,7 +104,18 @@ The next steps of the other work in progress:
   (`const P = &5;`); Peeper's refuse them with "yet". Saved data must be read
   only, and this reverses "`Value` stays free of addresses", so it waits on a
   real program and the owner's go. A constant may use an address but not read
-  it (`docs/ir-design.md`).
+  it (`docs/ir-design.md`). Seen again on 2026-11-23: a constant cannot hold
+  an array.
+- **Compound assignment:** `+=` and the other `op=` forms are not supported
+  (seen 2026-11-23). When added, lower the target's place after the value, as
+  `=` does, so a call in the value cannot change a slice checked in the target.
+- **Unit and never types** (owner, 2026-11-23): both are needed. Today a
+  function with no result gives the built-in `void`
+  (`semantic_types/builtin.rs`), and there is no never type for `panic`,
+  `return` or a loop that never ends. Open: keep `void`, or replace it.
+- **`let` shadowing** (owner, 2026-11-23) needs a decision. Today a second
+  `let x` in the same block is T0003, and hiding an outer block's name is
+  allowed, silent but for W0018 on an outer `mut` local.
 - **Ownership:** drop insertion, for containers, the only owners of heap
   memory: there is no owning pointer type, and `*T` stays raw. Also one function in `check` that answers
   "where can this type appear".
