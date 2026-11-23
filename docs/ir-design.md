@@ -504,10 +504,14 @@ in `s[g()][h()]` a `g` outside stops the program before `h` runs (owner,
 address. That load reads only the slice's own storage, as rustc's shallow
 read: a loan of its elements does not stop it, `.len` keeps no loan (owner,
 2026-11-11), and the use that follows is checked in full. Nothing may change the slice between its check and that use
-(rustc's E0510); today nothing can: no slice is stored through a reference
-(T0043, "assignments of references through a reference") or reached through
-a raw pointer, though arrays and references hold slices, and that rule must
-come with the first way to. `&place` and
+(rustc's E0510). No expression holds an assignment and no slice is reached
+through a raw pointer, but a call in a later index, or in a range's end, may
+store a new slice through a `&mut` of the checked one. So when a later part
+has a call, lowering lends the checked slice, shared, at its check, and a
+`hold` of that loan after the last part keeps it in use: the call's `&mut s`
+in `s[2][Repoint(&mut s, &short[..])]` is then a loan error (owner,
+2026-11-23). A `hold` runs no code; an index with no later call gets none.
+`&place` and
 `&mut place` are a `borrow` of the place, its address. The checker also makes
 the spec's reborrow explicit: a `&mut` in a variable passed to a call becomes a
 `Borrow` of what it refers to, so the variable stays usable; a `let` moves it.

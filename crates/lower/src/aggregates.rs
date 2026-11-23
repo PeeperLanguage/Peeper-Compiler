@@ -767,6 +767,7 @@ impl Lowering<'_> {
         };
         let mut place = self.place_of(array)?;
         let viewed = self.types.real(self.thir.exprs[array].ty);
+        let mut lent = None;
         let (element, length) = match &self.types[viewed] {
             semantic_types::Type::Array {
                 element, length, ..
@@ -776,6 +777,13 @@ impl Lowering<'_> {
             ),
             // Its elements are behind its first word.
             &semantic_types::Type::Slice { element, .. } => {
+                // Checked before an end's call, it stays lent until the
+                // part is taken, so the call cannot change it meanwhile.
+                let mut ends = [start, end].into_iter().flatten();
+                if ends.any(|end| self.thir.has_call(end)) {
+                    let viewed_span = self.thir.exprs.span(array);
+                    lent = Some(self.lend_checked_slice(place.clone(), viewed_span));
+                }
                 let length = self.second_word(place.clone());
                 let read = self.load(self.usize, length, span);
                 place = place.then(mir::Step::Through {
@@ -858,6 +866,9 @@ impl Lowering<'_> {
                 span,
             ),
         };
+        if let Some(lent) = lent {
+            self.emit(mir::InstructionKind::Hold(lent), span);
+        }
         // The loan runs from the start to the array's end, so a write
         // before the start may happen while the slice is in use.
         let elements = place.then(mir::Step::Index {

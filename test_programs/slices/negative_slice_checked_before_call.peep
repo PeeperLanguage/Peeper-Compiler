@@ -1,0 +1,56 @@
+//@ library
+
+// A slice whose length is checked before a call later in the same index or
+// range stays lent until its element or part is taken, so the call may not
+// change it: one error per function.
+// `run_slice_checked_before_call` has what is safe.
+struct Table {
+    rows: &[]&[]i32,
+    count: usize,
+}
+
+fn Repoint(view: &mut &[]&[]i32, other: &[]&[]i32) -> usize {
+    view.* = other;
+    return 0;
+}
+
+fn RepointFlat(view: &mut &[]i32, other: &[]i32) -> usize {
+    view.* = other;
+    return 1;
+}
+
+fn Shrink(table: &mut Table, other: &[]&[]i32) -> usize {
+    table.rows = other;
+    return 0;
+}
+
+// `s[2]` is checked against `long`, the element taken from `short`.
+fn NestedIndex(long: &[]&[]i32, short: &[]&[]i32) -> i32 {
+    let mut s = long;
+    return s[2][Repoint(&mut s, short)]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+}
+
+fn RangeEnd(long: &[]i32, short: &[]i32) -> i32 {
+    let mut s = long;
+    let part = &s[0..RepointFlat(&mut s, short)]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+    return part[0];
+}
+
+fn RangeStart(long: &[]i32, short: &[]i32) -> i32 {
+    let mut s = long;
+    let part = &s[RepointFlat(&mut s, short)..]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+    return part[0];
+}
+
+// `s[2]` is checked against `long`, the part taken from `short`'s `s[2]`.
+fn RangeOfCheckedElement(long: &[]&[]i32, short: &[]&[]i32) -> i32 {
+    let mut s = long;
+    let part = &s[2][0..Repoint(&mut s, short)]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+    return part[0];
+}
+
+// The call is given all of `table`, the checked `rows` too.
+fn WholeStruct(table: Table, short: &[]&[]i32) -> i32 {
+    let mut t = table;
+    return t.rows[1][Shrink(&mut t, short)]; //~ error[T0037]: `t` is borrowed as `&mut` while a reference to it is still in use
+}

@@ -753,6 +753,10 @@ pub enum InstructionKind {
     },
     /// The slot's storage ends: its block ends, or a jump leaves it.
     Dead(Id<Slot>),
+    /// The loan of `value`, a `Borrow`, stays in use until here: a slice
+    /// whose length was checked before a call stays lent until its element
+    /// or part is taken, so the call cannot change it.
+    Hold(Operand),
 }
 
 /// Who a `Call` calls.
@@ -857,7 +861,8 @@ impl InstructionKind {
             | InstructionKind::Compare { .. }
             | InstructionKind::Convert { .. }
             | InstructionKind::Call { .. }
-            | InstructionKind::Check { .. } => {}
+            | InstructionKind::Check { .. }
+            | InstructionKind::Hold(_) => {}
             InstructionKind::Dead(slot) => each(PlaceAccess {
                 place: PlaceRef {
                     root: Root::Slot(*slot),
@@ -884,9 +889,9 @@ impl InstructionKind {
                 each(*left);
                 each(*right);
             }
-            InstructionKind::Convert { value, .. } | InstructionKind::Store { value, .. } => {
-                each(*value);
-            }
+            InstructionKind::Convert { value, .. }
+            | InstructionKind::Store { value, .. }
+            | InstructionKind::Hold(value) => each(*value),
             InstructionKind::Check { failed, .. } => each(*failed),
             InstructionKind::Call {
                 callee, arguments, ..
@@ -905,12 +910,12 @@ impl InstructionKind {
         }
     }
 
-    /// Whether it is code a compiled program runs: all but `Moved` and
-    /// `Dead`, which only mark a point for the path checks.
+    /// Whether it is code a compiled program runs: all but `Moved`, `Dead`
+    /// and `Hold`, which only mark a point for the path checks.
     pub fn runs(&self) -> bool {
         !matches!(
             self,
-            InstructionKind::Moved { .. } | InstructionKind::Dead(_)
+            InstructionKind::Moved { .. } | InstructionKind::Dead(_) | InstructionKind::Hold(_)
         )
     }
 }
@@ -1041,7 +1046,8 @@ impl Body {
                 | InstructionKind::Copy { .. }
                 | InstructionKind::Check { .. }
                 | InstructionKind::Moved { .. }
-                | InstructionKind::Dead(_) => None,
+                | InstructionKind::Dead(_)
+                | InstructionKind::Hold(_) => None,
             },
             Operand::Constant { class, .. } => Some(class),
             Operand::Parameter(index) => {
@@ -1282,6 +1288,10 @@ impl Printer<'_> {
             InstructionKind::Dead(slot) => {
                 self.out.push_str("dead ");
                 self.write_slot(*slot);
+            }
+            InstructionKind::Hold(value) => {
+                self.out.push_str("hold ");
+                self.write_operand(value);
             }
         }
     }

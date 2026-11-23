@@ -273,7 +273,9 @@ impl Lowering<'_> {
     /// is stored here, then each field, dereference and element from it
     /// (`s.start.x` is one place), each element's index computed here, in
     /// the order written; or, for a value not in a variable, the memory
-    /// its value is computed into.
+    /// its value is computed into. A slice checked here before a later
+    /// index's call is held only until this returns, so the caller takes
+    /// the place before running more code, or lends it itself.
     pub(super) fn place_of(&mut self, expression: Id<thir::Expr>) -> Option<mir::Place> {
         // From the last step: each one, or the index expression of an element.
         let mut steps = Vec::new();
@@ -337,13 +339,33 @@ impl Lowering<'_> {
                 },
             }
         };
+        // A slice checked before a later index's call stays lent until
+        // the element is taken, so the call cannot change it meanwhile.
+        let index_has_call = |step: &Result<mir::Step, Id<thir::Expr>>| match *step {
+            Ok(_) => false,
+            Err(indexing) => match self.thir.exprs[indexing].kind {
+                thir::ExprKind::Index { index, .. } => self.thir.has_call(index),
+                _ => unreachable!("an index step is an index"),
+            },
+        };
+        let first_call = steps.iter().position(index_has_call);
+        let mut held = Vec::new();
         let mut place = root;
-        for step in steps.into_iter().rev() {
+        for (position, step) in steps.into_iter().enumerate().rev() {
             let step = match step {
                 Ok(step) => step,
-                Err(indexing) => self.lower_index(indexing, &place)?,
+                Err(indexing) => {
+                    let called_later = first_call.is_some_and(|first| first < position);
+                    let (step, lent) = self.lower_index(indexing, &place, called_later)?;
+                    held.extend(lent);
+                    step
+                }
             };
             place = place.then(step);
+        }
+        let span = self.thir.exprs.span(expression);
+        for lent in held {
+            self.emit(mir::InstructionKind::Hold(lent), span);
         }
         Some(place)
     }
@@ -359,17 +381,21 @@ impl Lowering<'_> {
     /// elements at `elements`: its index, computed here as a `usize`, after
     /// stopping the program when it is outside them. A constant index into
     /// an array is inside, as the checker made sure. A slice's length is
-    /// read after its index is computed, as the element itself is.
+    /// read after its index is computed, as the element itself is; when
+    /// `called_later`, the slice is also lent, shared, and the loan given
+    /// for the caller to hold until the element is taken.
     fn lower_index(
         &mut self,
         indexing: Id<thir::Expr>,
         elements: &mir::Place,
-    ) -> Option<mir::Step> {
+        called_later: bool,
+    ) -> Option<(mir::Step, Option<mir::Operand>)> {
         let span = self.thir.exprs.span(indexing);
         let thir::ExprKind::Index { array, index } = self.thir.exprs[indexing].kind else {
             unreachable!("the caller found an index")
         };
         let viewed = self.types.real(self.thir.exprs[array].ty);
+        let mut lent = None;
         let (element, checked, count) = match &self.types[viewed] {
             semantic_types::Type::Array {
                 element, length, ..
@@ -401,6 +427,9 @@ impl Lowering<'_> {
                     root: elements.root,
                     steps: elements.steps[..elements.steps.len() - 1].into(),
                 };
+                if called_later {
+                    lent = Some(self.lend_checked_slice(slice.clone(), span));
+                }
                 let length = self.second_word(slice);
                 let read = self.load(self.usize, length, span);
                 let index_type = self.types.real(self.thir.exprs[index].ty);
@@ -417,11 +446,12 @@ impl Lowering<'_> {
             _ => unreachable!("the checker indexes only an array or a slice"),
         };
         let (size, _) = layout::layout(self.types, self.types.real(element), self.target);
-        Some(mir::Step::Index {
+        let step = mir::Step::Index {
             index: checked,
             size,
             count,
-        })
+        };
+        Some((step, lent))
     }
 
     /// The integer `position`, an index or a slice's end, when it is a
@@ -1104,6 +1134,14 @@ impl Lowering<'_> {
             words,
         };
         self.emit(kind, span)
+    }
+
+    /// A shared loan of the two words of the slice at `slice`, whose length
+    /// is checked before a call: its `Hold` after the call keeps the call
+    /// from changing the slice before the checked part is taken.
+    pub(super) fn lend_checked_slice(&mut self, slice: mir::Place, span: Span) -> mir::Operand {
+        let words = Some(2 * self.target.pointer_bytes());
+        self.borrow(slice, words, false, &mir::REFERENCE_WORDS, span)
     }
 
     /// An interface reference or owned interface at `place`: `address` and

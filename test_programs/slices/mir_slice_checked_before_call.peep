@@ -1,0 +1,12 @@
+//@ dump: mir
+
+// The MIR of a slice checked before a call later in its index: it is lent,
+// shared, at its check, and `hold` keeps that loan in use until the element
+// is taken, so the call may not change it. `hold` runs no code.
+fn Two() -> usize {
+    return 2;
+}
+
+fn Pick(rows: &[]&[]i32) -> i32 {
+    return rows[1][Two()];
+}

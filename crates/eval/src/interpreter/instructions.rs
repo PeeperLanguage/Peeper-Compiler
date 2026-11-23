@@ -125,7 +125,9 @@ impl Interpreter<'_, '_> {
                 }
                 return Ok(None);
             }
-            mir::InstructionKind::Moved { .. } => return Ok(None),
+            mir::InstructionKind::Moved { .. } | mir::InstructionKind::Hold(_) => {
+                return Ok(None);
+            }
             mir::InstructionKind::Dead(slot) => {
                 // A program's frame keeps no slot starts: its slots stay put.
                 let started = self.frame_mut().slots.get_mut(slot.index());
