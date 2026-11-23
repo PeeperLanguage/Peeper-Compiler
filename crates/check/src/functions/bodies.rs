@@ -3,6 +3,7 @@
 
 use diagnostics::Diagnostic;
 use eval::interpreter;
+use flow::loans::CalleeLoans;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
@@ -105,14 +106,20 @@ impl Checker<'_> {
         let modules = self.modules;
         let summaries = &self.loan_summaries;
         let module = copy.definition.module.index();
+        let callee_loans = |callee: DeclarationCopy| match summaries.get(&callee) {
+            Some(summary) => CalleeLoans::Summary(summary),
+            None if model::program::function_declaration(modules, callee.definition)
+                .body
+                .is_none() =>
+            {
+                CalleeLoans::Signature
+            }
+            None => CalleeLoans::Unchecked,
+        };
         let summary = flow::loans::report_loan_errors(
             mir,
             self.target.pointer_bytes(),
-            &|callee| summaries.get(&callee),
-            &|callee| {
-                !model::program::is_extern(modules, callee.definition)
-                    && !model::program::is_builtin(modules, callee.definition)
-            },
+            &callee_loans,
             &modules[module].ast.file,
             &mut self.module_checks[module].diagnostics,
         );

@@ -14,9 +14,11 @@ summaries of the functions it calls and gives the function's own
 (`LoanSummary`).
 
 > The diagrams below show the loan check before summaries: its entry now
-> takes `summary_of` and `has_body` and gives `Option<LoanSummary>`, `None`
-> when the body waits for one it calls; the waiting bodies of a module are
-> checked together at its end by `report_waiting_loan_errors`.
+> takes `callee_loans`, what the caller knows of each function it calls
+> (`CalleeLoans`: a summary, the signature only, or unchecked), and gives
+> `Option<LoanSummary>`, `None` when the body waits for an unchecked one;
+> the waiting bodies of a module are checked together at its end by
+> `report_waiting_loan_errors`.
 
 ## 1. Who calls it, what it gives
 

@@ -162,31 +162,47 @@ impl LoanSummary {
     }
 }
 
+/// What the loan check of a body knows of a function it calls or names.
+pub enum CalleeLoans<'b> {
+    /// What its body does with the loans it is lent.
+    Summary(&'b LoanSummary),
+    /// Only its signature, as no summary will come: a call of it lends what
+    /// its origins name and stores nothing.
+    Signature,
+    /// It has a body not loan-checked yet, which the caller waits for.
+    Unchecked,
+}
+
 /// Reports what the loan check finds in `body`, for a machine whose
-/// pointers are `pointer_bytes` wide, and gives its summary; `None`, with
-/// nothing reported, when it calls or names a function that has a body
-/// (`has_body`) and no summary yet (`summary_of`): it waits to be checked
-/// with that body (`report_waiting_loan_errors`). A function with no body
-/// has no summary: a call of it lends what its origins name and stores
-/// nothing.
+/// pointers are `pointer_bytes` wide, and gives its summary, by what
+/// `callee_loans` says of each function it calls or names; `None`, with
+/// nothing reported, when one is `Unchecked`: it waits to be checked with
+/// that body (`report_waiting_loan_errors`).
 pub fn report_loan_errors<'b>(
-    body: &'b mir::Body,
+    body: &mir::Body,
     pointer_bytes: u64,
-    summary_of: &'b dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
-    has_body: &dyn Fn(DeclarationCopy) -> bool,
+    callee_loans: &dyn Fn(DeclarationCopy) -> CalleeLoans<'b>,
     file: &Arc<SourceFile>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<LoanSummary> {
-    let waits =
-        (body.named_functions()).any(|callee| has_body(callee) && summary_of(callee).is_none());
-    (!waits).then(|| report_body_loan_errors(body, pointer_bytes, summary_of, file, diagnostics))
+    let unchecked = |callee| matches!(callee_loans(callee), CalleeLoans::Unchecked);
+    if body.named_functions().any(unchecked) {
+        return None;
+    }
+    let summary_of = |callee| match callee_loans(callee) {
+        CalleeLoans::Summary(summary) => Some(summary),
+        CalleeLoans::Signature | CalleeLoans::Unchecked => None,
+    };
+    let summary = report_body_loan_errors(body, pointer_bytes, &summary_of, file, diagnostics);
+    Some(summary)
 }
 
 /// What the loan check finds in each of `bodies`, which waited for each
 /// other (`report_loan_errors`), for a machine whose pointers are
 /// `pointer_bytes` wide, with its summary, in order. A call of one of
 /// `bodies` reads that one's summary, found first; of any other function,
-/// what `summary_of` gives, `None` for one with no body. Each body's
+/// what `summary_of` gives: at a module's end each is checked or never
+/// will be, so `None` is for one known by its signature only. Each body's
 /// diagnostics are in the file `file_of` gives. Bodies that call each
 /// other start from summaries that hold and store nothing and are checked
 /// again until none changes, what each finds then being what it does: each
