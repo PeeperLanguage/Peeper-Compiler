@@ -218,6 +218,29 @@ impl<'b> Holders<'b> {
             .collect()
     }
 
+    /// The holders of the `arguments` a call of `callee`, of the signature
+    /// `signature`, keeps loans of past its end: by the callee's summary,
+    /// those whose own loans its result or its stores pass on; else those
+    /// its origins name (`in`).
+    pub(super) fn kept_holders(
+        &self,
+        callee: &mir::Callee,
+        signature: u32,
+        arguments: &[Operand],
+    ) -> Vec<Range<usize>> {
+        let Some(summary) = self.summary(callee) else {
+            return self.origin_holders(signature, arguments);
+        };
+        let stored = summary.stores.iter().map(|store| &store.loan);
+        (summary.result.iter().chain(stored))
+            .filter(|loan| !loan.pointee)
+            .map(|loan| {
+                let holder = self.argument_holder(arguments, loan.of).index();
+                holder..holder + 1
+            })
+            .collect()
+    }
+
     /// The holders the instruction `id` uses: those under a place it reads,
     /// the pointer a place it writes or takes the address of goes through,
     /// and those of each operand. Reading `p.second` uses only the holders

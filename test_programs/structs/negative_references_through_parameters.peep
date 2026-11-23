@@ -7,6 +7,8 @@ struct Pair { a: &i32, b: &i32 }
 
 struct Ref { h: &mut Holder }
 
+struct MutHolder { item: &mut i32 }
+
 struct Box<T> { value: T }
 
 iface Setter {
@@ -33,6 +35,10 @@ fn ThroughStruct(r: Ref, v: &i32) {
 
 fn Put<T>(b: &mut Box<T>, v: T) {
     b.value = v;
+}
+
+fn StoreMut(h: &mut MutHolder, v: &mut i32) {
+    h.item = v;
 }
 
 fn CopyItem(to: &mut Holder, from: &Holder) {
@@ -138,6 +144,17 @@ fn CopiedBetweenParameters() {
     CopyItem(&mut a, &b);
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
     println(a.item.*);
+}
+
+// `&mut x` outlives the call in what `holder` points to, so it is not
+// reserved until the call: reading `x` after it breaks it.
+fn MutStoredByCall() {
+    let mut x = 1;
+    let mut y = 2;
+    let mut holder = MutHolder.{ item = &mut y };
+    StoreMut(&mut holder, &mut x);
+    let read = x; //~ error[T0037]: `x` is read while a `&mut` reference to it is still in use
+    holder.item.* = 5;
 }
 
 // `CopyItem` may not store, so `a` may still hold `&z`.

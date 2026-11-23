@@ -63,7 +63,8 @@
 //!
 //! Each holder a call returns holds all the loans of the arguments its
 //! function's origins name (`in`), so they stay borrowed while it is in use;
-//! a `&mut` argument there is never reserved, as its loan outlives the call.
+//! a `&mut` argument a call keeps past its end, in what it returns or
+//! stores (`Holders::kept_holders`), is never reserved.
 //! Each holder of a parameter holds two parameter loans, numbered after the
 //! borrows, for what the caller lent (`ParameterLoan`): what it passed, and
 //! what that points to holds; they conflict with nothing here. A returned
