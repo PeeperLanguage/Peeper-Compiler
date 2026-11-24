@@ -374,12 +374,13 @@ impl<'b> Loans<'b> {
         result.sort_unstable();
         result.dedup();
         // The reserved loans by the call they wait for, so each call finds
-        // its own without a walk over every borrow.
+        // its own without a walk over every borrow; those of one call stay
+        // in borrow order, so the first that conflicts is the one reported.
         let mut reservations: Vec<(Reservation, Id<mir::Instruction>)> = (self.reserved.iter())
             .zip(&self.holders.borrows)
             .filter_map(|(reservation, &borrow)| Some(((*reservation)?, borrow)))
             .collect();
-        reservations.sort_unstable_by_key(|&(reservation, _)| reservation.call);
+        reservations.sort_by_key(|&(reservation, _)| reservation.call);
         for ((block, start), end) in body.blocks.ids().zip(starts).zip(ends) {
             let Some(mut held) = start else {
                 continue; // not reached
