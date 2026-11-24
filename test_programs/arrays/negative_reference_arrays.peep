@@ -67,6 +67,12 @@ fn ThroughSlice(values: &mut []&i32) {
     values[0] = &a; //~ error[T0036]: stores a reference to `a` in what `values` points to, which outlives it
 }
 
+// A slice of `a` stored there would outlive it the same way.
+fn SliceThroughSlice(values: &mut []&[]i32) {
+    let a = [2]i32{1, 2};
+    values[0] = &a[0..1]; //~ error[T0036]: stores a slice of `a` in what `values` points to, which outlives it
+}
+
 fn MoveOut() {
     let mut x = 1;
     let muts = [1]&mut i32{ &mut x };

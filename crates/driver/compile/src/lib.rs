@@ -572,12 +572,12 @@ fn interface(checker: &Checker, id: ModuleId, done: &[ModuleResults]) -> u64 {
                     .slice(tree.decls.span(declaration))
                     .hash(&mut hasher);
             }
-            // A body with an error has none, and its program does not run:
-            // its callers are checked again once it has one.
-            let none = LoanSummary::default();
+            // Without a summary, as when the body has an error, callers lend
+            // what the signature names; once it has one they may lend less,
+            // so they are checked again.
             let summary = match &checked.loan_summaries[index] {
-                State::Done(Some(summary)) => summary,
-                State::Done(None) | State::NotStarted => &none,
+                State::Done(summary) => summary.as_ref(),
+                State::NotStarted => None,
             };
             summary.hash(&mut hasher);
         }

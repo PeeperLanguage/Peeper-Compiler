@@ -13,17 +13,11 @@ and `loans/` (`mod.rs`, `places.rs`, `holders.rs`, `two_phase.rs`,
 summaries of the functions it calls and gives the function's own
 (`LoanSummary`).
 
-> The diagrams below show the loan check before summaries: its entry now
-> takes `callee_loans`, what the caller knows of each function it calls
-> (`CalleeLoans`: a summary, the signature only, or unchecked), and gives
-> `Option<LoanSummary>`, `None` when the body waits for an unchecked one;
-> the waiting bodies of a module are checked together at its end by
-> `report_waiting_loan_errors`.
-
 ## 1. Who calls it, what it gives
 
 The checker runs the four checks on each function's MIR
-(`crates/check/src/functions/bodies.rs:84-90`).
+(`lower_function` in `crates/check/src/functions/bodies.rs`; the loan
+check from `check_loans` there, and `finish_loan_checks` at a module's end).
 
 ```mermaid
 flowchart LR
@@ -31,7 +25,7 @@ flowchart LR
         lower["lower::lower → mir::Body"]
     end
     lower --> VS["variable_state::report_variable_state_errors<br/>(body, file, diagnostics)<br/>T0039 T0034 T0035 T0007"]
-    lower --> LO["loans::report_loan_errors<br/>(body, pointer_bytes, file, diagnostics)<br/>T0037 T0036 T0016"]
+    lower --> LO["loans::report_loan_errors<br/>(body, pointer_bytes, callee_loans, file, diagnostics)<br/>T0037 T0036 T0016 T0007 T0043"]
     lower --> UR["unreachable::warn_unreachable_code<br/>(body, file, diagnostics)<br/>W0001"]
     lower --> MR["missing_return::report_missing_return<br/>(body, file, result_text, diagnostics)<br/>T0017, last: points at the closing brace"]
 
@@ -125,89 +119,57 @@ flowchart TD
 
 ## 4. `loans/`: the types
 
-A loan is one `Borrow` (then one parameter loan per parameter). A holder is a
-pointer that may hold loans: each slot's holders, then one per instruction
-giving a pointer, then one for a result kept in memory.
+A loan is one `Borrow`, then two for each holder of a parameter: what the
+caller passed in it, and what that points to holds (`ParameterLoan`). A
+holder is a pointer that may hold loans: each slot's holders, then one per
+instruction giving a pointer, then one for a result kept in memory, then one
+per parameter holder for what stores through it put where it points.
+`holders.rs` alone reads where each section starts; the other files ask
+its lookups (`holder_of`, `holders_of_slot`, `value_holders`, ...).
 
-Which file holds what. `Holders` and `Loans` are defined in `mod.rs`; each
-file adds the methods of its job in its own `impl` block.
+The check of one body gives its `LoanSummary`: which parameter loans its
+result may hold (`result`) and the stores it makes through its parameters
+(`stores`). A caller asks the checker what it knows of each callee
+(`CalleeLoans`: a summary, the signature only, or not checked yet); a body
+that calls one not checked yet waits, and the waiting bodies of a module are
+checked together at its end, callees first (`report_waiting_loan_errors`,
+`callee_groups`).
+
+Which file holds what. `Loans` is defined in `mod.rs`, `Holders` in
+`holders.rs`; each file adds the methods of its job in its own `impl` block.
 
 | File | Holds |
 | --- | --- |
-| `mod.rs` | `Holder`, `Loan`, `Holders`, `Loans`, the summary types, `report_loan_errors`, `report_waiting_loan_errors`, `holder_ids`, the walk `Loans::report` |
+| `mod.rs` | `Holder`, `Loan`, `ParameterHolder`, `ParameterLoan`, `ParameterStore`, `LoanSummary`, `CalleeLoans`, `report_loan_errors`, `report_waiting_loan_errors`, `report_body_loan_errors`, `holder_ids`, `Loans` and its walk `Loans::report` |
 | `callees.rs` | `callee_groups`: the waiting bodies that call each other, callees first |
-| `places.rs` | `Bytes`, `Holders::levels`, `Holders::first_level`, `known_until_through`, `names_exactly`, the `Bytes` test |
-| `holders.rs` | numbering (`holder_count` ... `lent`), `uses`, `defines`, `Held`, `Lent`, `Borrowed` |
+| `places.rs` | `Bytes`, `Holders::levels`, `Holders::first_level`, `known_until_through`, `exactly_named_slot`, the `Bytes` tests |
+| `holders.rs` | `Holders`, its numbering (`Holders::new`, `holder_of`, `holders_of_slot` ... `lent`, `borrowed`), `summary`, `argument_holder`, `kept_holders` (which argument loans a call keeps), `uses`, `defines`, `Held`, `Lent`, `Borrowed` |
 | `two_phase.rs` | `Reservation`, `Holders::reserved_loans` |
-| `passes.rs` | `sorted_union`, `lines_that_matter`, `step_held`, `step_write`, `step_live`, `Loans::live_at_ends`, `Loans::held_at_starts` |
-| `errors.rs` | `Access`, `accesses`, `broken_loan`, `move_of_read`, `activation_error`, `return_errors`, `label_later_use`, `next_use`, `holder_words`, `slot_name` |
+| `passes.rs` | `sorted_union`, `lines_that_matter`, `stores_behind_pointers` (each store an instruction makes behind a pointer, its own or its callee's), `stored_through`, `step_held`, `step_write`, `keep_used`, `step_live`, `Loans::live_at_ends`, `Loans::held_at_starts` |
+| `errors.rs` | `function_value_errors`, `Access`, `accesses`, `broken_loan`, `move_of_read`, `activation_error`, `return_errors`, `check_stores`, `label_later_use`, `slot_name` |
 
 ```mermaid
 classDiagram
-    class Holder {
-        <<empty enum>>
-        a pointer that may hold loans
-    }
-    class Loan {
-        <<empty enum>>
-        one Borrow, then one per parameter
-    }
     class Holders {
         body: &mir::Body
         pointer_bytes: u64
+        summary_of: callee → Option~&LoanSummary~
         borrows: Vec~Id~Instruction~~
-        holder_starts: Vec~usize~
-        loans_through: Vec~Vec~Id~Loan~~~
-        levels() first_level() slot_name()
-        holder_count() live_set() holders_at()
-        value_holders() value_holder() result_holders()
-        slot_holders() returned_holders() operand_holders()
-        place_holders() argument_holders()
-        origin_holders() loans_of() uses() defines()
-        loan() parameter_loan() loan_count() lent()
-        reserved_loans() Vec~Option~Reservation~~
-        lines_that_matter() Vec~Box~[Id~Instruction~]~~
-        step_held(held, id)
-        step_write(held, place, width, sources, paired, parameter)
-        step_live(live, id)
-        holder_words(holder) &LoanWords
+        holder_starts: Vec~usize~ (read only in holders.rs)
+        borrows_through: Vec~Vec~Id~Instruction~~~
     }
     class Loans {
         holders: Holders
         reserved: Vec~Option~Reservation~~
         lines: Vec~Box~[Id~Instruction~]~~
-        live_at_ends()
-        held_at_starts(ends)
-        report(file, diagnostics)
-        label_later_use()
-        return_errors()
-        accesses(id) [Option~Access~; 2]
-        move_of_read()
-        broken_loan()
-        activation_error(waiting)
-        next_use(holder, block, position) Option~Span~
     }
     class Held {
         pairs: Vec~(Id~Holder~, Id~Loan~)~
-        pair_range(holder)
-        loans(holder)
-        set(holder, loans)
-        add(holder, loan)
-    }
-    class Bytes {
-        start: u64
-        width: u64
-        stride: u64
-        count: u64
-        span() Range~u64~
-        is_solid() bool
-        run_meets(range) bool
-        meets(other) bool
     }
     class Lent {
         <<enum>>
         Borrow(Borrowed)
-        Parameter(usize)
+        Parameter(ParameterLoan)
     }
     class Borrowed {
         instruction: Id~Instruction~
@@ -215,58 +177,67 @@ classDiagram
         size: Option~u64~
         mutable: bool
         words: &LoanWords
+        own_slot() Option~Id~Slot~~
+    }
+    class HolderOf {
+        <<enum>>
+        Slot(slot, index)
+        Value(Id~Instruction~)
+        Result
+        Pointee
+    }
+    class StoreBehindPointer {
+        reached: Option~Reached~
+        loans: Vec~Id~Loan~~
+    }
+    class Reached {
+        pointer: Range~usize~
+        variables: Vec~Range~usize~~
+        parameters: Vec~ParameterHolder~
+    }
+    class LoanSummary {
+        result: Box~[ParameterLoan]~
+        stores: Box~[ParameterStore]~
     }
     class Reservation {
         call: Id~Instruction~
         carrier: Option~Id~Holder~~
     }
-    class Access {
-        place: PlaceRef
-        width: Option~u64~
-        subject: &str
-        event: &str
-        label: &str
-        reads: bool
-        own_storage: bool
-        span: Span
-    }
 
     Loans *-- Holders
     Loans o-- Reservation
     Holders ..> Held : steps change it
-    Holders ..> Bytes : levels / first_level
     Holders ..> Lent : lent(loan)
+    Holders ..> HolderOf : holder_of(holder)
     Lent *-- Borrowed
-    Loans ..> Access : accesses(id)
+    Holders ..> StoreBehindPointer : stores_behind_pointers(held, id)
+    StoreBehindPointer *-- Reached
+    Loans ..> LoanSummary : report gives it
 ```
-
-Helper functions outside the impls: `holder_ids(range)` (`mod.rs`, used by
-the numbering and the passes), `sorted_union(a, b)` (`passes.rs`, only the
-passes use it), `known_until_through(steps)` and `names_exactly(place)`
-(`places.rs`).
 
 ## 5. `loans/`: how one check runs
 
 ```mermaid
 flowchart TD
-    RLE["report_loan_errors(body, pointer_bytes, file, diagnostics)<br/>builds borrows, holder_starts, loans_through"] -->|no Borrow and the result holds no loan| STOP[nothing to check]
-    RLE --> H["Holders { ... }"]
-    H --> RES["reserved_loans()<br/>which &mut loans wait for a call (two-phase)<br/>uses origin_holders, uses, names_exactly"]
-    H --> LTM["lines_that_matter()<br/>per block: only lines that give, use or break a loan<br/>uses accesses, defines, uses, place_holders"]
+    RLE["report_loan_errors(body, pointer_bytes, callee_loans, file, diagnostics)<br/>None when a callee is not checked yet: the body waits"] --> RB
+    RWE["report_waiting_loan_errors(bodies, ...)<br/>callee_groups, callees first; a group that calls itself repeats until its summaries stop changing"] --> RB
+    RB["report_body_loan_errors<br/>finds borrows; function_value_errors"] -->|no Borrow, no result holding a loan, no store behind a pointer| STOP[empty summary]
+    RB --> H["Holders::new: numbers holders and loans"]
+    H --> RES["reserved_loans()<br/>which &mut loans wait for a call (two-phase)"]
+    H --> LTM["lines_that_matter()<br/>per block: only lines that give, use or break a loan"]
     RES & LTM --> L["Loans { holders, reserved, lines }"]
-    L --> REP["Loans::report(file, diagnostics)"]
+    L --> REP["Loans::report → LoanSummary"]
 
-    REP --> P1["1. live_at_ends()<br/>backward dataflow: which holders are used later<br/>run = step_live (defines / uses), seed = returned_holders"]
-    REP --> P2["2. held_at_starts(ends)<br/>forward dataflow: which loans each holder holds<br/>run = step_held → step_write, seed = parameter_loan per parameter"]
-    REP --> P3["3. walk each block's lines"]
+    REP --> P1["1. live_at_ends()<br/>backward: which holders are used later (step_live)"]
+    REP --> P2["2. held_at_starts(ends)<br/>forward: which loans each holder holds (step_held)"]
+    REP --> P3["3. each return: return_errors (T0036, T0016) and the summary's result"]
+    REP --> P4["4. walk each block's lines"]
 
-    P3 --> ACC["accesses(id): up to 2 Access per line"]
-    ACC --> BL["broken_loan(...)<br/>Bytes::meets via levels → T0037 / T0016"]
-    P3 --> MOR["move_of_read(...)"]
-    P3 --> ACT["activation_error(waiting, ...)<br/>a reserved &mut taking hold at its call"]
-    ACT --> BL
-    P3 --> RET["return_errors(...)<br/>a returned value holding own storage → T0036"]
-    BL --> LLU["label_later_use(...)"]
-    LLU --> NU["next_use(holder, block, position)<br/>search forward over self.lines"]
-    LLU --> HW["holder_words(holder)"]
+    P4 --> ACT["activation_error: a reserved &mut taking hold at its call"]
+    P4 --> ACC["accesses(id) → broken_loan (T0037), move_of_read"]
+    P4 --> CS["check_stores (T0036, T0007, T0043) and the summary's stores"]
+    P4 --> SH["step_held, then keep_used"]
+    ACC & ACT --> LLU["label_later_use: where the broken loan's holder is next used"]
+    CS --> SBP["stores_behind_pointers: a store's or a callee's stores, stored_through"]
+    SH --> SBP
 ```

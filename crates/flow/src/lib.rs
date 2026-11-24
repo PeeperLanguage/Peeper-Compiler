@@ -14,9 +14,12 @@
 //!   value moved out of what holds it, and a variable without `mut` assigned
 //!   where some path already set it. This is what lets `let x: i32;` be set
 //!   once later.
-//! - `loans::report_loan_errors` (T0037, T0036 and T0016): a place used in a way that a
-//!   reference still in use forbids, or a variable whose scope ends while a
-//!   reference to it is still in use.
+//! - `loans::report_loan_errors`, and `loans::report_waiting_loan_errors`
+//!   for the bodies that wait for a callee's check (T0037, T0036, T0016,
+//!   T0007 and T0043): a place used in a way that a reference still in use
+//!   forbids, a variable whose scope ends while a reference to it is still
+//!   in use, a reference returned or stored where it outlives what it
+//!   borrowed, and a store the check cannot follow yet.
 //! - `unreachable::warn_unreachable_code` (W0001, a warning): code no path
 //!   reaches, such as code after a `return`.
 //!

@@ -4,25 +4,29 @@
 use std::ops::Range;
 
 use arena::Id;
+use model::DeclarationCopy;
 use model::mir;
 use model::mir::AccessKind;
+use model::mir::Class;
 use model::mir::InstructionKind;
 use model::mir::LoanWords;
 use model::mir::Operand;
+use model::mir::Passing;
 use model::mir::PlaceRef;
 use model::mir::Root;
 use model::mir::Slot;
+use model::mir::Step;
 use model::mir::Terminator;
 use source::Span;
 
 use crate::Bits;
 use crate::loans::Holder;
-use crate::loans::Holders;
 use crate::loans::Loan;
+use crate::loans::LoanSummary;
 use crate::loans::ParameterHolder;
 use crate::loans::ParameterLoan;
 use crate::loans::holder_ids;
-use crate::loans::places::names_exactly;
+use crate::loans::places::exactly_named_slot;
 
 /// The loans each holder may hold at one point of a function, as pairs in
 /// order, none for a holder without one. A table of every holder and every
@@ -33,7 +37,6 @@ pub(super) struct Held {
 }
 
 impl Held {
-    /// Where the pairs of `holder` are.
     fn pair_range(&self, holder: Id<Holder>) -> Range<usize> {
         let start = self.pairs.partition_point(|pair| pair.0 < holder);
         let end = self.pairs.partition_point(|pair| pair.0 <= holder);
@@ -66,7 +69,6 @@ impl Held {
         );
     }
 
-    /// Adds `loan` to what `holder` holds.
     pub(super) fn add(&mut self, holder: Id<Holder>, loan: Id<Loan>) {
         if let Err(position) = self.pairs.binary_search(&(holder, loan)) {
             self.pairs.insert(position, (holder, loan));
@@ -91,8 +93,100 @@ pub(super) struct Borrowed<'b> {
     pub(super) words: &'static LoanWords,
 }
 
+impl Borrowed<'_> {
+    /// The slot it borrowed, when it borrowed the slot's own storage. A
+    /// borrow through a pointer is of what the pointer's loans borrowed,
+    /// and is judged by those.
+    pub(super) fn own_slot(&self) -> Option<Id<Slot>> {
+        match self.place.root {
+            Root::Slot(slot) if !self.place.is_behind_pointer() => Some(slot),
+            _ => None,
+        }
+    }
+}
+
+/// One function's loans and holders, and what each line does to them.
+pub(super) struct Holders<'b> {
+    pub(super) body: &'b mir::Body,
+    pub(super) pointer_bytes: u64,
+    summary_of: &'b dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
+    pub(super) borrows: Vec<Id<mir::Instruction>>, // each `Borrow` loan's instruction
+    /// Where the holders of each slot, then of each instruction's value,
+    /// then of a result kept in memory, then of what each parameter holder
+    /// points to start; last, how many there are. Read only here: the
+    /// other files ask the lookups below.
+    holder_starts: Vec<usize>,
+    /// By slot, the borrows of places through a pointer in it (`&mut r.*`),
+    /// whose loans a write to that pointer ends.
+    pub(super) borrows_through: Vec<Vec<Id<mir::Instruction>>>,
+}
+
+/// What a holder belongs to: the section of the numbering it is in.
+pub(super) enum HolderOf {
+    /// The `index`th of the slot's holders.
+    Slot {
+        slot: Id<Slot>,
+        index: usize,
+    },
+    Value(Id<mir::Instruction>),
+    /// A result kept in memory.
+    Result,
+    /// What a parameter holder points to, the caller's memory.
+    Pointee,
+}
+
 impl<'b> Holders<'b> {
-    /// How many holders there are.
+    pub(super) fn new(
+        body: &'b mir::Body,
+        pointer_bytes: u64,
+        summary_of: &'b dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
+        borrows: Vec<Id<mir::Instruction>>,
+    ) -> Self {
+        let mut holder_count = 0;
+        // A start per slot and per instruction, one each for the result
+        // and the pointees, and the end.
+        let mut holder_starts = Vec::with_capacity(body.slots.len() + body.instructions.len() + 3);
+        holder_starts.push(holder_count);
+        for slot in body.slots.ids() {
+            holder_count += body.slots[slot].holders.len();
+            holder_starts.push(holder_count);
+        }
+        for id in body.instructions.ids() {
+            let gives_pointer = body.class_of(Operand::Value(id)) == Some(Class::Pointer);
+            let holds = matches!(
+                body.instructions[id].kind,
+                InstructionKind::Borrow { .. }
+                    | InstructionKind::Load { .. }
+                    | InstructionKind::Call { .. }
+            );
+            holder_count += usize::from(gives_pointer && holds);
+            holder_starts.push(holder_count);
+        }
+        let in_memory = matches!(body.signature.result, Some(Passing::Memory { .. }));
+        holder_count += usize::from(in_memory && body.returned.is_some());
+        holder_starts.push(holder_count);
+        // The parameters' slots come first, so their holders do too.
+        holder_count += holder_starts[body.signature.parameters.len()];
+        holder_starts.push(holder_count);
+        let mut borrows_through = vec![Vec::new(); body.slots.len()];
+        for &borrow in &borrows {
+            if let InstructionKind::Borrow { place, .. } = &body.instructions[borrow].kind
+                && let Root::Slot(slot) = place.root
+                && place.steps.iter().any(Step::is_through)
+            {
+                borrows_through[slot.index()].push(borrow);
+            }
+        }
+        Holders {
+            body,
+            pointer_bytes,
+            summary_of,
+            borrows,
+            holder_starts,
+            borrows_through,
+        }
+    }
+
     pub(super) fn holder_count(&self) -> usize {
         self.holder_starts[self.holder_starts.len() - 1]
     }
@@ -104,9 +198,33 @@ impl<'b> Holders<'b> {
         live
     }
 
-    /// The holders of the `index`th of `holder_starts`.
-    pub(super) fn holders_at(&self, index: usize) -> Range<usize> {
+    fn holders_at(&self, index: usize) -> Range<usize> {
         self.holder_starts[index]..self.holder_starts[index + 1]
+    }
+
+    /// All the holders of `slot`; of a parameter's, when it is the slot at
+    /// the parameter's position.
+    pub(super) fn holders_of_slot(&self, slot: Id<Slot>) -> Range<usize> {
+        self.holders_at(slot.index())
+    }
+
+    pub(super) fn holder_of(&self, holder: Id<Holder>) -> HolderOf {
+        let index = (self.holder_starts).partition_point(|&start| start <= holder.index()) - 1;
+        let slots = self.body.slots.len();
+        let instructions = self.body.instructions.len();
+        if index < slots {
+            let index_in_slot = holder.index() - self.holder_starts[index];
+            HolderOf::Slot {
+                slot: Id::from_index(index),
+                index: index_in_slot,
+            }
+        } else if index < slots + instructions {
+            HolderOf::Value(Id::from_index(index - slots))
+        } else if index == slots + instructions {
+            HolderOf::Result
+        } else {
+            HolderOf::Pointee
+        }
     }
 
     pub(super) fn value_holders(&self, value: Id<mir::Instruction>) -> Range<usize> {
@@ -133,8 +251,7 @@ impl<'b> Holders<'b> {
     /// where it points, the caller's memory, which no slot here is.
     pub(super) fn pointee_holder(&self, of: ParameterHolder) -> Id<Holder> {
         let parameters = self.holders_at(self.body.slots.len() + self.body.instructions.len() + 1);
-        let holder =
-            parameters.start + self.holder_starts[of.position as usize] + of.holder as usize;
+        let holder = parameters.start + self.holders_of_slot(of.slot()).start + of.holder as usize;
         assert!(
             holder < parameters.end,
             "a parameter holder has a pointee holder"
@@ -143,11 +260,11 @@ impl<'b> Holders<'b> {
     }
 
     /// The holders of `slot` whose offset is in `bytes`.
-    pub(super) fn slot_holders(&self, slot: Id<Slot>, bytes: &Range<u64>) -> Range<usize> {
+    fn slot_holders(&self, slot: Id<Slot>, bytes: &Range<u64>) -> Range<usize> {
         let holders = &self.body.slots[slot].holders;
         let first = holders.partition_point(|holder| holder.offset < bytes.start);
         let end = holders.partition_point(|holder| holder.offset < bytes.end);
-        let start = self.holder_starts[slot.index()];
+        let start = self.holders_of_slot(slot).start;
         start + first..start + end
     }
 
@@ -180,7 +297,7 @@ impl<'b> Holders<'b> {
         match place.root {
             // Most slots hold no pointer: none of their bytes need finding.
             Root::Slot(slot) if self.body.slots[slot].holders.is_empty() => {
-                let start = self.holder_starts[slot.index()];
+                let start = self.holders_of_slot(slot).start;
                 start..start
             }
             Root::Slot(slot) => {
@@ -193,6 +310,26 @@ impl<'b> Holders<'b> {
 
     /// The holders a call's argument passes: a register's, or those of the
     /// memory a copy passed by its address is in.
+    pub(super) fn summary(&self, callee: &mir::Callee) -> Option<&'b LoanSummary> {
+        match callee {
+            mir::Callee::Function(function) => (self.summary_of)(*function),
+            mir::Callee::Pointer(_) => None,
+        }
+    }
+
+    /// The holder a call with `arguments` passes as the parameter holder `of`.
+    pub(super) fn argument_holder(&self, arguments: &[Operand], of: ParameterHolder) -> Id<Holder> {
+        let holders = self.argument_holders(arguments[of.position as usize]);
+        // The argument has the parameter's type, so its holders are the
+        // parameter's, in order.
+        let holder = holders.start + of.holder as usize;
+        assert!(
+            holder < holders.end,
+            "an argument has its parameter's holders"
+        );
+        Id::from_index(holder)
+    }
+
     pub(super) fn argument_holders(&self, argument: Operand) -> Range<usize> {
         match argument {
             Operand::Value(id) => match &self.body.instructions[id].kind {
@@ -289,13 +426,14 @@ impl<'b> Holders<'b> {
             }
         });
         match written {
-            Some((place, width)) if names_exactly(place) => self.place_holders(place, width),
+            Some((place, width)) if exactly_named_slot(place).is_some() => {
+                self.place_holders(place, width)
+            }
             Some(_) => 0..0,
             None => self.value_holders(id),
         }
     }
 
-    /// The loan the `Borrow` instruction `borrow` makes.
     pub(super) fn loan(&self, borrow: Id<mir::Instruction>) -> Id<Loan> {
         let loan = self
             .borrows
@@ -320,32 +458,40 @@ impl<'b> Holders<'b> {
     pub(super) fn lent(&self, loan: Id<Loan>) -> Lent<'b> {
         let Some(&instruction) = self.borrows.get(loan.index()) else {
             let index = loan.index() - self.borrows.len();
-            let holder = index / 2;
-            // A parameter's slot is the one at its position.
-            let position = self.holder_starts.partition_point(|&start| start <= holder) - 1;
+            let HolderOf::Slot {
+                slot,
+                index: holder,
+            } = self.holder_of(Id::from_index(index / 2))
+            else {
+                unreachable!("a parameter loan's holder is a parameter's")
+            };
             return Lent::Parameter(ParameterLoan {
                 of: ParameterHolder {
-                    position: position as u32,
-                    holder: (holder - self.holder_starts[position]) as u32,
+                    position: slot.index() as u32,
+                    holder: holder as u32,
                 },
                 pointee: index % 2 == 1,
             });
         };
+        Lent::Borrow(self.borrowed(instruction))
+    }
+
+    pub(super) fn borrowed(&self, borrow: Id<mir::Instruction>) -> Borrowed<'b> {
         let InstructionKind::Borrow {
             place,
             size,
             mutable,
             words,
-        } = &self.body.instructions[instruction].kind
+        } = &self.body.instructions[borrow].kind
         else {
-            unreachable!("each of `borrows` is a `Borrow`")
+            unreachable!("a loan's instruction is a `Borrow`")
         };
-        Lent::Borrow(Borrowed {
-            instruction,
+        Borrowed {
+            instruction: borrow,
             place: place.as_place_ref(),
             size: *size,
             mutable: *mutable,
             words,
-        })
+        }
     }
 }

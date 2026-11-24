@@ -152,6 +152,13 @@ pub struct Slot {
     pub initialized: bool,
 }
 
+impl Slot {
+    /// Whether it was made for a value, not written: it has no name.
+    pub fn is_temporary(&self) -> bool {
+        self.debug_type.is_none()
+    }
+}
+
 /// A pointer in a slot that may hold a loan: a reference's, a slice's, an
 /// interface's.
 #[derive(Clone, Copy, Debug)]
@@ -1387,7 +1394,7 @@ impl Printer<'_> {
 
     /// A slot as its name and index, `sum.2`; a temporary has no name.
     fn write_slot(&mut self, slot: Id<Slot>) {
-        if self.body.slots[slot].debug_type.is_some() {
+        if !self.body.slots[slot].is_temporary() {
             self.out
                 .push_str(self.file.slice(self.body.slots.span(slot)));
         }

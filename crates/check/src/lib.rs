@@ -235,7 +235,7 @@ pub struct ModuleChecks<'p> {
     pub diagnostics: Vec<Diagnostic>,
     /// Each function's loan summary, what its body does with what its
     /// callers lend (`check_loans`): `Done(None)` when none will come, as
-    /// its body had an error first. A compile that reuses the module puts
+    /// it has no body, or its signature or body had an error first. A compile that reuses the module puts
     /// them back.
     pub loan_summaries: Vec<State<Option<LoanSummary>>>,
 }

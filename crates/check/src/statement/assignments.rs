@@ -47,17 +47,13 @@ impl ThirBuilder<'_, '_> {
                     let file = &self.checker.module().ast.file;
                     let declared = self.body.variables.span(variable);
                     let name = file.slice(declared);
+                    let message = format!(
+                        "returns a pointer to `{name}`, which is gone once the function returns"
+                    );
                     self.checker.report(
-                        Diagnostic::new(
-                            diagnostics::LOCAL_ADDRESS_RETURNED,
-                            "cannot return pointer to local storage",
-                        )
-                        .label(file, self.body.exprs.span(value), "")
-                        .label(
-                            file,
-                            declared,
-                            format!("`{name}` is gone once the function returns"),
-                        ),
+                        Diagnostic::new(diagnostics::LOCAL_ADDRESS_RETURNED, message)
+                            .label(file, self.body.exprs.span(value), "")
+                            .label(file, declared, "declared here"),
                     );
                 }
                 Some(value)

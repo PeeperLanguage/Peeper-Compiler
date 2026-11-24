@@ -967,14 +967,14 @@ fn errors_come_and_go_with_edits() {
         "app:utils",
         "fn Add(a: i32, b: i32) -> i32 { let c: bool = a; return a + b; }",
     );
-    // `utils` is checked and `Add` has an error; its interface is
-    // unchanged, so `main` is reused and keeps its own error.
+    // `utils` is checked and `Add` has an error, so it has no loan summary
+    // and `main`, which calls it, is checked again and keeps its own error.
     let (second, checked) = recompile(&[broken, OTHER, MAIN], first);
-    assert_eq!(checked, ["app:utils"]);
+    assert_eq!(checked, ["app:utils", "app:main"]);
     let mismatch = |found: &str| format!("mismatched types: expected `bool`, found `{found}`");
     assert_eq!(messages(&second), [mismatch("i32"), mismatch("i32")]);
     let (third, checked) = recompile(&[UTILS, OTHER, MAIN], second);
-    assert_eq!(checked, ["app:utils"]);
+    assert_eq!(checked, ["app:utils", "app:main"]);
     assert_eq!(messages(&third), [mismatch("i32")]);
 }
 
@@ -1668,4 +1668,30 @@ fn only_a_move_from_a_loop_pass_says_so() {
             ("`q` is used after it was moved", true),
         ]
     );
+}
+
+/// A body with an error has no loan summary, so its callers lend what its
+/// signature names; once fixed, its summary may lend less, and the callers
+/// are checked again.
+#[test]
+fn a_fixed_body_checks_its_callers_again() {
+    let broken = (
+        "app:utils",
+        "fn Stub(a: &i32) -> &i32 in a { let c: bool = 1; panic \"todo\"; }",
+    );
+    let main = (
+        "app:main",
+        "import \"app:utils\";
+        fn main() { let mut x = 1; let r = utils::Stub(&x); x = 2; let read = r.*; }",
+    );
+    let (first, _) = recompile(&[broken, main], Results::default());
+    let changed = "`x` is changed while a reference to it is still in use";
+    assert_eq!(messages(&first)[1], changed);
+    let fixed = (
+        "app:utils",
+        "fn Stub(a: &i32) -> &i32 in a { panic \"todo\"; }",
+    );
+    let (second, checked) = recompile(&[fixed, main], first);
+    assert_eq!(checked, ["app:utils", "app:main"]);
+    assert!(messages(&second).is_empty(), "{:?}", messages(&second));
 }

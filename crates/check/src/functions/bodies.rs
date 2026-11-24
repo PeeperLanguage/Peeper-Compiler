@@ -180,14 +180,10 @@ impl Checker<'_> {
     pub fn finish_loan_checks(&mut self) {
         let waiting = std::mem::take(&mut self.internals.waiting_loan_checks);
         let modules = self.modules;
-        let summary_of = |callee| match self.callee_loans(callee) {
-            CalleeLoans::Summary(summary) => Some(summary),
-            CalleeLoans::Signature | CalleeLoans::Unchecked => None,
-        };
         let found = flow::loans::report_waiting_loan_errors(
             &waiting,
             self.target.pointer_bytes(),
-            &summary_of,
+            &|callee| self.callee_loans(callee),
             &|copy| &modules[copy.definition.module.index()].ast.file,
         );
         for (&(copy, _), (summary, found)) in waiting.iter().zip(found) {

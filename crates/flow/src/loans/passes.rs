@@ -15,7 +15,6 @@ use model::mir::Step;
 use crate::Bits;
 use crate::dataflow;
 use crate::loans::Holder;
-use crate::loans::Holders;
 use crate::loans::Loan;
 use crate::loans::LoanSummary;
 use crate::loans::Loans;
@@ -24,9 +23,11 @@ use crate::loans::ParameterLoan;
 use crate::loans::holder_ids;
 use crate::loans::holders::Borrowed;
 use crate::loans::holders::Held;
+use crate::loans::holders::HolderOf;
+use crate::loans::holders::Holders;
 use crate::loans::holders::Lent;
+use crate::loans::places::exactly_named_slot;
 use crate::loans::places::known_until_through;
-use crate::loans::places::names_exactly;
 use crate::predecessors;
 
 /// What is in `a` or `b`, both in order, in order and once each.
@@ -38,29 +39,34 @@ pub(super) fn sorted_union<T: Copy + Ord>(a: &[T], b: &[T]) -> Vec<T> {
     union
 }
 
-/// Whether `place` goes through a shared pointer after the pointer it
-/// starts from: the first `Through` of a slot's place, or its root's.
-fn passes_shared_pointer(place: PlaceRef) -> bool {
-    let after_first = match place.root {
-        // The memory the root's pointer leads to, the caller's for `Result`.
-        Root::At(_) | Root::Result => place.steps,
+/// The steps of `place` after the first pointer it goes through: its
+/// root's, for a place at a pointer or in the caller's memory (`Result`);
+/// `None` when it goes through none.
+fn after_first_pointer(place: PlaceRef<'_>) -> Option<&[Step]> {
+    match place.root {
+        Root::At(_) | Root::Result => Some(place.steps),
         Root::Slot(_) => {
-            let Some(at) = place.steps.iter().position(Step::is_through) else {
-                return false;
-            };
-            &place.steps[at + 1..]
+            let at = place.steps.iter().position(Step::is_through)?;
+            Some(&place.steps[at + 1..])
         }
-    };
-    (after_first.iter()).any(|step| matches!(step, Step::Through { shared: true }))
+    }
+}
+
+/// Whether `place` goes through a shared pointer after the first pointer.
+fn passes_shared_pointer(place: PlaceRef) -> bool {
+    after_first_pointer(place).is_some_and(|after| {
+        (after.iter()).any(|step| matches!(step, Step::Through { shared: true }))
+    })
 }
 
 /// The place and width `kind` writes when it stores a value that may hold
 /// a loan (`holds_loans`) behind a pointer other than the result's, where
-/// the loan check must follow the pointer to see who holds the loan.
+/// the loan check must follow the pointer to see who holds the loan, and
+/// the place's steps after that pointer.
 pub(super) fn loan_stored_behind_pointer(
     kind: &InstructionKind,
     pointer_bytes: u64,
-) -> Option<(PlaceRef<'_>, u64)> {
+) -> Option<(PlaceRef<'_>, u64, &[Step])> {
     let (place, width) = match kind {
         InstructionKind::Store {
             class,
@@ -77,14 +83,36 @@ pub(super) fn loan_stored_behind_pointer(
         _ => return None,
     };
     let place = place.as_place_ref();
-    (place.is_behind_pointer() && place.root != Root::Result).then_some((place, width))
+    let after = behind_followed_pointer(place)?;
+    Some((place, width, after))
+}
+
+/// When a write to `place` lands behind a pointer the loan check must
+/// follow, the place's steps after it: any but the caller's memory for the
+/// result, which no reference here reaches.
+fn behind_followed_pointer(place: PlaceRef<'_>) -> Option<&[Step]> {
+    match place.root {
+        Root::Result => None,
+        _ => after_first_pointer(place),
+    }
+}
+
+/// One store an instruction makes behind a pointer
+/// (`Holders::stores_behind_pointers`).
+pub(super) struct StoreBehindPointer {
+    /// Where it lands; `None` where the loan check cannot follow it
+    /// (`Holders::stored_through`).
+    pub(super) reached: Option<Reached>,
+    /// The loans the stored value holds.
+    pub(super) loans: Vec<Id<Loan>>,
 }
 
 /// Where a write behind a pointer lands (`Holders::stored_through`).
 pub(super) struct Reached {
-    /// The holders here it may write: the pointer's own, which hold what it
-    /// points to holds, and those of each variable it may point into.
-    pub(super) holders: Vec<Range<usize>>,
+    /// The pointer's own holders, which hold what it points to holds.
+    pointer: Range<usize>,
+    /// The holders of each variable here it may point into.
+    variables: Vec<Range<usize>>,
     /// The parameter holders whose pointee, the caller's memory, it may be.
     pub(super) parameters: Vec<ParameterHolder>,
 }
@@ -141,7 +169,29 @@ impl<'b> Holders<'b> {
     pub(super) fn step_held(&self, held: &mut Held, id: Id<mir::Instruction>) {
         let kind = &self.body.instructions[id].kind;
         let target = holder_ids(self.value_holders(id)).next();
+        // What a call returns holds what was passed before its stores.
+        let returned = match kind {
+            InstructionKind::Call {
+                callee,
+                signature,
+                arguments,
+                result,
+            } if result.is_some() || target.is_some() => {
+                let summary = self.summary(callee);
+                Some(self.call_result_loans(held, summary, *signature, arguments))
+            }
+            _ => None,
+        };
+        // One the loan check cannot follow is reported (`check_stores`).
+        for store in self.stores_behind_pointers(held, id) {
+            if let Some(reached) = store.reached {
+                self.add_stored(held, reached, &store.loans);
+            }
+        }
         match kind {
+            // Stored behind a pointer: added above.
+            InstructionKind::Store { place, .. } | InstructionKind::Copy { to: place, .. }
+                if behind_followed_pointer(place.as_place_ref()).is_some() => {}
             InstructionKind::Store {
                 class,
                 place,
@@ -161,7 +211,8 @@ impl<'b> Holders<'b> {
                     self.step_write(held, to, *size, &[], false, &loans);
                 } else {
                     let sources = [self.place_holders(from, Some(*size))];
-                    self.step_write(held, to, *size, &sources, names_exactly(from), &[]);
+                    let paired = exactly_named_slot(from).is_some();
+                    self.step_write(held, to, *size, &sources, paired, &[]);
                 }
             }
             InstructionKind::Load { class, place } if let Some(target) = target => {
@@ -183,26 +234,14 @@ impl<'b> Holders<'b> {
                 held.set(holder, &loans);
                 held.add(holder, self.loan(id));
             }
-            InstructionKind::Call {
-                callee,
-                signature,
-                arguments,
-                result,
-            } => {
-                // What it returns holds what was passed before its stores.
-                let summary = self.summary(callee);
-                let returned = (result.is_some() || target.is_some())
-                    .then(|| self.call_result_loans(held, summary, *signature, arguments));
-                self.add_call_stores(held, summary, arguments);
-                match (result, target, returned) {
-                    (Some((place, size)), _, Some(loans)) => {
-                        let place = place.as_place_ref();
-                        self.step_write(held, place, *size, &[], false, &loans);
-                    }
-                    (None, Some(target), Some(loans)) => held.set(target, &loans),
-                    _ => {}
+            InstructionKind::Call { result, .. } => match (result, target, returned) {
+                (Some((place, size)), _, Some(loans)) => {
+                    let place = place.as_place_ref();
+                    self.step_write(held, place, *size, &[], false, &loans);
                 }
-            }
+                (None, Some(target), Some(loans)) => held.set(target, &loans),
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -212,7 +251,7 @@ impl<'b> Holders<'b> {
     /// holder at its position when `paired`, else all their loans; and
     /// the loans `given` too: a parameter's, or what a call returns.
     ///
-    /// When the place `names_exactly` its holders, as a variable or a field
+    /// When the place names its holders exactly (`exactly_named_slot`), as a variable or a field
     /// does, the write replaces what each held, and ends each loan of a
     /// place through them: a store to `r` repoints it, so `r.*` no longer
     /// names what a loan of it borrowed, and what it points into stays
@@ -228,25 +267,17 @@ impl<'b> Holders<'b> {
         paired: bool,
         given: &[Id<Loan>],
     ) {
+        assert!(
+            behind_followed_pointer(place).is_none(),
+            "a store behind a pointer is added by `stores_behind_pointers`, \
+             and a call writes its result to a new place (`lower_into`)"
+        );
         let all = || held.loans_of(sources.iter().cloned().flatten());
         let targets = match place.root {
             Root::Result => self.result_holders(),
-            _ if place.is_behind_pointer() => {
-                // What the pointer points to may be any of its borrowed
-                // places, so each adds the stored loans; the caller adds
-                // them to its own (`ParameterStore`).
-                let (pointer, after) = self.written_through(place, width);
-                let Some(reached) = self.stored_through(held, pointer, after, Some(width)) else {
-                    return; // out of sight, reported (`store_errors`)
-                };
-                let mut loans = all();
-                loans.extend_from_slice(given);
-                self.add_stored(held, reached, &loans);
-                return;
-            }
             _ => self.place_holders(place, Some(width)),
         };
-        if !names_exactly(place) {
+        let Some(slot) = exactly_named_slot(place) else {
             let loans = all();
             for holder in holder_ids(targets) {
                 for &loan in loans.iter().chain(given) {
@@ -254,7 +285,7 @@ impl<'b> Holders<'b> {
                 }
             }
             return;
-        }
+        };
         let shared = (!paired).then(all);
         let mut paired_sources = (sources.iter().cloned().flatten()).map(Id::from_index);
         for holder in holder_ids(targets) {
@@ -268,23 +299,18 @@ impl<'b> Holders<'b> {
         }
         // Each loan of a place through a pointer in the bytes written,
         // reached by bytes known while compiling.
-        let Root::Slot(slot) = place.root else {
-            unreachable!("a place named exactly is in a slot")
-        };
         let written = self.first_level(place.steps, Some(width));
-        let under_place = |&loan: &Id<Loan>| {
-            let Lent::Borrow(borrowed) = self.lent(loan) else {
-                unreachable!("a loan through a pointer is a borrow's")
-            };
+        let under_place = |&&borrow: &&Id<mir::Instruction>| {
+            let borrowed = self.borrowed(borrow);
             let pointer = self.first_level(borrowed.place.steps, None).span();
             let written = written.span();
             known_until_through(borrowed.place.steps)
                 && written.start <= pointer.start
                 && pointer.end <= written.end
         };
-        let ended: Vec<Id<Loan>> = (self.loans_through[slot.index()].iter())
-            .copied()
+        let ended: Vec<Id<Loan>> = (self.borrows_through[slot.index()].iter())
             .filter(under_place)
+            .map(|&borrow| self.loan(borrow))
             .collect();
         if !ended.is_empty() {
             held.pairs.retain(|pair| !ended.contains(&pair.1));
@@ -295,7 +321,7 @@ impl<'b> Holders<'b> {
     /// of its holders, of any of several elements it may have come from;
     /// from behind a pointer, only what was stored there held
     /// (`pointee_loans`).
-    pub(super) fn read_loans(&self, held: &Held, place: PlaceRef, width: u64) -> Vec<Id<Loan>> {
+    fn read_loans(&self, held: &Held, place: PlaceRef, width: u64) -> Vec<Id<Loan>> {
         let loans = held.loans_of(self.place_holders(place, Some(width)));
         if place.is_behind_pointer() {
             self.pointee_loans(held, loans)
@@ -304,22 +330,52 @@ impl<'b> Holders<'b> {
         }
     }
 
-    /// The holders of the pointer a write of `width` bytes to `place`,
-    /// behind it, goes through, and the steps after it.
-    pub(super) fn written_through<'p>(
+    /// The stores the instruction `id` makes behind a pointer, by what
+    /// `held` holds before it (`loan_stored_behind_pointer`): of a value that
+    /// may hold a loan, where what the pointer points to may be any of its
+    /// borrowed places, and what a parameter points to, whose caller adds
+    /// them to its own (`ParameterStore`); or, for a call, each its
+    /// callee's summary makes through an argument (`LoanSummary::stores`).
+    pub(super) fn stores_behind_pointers(
         &self,
-        place: PlaceRef<'p>,
-        width: u64,
-    ) -> (Range<usize>, &'p [Step]) {
-        let pointer = self.place_holders(place, Some(width));
-        let after = if let Root::At(_) = place.root {
-            place.steps
-        } else {
-            let at = (place.steps.iter().position(Step::is_through))
-                .expect("a place behind a pointer in a slot goes through it");
-            &place.steps[at + 1..]
+        held: &Held,
+        id: Id<mir::Instruction>,
+    ) -> Vec<StoreBehindPointer> {
+        let kind = &self.body.instructions[id].kind;
+        if let Some((place, width, after)) = loan_stored_behind_pointer(kind, self.pointer_bytes) {
+            let loans = match kind {
+                InstructionKind::Store { value, .. } => {
+                    let mut loans = held.loans_of(self.operand_holders(*value));
+                    loans.extend(self.given_loans(*value));
+                    loans
+                }
+                InstructionKind::Copy { from, size, .. } => {
+                    self.read_loans(held, from.as_place_ref(), *size)
+                }
+                _ => unreachable!("only a store or a copy stores behind a pointer"),
+            };
+            let pointer = self.place_holders(place, Some(width));
+            let reached = self.stored_through(held, pointer, after, Some(width));
+            return vec![StoreBehindPointer { reached, loans }];
+        }
+        let InstructionKind::Call {
+            callee, arguments, ..
+        } = kind
+        else {
+            return Vec::new();
         };
-        (pointer, after)
+        let stores = self
+            .summary(callee)
+            .map_or(&[][..], |summary| &summary.stores);
+        (stores.iter())
+            .map(|store| {
+                let pointer = self.argument_holder(arguments, store.into).index();
+                StoreBehindPointer {
+                    reached: self.stored_through(held, pointer..pointer + 1, &[], None),
+                    loans: self.passed_loans(held, arguments, store.loan),
+                }
+            })
+            .collect()
     }
 
     /// Where a write of `width` bytes at the steps `after` in what the
@@ -332,7 +388,7 @@ impl<'b> Holders<'b> {
     /// into a field of what they borrowed, so the write may reach all of
     /// each. `None` when the pointer may point where neither a variable
     /// here nor what a parameter points to is.
-    pub(super) fn stored_through(
+    fn stored_through(
         &self,
         held: &Held,
         pointer: Range<usize>,
@@ -344,7 +400,8 @@ impl<'b> Holders<'b> {
         }
         let loans = held.loans_of(pointer.clone());
         let mut reached = Reached {
-            holders: vec![pointer],
+            pointer,
+            variables: Vec::new(),
             parameters: Vec::new(),
         };
         let own: Vec<Id<Loan>> = (loans.iter().copied())
@@ -378,12 +435,10 @@ impl<'b> Holders<'b> {
                     }
                 }
                 Lent::Borrow(borrowed) if reborrowed => {
-                    reached
-                        .holders
-                        .push(self.place_holders(borrowed.place, borrowed.size));
+                    (reached.variables).push(self.place_holders(borrowed.place, borrowed.size));
                 }
-                Lent::Borrow(_) => {
-                    let borrowed = self.borrowed_variable(loan)?;
+                // Past the arms above: a borrow of a variable's own storage.
+                Lent::Borrow(borrowed) => {
                     let steps: Vec<Step> = (borrowed.place.steps.iter().chain(after))
                         .copied()
                         .collect();
@@ -391,21 +446,19 @@ impl<'b> Holders<'b> {
                         root: borrowed.place.root,
                         steps: &steps,
                     };
-                    reached
-                        .holders
-                        .push(self.place_holders(written, width.or(borrowed.size)));
+                    (reached.variables).push(self.place_holders(written, width.or(borrowed.size)));
                 }
             }
         }
-        (reached.holders.len() > 1 || !reached.parameters.is_empty()).then_some(reached)
+        (!reached.variables.is_empty() || !reached.parameters.is_empty()).then_some(reached)
     }
 
-    /// The place `loan` borrowed, when it is a borrow of a slot's own
-    /// storage, not of memory behind a pointer.
-    fn borrowed_variable(&self, loan: Id<Loan>) -> Option<Borrowed<'b>> {
+    /// The slot `loan` borrowed, and the borrow, when it is a borrow of a
+    /// slot's own storage, not of memory behind a pointer.
+    fn borrowed_variable(&self, loan: Id<Loan>) -> Option<(Id<mir::Slot>, Borrowed<'b>)> {
         match self.lent(loan) {
-            Lent::Borrow(borrowed) if !borrowed.place.is_behind_pointer() => Some(borrowed),
-            _ => None,
+            Lent::Borrow(borrowed) => Some((borrowed.own_slot()?, borrowed)),
+            Lent::Parameter(_) => None,
         }
     }
 
@@ -421,37 +474,18 @@ impl<'b> Holders<'b> {
                         .loans(self.pointee_holder(parameter.of))
                         .any(|held| held == loan),
                     Lent::Parameter(_) => false,
-                    Lent::Borrow(_) => self.borrowed_variable(other).is_some_and(|borrowed| {
-                        let holders = self.place_holders(borrowed.place, borrowed.size);
-                        held.loans_of(holders).contains(&loan)
-                    }),
+                    Lent::Borrow(_) => {
+                        self.borrowed_variable(other).is_some_and(|(_, borrowed)| {
+                            let holders = self.place_holders(borrowed.place, borrowed.size);
+                            held.loans_of(holders).contains(&loan)
+                        })
+                    }
                 }
         })
     }
 
-    /// The summary of the function `callee` calls, when it has one.
-    pub(super) fn summary(&self, callee: &mir::Callee) -> Option<&'b LoanSummary> {
-        match callee {
-            mir::Callee::Function(function) => (self.summary_of)(*function),
-            mir::Callee::Pointer(_) => None,
-        }
-    }
-
-    /// The holder a call with `arguments` passes as the parameter holder `of`.
-    pub(super) fn argument_holder(&self, arguments: &[Operand], of: ParameterHolder) -> Id<Holder> {
-        let holders = self.argument_holders(arguments[of.position as usize]);
-        // The argument has the parameter's type, so its holders are the
-        // parameter's, in order.
-        let holder = holders.start + of.holder as usize;
-        assert!(
-            holder < holders.end,
-            "an argument has its parameter's holders"
-        );
-        Id::from_index(holder)
-    }
-
     /// The loans a call with `arguments` lends as `parameter`.
-    pub(super) fn passed_loans(
+    fn passed_loans(
         &self,
         held: &Held,
         arguments: &[Operand],
@@ -489,29 +523,12 @@ impl<'b> Holders<'b> {
         loans
     }
 
-    /// `held` after a call with `arguments` makes the stores its callee's
-    /// `summary` names, each through the argument holder it names.
-    fn add_call_stores(
-        &self,
-        held: &mut Held,
-        summary: Option<&LoanSummary>,
-        arguments: &[Operand],
-    ) {
-        for store in summary.map_or(&[][..], |summary| &summary.stores) {
-            let pointer = self.argument_holder(arguments, store.into).index();
-            let Some(reached) = self.stored_through(held, pointer..pointer + 1, &[], None) else {
-                continue; // out of sight, reported (`store_errors`)
-            };
-            let loans = self.passed_loans(held, arguments, store.loan);
-            self.add_stored(held, reached, &loans);
-        }
-    }
-
     /// `held` after `loans` are stored where `reached` says a write lands.
     fn add_stored(&self, held: &mut Held, reached: Reached, loans: &[Id<Loan>]) {
         let pointees = (reached.parameters.iter()).map(|&of| self.pointee_holder(of).index());
-        let holders =
-            (reached.holders.into_iter().flat_map(holder_ids)).chain(pointees.map(Id::from_index));
+        let holders = (std::iter::once(reached.pointer).chain(reached.variables))
+            .flat_map(holder_ids)
+            .chain(pointees.map(Id::from_index));
         for holder in holders {
             for &loan in loans {
                 held.add(holder, loan);
@@ -521,11 +538,13 @@ impl<'b> Holders<'b> {
 
     /// The loans a store of `value` gives besides its holders': for a
     /// parameter in a register, whose one holder is its slot's, its own.
-    pub(super) fn given_loans(&self, value: Operand) -> Vec<Id<Loan>> {
+    fn given_loans(&self, value: Operand) -> Vec<Id<Loan>> {
         match value {
-            Operand::Parameter(index) => holder_ids(self.holders_at(index as usize))
-                .flat_map(|holder| self.parameter_loans(holder))
-                .collect(),
+            Operand::Parameter(index) => {
+                holder_ids(self.holders_of_slot(Id::from_index(index as usize)))
+                    .flat_map(|holder| self.parameter_loans(holder))
+                    .collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -536,15 +555,6 @@ impl<'b> Holders<'b> {
     /// however long ago they were last used.
     pub(super) fn keep_used(&self, held: &mut Held, is_live: impl Fn(Id<Holder>) -> bool) {
         let slot_count = self.body.slots.len();
-        let slot_holders_end = self.holder_starts[slot_count];
-        let slot_of = |holder: Id<Holder>| {
-            (holder.index() < slot_holders_end).then(|| {
-                let after = self
-                    .holder_starts
-                    .partition_point(|&start| start <= holder.index());
-                after - 1
-            })
-        };
         let mut pointed: Bits<mir::Slot> = Bits::new(slot_count);
         let mut pending: Vec<Id<Holder>> = (held.pairs.iter())
             .map(|pair| pair.0)
@@ -553,29 +563,24 @@ impl<'b> Holders<'b> {
         pending.dedup();
         while let Some(holder) = pending.pop() {
             for loan in held.loans(holder) {
-                let Some(borrowed) = self.borrowed_variable(loan) else {
+                let Some((slot, _)) = self.borrowed_variable(loan) else {
                     continue;
-                };
-                let Root::Slot(slot) = borrowed.place.root else {
-                    unreachable!("a borrowed variable is a slot's")
                 };
                 if !pointed.has(slot) {
                     pointed.set(slot);
-                    let slot_holders =
-                        self.holder_starts[slot.index()]..self.holder_starts[slot.index() + 1];
-                    pending.extend(holder_ids(slot_holders));
+                    pending.extend(holder_ids(self.holders_of_slot(slot)));
                 }
             }
         }
         // What a parameter's pointee holds is read through any pointer to
         // it, and there are few: they are all kept.
-        let pointees_start = self
-            .holders_at(slot_count + self.body.instructions.len() + 1)
-            .start;
         held.pairs.retain(|pair| {
             is_live(pair.0)
-                || pair.0.index() >= pointees_start
-                || slot_of(pair.0).is_some_and(|slot| pointed.has(Id::from_index(slot)))
+                || match self.holder_of(pair.0) {
+                    HolderOf::Pointee => true,
+                    HolderOf::Slot { slot, .. } => pointed.has(slot),
+                    HolderOf::Value(_) | HolderOf::Result => false,
+                }
         });
     }
 
@@ -628,10 +633,10 @@ impl<'b> Loans<'b> {
     /// Where many stay live across many blocks a list costs more than a set:
     /// 3,000 references live across 3,000 branches take 154 MB and 1.9 s, with
     /// sets 124 MB and 1.0 s.
-    pub(super) fn live_at_ends(&self) -> Vec<Option<Vec<Id<Holder>>>> {
+    pub(super) fn live_at_ends(&self) -> Vec<Vec<Id<Holder>>> {
         let body = self.holders.body;
         let predecessors = predecessors(body);
-        dataflow(
+        let ends = dataflow(
             body.blocks.len(),
             body.blocks.ids().map(|block| {
                 let returned = self
@@ -649,7 +654,10 @@ impl<'b> Loans<'b> {
                 *live = walked.ids().collect();
             },
             |a, b| sorted_union(a, b),
-        )
+        );
+        (ends.into_iter())
+            .map(|end| end.expect("each block starts the backward pass"))
+            .collect()
     }
 
     /// The loans each holder may hold where each block starts, `None` for a
@@ -657,14 +665,13 @@ impl<'b> Loans<'b> {
     /// `ends`, for the reason the module doc gives. A parameter
     /// passed in memory has no store: its holders hold its loan from the
     /// start.
-    pub(super) fn held_at_starts(&self, ends: &[Option<Vec<Id<Holder>>>]) -> Vec<Option<Held>> {
+    pub(super) fn held_at_starts(&self, ends: &[Vec<Id<Holder>>]) -> Vec<Option<Held>> {
         let body = self.holders.body;
         let mut entry = Held::default();
         for position in 0..body.signature.parameters.len() {
             let slot = Id::from_index(position);
             if body.parameter_in_memory(slot).is_some() {
-                let all = 0..u64::MAX;
-                for holder in holder_ids(self.holders.slot_holders(slot, &all)) {
+                for holder in holder_ids(self.holders.holders_of_slot(slot)) {
                     for loan in self.holders.parameter_loans(holder) {
                         entry.add(holder, loan);
                     }
@@ -679,9 +686,7 @@ impl<'b> Loans<'b> {
                 for &id in &self.lines[block.index()] {
                     self.holders.step_held(held, id);
                 }
-                let Some(live) = &ends[block.index()] else {
-                    unreachable!("each block starts the backward pass")
-                };
+                let live = &ends[block.index()];
                 let is_live = |holder| live.binary_search(&holder).is_ok();
                 self.holders.keep_used(held, is_live);
             },

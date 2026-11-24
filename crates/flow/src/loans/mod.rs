@@ -1,10 +1,12 @@
 //! The loan check: a place used in a way that a reference to it forbids
 //! while that reference is still in use, or a variable whose scope ends
-//! while a reference to it is still in use (T0037), and a returned
-//! reference to a local (T0036) or to a parameter its `in` does not name
-//! (T0016).
+//! while a reference to it is still in use (T0037), a reference to a local
+//! returned or stored through a parameter (T0036), one returned to a
+//! parameter its `in` does not name (T0016), and stores it cannot follow
+//! (T0043).
 //!
-//! A loan is one `Borrow`. A holder is a pointer that may hold loans: one of
+//! A loan is one `Borrow`, or what a caller lent through a parameter
+//! (below). A holder is a pointer that may hold loans: one of
 //! a slot's `holders` (a reference, slice or interface in a variable or
 //! temporary, on its own or in a field, however deep), or the value of an
 //! instruction that gives a pointer. So each field of a struct keeps its own
@@ -17,10 +19,10 @@
 //! A place is byte ranges, one per level: in its slot, then in what each
 //! pointer it goes through points to. The holders of a place are those whose
 //! offset is in its first range. An index only the program knows may be any
-//! element, so its range covers all of them.
+//! element, so its range is the same part of each element (`Bytes`).
 //!
-//! Two dataflow passes, then one walk, each over only the instructions that
-//! can give, use or break a loan:
+//! Two dataflow passes, then two walks, each over only the instructions
+//! that can give, use or break a loan:
 //!
 //! 1. Backward: the holders used again later (liveness).
 //! 2. Forward: the loans each holder may hold. A `Borrow` holds its own
@@ -44,7 +46,11 @@
 //!    loan is read only through a holder that is used, so no error can need
 //!    another dead holder's, and what is carried follows the references in
 //!    use, not every reference the function ever made.
-//! 3. Each access, checked against the loans of the holders in use after it.
+//! 3. Each `return`: what it hands back may hold no loan of the function's
+//!    own storage (T0036) and no parameter loan its `in` does not name
+//!    (T0016); the rest is the summary's `result`.
+//! 4. Each line: its accesses, checked against the loans of the holders in
+//!    use after it, and its stores behind a pointer (`check_stores`).
 //!
 //! A shared loan forbids changing, moving, ending and `&mut` borrowing its
 //! place; a `&mut` loan forbids every access. Places conflict when their
@@ -90,16 +96,12 @@ use arena::Id;
 use diagnostics::Diagnostic;
 use model::DeclarationCopy;
 use model::mir;
-use model::mir::Class;
 use model::mir::InstructionKind;
-use model::mir::Operand;
-use model::mir::Passing;
-use model::mir::Root;
-use model::mir::Step;
 use rustc_hash::FxHashMap;
 use source::SourceFile;
 
 use crate::Bits;
+use crate::loans::holders::Holders;
 use crate::loans::holders::Lent;
 use crate::loans::two_phase::Reservation;
 
@@ -118,9 +120,16 @@ enum Loan {}
 /// The `holder`th reference, slice or interface of the parameter at
 /// `position`, counting each in it in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ParameterHolder {
-    pub position: u32,
-    pub holder: u32,
+struct ParameterHolder {
+    position: u32,
+    holder: u32,
+}
+
+impl ParameterHolder {
+    /// The parameter's slot: the one at its position.
+    fn slot(self) -> Id<mir::Slot> {
+        Id::from_index(self.position as usize)
+    }
 }
 
 /// What a caller lends a function through one of its parameters: what it
@@ -128,17 +137,17 @@ pub struct ParameterHolder {
 /// one points to holds. A value read out of what a reference points to
 /// needs only the second, so the reference itself may change meanwhile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ParameterLoan {
-    pub of: ParameterHolder,
-    pub pointee: bool,
+struct ParameterLoan {
+    of: ParameterHolder,
+    pointee: bool,
 }
 
 /// A store a function makes through a parameter: what the parameter holder
 /// `into` points to may hold `loan` once it returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ParameterStore {
-    pub into: ParameterHolder,
-    pub loan: ParameterLoan,
+struct ParameterStore {
+    into: ParameterHolder,
+    loan: ParameterLoan,
 }
 
 /// What a function does with the loans its callers pass, found from its
@@ -146,20 +155,11 @@ pub struct ParameterStore {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct LoanSummary {
     /// The parameter loans its result may hold, in order. Its origins
-    /// (`in`) name the parameters they may come from; this is narrower.
-    pub result: Box<[ParameterLoan]>,
+    /// (`in`) name the parameters they may come from; for a body without
+    /// errors this is narrower.
+    result: Box<[ParameterLoan]>,
     /// The stores it makes through its parameters, in order.
-    pub stores: Box<[ParameterStore]>,
-}
-
-impl LoanSummary {
-    /// What either `self` or `other` says, in order.
-    pub fn union(&self, other: &LoanSummary) -> LoanSummary {
-        LoanSummary {
-            result: passes::sorted_union(&self.result, &other.result).into(),
-            stores: passes::sorted_union(&self.stores, &other.stores).into(),
-        }
-    }
+    stores: Box<[ParameterStore]>,
 }
 
 /// What the loan check of a body knows of a function it calls or names.
@@ -171,6 +171,18 @@ pub enum CalleeLoans<'b> {
     Signature,
     /// It has a body not loan-checked yet, which the caller waits for.
     Unchecked,
+}
+
+impl<'b> CalleeLoans<'b> {
+    /// The summary a call reads; `None` when it lends what the signature
+    /// names. One `Unchecked` at a module's end never will be: a copy
+    /// stopped by the copy depth limit.
+    fn summary(self) -> Option<&'b LoanSummary> {
+        match self {
+            CalleeLoans::Summary(summary) => Some(summary),
+            CalleeLoans::Signature | CalleeLoans::Unchecked => None,
+        }
+    }
 }
 
 /// Reports what the loan check finds in `body`, for a machine whose
@@ -189,10 +201,7 @@ pub fn report_loan_errors<'b>(
     if body.named_functions().any(unchecked) {
         return None;
     }
-    let summary_of = |callee| match callee_loans(callee) {
-        CalleeLoans::Summary(summary) => Some(summary),
-        CalleeLoans::Signature | CalleeLoans::Unchecked => None,
-    };
+    let summary_of = |callee| callee_loans(callee).summary();
     let summary = report_body_loan_errors(body, pointer_bytes, &summary_of, file, diagnostics);
     Some(summary)
 }
@@ -201,8 +210,7 @@ pub fn report_loan_errors<'b>(
 /// other (`report_loan_errors`), for a machine whose pointers are
 /// `pointer_bytes` wide, with its summary, in order. A call of one of
 /// `bodies` reads that one's summary, found first; of any other function,
-/// what `summary_of` gives: at a module's end each is checked or never
-/// will be, so `None` is for one known by its signature only. Each body's
+/// what `callee_loans` gives. Each body's
 /// diagnostics are in the file `file_of` gives. Bodies that call each
 /// other start from summaries that hold and store nothing and are checked
 /// again until none changes, what each finds then being what it does: each
@@ -211,7 +219,7 @@ pub fn report_loan_errors<'b>(
 pub fn report_waiting_loan_errors<'b>(
     bodies: &'b [(DeclarationCopy, mir::Body)],
     pointer_bytes: u64,
-    summary_of: &dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
+    callee_loans: &dyn Fn(DeclarationCopy) -> CalleeLoans<'b>,
     file_of: &dyn Fn(DeclarationCopy) -> &'b Arc<SourceFile>,
 ) -> Vec<(LoanSummary, Vec<Diagnostic>)> {
     let index_of: FxHashMap<DeclarationCopy, usize> = (bodies.iter().enumerate())
@@ -224,22 +232,19 @@ pub fn report_waiting_loan_errors<'b>(
                 .collect()
         })
         .collect();
-    let mut summaries: Vec<Option<LoanSummary>> = vec![None; bodies.len()];
+    // Callees come first, so a body reads only summaries already found,
+    // or, in a group that calls itself, the empty one it starts from.
+    let mut summaries = vec![LoanSummary::default(); bodies.len()];
     let mut found = vec![Vec::new(); bodies.len()];
     for group in callees::callee_groups(&callees) {
         let cyclic = group.len() > 1 || callees[group[0]].contains(&group[0]);
-        if cyclic {
-            for &index in &group {
-                summaries[index] = Some(LoanSummary::default());
-            }
-        }
         loop {
             let mut changed = false;
             for &index in &group {
                 let (copy, body) = &bodies[index];
                 let summary_of = |callee: DeclarationCopy| match index_of.get(&callee) {
-                    Some(&callee) => summaries[callee].as_ref(),
-                    None => summary_of(callee),
+                    Some(&callee) => Some(&summaries[callee]),
+                    None => callee_loans(callee).summary(),
                 };
                 let mut diagnostics = Vec::new();
                 let file = file_of(*copy);
@@ -250,11 +255,13 @@ pub fn report_waiting_loan_errors<'b>(
                     file,
                     &mut diagnostics,
                 );
-                if let Some(earlier) = &summaries[index] {
-                    summary = summary.union(earlier);
-                }
-                changed |= summaries[index].as_ref() != Some(&summary);
-                summaries[index] = Some(summary);
+                let earlier = &summaries[index];
+                summary = LoanSummary {
+                    result: passes::sorted_union(&summary.result, &earlier.result).into(),
+                    stores: passes::sorted_union(&summary.stores, &earlier.stores).into(),
+                };
+                changed |= *earlier != summary;
+                summaries[index] = summary;
                 found[index] = diagnostics;
             }
             if !cyclic || !changed {
@@ -262,10 +269,7 @@ pub fn report_waiting_loan_errors<'b>(
             }
         }
     }
-    (summaries.into_iter())
-        .map(|summary| summary.expect("each body is in a group"))
-        .zip(found)
-        .collect()
+    summaries.into_iter().zip(found).collect()
 }
 
 /// Reports each access that a reference still in use forbids, once per
@@ -285,64 +289,21 @@ fn report_body_loan_errors<'b>(
     let borrows: Vec<Id<mir::Instruction>> = (body.instructions.ids())
         .filter(|&id| matches!(body.instructions[id].kind, InstructionKind::Borrow { .. }))
         .collect();
-    // A value stored behind a pointer may hold a parameter's loan, with no
-    // borrow here (`store_errors`).
-    let stores_behind_pointer = (body.instructions.ids()).any(|id| {
-        let kind = &body.instructions[id].kind;
-        passes::loan_stored_behind_pointer(kind, pointer_bytes).is_some()
-    });
-    // A call that stores through an argument adds loans as a store does.
-    let calls_storing = (body.instructions.ids()).any(|id| match &body.instructions[id].kind {
+    // A value stored behind a pointer, by a store or copy here or by a
+    // callee through its arguments, may hold a parameter's loan with no
+    // borrow here (`Holders::stores_behind_pointers`).
+    let stores = (body.instructions.ids()).any(|id| match &body.instructions[id].kind {
         InstructionKind::Call {
             callee: mir::Callee::Function(function),
             ..
         } => summary_of(*function).is_some_and(|summary| !summary.stores.is_empty()),
-        _ => false,
+        kind => passes::loan_stored_behind_pointer(kind, pointer_bytes).is_some(),
     });
     errors::function_value_errors(body, summary_of, file, diagnostics);
-    if borrows.is_empty() && body.returned.is_none() && !stores_behind_pointer && !calls_storing {
+    if borrows.is_empty() && body.returned.is_none() && !stores {
         return LoanSummary::default();
     }
-    let mut holder_count = 0;
-    let mut holder_starts = Vec::with_capacity(body.slots.len() + body.instructions.len() + 3);
-    holder_starts.push(holder_count);
-    for slot in body.slots.ids() {
-        holder_count += body.slots[slot].holders.len();
-        holder_starts.push(holder_count);
-    }
-    for id in body.instructions.ids() {
-        let gives_pointer = body.class_of(Operand::Value(id)) == Some(Class::Pointer);
-        let holds = matches!(
-            body.instructions[id].kind,
-            InstructionKind::Borrow { .. }
-                | InstructionKind::Load { .. }
-                | InstructionKind::Call { .. }
-        );
-        holder_count += usize::from(gives_pointer && holds);
-        holder_starts.push(holder_count);
-    }
-    let in_memory = matches!(body.signature.result, Some(Passing::Memory { .. }));
-    holder_count += usize::from(in_memory && body.returned.is_some());
-    holder_starts.push(holder_count);
-    holder_count += holder_starts[body.signature.parameters.len()];
-    holder_starts.push(holder_count);
-    let mut loans_through = vec![Vec::new(); body.slots.len()];
-    for (index, &borrow) in borrows.iter().enumerate() {
-        if let InstructionKind::Borrow { place, .. } = &body.instructions[borrow].kind
-            && let Root::Slot(slot) = place.root
-            && place.steps.iter().any(Step::is_through)
-        {
-            loans_through[slot.index()].push(Id::from_index(index));
-        }
-    }
-    let holders = Holders {
-        body,
-        pointer_bytes,
-        summary_of,
-        borrows,
-        holder_starts,
-        loans_through,
-    };
+    let holders = Holders::new(body, pointer_bytes, summary_of, borrows);
     let loans = Loans {
         reserved: holders.reserved_loans(),
         lines: holders.lines_that_matter(),
@@ -355,26 +316,12 @@ fn holder_ids(range: Range<usize>) -> impl Iterator<Item = Id<Holder>> {
     range.map(Id::from_index)
 }
 
-/// One function's loans and holders, and what each line does to them.
-struct Holders<'b> {
-    body: &'b mir::Body,
-    pointer_bytes: u64,
-    summary_of: &'b dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
-    borrows: Vec<Id<mir::Instruction>>, // each `Borrow` loan's instruction
-    /// Where the holders of each slot, then of each instruction's value,
-    /// then of a result kept in memory, then of what each parameter holder
-    /// points to start; last, how many there are.
-    holder_starts: Vec<usize>,
-    /// By slot, the loans of places through a pointer in it (`&mut r.*`),
-    /// which a write to that pointer ends.
-    loans_through: Vec<Vec<Id<Loan>>>,
-}
-
 /// The loan check of one function: its holders, and what the walks need
 /// found from them first.
 struct Loans<'b> {
     holders: Holders<'b>,
-    /// By loan, the call a `&mut` loan is reserved until (two-phase).
+    /// By borrow loan, the call a `&mut` loan is reserved until
+    /// (two-phase); parameter loans have none.
     reserved: Vec<Option<Reservation>>,
     /// By block, the lines that can give, use or break a loan, in order:
     /// what every walk walks (`lines_that_matter`).
@@ -386,8 +333,6 @@ impl<'b> Loans<'b> {
         let body = self.holders.body;
         let ends = self.live_at_ends();
         let starts = self.held_at_starts(&ends);
-        // The borrows, then one parameter loan per parameter: those a
-        // conflict was reported for, and those a `return` was.
         let mut reported = Bits::new(self.holders.loan_count());
         let mut reported_returns = Bits::new(self.holders.loan_count());
         let mut errors = Vec::new();
@@ -396,38 +341,45 @@ impl<'b> Loans<'b> {
         // Every `return` first, so a local whose reference is returned is
         // reported as that, not also as gone at its end, whatever the order
         // of the blocks (`broken_loan`).
-        for (block, start) in body.blocks.ids().zip(&starts) {
-            let (Some(held), Some((returned, span))) =
-                (start, self.holders.returned_holders(block))
-            else {
-                continue;
-            };
-            let mut at_return = held.clone();
-            for &id in &self.lines[block.index()] {
-                self.holders.step_held(&mut at_return, id);
+        if let Some(returned_words) = body.returned {
+            for (block, start) in body.blocks.ids().zip(&starts) {
+                let (Some(held), Some((returned, span))) =
+                    (start, self.holders.returned_holders(block))
+                else {
+                    continue;
+                };
+                let mut at_return = held.clone();
+                for &id in &self.lines[block.index()] {
+                    self.holders.step_held(&mut at_return, id);
+                }
+                let loans = at_return.loans_of(returned);
+                self.return_errors(
+                    returned_words,
+                    span,
+                    &loans,
+                    &mut reported_returns,
+                    file,
+                    &mut errors,
+                );
+                result.extend(
+                    loans
+                        .iter()
+                        .filter_map(|&loan| match self.holders.lent(loan) {
+                            Lent::Parameter(parameter) => Some(parameter),
+                            Lent::Borrow(_) => None,
+                        }),
+                );
             }
-            let loans = at_return.loans_of(returned);
-            self.return_errors(span, &loans, &mut reported_returns, file, &mut errors);
-            result.extend(
-                loans
-                    .iter()
-                    .filter_map(|&loan| match self.holders.lent(loan) {
-                        Lent::Parameter(parameter) => Some(parameter),
-                        Lent::Borrow(_) => None,
-                    }),
-            );
         }
         result.sort_unstable();
         result.dedup();
         // The reserved loans by the call they wait for, so each call finds
         // its own without a walk over every borrow.
-        let mut reservations: Vec<(Id<mir::Instruction>, Id<Loan>)> = (self.reserved.iter())
-            .enumerate()
-            .filter_map(|(loan, reservation)| {
-                Some((reservation.as_ref()?.call, Id::from_index(loan)))
-            })
+        let mut reservations: Vec<(Reservation, Id<mir::Instruction>)> = (self.reserved.iter())
+            .zip(&self.holders.borrows)
+            .filter_map(|(reservation, &borrow)| Some(((*reservation)?, borrow)))
             .collect();
-        reservations.sort_unstable();
+        reservations.sort_unstable_by_key(|&(reservation, _)| reservation.call);
         for ((block, start), end) in body.blocks.ids().zip(starts).zip(ends) {
             let Some(mut held) = start else {
                 continue; // not reached
@@ -437,7 +389,7 @@ impl<'b> Loans<'b> {
             // keeping only the holders each instruction flips, so the walk
             // forward toggles them back in order. A set kept per instruction
             // would grow with the block's length times its holders.
-            let mut live = self.holders.live_set(end.as_deref().unwrap_or_default());
+            let mut live = self.holders.live_set(&end);
             let mut flips = Vec::new(); // (position, holder), the last first
             let walked = ids.iter().enumerate();
             for (position, &id) in walked.clone().rev() {
@@ -449,9 +401,9 @@ impl<'b> Loans<'b> {
                 // take hold. A call's only access is the write of a result in
                 // memory, to a new place no loan reaches (`lower_into`), so an
                 // instruction has at most one of the two errors.
-                let first = reservations.partition_point(|&(call, _)| call < id);
-                let end = reservations.partition_point(|&(call, _)| call <= id);
-                let waiting = reservations[first..end].iter().map(|&(_, loan)| loan);
+                let first = reservations.partition_point(|(waiting, _)| waiting.call < id);
+                let end = reservations.partition_point(|(waiting, _)| waiting.call <= id);
+                let waiting = &reservations[first..end];
                 let error = self.activation_error(waiting, &held, &live, &mut reported, file);
                 while let Some(&(at, holder)) = flips.last()
                     && at == position
@@ -479,9 +431,8 @@ impl<'b> Loans<'b> {
                     let error = self.label_later_use(error, holder, block, position, file);
                     errors.push((body.instructions.span(id).start, error));
                 }
-                self.store_errors(&held, id, file, &mut errors, &mut stores);
+                self.check_stores(&held, id, file, &mut errors, &mut stores);
                 self.holders.step_held(&mut held, id);
-                // Only live holders are kept, as at a block's end.
                 self.holders.keep_used(&mut held, |holder| live.has(holder));
             }
         }
