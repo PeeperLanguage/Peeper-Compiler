@@ -98,8 +98,9 @@ The next steps of the other work in progress:
 - **Slices:** step 1 (`&[]T`, `&mut []T`, slicing, loops, spreads) is done.
   Step 2, variadic `...T` parameters, waits on the owner's decision about
   `...mut T`.
-- **Features:** the allocator, enums and `match` (with `Option` as `?T`), strings,
-  methods, interfaces and generics.
+- **Features:** enums and `match` (with `Option` as `?T`), strings, and
+  methods for all types: built-in types' methods, then families
+  `fn<T> T::name where ...`.
 - **Constants:** Rust's can hold structs, arrays and references to known data
   (`const P = &5;`); Peeper's refuse them with "yet". Saved data must be read
   only, and this reverses "`Value` stays free of addresses", so it waits on a
