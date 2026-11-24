@@ -401,7 +401,7 @@ tokens! {
         Enum = "enum",
         /// Declares a function.
         ///
-        /// A function takes parameters, each with its type, and gives a result of the type after `->`; without `->` it gives nothing. A function whose name starts with an upper case letter is exported: other modules can call it. `fn Point::name` declares a function of the struct `Point`, in `Point`'s module: it is called `Point::name(...)`, or `p.name(...)` when it takes `self`.
+        /// A function takes parameters, each with its type, and gives a result of the type after `->`; without `->` it gives nothing. A function whose name starts with an upper case letter is exported: other modules can call it. `fn Point::name` declares a function of the type `Point`, in `Point`'s module: it is called `Point::name(...)`, or `p.name(...)` when it takes `self`. `fn Box<T>::name` names a generic type's parameters; a call that does not say what `T` is writes it after the type: `Box::<i32>::name(...)`.
         ///
         /// ```peeper
         /// fn add(a: i32, b: i32) -> i32 {

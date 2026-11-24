@@ -194,9 +194,10 @@ fn copy_signature(
         unreachable!("a copy has a function type")
     };
     let text = |ty: semantic_types::TypeId| model::program::type_text(modules, types, ty);
-    // The types its type parameters, `<T>`, are given come first (`copy_parameters`).
-    let mut given =
-        types.arguments(copy.arguments)[function.signature.type_parameters.len()..].iter();
+    // The types its type parameters, its type's (`fn Box<T>::name`) and
+    // its own (`<T>`), are given come first (`copy_parameters`).
+    let type_parameters = function.signature.type_parameter_count();
+    let mut given = types.arguments(copy.arguments)[type_parameters..].iter();
     let mut taken = parameters.iter();
     let mut signature = String::from("fn ");
     if let Some(owner) = function.owner {

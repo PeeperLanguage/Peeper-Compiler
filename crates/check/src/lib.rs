@@ -117,7 +117,7 @@ pub struct Checker<'p> {
 /// What checking keeps track of on its way, which no declaration of the
 /// program states (`Checker::internals`).
 struct CheckerInternals {
-    /// Each struct and interface pair found to implement (`implementation`),
+    /// Each type and interface pair found to implement (`implementation`),
     /// so its methods are looked up once.
     known_implementations: FxHashMap<(TypeId, TypeId), ImplementationId>,
     /// Whether the facts found are recorded (`ModuleChecks::facts`), as for
@@ -668,10 +668,12 @@ impl<'p> Checker<'p> {
 
     /// What the path written as the type expression `path` stands for:
     /// `module::name`, `Type::name` for a function of `Type`, or
-    /// `module::Type::name`. A path that names nothing or is not supported is
-    /// reported. Another module's name is reachable only if it starts with an
-    /// upper case letter.
-    pub(crate) fn resolve_path(&mut self, path: Id<ast::Type>) -> Option<Symbol> {
+    /// `module::Type::name`; with the type `Type::<i32>::name` gives the
+    /// function's owner, whose parameters it names first (`copy_called`). A
+    /// path that names nothing or is not supported is reported. Another
+    /// module's name is reachable only if it starts with an upper case
+    /// letter.
+    pub(crate) fn resolve_path(&mut self, path: Id<ast::Type>) -> Option<(Symbol, Option<TypeId>)> {
         let tree = &self.module().ast;
         let span = tree.types.span(path);
         // A `Type::Generic` alone, as `Box<T>`, is one segment.
@@ -679,32 +681,41 @@ impl<'p> Checker<'p> {
             ast::Type::Path(segments) => tree.children.lists.items(segments).collect(),
             _ => vec![path],
         };
-        if !segments
-            .iter()
-            .all(|&segment| matches!(tree.types[segment], ast::Type::Name))
-        {
+        let (&first, rest) = segments.split_first().expect("a path has a name");
+        // `Box::<i32>::name`: only a type before its function is given
+        // arguments.
+        let given = match tree.types[first] {
+            ast::Type::Generic { name, .. } if !rest.is_empty() => Some(name),
+            _ => None,
+        };
+        let written = |&segment: &Id<ast::Type>| matches!(tree.types[segment], ast::Type::Name);
+        if !(given.is_some() || written(&first)) || !rest.iter().all(written) {
             self.not_supported(span, "paths with type arguments");
             return None;
         }
         // Each name after the first is looked up in what the one before it
         // names: a module's own names, or a type's functions, which the
         // module that declares the type holds under the type's id.
-        let (&first, rest) = segments.split_first().expect("a path has a name");
-        let (mut head, mut head_span) = (
-            tree.file.slice(tree.types.span(first)),
-            tree.types.span(first),
-        );
-        let Some(mut symbol) = self.resolve_global(head) else {
+        let mut head_span = given.map_or(tree.types.span(first), |name| name.span);
+        let mut head = tree.file.slice(head_span);
+        let written_owner = given.map(|_| self.resolve_value_type(first));
+        let mut symbol = if given.is_some() {
+            self.resolve_global(head)? // an unknown type was reported
+        } else if let Some(symbol) = self.resolve_global(head) {
+            self.record(head_span, FactKind::Name(symbol));
+            symbol
+        } else {
             self.report_unknown_name(head, head_span, std::iter::empty());
             return None;
         };
-        self.record(head_span, FactKind::Name(symbol));
+        let mut given_type = written_owner;
         for &member in rest {
-            let owner = match symbol {
-                Symbol::Type(definition) => {
+            let owner = match (symbol, given_type.take()) {
+                (_, Some(TypeId::INVALID)) => return None, // reported
+                (_, Some(ty)) => self.functions_of(self.types.real(ty)),
+                (Symbol::Type(definition), None) => {
                     let named = self.named_type(definition, head_span);
-                    let owner = self.types[self.types.real(named)].definition();
-                    owner.filter(|&owner| scope::has_functions(self.modules, owner))
+                    self.functions_of(self.types.real(named))
                 }
                 _ => None,
             };
@@ -726,7 +737,14 @@ impl<'p> Checker<'p> {
             let found = self.member(module, owner, head, member_span)?;
             (symbol, head, head_span) = (found, tree.file.slice(member_span), member_span);
         }
-        Some(symbol)
+        Some((symbol, written_owner))
+    }
+
+    /// The declaration whose functions (`fn Point::name`) a value of the type
+    /// `ty` has; `None` for a type with none. Calls with a dot, paths and
+    /// interfaces all find a type's functions through it.
+    pub(crate) fn functions_of(&self, ty: TypeId) -> Option<DefId> {
+        (self.types[ty].definition()).filter(|&owner| scope::has_functions(self.modules, owner))
     }
 
     /// What the name written at `span` stands for among the names of `owner`

@@ -721,7 +721,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
 /// Whether a call of the signature `called` fits a body of the signature
 /// `body`: the same registers in and out, a value kept in memory passed as
 /// its address. A method's receiver is an address at the call, as the
-/// struct behind it differs by implementation, and the struct itself in the
+/// value behind it differs by implementation, and the value itself in the
 /// body of one that takes `self` whole.
 fn fits(called: &Signature, body: &Signature) -> bool {
     let class = |passing: &Passing| passing.register_class();

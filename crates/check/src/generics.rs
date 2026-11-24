@@ -71,7 +71,8 @@ impl builder::ThirBuilder<'_, '_> {
 
     /// The copy of the function `definition` that its call at `span` with
     /// the written `arguments`, after `first` of the receiver, asks for,
-    /// and its type. The argument in the place of each `const` parameter,
+    /// and its type. `owner_type`, the receiver's or the type written before
+    /// the function (`Box::<i32>::name`), gives the owner's parameters. The argument in the place of each `const` parameter,
     /// put in `const_places`, is what the copy is made for: a type for
     /// `const T: type` (`resolve_type_argument`), else a value of the
     /// parameter's type known when compiling. A type parameter, `<T>`,
@@ -91,6 +92,7 @@ impl builder::ThirBuilder<'_, '_> {
         type_arguments: List<ast::Type>,
         arguments: &[Id<ast::Expr>],
         first: usize,
+        owner_type: Option<semantic_types::TypeId>,
         const_places: &mut Vec<usize>,
         checked_early: &mut Vec<Option<thir::Expr>>,
         span: Span,
@@ -146,25 +148,42 @@ impl builder::ThirBuilder<'_, '_> {
                 ),
             })
             .collect();
-        // Its type parameters, `<T>`, which take no argument of their own:
-        // the types written at the call, or else found from the arguments.
-        let names: Vec<&str> = (tree.children.lists)
-            .items(declared.signature.type_parameters)
+        // Its type parameters, its owner's (`fn Box<T>::name`) then its own (`<T>`),
+        // which take no argument of their own. The receiver gives its
+        // type's; the types written at the call, or else those found from
+        // the arguments, give the rest.
+        let lists = &tree.children.lists;
+        let names: Vec<&str> = (lists.items(declared.signature.owner_parameters))
+            .chain(lists.items(declared.signature.type_parameters))
             .map(|parameter| tree.file.slice(tree.children.names.span(parameter)))
             .collect();
+        let owner_count = declared.signature.owner_parameters.len();
         let calling = &self.checker.module().ast;
         let written_types: Vec<Id<ast::Type>> =
             calling.children.lists.items(type_arguments).collect();
         let function = model::program::declared_path(modules, definition);
         let mut failed = false;
         let mut types_found = vec![None; names.len()];
+        if let Some(owner_type) = owner_type
+            && owner_count > 0
+        {
+            let arguments = self.checker.types[self.checker.types.real(owner_type)].arguments();
+            let given = self.checker.types.arguments(arguments);
+            // None from a type that is not a copy, such as a reference.
+            for (found, given) in types_found[..owner_count].iter_mut().zip(given) {
+                if let semantic_types::ConstArgument::Type(ty) = *given {
+                    *found = Some(ty);
+                }
+            }
+        }
         if !written_types.is_empty() {
-            if written_types.len() == names.len() {
-                for (found, &written) in types_found.iter_mut().zip(&written_types) {
+            let own = &mut types_found[owner_count..];
+            if written_types.len() == own.len() {
+                for (found, &written) in own.iter_mut().zip(&written_types) {
                     *found = Some(self.checker.resolve_value_type(written));
                 }
             } else {
-                let (count, given) = (names.len(), written_types.len());
+                let (count, given) = (own.len(), written_types.len());
                 let message =
                     crate::argument_count_message(&function, "type argument", count, false, given);
                 self.checker
@@ -238,10 +257,13 @@ impl builder::ThirBuilder<'_, '_> {
                 given.push(semantic_types::ConstArgument::Type(ty));
             } else {
                 if !failed {
-                    let hint = if named {
-                        String::new()
-                    } else {
-                        format!(": write it at the call, `{function}::<...>(...)`")
+                    // The owner's parameters are written after its name.
+                    let hint = match function.rsplit_once("::") {
+                        _ if named => String::new(),
+                        Some((owner, name)) if given.len() < owner_count => {
+                            format!(": write it at the call, `{owner}::<...>::{name}(...)`")
+                        }
+                        _ => format!(": write it at the call, `{function}::<...>(...)`"),
                     };
                     let message = format!(
                         "the arguments of `{function}` do not say what its `{name}` is{hint}"
@@ -310,10 +332,13 @@ impl builder::ThirBuilder<'_, '_> {
 }
 
 /// Where the first parameter of `signature`, in `tree`, that a copy is
-/// made for is written, if it has one: a type parameter, `<T>`, or a
-/// `const` parameter.
+/// made for is written, if it has one: a type parameter, its owner's
+/// (`fn Box<T>::name`) or its own (`<T>`), or a `const` parameter.
 pub fn first_copy_parameter(tree: &ast::Tree, signature: ast::Signature) -> Option<Span> {
-    if let Some(parameter) = tree.children.lists.items(signature.type_parameters).next() {
+    let lists = &tree.children.lists;
+    let mut type_parameters =
+        (lists.items(signature.owner_parameters)).chain(lists.items(signature.type_parameters));
+    if let Some(parameter) = type_parameters.next() {
         return Some(tree.children.names.span(parameter));
     }
     let mut parameters = tree.children.lists.items(signature.parameters);

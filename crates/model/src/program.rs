@@ -163,14 +163,16 @@ pub fn declaration_copy_parameters(
 }
 
 /// What a copy of the function with `signature`, in `tree`, is made for, in
-/// the order its `ConstArguments` hold them: each type parameter, `<T>`,
-/// then each `const` parameter. `Some` is where one that stands for a type
+/// the order its `ConstArguments` hold them: each type parameter of its
+/// owner (`fn Box<T>::name`), each of its own, `<T>`, then each `const`
+/// parameter. `Some` is where one that stands for a type
 /// is named, `<T>` or `const T: type`; `None` is a `const` value.
 pub fn copy_parameters(
     tree: &ast::Tree,
     signature: ast::Signature,
 ) -> impl Iterator<Item = Option<Span>> {
-    let type_parameters = (tree.children.lists.items(signature.type_parameters))
+    let type_parameters = (tree.children.lists.items(signature.owner_parameters))
+        .chain(tree.children.lists.items(signature.type_parameters))
         .map(|parameter| Some(tree.children.names.span(parameter)));
     let const_parameters = (tree.children.lists.items(signature.parameters))
         .map(|parameter| tree.children.params[parameter])

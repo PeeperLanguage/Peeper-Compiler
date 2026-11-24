@@ -237,7 +237,7 @@ impl Decl {
     }
 }
 
-/// `fn Owner::name<T>(parameters) -> Result in origins where T: Bound { body }`, or with
+/// `fn Owner<U>::name<T>(parameters) -> Result in origins where T: Bound { body }`, or with
 /// `;` for a body defined elsewhere; an interface method has no body.
 /// Everything but the owner, the name and the body is its signature.
 #[derive(Clone, Copy, Debug)]
@@ -257,6 +257,10 @@ pub struct Function {
 /// of the type `Type::Owner`.
 #[derive(Clone, Copy, Debug)]
 pub struct Signature {
+    /// `T` in `fn Box<T>::name`: the names given to the type parameters of
+    /// the type the function is for. A copy is made for them, before its
+    /// own, as for those.
+    pub owner_parameters: List<Name>,
     pub type_parameters: List<Name>,
     pub parameters: List<Param>,
     pub result: Option<Id<Type>>,
@@ -264,6 +268,14 @@ pub struct Signature {
     /// After `where`: what the types and `const` values a call gives must
     /// satisfy.
     pub constraints: List<Constraint>,
+}
+
+impl Signature {
+    /// How many type parameters a copy is made for: its owner's, then its
+    /// own.
+    pub fn type_parameter_count(&self) -> usize {
+        self.owner_parameters.len() + self.type_parameters.len()
+    }
 }
 
 /// `T: Shape` or `T: Sized(8)` after `where`: the `subject`, a type

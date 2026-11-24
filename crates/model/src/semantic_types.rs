@@ -12,6 +12,7 @@ use std::ops::Index;
 use rustc_hash::FxHashMap;
 
 use crate::ConstArguments;
+use crate::DeclarationCopy;
 use crate::DefId;
 use crate::constant::Value;
 use crate::constant::integer_text;
@@ -29,7 +30,7 @@ pub enum ConstArgument {
     Value(CheckedConstant),
 }
 
-/// A struct's functions that are an interface's methods, by its place in
+/// A type's functions that are an interface's methods, by its place in
 /// `Types`'s list of them: the table of an interface reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImplementationId(u32);
@@ -192,16 +193,16 @@ pub enum Type {
     /// an `InterfaceReference` to this type, or this type for a `self` taken
     /// whole. The declaration is its identity; the method names stay in it.
     /// A value of it, an owned interface, is laid out as an
-    /// `InterfaceReference`: the address of the struct it took and that
-    /// struct's table. The struct is moved into a hidden variable of the
-    /// block, which the value holds a `&mut` loan on, so it lives as long as
-    /// its struct.
+    /// `InterfaceReference`: the address of the value it took and that
+    /// value's table. The value is moved into a hidden variable of the
+    /// block, which the interface holds a `&mut` loan on, so it lives as long
+    /// as that value.
     Interface {
         definition: DefId,
         methods: Box<[TypeId]>,
     },
     /// `&Shape`, or `&mut Shape` when `mutable`: a view of a value of any
-    /// struct type with the methods of the `interface`: its address and the
+    /// type with the methods of the `interface`: its address and the
     /// table of those methods, in the interface's order. The loan rules hold
     /// for it as for a reference (`Type::borrows`).
     InterfaceReference {
@@ -309,6 +310,16 @@ impl Type {
             _ => None,
         }
     }
+
+    /// What a copy of a declared type is given, `i32` in `Box<i32>`, which
+    /// its functions' copies are given for its parameters (`fn Box<T>::name`);
+    /// `ConstArguments::NONE` for any other type.
+    pub fn arguments(&self) -> ConstArguments {
+        match *self {
+            Type::Named { arguments, .. } | Type::Struct { arguments, .. } => arguments,
+            _ => ConstArguments::NONE,
+        }
+    }
 }
 
 /// A type's fields (`Type::members`): the declaration that names them, and
@@ -377,7 +388,7 @@ pub struct Types {
     /// Each implementation's functions, in its interface's order, by
     /// `ImplementationId`; the checker adds one at the first conversion of
     /// a reference to its struct to a reference to its interface.
-    implementations: Vec<Box<[DefId]>>,
+    implementations: Vec<Box<[DeclarationCopy]>>,
     /// Each list of `const` arguments, by `ConstArguments`, the empty one
     /// first.
     argument_lists: Vec<Box<[ConstArgument]>>,
@@ -505,7 +516,7 @@ impl Types {
     }
 
     /// `Some(whether one is mutable)` for a type whose values hold loans: a
-    /// reference, a slice, an owned interface (on the struct it took), or a
+    /// reference, a slice, an owned interface (on the value it took), or a
     /// struct or array with one in a field or element, however deep.
     #[deny(
         clippy::wildcard_enum_match_arm,

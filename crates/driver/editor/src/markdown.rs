@@ -67,9 +67,7 @@ pub(crate) fn declaration_hover(
             let signature = written(tree.blocks.span(*body).start);
             (format!("{signature} {{ {HIDDEN} }}"), None)
         }
-        (ast::Decl::Type(declared), _)
-            if matches!(tree.types[declared.ty], ast::Type::Struct { .. }) =>
-        {
+        (ast::Decl::Type(declared), _) => {
             let mut facts = written(span.end).to_string();
             write_functions(tree, declared.name, from_elsewhere, &mut facts);
             (facts, None)
@@ -91,7 +89,7 @@ pub(crate) fn declaration_hover(
         metadata.doc_comment,
     )
 }
-/// Writes to `facts` each function of the struct named `owner` in `tree`,
+/// Writes to `facts` each function of the type named `owner` in `tree`,
 /// its body as `HIDDEN`, after a blank line; only the exported ones when
 /// `exported_only`. A type's functions are declared in the type's module,
 /// where its name names one declaration, so the written name finds them.

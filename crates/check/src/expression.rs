@@ -287,7 +287,9 @@ impl ThirBuilder<'_, '_> {
                     Expr::INVALID
                 }
                 ast::Expr::Path(path) => {
-                    let symbol = self.checker.resolve_path(path);
+                    // A function as a value is refused, so a type's
+                    // arguments before it are not needed.
+                    let symbol = self.checker.resolve_path(path).map(|(symbol, _)| symbol);
                     self.check_symbol_value(symbol, span)
                 }
                 ast::Expr::Call {

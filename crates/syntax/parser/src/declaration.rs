@@ -498,6 +498,7 @@ impl Parser {
             }
         }
         Signature {
+            owner_parameters: List::EMPTY,
             type_parameters,
             parameters,
             result,
@@ -509,15 +510,30 @@ impl Parser {
 
 /// Reads `fn name<T>(parameters) -> Result in origins where T: Bound`, with `Owner::`
 /// before the name for a function of the type `Owner`, followed by a body,
-/// or by `;` for a function defined elsewhere.
+/// or by `;` for a function defined elsewhere. A generic type's function
+/// names its type's parameters after the type: `fn Box<T>::name`.
 fn function_decl(p: &mut Parser, metadata: Metadata) -> Id<Decl> {
     let start = p.next().span.start;
-    let owner = (p.at(TokenKind::Ident) && p.ahead(1).kind == TokenKind::ColonColon).then(|| {
+    // `Box::` or `Box<T>::`; `Name<T>(` is a generic function's own name.
+    let mut after = 1;
+    if p.ahead(1).kind == TokenKind::Less {
+        after = 2;
+        while matches!(p.ahead(after).kind, TokenKind::Ident | TokenKind::Comma) {
+            after += 1;
+        }
+        after += usize::from(p.ahead(after).kind == TokenKind::Greater);
+    }
+    let owned = p.at(TokenKind::Ident) && p.ahead(after).kind == TokenKind::ColonColon;
+    let (owner, owner_parameters) = if owned {
         let owner = p.name();
+        let parameters = p.type_parameters();
         p.next();
-        owner
-    });
-    let (name, signature) = p.named_signature();
+        (Some(owner), parameters)
+    } else {
+        (None, List::EMPTY)
+    };
+    let (name, mut signature) = p.named_signature();
+    signature.owner_parameters = owner_parameters;
     let body = match p.tok().kind {
         TokenKind::Semicolon => {
             p.end();

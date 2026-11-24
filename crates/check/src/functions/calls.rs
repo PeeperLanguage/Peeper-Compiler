@@ -39,6 +39,7 @@ impl builder::ThirBuilder<'_, '_> {
         let tree = &self.checker.module().ast;
         let callee_span = tree.exprs.span(callee);
         let mut receiver = None;
+        let mut written_owner = None;
         let found = match tree.exprs[callee] {
             ast::Expr::Name => {
                 let symbol = match self.resolve(callee_span) {
@@ -58,7 +59,8 @@ impl builder::ThirBuilder<'_, '_> {
                 self.function_called(symbol, callee_span)
             }
             ast::Expr::Path(path) => {
-                let symbol = self.checker.resolve_path(path);
+                let (symbol, given) = self.checker.resolve_path(path).unzip();
+                written_owner = given.flatten();
                 self.function_called(symbol, callee_span)
             }
             ast::Expr::Selector { value, field } => match self.method(value, field, callee_span) {
@@ -69,7 +71,8 @@ impl builder::ThirBuilder<'_, '_> {
                 // Each copy finds the function: the arguments are checked
                 // for their own errors only.
                 Some(None) => {
-                    self.call_found(None, None, callee_span, type_arguments, arguments, span);
+                    let (types, arguments) = (type_arguments, arguments);
+                    self.call_found(None, None, None, callee_span, types, arguments, span);
                     return thir::Expr::UNDECIDED;
                 }
                 None => None,
@@ -83,6 +86,7 @@ impl builder::ThirBuilder<'_, '_> {
         self.call_found(
             found,
             receiver,
+            written_owner,
             callee_span,
             type_arguments,
             arguments,
@@ -92,11 +96,15 @@ impl builder::ThirBuilder<'_, '_> {
 
     /// The call at `span` of `found`, the callee written at `callee_span`
     /// and its type, with `type_arguments` and the written `arguments`,
-    /// after `receiver`'s for a method (`check_call`). `None` was reported.
+    /// after `receiver`'s for a method (`check_call`), or after
+    /// `written_owner`, the type written before a path's function
+    /// (`Box::<i32>::name`). `None` was reported.
+    #[expect(clippy::too_many_arguments, reason = "each is one fact of the call")]
     pub(crate) fn call_found(
         &mut self,
         found: Option<(Callee, semantic_types::TypeId)>,
         receiver: Option<Id<thir::Expr>>,
+        written_owner: Option<semantic_types::TypeId>,
         callee_span: Span,
         type_arguments: List<ast::Type>,
         arguments: &[Id<ast::Expr>],
@@ -135,11 +143,16 @@ impl builder::ThirBuilder<'_, '_> {
                     && generics::first_copy_parameter(tree, declared.signature).is_some() =>
             {
                 let early = &mut checked_early;
+                // The type that gives the owner's type parameters.
+                let owner_type = receiver
+                    .map(|receiver| self.body.exprs[receiver].ty)
+                    .or(written_owner);
                 let copied = self.copy_called(
                     definition,
                     type_arguments,
                     arguments,
                     first,
+                    owner_type,
                     &mut const_places,
                     early,
                     span,
@@ -361,7 +374,7 @@ impl builder::ThirBuilder<'_, '_> {
         if self.checker.types[ty].is_decided_per_copy() {
             return Some(None);
         }
-        let Some(definition) = self.checker.types[ty].definition() else {
+        let Some(definition) = self.checker.functions_of(ty) else {
             if ty != semantic_types::TypeId::INVALID {
                 let message = format!("`{}` has no functions", self.checker.type_text(ty));
                 self.checker

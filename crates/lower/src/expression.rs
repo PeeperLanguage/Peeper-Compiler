@@ -3,8 +3,6 @@
 
 use arena::Id;
 use bigint::Limbs;
-use model::ConstArguments;
-use model::DeclarationCopy;
 use model::constant;
 use model::layout;
 use model::mir;
@@ -1038,13 +1036,7 @@ impl Lowering<'_> {
         // In the interface's method types `self` is `&Shape` or an owned
         // `Shape`; both pass an address, as a call through the table does.
         let table = (methods.iter().zip(signatures))
-            .map(|(&definition, &signature)| {
-                let copy = DeclarationCopy {
-                    definition,
-                    arguments: ConstArguments::NONE,
-                };
-                (copy, self.signature(signature))
-            })
+            .map(|(&copy, &signature)| (copy, self.signature(signature)))
             .collect();
         let table = self.global(mir::Global::Functions(table));
         self.interface_words(reference, table, place, span);
@@ -1052,7 +1044,7 @@ impl Lowering<'_> {
 
     /// `&borrowed` or `&mut borrowed` as the slice or interface reference
     /// type `ty`, at `to`: a loan of the place, and for a slice its two
-    /// words, for an interface reference the struct's address and table. A
+    /// words, for an interface reference the value's address and table. A
     /// reference is one register (`lower_expr`).
     fn lower_borrow(
         &mut self,
@@ -1085,7 +1077,7 @@ impl Lowering<'_> {
                 let address = self.borrow(elements, size, mutable, &mir::SLICE_WORDS, span);
                 self.slice_words(address, length, to, span);
             }
-            // An interface's struct lent again as an interface reference, under a
+            // An interface's value lent again as an interface reference, under a
             // new loan: what an interface reference views (the place ends by
             // going through it, so its two words are before that), or what an
             // owned interface took (behind its own two words).
@@ -1093,7 +1085,7 @@ impl Lowering<'_> {
                 semantic_types::Type::Interface { .. },
                 semantic_types::Type::InterfaceReference { .. },
             ) => {
-                let (words, struct_place) = match place.steps.last() {
+                let (words, viewed) = match place.steps.last() {
                     Some(mir::Step::Through { .. }) => (
                         mir::Place {
                             root: place.root,
@@ -1106,8 +1098,8 @@ impl Lowering<'_> {
                         place.then(mir::Step::Through { shared: false }),
                     ),
                 };
-                // Only the program knows which struct it views.
-                let address = self.borrow(struct_place, None, mutable, &mir::REFERENCE_WORDS, span);
+                // Only the program knows which type's value it views.
+                let address = self.borrow(viewed, None, mutable, &mir::REFERENCE_WORDS, span);
                 let table_place = self.second_word(words);
                 let table = self.load(mir::Class::Pointer, table_place, span);
                 self.interface_words(address, table, to, span);

@@ -101,15 +101,23 @@ impl builder::ThirBuilder<'_, '_> {
         let given: Vec<Id<ast::Expr>> = std::iter::once(subject)
             .chain(tree.children.lists.items(arguments))
             .collect();
-        let symbol = match tree.exprs[bound] {
+        let (symbol, written_owner) = match tree.exprs[bound] {
             ast::Expr::Path(path) => self.checker.resolve_path(path),
-            _ => self.resolve(bound_span),
+            _ => self.resolve(bound_span).map(|symbol| (symbol, None)),
         }?;
         match symbol {
             thir::Symbol::Function(_) => {
                 let outer = std::mem::replace(&mut self.in_constant, true);
                 let found = self.function_called(Some(symbol), bound_span);
-                let checked = self.call_found(found, None, bound_span, List::EMPTY, &given, span);
+                let checked = self.call_found(
+                    found,
+                    None,
+                    written_owner,
+                    bound_span,
+                    List::EMPTY,
+                    &given,
+                    span,
+                );
                 self.in_constant = outer;
                 if checked.ty == semantic_types::TypeId::INVALID {
                     return None; // reported

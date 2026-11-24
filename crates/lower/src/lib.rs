@@ -576,7 +576,7 @@ impl Lowering<'_> {
 
     /// The pointers in a value of the type `ty` that may hold a loan, with
     /// the words a message names each by: a reference, a slice, an
-    /// interface reference or an owned interface (on the struct it took) is
+    /// interface reference or an owned interface (on the value it took) is
     /// one, at its start; a struct's fields' and an array's elements' are
     /// each at theirs.
     fn holders(&self, ty: semantic_types::TypeId) -> Vec<mir::Holder> {

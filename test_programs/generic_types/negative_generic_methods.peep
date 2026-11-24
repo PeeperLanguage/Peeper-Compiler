@@ -1,0 +1,33 @@
+// `fn Box<T>::name`: the type's parameters are each given a name. A call
+// that does not say what one is writes it after the type's name.
+
+struct Box<T> { value: T }
+
+struct Square { side: i32 }
+
+fn Box::plain(&self) -> i32 { //~ error[T0006]: `Box` takes 1 type argument, but 0 were given
+    return 1;
+}
+
+fn Box<T, U>::extra(&self) -> i32 { //~ error[T0006]: `Box` takes 1 type argument, but 2 were given
+    return 1;
+}
+
+fn Square<T>::wrong(&self) -> i32 { //~ error[T0006]: `Square` takes no type arguments
+    return 1;
+}
+
+fn Box<T>::wide(&self) -> i32 {
+    return self.value; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+}
+
+fn Box<T>::tag() -> i32 {
+    return 9;
+}
+
+fn main() {
+    let c = Box::<bool>.{ value = true };
+    c.wide(); //~ label: in `Box::wide<bool>`, the copy made here
+    Box::tag(); //~ error[T0004]: the arguments of `Box::tag` do not say what its `T` is: write it at the call, `Box::<...>::tag(...)`
+    Box::<i32, bool>::tag(); //~ error[T0006]: `Box` takes 1 type argument, but 2 were given
+}

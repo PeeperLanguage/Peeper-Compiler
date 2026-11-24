@@ -30,7 +30,7 @@ struct Wrong<T> {
     other: Missing, //~ error[T0002]: unknown type `Missing`
 }
 
-fn Box::Get(&self) -> T { //~ error[T0043]: functions of generic types are not supported yet
+fn Box::Get(&self) -> T { //~ error[T0006]: `Box` takes 1 type argument, but 0 were given
     return self.value;
 }
 

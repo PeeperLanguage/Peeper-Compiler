@@ -219,13 +219,25 @@ impl Checker<'_> {
         if written.len() == count {
             return Some(written);
         }
+        self.report_type_argument_count(name, count, written.len(), span);
+        None
+    }
+
+    /// Reports the type `name`, which takes `count` type arguments, given
+    /// `given` at `span`.
+    pub(crate) fn report_type_argument_count(
+        &mut self,
+        name: &str,
+        count: usize,
+        given: usize,
+        span: Span,
+    ) {
         let message = if count == 0 {
             format!("`{name}` takes no type arguments")
         } else {
-            crate::argument_count_message(name, "type argument", count, false, written.len())
+            crate::argument_count_message(name, "type argument", count, false, given)
         };
         self.error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
-        None
     }
 
     /// Moves what checking `copy` reported in its declaration's module,

@@ -176,6 +176,8 @@ impl<'t> Dumper<'t> {
                         let mut nested: Vec<Item> = self.metadata(f.metadata).into_iter().collect();
                         let owner = f.owner.map(|owner| Item::Leaf("owner type", owner.span));
                         nested.extend(owner);
+                        let owner_parameters = f.signature.owner_parameters;
+                        nested.extend(self.names("declared name", owner_parameters));
                         nested.extend(self.signature(Some(f.name), f.signature));
                         nested.extend(f.body.map(Item::Block));
                         ("function declaration", None, span, nested)

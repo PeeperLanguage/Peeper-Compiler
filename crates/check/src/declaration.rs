@@ -567,10 +567,12 @@ impl Checker<'_> {
                         .expect("a declaration is being checked");
                     let declaration =
                         model::program::declaration(self.modules, checking.definition);
-                    let owner = match declaration {
+                    let (owner, owner_parameters) = match declaration {
                         ast::Decl::Function(ast::Function {
-                            owner: Some(owner), ..
-                        }) => owner,
+                            owner: Some(owner),
+                            signature,
+                            ..
+                        }) => (owner, signature.owner_parameters.len()),
                         // An interface's method: `self` is the interface.
                         ast::Decl::Type(_) => {
                             return self.types.intern(Type::Named {
@@ -582,10 +584,24 @@ impl Checker<'_> {
                             unreachable!("only a type's function and an interface name `self`")
                         }
                     };
-                    let owner = self
-                        .scope()
-                        .owner_named(self.modules, owner.text(&tree.file));
-                    return owner.map_or(TypeId::INVALID, |owner| self.named_type(owner, span));
+                    let Some(owner) =
+                        (self.scope()).owner_named(self.modules, owner.text(&tree.file))
+                    else {
+                        return TypeId::INVALID;
+                    };
+                    if owner_parameters == 0 {
+                        return self.named_type(owner, span);
+                    }
+                    // `Box<T>` in `fn Box<T>::name`: its arguments are
+                    // what the copy is given for the owner's parameters,
+                    // which come first (`copy_parameters`).
+                    let given =
+                        self.types.arguments(checking.arguments)[..owner_parameters].to_vec();
+                    let arguments = self.types.const_arguments(&given);
+                    return self.types.intern(Type::Named {
+                        definition: owner,
+                        arguments,
+                    });
                 }
                 ast::Type::Name => return self.named_type_at(span),
                 ast::Type::Invalid => return TypeId::INVALID, // the parser reported it
@@ -595,7 +611,7 @@ impl Checker<'_> {
                 }
                 ast::Type::Path(_) => {
                     return match self.resolve_path(ty) {
-                        Some(symbol) => self.type_named_by(symbol, span),
+                        Some((symbol, _)) => self.type_named_by(symbol, span),
                         None => TypeId::INVALID, // reported
                     };
                 }

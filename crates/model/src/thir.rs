@@ -228,8 +228,8 @@ pub enum ExprKind {
     /// `@place`: the place's address as a raw pointer, which no loan
     /// follows; the place is as a `Borrow`'s.
     Address(Id<Expr>),
-    /// The reference to a struct as the interface reference `ty`, with the
-    /// struct's functions that are the interface's methods.
+    /// The reference to a value as the interface reference `ty`, with its
+    /// type's functions that are the interface's methods.
     ToInterface {
         reference: Id<Expr>,
         implementation: ImplementationId,
@@ -748,11 +748,9 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.out.push_str("interface(");
                 self.write_expr(*reference);
                 for &method in self.types.implementation(*implementation) {
-                    _ = write!(
-                        self.out,
-                        ", {}",
-                        (self.name_of)(Naming::Declaration(method))
-                    );
+                    let name = (self.name_of)(Naming::Declaration(method.definition)).to_string();
+                    let copy = self.types.copy_text(name, method.arguments, self.name_of);
+                    _ = write!(self.out, ", {copy}");
                 }
                 _ = write!(self.out, "):{}", self.types.text(*ty, self.name_of));
             }

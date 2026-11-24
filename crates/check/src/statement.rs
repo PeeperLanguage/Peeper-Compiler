@@ -125,8 +125,8 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
         let tree = &self.checker.module().ast;
         // Empty, so nothing is allocated, for a function without `const` parameters.
         let given = self.checker.types.arguments(arguments).to_vec();
-        // A `<T>` comes first (`copy_parameters`).
-        let mut given = given.into_iter().skip(signature.type_parameters.len());
+        // The type parameters come first (`copy_parameters`).
+        let mut given = given.into_iter().skip(signature.type_parameter_count());
         let mut types = types.iter();
         for parameter in tree.children.lists.items(signature.parameters) {
             let parameter = tree.children.params[parameter];

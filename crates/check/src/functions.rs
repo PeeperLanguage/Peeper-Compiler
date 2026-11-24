@@ -86,13 +86,16 @@ impl Checker<'_> {
             body,
             ..
         } = model::program::function_declaration(self.modules, definition);
-        // shortcut: a generic struct's functions are refused until a copy of
-        // one takes its owner's type arguments.
+        // `fn Box<T>::name` names each of the type's parameters.
         if let Some(written) = owner
             && let Some(owner) = (self.scope()).owner_named(self.modules, written.text(&tree.file))
-            && (model::program::declaration_copy_parameters(self.modules, owner).next()).is_some()
+            && let count = model::program::declaration_copy_parameters(self.modules, owner).count()
+            && let given = signature.owner_parameters.len()
+            && given != count
         {
-            return self.not_supported(written.span, "functions of generic types");
+            let name = written.text(&tree.file);
+            self.report_type_argument_count(name, count, given, written.span);
+            return semantic_types::TypeId::INVALID;
         }
         let symbol = model::program::extern_symbol(self.modules, definition);
         if let Err(span) = symbol {
@@ -243,7 +246,7 @@ impl Checker<'_> {
         let mut parameters = Vec::with_capacity(signature.parameters.len());
         let mut variadic = false;
         // Where the next `const` parameter is among those a copy is made for.
-        let mut copy_place = signature.type_parameters.len();
+        let mut copy_place = signature.type_parameter_count();
         for (position, parameter) in tree.children.lists.items(signature.parameters).enumerate() {
             let parameter = tree.children.params[parameter];
             if let Some(default) = parameter.default {
