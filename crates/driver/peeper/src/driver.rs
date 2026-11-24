@@ -198,7 +198,7 @@ impl<W: Write> Command<W> {
     /// it wrote; gives the program's exit code.
     fn execute_interpret(&mut self, program: &model::program::Program) -> u8 {
         let (results, ran) = compile::interpret(program, self.target);
-        let found = program.diagnostics.iter().chain(results.diagnostics());
+        let found = compile::reported(program, &results);
         let diagnostics: Vec<Diagnostic> = found.cloned().collect();
         if !self.print(&diagnostics) {
             return 1;
@@ -279,7 +279,7 @@ fn compile<'p>(
         );
         (Vec::new(), results)
     };
-    let found = program.diagnostics.iter().chain(results.diagnostics());
+    let found = compile::reported(program, &results);
     (found.cloned().collect(), ll, dumped)
 }
 

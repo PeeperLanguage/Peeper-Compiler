@@ -159,7 +159,7 @@ fn run(files: HashMap<String, String>) -> Value {
         let output: Vec<Value> = ran.output.iter().map(piece).collect();
         json!({ "output": output, "exit_code": ran.exit_code })
     });
-    let found: Vec<Diagnostic> = all_diagnostics(&program, &results).cloned().collect();
+    let found: Vec<Diagnostic> = compile::reported(&program, &results).cloned().collect();
     let mut printed = Vec::new();
     printer::print(&mut printed, &found, Some(&lexer::highlights))
         .expect("writing to memory cannot fail");
@@ -212,14 +212,6 @@ fn at_place(files: HashMap<String, String>, file: &str, line: usize, column: usi
     json!({ "hover": hover, "definition": definition })
 }
 
-/// Every diagnostic of `program` and `results`, the loader's first.
-fn all_diagnostics<'a>(
-    program: &'a model::program::Program,
-    results: &'a compile::Results,
-) -> impl Iterator<Item = &'a Diagnostic> {
-    program.diagnostics.iter().chain(results.diagnostics())
-}
-
 /// Each diagnostic of `program` and `results`: its `severity`, `code` and full
 /// `message`, its primary `place` (null when it has none) and the `related`
 /// places; a place has its `file`, its `start` and `end`, and its own
@@ -233,7 +225,7 @@ fn diagnostics_json(program: &model::program::Program, results: &compile::Result
             "message": label.message,
         })
     };
-    let entries = all_diagnostics(program, results).map(|diagnostic| {
+    let entries = compile::reported(program, results).map(|diagnostic| {
         let severity = match diagnostic.code.severity {
             Severity::Error => "error",
             Severity::Warning => "warning",

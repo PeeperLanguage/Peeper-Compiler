@@ -157,12 +157,11 @@ impl Server<'_> {
     ) -> Result<(), BoxError> {
         let program = project::load(&project, &self.open_files);
         let mut checked = self.checked.remove(&key).unwrap_or_default();
-        let mut all: Vec<&diagnostics::Diagnostic> = program.diagnostics.iter().collect();
         // A program that cannot be checked keeps the last compile for the next.
         if program.checkable {
             checked.recompile(&program);
-            all.extend(checked.results.diagnostics());
         }
+        let all = compile::reported(&program, &checked.results).collect();
         let (published, fix_all) = self.publish(all, &checked.published, file, &project.root)?;
         checked.published = published;
         checked.fix_all = fix_all;

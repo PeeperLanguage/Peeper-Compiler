@@ -214,6 +214,21 @@ pub fn interpret(
     (results, Some(interpreted))
 }
 
+/// What a compile of `program` reports, loading's diagnostics first, then
+/// the check's in `results`. A program that cannot be checked has only
+/// loading's, whatever `results` an editor kept. While a module's tree has
+/// a hole, the check's are left out too: most would follow from the hole,
+/// and they come once it is filled; they stay in `results`, for the next
+/// compile that reuses them.
+pub fn reported<'a>(
+    program: &'a model::program::Program,
+    results: &'a Results,
+) -> impl Iterator<Item = &'a Diagnostic> {
+    let shown = program.checkable && program.modules.iter().all(|module| module.ast.complete);
+    let checked = results.diagnostics().filter(move |_| shown);
+    program.diagnostics.iter().chain(checked)
+}
+
 /// What a compile does beyond checking and lowering (`run`).
 #[derive(Default)]
 pub struct Options {
@@ -237,9 +252,9 @@ pub struct Options {
 /// function's bodies at once. Each module constant goes once checked, with
 /// its type and value, and last the module's remaining facts, none unless
 /// `options.record_facts`. Integers as wide as a pointer (`isize`, `usize`) have
-/// `target`'s `pointer_bits` bits. A program loading found an error in
-/// (`Program::checkable`) is not checked: its errors would follow from
-/// those, so it finds nothing. `use_output` is a `dyn`, so that this and
+/// `target`'s `pointer_bits` bits. A program with a missing module or an
+/// import cycle (`Program::checkable`) is not checked: its errors would
+/// follow from those, so it finds nothing. `use_output` is a `dyn`, so that this and
 /// the checking and lowering it runs are built once, here, not again in each
 /// crate that calls it with a closure of its own.
 pub fn run(
@@ -349,8 +364,7 @@ pub fn run(
         found.loan_summaries = checked.loan_summaries.clone();
     }
     let mut entry_point = None;
-    // A syntax error the parser read past is the loader's, and leaves a
-    // whole tree, so the loader's errors count too.
+    // A syntax error is the loader's, so the loader's errors count too.
     if let Some(entry) = program.entry.filter(|_| options.require_main)
         && !program.diagnostics.iter().any(Diagnostic::is_error)
         && !results

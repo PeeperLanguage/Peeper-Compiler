@@ -380,7 +380,7 @@ pub fn load(project: &Project, open_files: &HashMap<PathBuf, impl AsRef<str> + S
         .iter()
         .filter_map(|path| modules.remove(path))
         .map(|mut loaded| {
-            checkable &= loaded.ast.complete && loaded.imports_complete;
+            checkable &= loaded.imports_complete;
             diagnostics.append(&mut loaded.diagnostics);
             loaded.into_module(&ids)
         })

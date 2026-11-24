@@ -1178,8 +1178,13 @@ fn answers_only_from_the_current_text() {
         "not checked yet"
     );
     server.check_pending().unwrap();
-    let broken = format!("{uses}fn (\n");
-    notify(&mut server, "textDocument/didOpen", &second, &broken);
+    // A syntax hole is checked around: hover answers from the current text.
+    let holed = format!("{uses}fn (\n");
+    notify(&mut server, "textDocument/didOpen", &second, &holed);
+    assert_eq!(hover(&server, &second), value("2"), "checked with a hole");
+    // A missing module stops the check: nothing is answered from the last.
+    let missing = uses.replace("shared:values", "shared:gone");
+    notify(&mut server, "textDocument/didOpen", &second, &missing);
     assert_eq!(
         hover(&server, &second),
         serde_json::Value::Null,

@@ -285,14 +285,24 @@ fn interpreted(text: &str) -> compile::Interpreted {
 }
 
 #[test]
-fn a_program_that_cannot_be_checked_does_not_start() {
-    let text = "fn main( {\n    let x: i32 = true;\n}\n";
+fn a_program_with_a_syntax_hole_does_not_start() {
+    let text = "fn Half( {\n}\n\nfn main() {\n    let x: i32 = true;\n}\n";
     let program = loaded(files(&[("main.peep", text)]));
     let target = Machine::named(TARGET).expect("the target is a machine");
     let (results, interpreted) = compile::interpret(&program, target);
-    assert!(!program.checkable, "loading found the syntax error");
     assert!(interpreted.is_none());
-    assert_eq!(results.diagnostics().count(), 0, "only loading's errors");
+    let codes = |found: &mut dyn Iterator<Item = &Diagnostic>| -> Vec<&'static str> {
+        found.map(|diagnostic| diagnostic.code.id).collect()
+    };
+    // Checked, so an editor has its facts, but only the syntax error is
+    // reported until the hole is filled.
+    assert!(program.checkable);
+    assert!(codes(&mut results.diagnostics()).contains(&"T0001"));
+    let reported = codes(&mut compile::reported(&program, &results));
+    assert!(
+        reported.iter().all(|code| code.starts_with('P')),
+        "{reported:?}"
+    );
 }
 
 #[test]

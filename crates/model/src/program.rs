@@ -355,11 +355,12 @@ pub struct Program {
     /// load reads every module again; what a compile finds is kept per
     /// module instead (`compile::Results`), so an unchanged module can reuse it.
     pub diagnostics: Vec<Diagnostic>,
-    /// Whether the program can be checked: every module's text is all in its
-    /// tree, every import brings in its module, and no import cycle was found.
-    /// Checking with a hole in a tree or a missing import would only add
-    /// reports of it. A syntax error the parser read past, such as a missing
-    /// `;` at a line end, leaves no hole.
+    /// Whether the program can be checked: every import brings in its
+    /// module, and no import cycle was found; a missing module would only
+    /// add reports of it. A tree with a hole (`ast::Tree::complete`) is
+    /// checked, so an editor has its facts while a line is half typed, but
+    /// what the check reports waits until the hole is gone
+    /// (`compile::reported`).
     pub checkable: bool,
     /// The project folder the program was loaded from (`Project::root`),
     /// which panic messages name its files from, so a program is the same

@@ -293,7 +293,9 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   (`check_once`). The `compile` crate runs a compile: it walks the
   modules, reuses unchanged ones and lowers each body. `Checker::new`
   collects the scopes of all modules before any is checked.
-  Programs with syntax or import errors are not checked.
+  Programs with a missing module or an import cycle are not checked. One
+  with a syntax hole is checked, for an editor's facts, but what the check
+  finds is reported only once the hole is filled (`compile::reported`).
 - The model is a hybrid. Across modules: the program's order, so imported
   declarations are always ready (import cycles are already errors), and
   independent modules can run on separate threads (not yet: `compile` walks
