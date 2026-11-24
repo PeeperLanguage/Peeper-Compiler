@@ -18,6 +18,25 @@ use source::SourceFile;
 use source::Span;
 use tree::ast;
 
+/// Whose name a scope entry is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Owner {
+    /// The module's own: a top-level declaration or an import.
+    Module,
+    /// A function of the type that declaration declares (`fn Point::name`).
+    Type(DefId),
+}
+
+impl Owner {
+    /// What messages call the place its names are in.
+    pub(crate) fn noun(self) -> &'static str {
+        match self {
+            Owner::Module => "module",
+            Owner::Type(_) => "type",
+        }
+    }
+}
+
 /// A place that holds declarations, and where each name is written. A module
 /// has one for its top-level declarations, imports and type functions. A name
 /// it does not hold is looked up next among its parent's exported names.
@@ -25,12 +44,11 @@ pub struct Scope<'p> {
     /// The module whose scope comes next: the prelude (`core:global`), for
     /// every module but the prelude.
     pub parent: Option<ModuleId>,
-    /// Each name, keyed by its owner and its text: no owner for a top-level
-    /// name, the type's declaration for `fn Point::name`. The text is the
+    /// Each name, keyed by its owner and its text. The text is the
     /// program's own, so a lookup builds no string. Fx hashing: every name a
     /// body uses that is not a local is looked up here, and the default hash
     /// costs about 1% of a compile.
-    names: FxHashMap<(Option<DefId>, &'p str), (Symbol, Span)>,
+    names: FxHashMap<(Owner, &'p str), (Symbol, Span)>,
 }
 
 impl<'p> Scope<'p> {
@@ -42,7 +60,7 @@ impl<'p> Scope<'p> {
     }
 
     /// What `name` of `owner` stands for in this scope alone.
-    pub fn get(&self, owner: Option<DefId>, name: &str) -> Option<Symbol> {
+    pub fn get(&self, owner: Owner, name: &str) -> Option<Symbol> {
         self.names.get(&(owner, name)).map(|&(symbol, _)| symbol)
     }
 
@@ -55,7 +73,7 @@ impl<'p> Scope<'p> {
         modules: &[model::program::Module],
         name: &str,
     ) -> Option<DefId> {
-        match self.get(None, name) {
+        match self.get(Owner::Module, name) {
             Some(Symbol::Type(definition)) if has_functions(modules, definition) => {
                 Some(definition)
             }
@@ -64,7 +82,7 @@ impl<'p> Scope<'p> {
     }
 
     /// Every name of `owner` with what it stands for, in no order.
-    pub(crate) fn symbols(&self, owner: Option<DefId>) -> impl Iterator<Item = (&'p str, Symbol)> {
+    pub(crate) fn symbols(&self, owner: Owner) -> impl Iterator<Item = (&'p str, Symbol)> {
         (self.names.iter())
             .filter(move |((of, _), _)| *of == owner)
             .map(|(&(_, name), &(symbol, _))| (name, symbol))
@@ -74,7 +92,7 @@ impl<'p> Scope<'p> {
     /// already in keeps its first meaning, and gives where that was written.
     pub(crate) fn declare(
         &mut self,
-        owner: Option<DefId>,
+        owner: Owner,
         name: &'p str,
         symbol: Symbol,
         span: Span,
@@ -154,15 +172,14 @@ pub fn collect<'p>(
             return None; // missing after a syntax error
         }
         let first = scope.declare(owner, name, symbol, span).err()?;
-        let place = if owner.is_some() { "type" } else { "module" };
-        Some(report_redeclared(file, name, place, span, first))
+        Some(report_redeclared(file, name, owner.noun(), span, first))
     };
     // The loader already reported aliases used twice and kept the first.
     for import in &module.imports {
         if let Some((name, span)) = import.name(module, modules) {
             diagnostics.extend(declare(
                 &mut scope,
-                None,
+                Owner::Module,
                 name,
                 Symbol::Module(import.module),
                 span,
@@ -187,7 +204,7 @@ pub fn collect<'p>(
         };
         diagnostics.extend(declare(
             &mut scope,
-            None,
+            Owner::Module,
             name.text(file),
             symbol,
             name.span,
@@ -229,7 +246,7 @@ pub fn collect<'p>(
         let symbol = Symbol::Function(definition(index));
         diagnostics.extend(declare(
             &mut scope,
-            Some(owner_type),
+            Owner::Type(owner_type),
             name.text(file),
             symbol,
             name.span,
@@ -245,6 +262,7 @@ mod tests {
     use model::program::Import;
     use model::program::ImportKind;
 
+    use super::Owner;
     use super::collect;
     use crate::testing::module;
     use model::thir::Symbol;
@@ -272,10 +290,13 @@ mod tests {
         let mut diagnostics = Vec::new();
         let scope = collect(ModuleId::from_index(1), &modules, &mut diagnostics);
         assert_eq!(
-            scope.get(None, "A"),
+            scope.get(Owner::Module, "A"),
             Some(Symbol::Constant(definition(1, 1)))
         );
-        assert_eq!(scope.get(None, "utils"), Some(Symbol::Module(utils)));
+        assert_eq!(
+            scope.get(Owner::Module, "utils"),
+            Some(Symbol::Module(utils))
+        );
         let messages: Vec<_> = diagnostics
             .iter()
             .map(|d| (d.code.id, d.message.as_str(), d.labels.len()))

@@ -9,6 +9,7 @@ use source::Span;
 
 use crate::Checker;
 use crate::generics;
+use crate::scope::Owner;
 
 impl Checker<'_> {
     /// The functions of the struct `structure` that are the methods of the
@@ -60,7 +61,7 @@ impl Checker<'_> {
             let name = method.name.text(file);
             let function = match self.module_checks[owner.module.index()]
                 .scope
-                .get(Some(owner), name)
+                .get(Owner::Type(owner), name)
             {
                 Some(thir::Symbol::Function(function)) => Some(function),
                 _ => None,

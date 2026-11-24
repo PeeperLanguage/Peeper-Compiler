@@ -91,6 +91,7 @@ use model::thir::FactKind;
 use model::thir::Symbol;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
+use scope::Owner;
 use scope::Scope;
 use source::Span;
 use tree::ast;
@@ -659,10 +660,10 @@ impl<'p> Checker<'p> {
         }
         let in_prelude = || {
             self.prelude()?
-                .get(None, name)
+                .get(Owner::Module, name)
                 .filter(|&symbol| self.prelude_shares(name, symbol))
         };
-        self.scope().get(None, name).or_else(in_prelude)
+        self.scope().get(Owner::Module, name).or_else(in_prelude)
     }
 
     /// What the path written as the type expression `path` stands for:
@@ -707,9 +708,9 @@ impl<'p> Checker<'p> {
                 }
                 _ => None,
             };
-            let (place, module) = match (symbol, owner) {
-                (Symbol::Module(imported), _) => ("module", imported),
-                (_, Some(owner)) => ("type", owner.module),
+            let (module, owner) = match (symbol, owner) {
+                (Symbol::Module(imported), _) => (imported, Owner::Module),
+                (_, Some(owner)) => (owner.module, Owner::Type(owner)),
                 (Symbol::Type(_) | Symbol::Builtin(_) | Symbol::TypeArgument { .. }, None) => {
                     let message = format!("`{head}` has no functions");
                     self.error(diagnostics::INVALID_OPERATION, message, head_span);
@@ -722,23 +723,21 @@ impl<'p> Checker<'p> {
                 }
             };
             let member_span = tree.types.span(member);
-            let found = self.member(module, owner, place, head, member_span)?;
+            let found = self.member(module, owner, head, member_span)?;
             (symbol, head, head_span) = (found, tree.file.slice(member_span), member_span);
         }
         Some(symbol)
     }
 
     /// What the name written at `span` stands for among the names of `owner`
-    /// in `module`: the module's own names when `owner` is `None`, else the
-    /// functions of the type `owner`. `place` and `head` name where, for
-    /// messages: "module `utils`", "type `Point`". An unknown name is
-    /// reported with the nearest one; another module's name is reachable
-    /// only if it starts with an upper case letter.
+    /// in `module`: the module's own names, or the functions of a type.
+    /// `head` names where, for messages: "module `utils`", "type `Point`".
+    /// An unknown name is reported with the nearest one; another module's
+    /// name is reachable only if it starts with an upper case letter.
     pub(crate) fn member(
         &mut self,
         module: ModuleId,
-        owner: Option<DefId>,
-        place: &str,
+        owner: Owner,
         head: &str,
         span: Span,
     ) -> Option<Symbol> {
@@ -753,7 +752,7 @@ impl<'p> Checker<'p> {
                 std::iter::empty(),
                 declared.filter(|declared| !elsewhere || model::program::is_exported(declared)),
             );
-            let message = format!("unknown name `{name}` in {place} `{head}`");
+            let message = format!("unknown name `{name}` in {} `{head}`", owner.noun());
             self.report_unknown(diagnostics::UNDEFINED_NAME, span, message, meant);
             return None;
         };
@@ -794,9 +793,9 @@ impl<'p> Checker<'p> {
         let prelude = self
             .prelude()
             .into_iter()
-            .flat_map(|scope| scope.symbols(None));
+            .flat_map(|scope| scope.symbols(Owner::Module));
         let exported = prelude.filter(|&(name, symbol)| self.prelude_shares(name, symbol));
-        self.scope().symbols(None).chain(exported)
+        self.scope().symbols(Owner::Module).chain(exported)
     }
 
     /// Whether every module sees the prelude's `name`, which stands for

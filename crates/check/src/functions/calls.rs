@@ -18,6 +18,7 @@ use tree::ast;
 use crate::builder;
 use crate::generics;
 use crate::scope;
+use crate::scope::Owner;
 
 impl builder::ThirBuilder<'_, '_> {
     /// `callee(arguments)`, written at `span`; a pipe gives its value as the
@@ -350,7 +351,7 @@ impl builder::ThirBuilder<'_, '_> {
             && let Some(definition) = self.checker.types[interface].definition()
             && let text = name.text(&self.checker.module().ast.file)
             && (self.checker.module_checks[definition.module.index()].scope)
-                .get(Some(definition), text)
+                .get(Owner::Type(definition), text)
                 .is_none()
         {
             return self.interface_method(value, interface, name).map(Some);
@@ -369,13 +370,8 @@ impl builder::ThirBuilder<'_, '_> {
             return None;
         };
         let head = self.checker.type_text(ty);
-        let symbol = self.checker.member(
-            definition.module,
-            Some(definition),
-            "type",
-            &head,
-            name.span,
-        )?;
+        let symbol =
+            (self.checker).member(definition.module, Owner::Type(definition), &head, name.span)?;
         let (callee, signature) = self.function_called(Some(symbol), span)?;
         let Callee::Function(function) = callee else {
             unreachable!("a type's member is a function")
@@ -416,7 +412,7 @@ impl builder::ThirBuilder<'_, '_> {
             // Another module's private ones cannot be called from here.
             let elsewhere = definition.module != self.checker.current_module();
             let functions = (self.checker.module_checks[definition.module.index()].scope)
-                .symbols(Some(definition))
+                .symbols(Owner::Type(definition))
                 .map(|(function, _)| function)
                 .filter(|function| !elsewhere || model::program::is_exported(function));
             let meant = scope::nearest(text, names(), functions);

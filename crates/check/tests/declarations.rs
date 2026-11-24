@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use check::Checker;
+use check::scope::Owner;
 use check::scope::collect;
 use model::ConstArguments;
 use model::DeclarationCopy;
@@ -226,39 +227,42 @@ fn declarations_and_imports() {
     // A declaration's place counts top-level declarations only: `main`'s
     // body `const` does not move `later`.
     assert_eq!(
-        scope.get(None, "main"),
+        scope.get(Owner::Module, "main"),
         Some(Symbol::Function(definition(2, 0)))
     );
     assert_eq!(
-        scope.get(None, "later"),
+        scope.get(Owner::Module, "later"),
         Some(Symbol::Function(definition(2, 1)))
     );
     assert_eq!(
-        scope.get(None, "Limit"),
+        scope.get(Owner::Module, "Limit"),
         Some(Symbol::Constant(definition(2, 2)))
     );
     assert_eq!(
-        scope.get(None, "Point"),
+        scope.get(Owner::Module, "Point"),
         Some(Symbol::Type(definition(2, 3)))
     );
-    assert_eq!(scope.get(None, "utils"), Some(Symbol::Module(utils)));
     assert_eq!(
-        scope.get(None, "length"),
+        scope.get(Owner::Module, "utils"),
+        Some(Symbol::Module(utils))
+    );
+    assert_eq!(
+        scope.get(Owner::Module, "length"),
         None,
         "a method is not a module name"
     );
-    let point = Some(definition(2, 3));
+    let point = Owner::Type(definition(2, 3));
     assert_eq!(
         scope.get(point, "origin"),
         Some(Symbol::Function(definition(2, 5)))
     );
     assert_eq!(
-        scope.get(None, "origin"),
+        scope.get(Owner::Module, "origin"),
         None,
         "a type's function is not a module name"
     );
     assert_eq!(
-        scope.get(None, "global"),
+        scope.get(Owner::Module, "global"),
         None,
         "the prelude is not copied in"
     );
@@ -274,13 +278,13 @@ fn a_type_function_needs_a_struct_of_its_module() {
     let modules = [module("app:main", text, Vec::new())];
     let mut diagnostics = Vec::new();
     let scope = collect(ModuleId::from_index(0), &modules, &mut diagnostics);
-    let point = Some(definition(0, 1));
+    let point = Owner::Type(definition(0, 1));
     assert_eq!(
         scope.get(point, "a"),
         Some(Symbol::Function(definition(0, 0)))
     );
     assert_eq!(
-        scope.get(None, "a"),
+        scope.get(Owner::Module, "a"),
         Some(Symbol::Function(definition(0, 9)))
     );
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();

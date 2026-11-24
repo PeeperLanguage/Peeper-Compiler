@@ -2,6 +2,7 @@
 //! prelude's print functions, so no later phase knows of them.
 
 use crate::builder;
+use crate::scope::Owner;
 use model::constant;
 use model::semantic_types;
 use model::thir;
@@ -227,7 +228,7 @@ fn library_call(
     // prelude itself is checked with no other.
     let checker = &mut *builder.checker;
     let prelude = checker.prelude().unwrap_or(checker.scope());
-    let declared = match prelude.get(None, name) {
+    let declared = match prelude.get(Owner::Module, name) {
         Some(thir::Symbol::Function(definition)) => {
             Some((definition, checker.function_type(definition, span)))
         }
