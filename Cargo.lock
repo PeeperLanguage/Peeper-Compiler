@@ -482,6 +482,7 @@ dependencies = [
  "serde_json",
  "source",
  "test_programs",
+ "token",
  "tree",
 ]
 

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,6 +22,8 @@ use lsp_types::Url;
 use serde_json::json;
 use source::SourceFile;
 use source::Span;
+use token::TokenKind;
+use tree::ast;
 use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
 
@@ -28,6 +31,7 @@ use crate::DEBOUNCE;
 use crate::OpenFile;
 use crate::convert::lsp_diagnostics;
 use crate::convert::position;
+use crate::host;
 use crate::serve_connection;
 use crate::server::Server;
 use editor::facts;
@@ -1192,15 +1196,123 @@ fn answers_only_from_the_current_text() {
     );
 }
 
-/// Each test program is checked as an editor opens it, file by file, with
-/// no panic: only the editor's compile records facts, so nothing else
-/// checks what it does with them.
+/// What a name is written as, for the names hover gives nothing for yet,
+/// sorted. The rest must all have a hover. A kind goes once each of its names
+/// has one.
+const KINDS_WITHOUT_HOVER: [&str; 14] = [
+    "attribute",         // means nothing to look up: stays
+    "called with a dot", // of an interface, or in a generic body
+    "field declaration",
+    "field in a struct literal",
+    "function's type parameter",
+    "import alias",
+    "interface method declaration",
+    "origin after `in`",
+    "owner in `fn Owner::`",
+    "owner's type parameter",
+    "parameter of a function without a body",
+    "parameter taking a type",
+    "read with a dot",
+    "type's type parameter",
+];
+
+/// Which of `KINDS_WITHOUT_HOVER` each name of `tree` is written as, by its
+/// span; a name of no such kind is left out.
+fn kinds_without_hover(tree: &ast::Tree) -> HashMap<Span, &'static str> {
+    let mut kinds = HashMap::new();
+    let children = &tree.children;
+    let lists = &children.lists;
+    for import in &tree.imports {
+        kinds.extend(import.alias.map(|alias| (alias.span, "import alias")));
+    }
+    for attribute in children.attributes.ids() {
+        kinds.insert(children.attributes[attribute].name.span, "attribute");
+    }
+    for field in children.fields.ids() {
+        kinds.insert(children.fields[field].name.span, "field declaration");
+    }
+    for value in children.field_values.ids() {
+        let name = children.field_values[value].name.span;
+        kinds.insert(name, "field in a struct literal");
+    }
+    for expression in tree.exprs.ids() {
+        if let ast::Expr::Selector { field, .. } = tree.exprs[expression] {
+            kinds.insert(field.span, "read with a dot");
+        }
+    }
+    for expression in tree.exprs.ids() {
+        if let ast::Expr::Call { callee, .. } = tree.exprs[expression]
+            && let ast::Expr::Selector { field, .. } = tree.exprs[callee]
+        {
+            kinds.insert(field.span, "called with a dot");
+        }
+    }
+    for ty in tree.types.ids() {
+        if let ast::Type::Interface { methods } = tree.types[ty] {
+            for method in lists.items(methods) {
+                let name = tree.decls[method].name().span;
+                kinds.insert(name, "interface method declaration");
+            }
+        }
+    }
+    for declaration in tree.decls.ids() {
+        let named = match tree.decls[declaration] {
+            ast::Decl::Function(function) => {
+                let signature = function.signature;
+                kinds.extend(
+                    function
+                        .owner
+                        .map(|owner| (owner.span, "owner in `fn Owner::`")),
+                );
+                if function.body.is_none() {
+                    let parameters = lists.items(signature.parameters);
+                    let names = parameters.filter_map(|parameter| children.params[parameter].name);
+                    let kind = "parameter of a function without a body";
+                    kinds.extend(names.map(|name| (name.span, kind)));
+                }
+                vec![
+                    (signature.origins, "origin after `in`"),
+                    (signature.owner_parameters, "owner's type parameter"),
+                    (signature.type_parameters, "function's type parameter"),
+                ]
+            }
+            ast::Decl::Type(written) | ast::Decl::Alias(written) => {
+                vec![(written.type_parameters, "type's type parameter")]
+            }
+            ast::Decl::Const { .. } => continue,
+        };
+        for (names, kind) in named {
+            kinds.extend(
+                lists
+                    .items(names)
+                    .map(|name| (children.names.span(name), kind)),
+            );
+        }
+    }
+    for parameter in children.params.ids() {
+        let parameter = children.params[parameter];
+        if let Some(name) = parameter.name
+            && parameter.constant
+            && let ast::Type::Type = tree.types[parameter.ty]
+        {
+            kinds.insert(name.span, "parameter taking a type");
+        }
+    }
+    kinds
+}
+
+/// Each test program is checked as an editor opens it, file by file, and
+/// hovered at each of its names, with no panic: only the editor's compile
+/// records facts, so nothing else checks what it does with them. In a program
+/// without errors each name has a hover, but for `KINDS_WITHOUT_HOVER`.
 #[test]
-fn checks_every_test_program() {
+fn checks_and_hovers_every_test_program() {
     let projects = std::env::temp_dir().join(format!("peeper-lsp-programs-{}", std::process::id()));
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
     let (connection, _client) = Connection::memory();
     let mut panicked = Vec::new();
+    let mut unexplained = Vec::new();
+    let mut open_kinds = HashSet::new();
     for program in test_programs::all() {
         let folder = projects.join(&program.name);
         program.write_project(&folder);
@@ -1217,6 +1329,29 @@ fn checks_every_test_program() {
                 server.apply_notification(open).unwrap();
                 server.check_pending().unwrap();
             }
+            for (name, _) in &program.sources {
+                let path = project::canonical_path(&folder.join("src").join(name)).unwrap();
+                let Some((checked, module)) = server.modules_of(&path).next() else {
+                    assert!(program.has_errors(), "{path:?} was not checked");
+                    continue;
+                };
+                let file = &module.ast.file;
+                let kinds = kinds_without_hover(&module.ast);
+                let (tokens, _) = lexer::scan(file);
+                for token in tokens.iter().filter(|token| token.kind == TokenKind::Ident) {
+                    let (line, column) = file.utf16_position(token.span.start as usize);
+                    let modules = [(&checked.found, module)];
+                    let hover = editor::hover(&modules, line, column, host().pointer_bits);
+                    if hover.is_some() || program.has_errors() {
+                        continue;
+                    }
+                    let written = file.slice(token.span);
+                    match kinds.get(&token.span) {
+                        Some(&kind) => _ = open_kinds.insert(kind),
+                        None => unexplained.push(format!("{path:?}:{line}: {written}")),
+                    }
+                }
+            }
         };
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(check)).is_err() {
             panicked.push(program.name);
@@ -1225,8 +1360,12 @@ fn checks_every_test_program() {
     _ = std::fs::remove_dir_all(&projects);
     assert!(
         panicked.is_empty(),
-        "the editor's check panicked on {panicked:?}"
+        "the editor's check or hover panicked on {panicked:?}"
     );
+    assert!(unexplained.is_empty(), "no hover: {unexplained:#?}");
+    let mut open_kinds: Vec<&str> = open_kinds.into_iter().collect();
+    open_kinds.sort_unstable();
+    assert_eq!(open_kinds, KINDS_WITHOUT_HOVER, "a kind is closed or new");
 }
 
 /// A name after `where` is a local of its own function, though another
