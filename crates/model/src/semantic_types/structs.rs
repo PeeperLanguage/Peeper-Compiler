@@ -47,9 +47,8 @@ impl Type {
         matches!(self, Type::Struct { .. } | Type::Named { .. })
     }
 
-    /// What a name after `.` can mean on the type (docs/feature-front.md,
-    /// 5.1): its fields, for a struct. A type with members can also have
-    /// functions with it as owner.
+    /// What a name after `.` can mean on the type: its fields, for a struct.
+    /// A type with members can also have functions with it as owner.
     pub fn members(&self) -> Option<Members<'_>> {
         match self {
             Type::Struct {

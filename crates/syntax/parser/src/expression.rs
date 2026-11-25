@@ -160,16 +160,6 @@ impl Parser {
     pub(crate) fn start_of(&self, id: Id<Expr>) -> u32 {
         self.tree.exprs.span(id).start
     }
-
-    /// Whether the name at the current token begins a path or a type rather
-    /// than standing alone: `::` follows it, or `.{`, or type arguments that
-    /// `::` or `.{` follow.
-    fn starts_path(&self) -> bool {
-        match self.ahead(1).kind {
-            TokenKind::ColonColon => true,
-            first => RULES.after_path_rule(first, self.ahead(2).kind).is_some(),
-        }
-    }
 }
 
 /// Reads `self`, the name of a type's function's first parameter.
@@ -181,7 +171,12 @@ fn self_name(p: &mut Parser) -> Id<Expr> {
 /// (`a::B`, `Box::<T>::new`) or what a feature reads after one
 /// (`Point.{...}`).
 pub(crate) fn name_or_path(p: &mut Parser) -> Id<Expr> {
-    if !p.starts_path() {
+    // `::` follows it, or `.{`, or type arguments that `::` or `.{` follow.
+    let starts_path = match p.ahead(1).kind {
+        TokenKind::ColonColon => true,
+        first => RULES.after_path_rule(first, p.ahead(2).kind).is_some(),
+    };
+    if !starts_path {
         return p.leaf(Expr::Name);
     }
     let path = p.expression_path();

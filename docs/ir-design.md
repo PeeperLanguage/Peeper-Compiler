@@ -52,7 +52,7 @@ scheduled per declaration, on demand (Zig, Rust), not module by module.
   MIR keep their own node types: a tree and a graph have different shapes.
   Changed 2026-11-13: the syntax tree and the operator kinds left `model`
   for the `tree` crate (`crates/syntax/tree`), so the parser does not
-  depend on `model` (`docs/feature-front.md`, section 9).
+  depend on `model`.
   (Until 2026-10-17 this was an `ir` crate, with the tree in `ast` and THIR in
   `thir`.)
 - **decided** Order: this design first, then a thin program end to end, then one

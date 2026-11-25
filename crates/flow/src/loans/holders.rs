@@ -259,15 +259,6 @@ impl<'b> Holders<'b> {
         Id::from_index(holder)
     }
 
-    /// The holders of `slot` whose offset is in `bytes`.
-    fn slot_holders(&self, slot: Id<Slot>, bytes: &Range<u64>) -> Range<usize> {
-        let holders = &self.body.slots[slot].holders;
-        let first = holders.partition_point(|holder| holder.offset < bytes.start);
-        let end = holders.partition_point(|holder| holder.offset < bytes.end);
-        let start = self.holders_of_slot(slot).start;
-        start + first..start + end
-    }
-
     /// The holders a `return` ending `block` hands back, used there, and
     /// the `return`'s span; none when the result holds no loan, as a raw
     /// pointer does not.
@@ -301,7 +292,12 @@ impl<'b> Holders<'b> {
                 start..start
             }
             Root::Slot(slot) => {
-                self.slot_holders(slot, &self.first_level(place.steps, width).span())
+                let bytes = self.first_level(place.steps, width).span();
+                let holders = &self.body.slots[slot].holders;
+                let first = holders.partition_point(|holder| holder.offset < bytes.start);
+                let end = holders.partition_point(|holder| holder.offset < bytes.end);
+                let start = self.holders_of_slot(slot).start;
+                start + first..start + end
             }
             Root::At(pointer) => self.operand_holders(pointer),
             Root::Result => 0..0, // the caller's memory, reached by no reference here

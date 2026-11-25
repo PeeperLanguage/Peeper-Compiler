@@ -111,7 +111,14 @@ impl Scanner<'_> {
             }
         }
         if self.pos == start {
-            self.report_illegal();
+            self.pos += next_char_width(&self.bytes[start..]);
+            let message = format!("illegal character {}", quote(&self.bytes[start..self.pos]));
+            self.report(
+                Span::new(start, self.pos),
+                diagnostics::UNEXPECTED_CHARACTER,
+                message,
+                "remove or replace this character",
+            );
         }
     }
 
@@ -365,18 +372,6 @@ impl Scanner<'_> {
             label,
         );
         self.emit(kind, start);
-    }
-
-    fn report_illegal(&mut self) {
-        let start = self.pos;
-        self.pos += next_char_width(&self.bytes[start..]);
-        let message = format!("illegal character {}", quote(&self.bytes[start..self.pos]));
-        self.report(
-            Span::new(start, self.pos),
-            diagnostics::UNEXPECTED_CHARACTER,
-            message,
-            "remove or replace this character",
-        );
     }
 
     /// Reads an operator, or reads nothing when none starts here.

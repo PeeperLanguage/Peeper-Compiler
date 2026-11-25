@@ -118,7 +118,23 @@ fn load(project: &project::Project, files: HashMap<String, String>) -> model::pr
 fn check(files: HashMap<String, String>) -> Value {
     let program = match project_of(&files) {
         Ok(project) => load(&project, files),
-        Err(message) => return json!([manifest_entry(&message)]),
+        // It has no code, as the command line's has none, and its place is
+        // the file's start: `manifest` reports no position.
+        Err(message) => {
+            let start = json!({ "line": 1, "column": 1 });
+            return json!([{
+                "severity": "error",
+                "code": "",
+                "message": message,
+                "place": {
+                    "file": manifest::FILE_NAME,
+                    "start": start,
+                    "end": start,
+                    "message": "",
+                },
+                "related": [],
+            }]);
+        }
     };
     let target = Machine::named(TARGET).expect("the target is a machine");
     let results = compile::run(
@@ -242,20 +258,6 @@ fn diagnostics_json(program: &model::program::Program, results: &compile::Result
         })
     });
     Value::Array(entries.collect())
-}
-
-/// `message`, why peeper.toml gives no project, as an entry of `diagnostics_json`. It
-/// has no code, as the command line's has none, and its place is the file's
-/// start: `manifest` reports no position.
-fn manifest_entry(message: &str) -> Value {
-    let start = json!({ "line": 1, "column": 1 });
-    json!({
-        "severity": "error",
-        "code": "",
-        "message": message,
-        "place": { "file": manifest::FILE_NAME, "start": start, "end": start, "message": "" },
-        "related": [],
-    })
 }
 
 /// The 1-based line and UTF-16 column of `offset` in `file`.

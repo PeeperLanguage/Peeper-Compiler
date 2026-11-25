@@ -501,7 +501,10 @@ impl Types {
             return id;
         }
         let id = TypeId(u32::try_from(self.types.len()).expect("fewer than 2^32 types"));
-        let open = self.holds_open(&ty);
+        // A type parameter or undecided, or a part or value of it is open.
+        let open = matches!(ty, Type::Parameter { .. } | Type::Undecided)
+            || self.parts(&ty).any(|part| self.is_open(part))
+            || self.values(&ty).any(|value| self.value_open(value));
         self.types.push(Entry {
             ty: ty.clone(),
             open,
@@ -882,14 +885,6 @@ impl Types {
             && self.parts(a).count() == self.parts(b).count()
             && (self.parts(a).zip(self.parts(b)))
                 .all(|(a, b)| source::grow_stack(|| self.could_be_same(a, b)))
-    }
-
-    /// Whether the type `ty`, about to be added, is open: it is a type
-    /// parameter or undecided, or a part or value of it is open.
-    fn holds_open(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Parameter { .. } | Type::Undecided)
-            || self.parts(ty).any(|part| self.is_open(part))
-            || self.values(ty).any(|value| self.value_open(value))
     }
 
     /// Whether `a` and `b` are of one kind, so their parts (`parts`) pair up

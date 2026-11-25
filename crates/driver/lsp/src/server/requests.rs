@@ -68,7 +68,15 @@ impl Server<'_> {
             return Response::new_ok(id, location);
         }
         let hover = editor::hover(&modules, line, column, host().pointer_bits);
-        Response::new_ok(id, hover.and_then(markdown_hover))
+        let hover = hover.and_then(|value| {
+            let contents = HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value,
+            });
+            let range = None;
+            serde_json::to_value(Hover { contents, range }).ok()
+        });
+        Response::new_ok(id, hover)
     }
 
     /// The module read from `file` in each program last checked that holds
@@ -133,18 +141,6 @@ impl Server<'_> {
         actions.extend(fix_all.map(CodeActionOrCommand::CodeAction));
         Response::new_ok(id, actions)
     }
-}
-
-/// A hover answer holding `value`, Markdown.
-pub(crate) fn markdown_hover(value: String) -> Option<serde_json::Value> {
-    let hover = Hover {
-        contents: HoverContents::Markup(MarkupContent {
-            kind: MarkupKind::Markdown,
-            value,
-        }),
-        range: None,
-    };
-    serde_json::to_value(hover).ok()
 }
 
 /// The answer to the request `id` whose parameters are not what it takes.

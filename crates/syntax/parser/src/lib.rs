@@ -270,8 +270,15 @@ impl Parser {
     /// between the last token read and the current one: an illegal character
     /// makes no token, so the parser's error would only repeat it.
     pub(crate) fn fail(&mut self, d: Diagnostic) {
-        if !self.recovering && !self.after_lexical_error() {
-            self.errors.push(d);
+        if !self.recovering {
+            let next = self.tok().span.start;
+            let after_lexical_error = self.errors[..self.lex_errors].iter().any(|e| {
+                let span = e.labels[0].span;
+                self.last_end <= span.start && span.end <= next
+            });
+            if !after_lexical_error {
+                self.errors.push(d);
+            }
         }
         self.recovering = true;
         self.tree.complete = false; // `sync` skips what follows
@@ -283,14 +290,6 @@ impl Parser {
         if !self.recovering {
             self.errors.push(d);
         }
-    }
-
-    fn after_lexical_error(&self) -> bool {
-        let next = self.tok().span.start;
-        self.errors[..self.lex_errors].iter().any(|e| {
-            let span = e.labels[0].span;
-            self.last_end <= span.start && span.end <= next
-        })
     }
 
     pub(crate) fn expect(&mut self, kind: TokenKind) -> Option<Token> {
