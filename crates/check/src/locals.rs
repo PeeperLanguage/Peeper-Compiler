@@ -171,7 +171,7 @@ impl builder::ThirBuilder<'_, '_> {
                 {
                     functions::bodies::constant_refusal(&types[checked.ty])
                 } else {
-                    "this value cannot be worked out at compile time yet"
+                    "this value cannot be worked out at compile time"
                 };
                 let mut diagnostic =
                     Diagnostic::new(diagnostics::INVALID_OPERATION, message).label(&file, span, "");

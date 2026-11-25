@@ -56,7 +56,7 @@ fn check_range_step(
 /// without a suffix takes the other end's type, or `T` when a
 /// `range[T]` is `expected`; the step is of the range type's step type
 /// and not a constant zero (`check_range_step`). A range without both
-/// ends is not supported yet.
+/// ends is not supported.
 pub(crate) fn check_range(
     builder: &mut builder::ThirBuilder<'_, '_>,
     written: ast::WrittenRange,

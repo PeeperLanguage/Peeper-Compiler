@@ -132,14 +132,14 @@ fn errors_are_located() {
         ("T0002", "unknown type `Missing`", "Missing"),
         ("T0021", "`utils` is a module, not a type", "utils"),
         ("T0002", "`q` is not a parameter", "q"),
-        ("T0043", "default parameters are not supported yet", "1"),
+        ("T0043", "default parameters are not supported", "1"),
         (
             "T0043",
-            "struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported yet",
+            "struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported",
             "P",
         ),
         ("T0021", "`a` is a value, not a type", "a"),
-        ("T0043", "string types are not supported yet", "string"),
+        ("T0002", "unknown type `string`", "string"),
         (
             "P0005",
             "only a type's function takes `self`: `fn Point::name(&self)`",
@@ -193,7 +193,7 @@ fn a_malformed_extern_is_reported() {
         ("P0005", shape, "#[extern(\"d\")]"),
         (
             "T0043",
-            "struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported yet",
+            "struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported",
             "P",
         ),
     ]);

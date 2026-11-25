@@ -853,10 +853,10 @@ impl<'p> Checker<'p> {
         self.report(diagnostic);
     }
 
-    /// Reports syntax the checker does not handle yet, such as `what` =
+    /// Reports syntax the checker does not handle, such as `what` =
     /// "reference types".
     pub(crate) fn not_supported(&mut self, span: Span, what: &str) -> TypeId {
-        let message = format!("{what} are not supported yet");
-        self.error(diagnostics::NOT_SUPPORTED_YET, message, span)
+        let message = format!("{what} are not supported");
+        self.error(diagnostics::NOT_SUPPORTED, message, span)
     }
 }

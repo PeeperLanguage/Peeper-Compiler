@@ -675,7 +675,7 @@ is accepted, and a caller's check changes when the body does. It may not
 store a reference to the function's own storage (T0036) or to what that
 parameter points to, which would then hold itself (T0007). A store two
 pointers deep is refused (T0043, "storing a reference here is not
-supported yet"): it would outlive what it borrows unseen. A function whose
+supported"): it would outlive what it borrows unseen. A function whose
 summary stores may not be called through its address, as a function value
 or an interface's method (T0043), since that call has no summary. The
 checker runs a body's loan check when it builds it (`check_loans`), and

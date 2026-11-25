@@ -341,9 +341,9 @@ impl Checker<'_> {
 /// Why a constant cannot hold a value of the type `ty`.
 pub(crate) fn constant_refusal(ty: &semantic_types::Type) -> &'static str {
     match ty {
-        semantic_types::Type::Struct { .. } => "a constant cannot hold a struct yet",
-        semantic_types::Type::Array { .. } => "a constant cannot hold an array yet",
-        semantic_types::Type::Range { .. } => "a constant cannot hold a range yet",
+        semantic_types::Type::Struct { .. } => "a constant cannot hold a struct",
+        semantic_types::Type::Array { .. } => "a constant cannot hold an array",
+        semantic_types::Type::Range { .. } => "a constant cannot hold a range",
         _ if ty.borrows() == Some(true) => {
             "a constant cannot hold a mutable reference, as all its uses would share one value"
         }

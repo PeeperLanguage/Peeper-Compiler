@@ -127,7 +127,7 @@ fn main() {
     let wide: f64 = Id(1); //~ error[T0001]: mismatched types: expected `f64`, found `i32`
     let shape: Shape = Square.{ side = 1 };
     Id(Nothing()); //~ error[T0004]: this expression has no value to pass
-    Id(shape); //~ error[T0043]: owned interfaces as type arguments are not supported yet
+    Id(shape); //~ error[T0043]: owned interfaces as type arguments are not supported
 }
 
 fn Twice<T, T>(value: T) -> T { //~ error[T0003]: `T` is already declared in this function

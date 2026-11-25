@@ -154,7 +154,7 @@ tokens! {
         CString = "c string",
         /// A character literal: one character in single quotes.
         ///
-        /// Not supported yet.
+        /// Not supported.
         ///
         /// ```peeper
         /// let letter = 'a';
@@ -162,7 +162,7 @@ tokens! {
         Char = "character",
         /// A byte literal: one byte in single quotes, after `b`.
         ///
-        /// Not supported yet.
+        /// Not supported.
         ///
         /// ```peeper
         /// let letter = b'a';
@@ -207,7 +207,7 @@ tokens! {
         ///
         /// `x |> f(a)` calls `f(x, a)`. The call must be of a function, not a method.
         ///
-        /// Not supported yet.
+        /// Not supported.
         ///
         /// ```peeper
         /// let doubled = 21 |> times(2); // times(21, 2)
@@ -390,7 +390,7 @@ tokens! {
         Else = "else",
         /// Declares a type whose value is one of its cases.
         ///
-        /// Not supported yet.
+        /// Not supported.
         ///
         /// ```peeper
         /// enum Shape {
@@ -433,7 +433,7 @@ tokens! {
         If = "if",
         /// Declares an interface: the methods a type must have.
         ///
-        /// Not supported yet.
+        /// Not supported.
         ///
         /// ```peeper
         /// iface Shape {
@@ -463,7 +463,7 @@ tokens! {
         In = "in",
         /// Tests whether a value is a given enum case.
         ///
-        /// Not supported yet.
+        /// Not supported.
         ///
         /// ```peeper
         /// if shape is Shape::Circle {
@@ -482,7 +482,7 @@ tokens! {
         Let = "let",
         /// Picks a block by which case a value is.
         ///
-        /// Not supported yet.
+        /// Not supported.
         Match = "match",
         /// Lets something change.
         ///
@@ -503,7 +503,7 @@ tokens! {
         None = "none",
         /// Gives the value on its left, or the one on its right when the left one is `none`.
         ///
-        /// Not supported yet.
+        /// Not supported.
         Orelse = "orelse",
         /// Stops the program.
         ///
@@ -581,7 +581,7 @@ tokens! {
         Where = "where",
         /// Gives an enum case its payload, in a value or a pattern.
         ///
-        /// Not supported yet.
+        /// Not supported.
         ///
         /// ```peeper
         /// let shape = Shape::Circle with 2.0;

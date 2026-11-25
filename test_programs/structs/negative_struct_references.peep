@@ -40,14 +40,14 @@ fn slice_through_shared(g: &Grid) {
 
 // Nothing follows a raw pointer to say what it may point into.
 fn pointer(p: *Pair) {
-    let read = p.*.first; //~ error[T0043]: raw pointers to structs holding references are not supported yet
+    let read = p.*.first; //~ error[T0043]: raw pointers to structs holding references are not supported
 }
 
 #[extern("takes")]
-fn takes(p: &Pair); //~ error[T0043]: references to structs holding references in `extern` functions are not supported yet
+fn takes(p: &Pair); //~ error[T0043]: references to structs holding references in `extern` functions are not supported
 
 #[extern("gives")]
-fn gives(p: Pair); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported yet
+fn gives(p: Pair); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
 
 // A struct of shared references lends no `&mut`.
 fn shared_only(p: Pair) -> &mut i32 in p { //~ error[T0016]: a `&mut` result cannot borrow from `p`, which holds only shared references
@@ -57,6 +57,6 @@ fn shared_only(p: Pair) -> &mut i32 in p { //~ error[T0016]: a `&mut` result can
 // Nothing to borrow from.
 fn made() -> Pair {} //~ error[T0016]: a result holding references needs a parameter that holds one
 
-const Held = Pair.{ first = &1, second = &2 }; //~ error[T0004]: a constant cannot hold a struct yet
+const Held = Pair.{ first = &1, second = &2 }; //~ error[T0004]: a constant cannot hold a struct
 
 fn main() {}

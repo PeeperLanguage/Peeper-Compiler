@@ -74,8 +74,8 @@ pub(super) fn function_value_errors<'b>(
         let Some(span) = span else {
             unreachable!("a table of functions is made to be used")
         };
-        let message = "a function that stores a reference through a parameter cannot be called through its address yet";
-        let error = Diagnostic::new(diagnostics::NOT_SUPPORTED_YET, message)
+        let message = "a function that stores a reference through a parameter cannot be called through its address";
+        let error = Diagnostic::new(diagnostics::NOT_SUPPORTED, message)
             .label(file, span, "")
             .note("a call through an address does not see what the function stores");
         diagnostics.push(error);
@@ -244,9 +244,9 @@ impl<'b> Loans<'b> {
         let span = holders.body.instructions.span(id);
         for StoreBehindPointer { reached, loans } in holders.stores_behind_pointers(held, id) {
             let Some(reached) = reached else {
-                let message = "storing a reference here is not supported yet";
+                let message = "storing a reference here is not supported";
                 let note = "the loan check follows a store only into a variable of this function or into what a parameter points to";
-                let error = Diagnostic::new(diagnostics::NOT_SUPPORTED_YET, message)
+                let error = Diagnostic::new(diagnostics::NOT_SUPPORTED, message)
                     .label(file, span, "")
                     .note(note);
                 errors.push((span.start, error));

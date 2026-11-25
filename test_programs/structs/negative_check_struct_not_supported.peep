@@ -6,7 +6,7 @@ struct Point {
 
 type Place = Point;
 
-enum Shape { //~ error[T0043]: enum declarations are not supported yet
+enum Shape { //~ error[T0043]: enum declarations are not supported
     Circle,
 }
 
@@ -16,9 +16,9 @@ struct Drawing {
 }
 
 #[extern("take")]
-fn take(point: Point); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported yet
+fn take(point: Point); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
 
 #[extern("give")]
-fn give() -> Place; //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported yet
+fn give() -> Place; //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
 
 fn main() {}

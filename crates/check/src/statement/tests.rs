@@ -317,11 +317,7 @@ fn errors_are_located() {
         ("T0004", "a shift count must be from 0 to 31", "40u8"),
         ("T0002", "unknown name `missing`", "missing"),
         ("T0004", "`utils` is a module, not a value", "utils"),
-        (
-            "T0043",
-            "functions as values are not supported yet",
-            "helper",
-        ),
+        ("T0043", "functions as values are not supported", "helper"),
         ("T0007", "cannot assign to immutable `m`", "m"),
         ("T0005", "`m` is not a function", "m"),
         ("T0002", "unknown name `Nope` in module `utils`", "Nope"),
@@ -354,7 +350,7 @@ fn errors_are_located() {
         ("T0002", "unknown name `alloc`", "alloc"),
         (
             "T0043",
-            "destructuring `let`s are not supported yet",
+            "destructuring `let`s are not supported",
             "let .{ first, second as renamed } = 1;",
         ),
         ("T0016", "`return` needs a value of type `i32`", "return;"),
@@ -363,7 +359,7 @@ fn errors_are_located() {
             "this function has no result, so `return` takes no value",
             "1",
         ),
-        ("T0043", "function types are not supported yet", "fn(i32)"),
+        ("T0043", "function types are not supported", "fn(i32)"),
     ]);
     assert_eq!(found, expected);
 }
@@ -539,7 +535,7 @@ fn a_panic_message_is_a_string_literal() {
          fn i() { panic missing; }",
     );
     assert_eq!(bodies, ["    panic \"stop\"\n"]);
-    let refused = "`panic` messages other than string literals are not supported yet";
+    let refused = "`panic` messages other than string literals are not supported";
     let found: Vec<(&str, &str)> = (found.iter())
         .map(|(_, message, text)| (message.as_str(), text.as_str()))
         .collect();

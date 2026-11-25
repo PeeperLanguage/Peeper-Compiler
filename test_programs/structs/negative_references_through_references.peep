@@ -140,7 +140,7 @@ fn PointerToPointer() {
     let mut holder = Holder.{ item = &z };
     let mut lent = &mut holder;
     let outer = &mut lent;
-    outer.*.item = &y; //~ error[T0043]: storing a reference here is not supported yet
+    outer.*.item = &y; //~ error[T0043]: storing a reference here is not supported
     println(holder.item.*);
 }
 

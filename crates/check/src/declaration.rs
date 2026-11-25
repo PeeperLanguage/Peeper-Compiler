@@ -432,7 +432,6 @@ impl Checker<'_> {
                 let message = format!("`{name}` needs the type of its values: `{name}[T]`");
                 self.error(diagnostics::INVALID_TYPE, message, span)
             }
-            None if let Some(what) = unsupported_type(name) => self.not_supported(span, what),
             None => {
                 let symbols = self.visible_symbols();
                 let types = symbols.filter(|&(_, symbol)| matches!(symbol, Symbol::Type(_)));
@@ -683,15 +682,5 @@ impl Checker<'_> {
             };
             self.not_supported(span, what)
         })
-    }
-}
-
-/// What to call the built-in type `name` in a "not supported yet" report, if
-/// it is one the checker does not handle yet.
-pub(crate) fn unsupported_type(name: &str) -> Option<&'static str> {
-    match name {
-        "string" => Some("string types"),
-        "byte" | "char" => Some("byte and char types"),
-        _ => None,
     }
 }

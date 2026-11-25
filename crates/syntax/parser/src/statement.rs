@@ -262,8 +262,8 @@ fn for_statement(p: &mut Parser) -> Id<Stmt> {
     p.add(start, Stmt::Loop { control, body })
 }
 
-/// Reads `break;` or `continue;`. Loop labels are not part of the language
-/// yet; a label is reported and skipped.
+/// Reads `break;` or `continue;`. Loop labels are not part of the language; a
+/// label is reported and skipped.
 fn jump_statement(p: &mut Parser) -> Id<Stmt> {
     let keyword = p.next();
     let t = p.tok();
@@ -272,13 +272,9 @@ fn jump_statement(p: &mut Parser) -> Id<Stmt> {
         p.repair(
             Diagnostic::new(
                 diagnostics::INVALID_STATEMENT,
-                format!("labeled {} is not supported yet", keyword.kind.text()),
+                format!("labeled {} is not supported", keyword.kind.text()),
             )
-            .label(
-                &p.tree.file,
-                t.span,
-                "loop labels are planned for a later release",
-            ),
+            .label(&p.tree.file, t.span, ""),
         );
     }
     p.end();
@@ -444,7 +440,7 @@ mod tests {
             ("if a {} else", "missing else body", None),
             ("for x in items", "missing for body", None),
             ("for a.b in x {}", "invalid loop variable", None),
-            ("break outer;", "labeled break is not supported yet", None),
+            ("break outer;", "labeled break is not supported", None),
             (
                 "let .{ a = b } = v;",
                 "a destructure field is renamed with `as`",

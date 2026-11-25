@@ -4,7 +4,7 @@
 // become writable from `&[]`, change element type.
 
 #[extern("takes")]
-fn takes(values: &[]i32); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported yet
+fn takes(values: &[]i32); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
 
 fn first(view: &[]i32) -> i32 {
     view[0] = 1; //~ error[T0007]: cannot assign to `view[0]` through shared slice `view`

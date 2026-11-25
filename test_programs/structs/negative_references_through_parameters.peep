@@ -89,14 +89,14 @@ fn SelfRecursion(h: &mut Holder, v: &i32, n: i32) {
 
 // shortcut: a store two pointers deep is not followed.
 fn PointerToPointer(outer: &mut &mut Holder, v: &i32) {
-    outer.*.item = v; //~ error[T0043]: storing a reference here is not supported yet
+    outer.*.item = v; //~ error[T0043]: storing a reference here is not supported
 }
 
 // A call through the interface's table would not show the store.
 fn ThroughInterface() {
     let z = 0;
     let mut holder = Holder.{ item = &z, value = 0 };
-    let setter: &mut Setter = &mut holder; //~ error[T0043]: a function that stores a reference through a parameter cannot be called through its address yet
+    let setter: &mut Setter = &mut holder; //~ error[T0043]: a function that stores a reference through a parameter cannot be called through its address
     setter.set(&z);
 }
 

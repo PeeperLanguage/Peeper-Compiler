@@ -7,7 +7,7 @@ use model::semantic_types;
 use model::thir;
 use source::Span;
 
-/// `?T` at `span`, which no check exists for yet.
+/// `?T` at `span`, which no check exists for.
 pub(crate) fn resolve_optional_type(
     checker: &mut Checker<'_>,
     span: Span,
@@ -15,7 +15,7 @@ pub(crate) fn resolve_optional_type(
     checker.not_supported(span, "optional types")
 }
 
-/// `value orelse fallback` at `span`, which no check exists for yet.
+/// `value orelse fallback` at `span`, which no check exists for.
 pub(crate) fn check_or_else(builder: &mut builder::ThirBuilder<'_, '_>, span: Span) -> thir::Expr {
     builder.checker.not_supported(span, "`orelse` fallbacks");
     thir::Expr::INVALID
@@ -37,8 +37,8 @@ mod tests {
         assert_eq!(
             found,
             [
-                ("optional types are not supported yet", "?i32"),
-                ("`orelse` fallbacks are not supported yet", "b orelse 1"),
+                ("optional types are not supported", "?i32"),
+                ("`orelse` fallbacks are not supported", "b orelse 1"),
             ]
         );
     }

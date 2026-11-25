@@ -11,7 +11,7 @@ fn main() {
     let p = @x;
     size_of(str); //~ error[P0011]: `str` is text of any length, so it has no fixed size
     size_of(cstr); //~ error[P0011]: `cstr` is C text of any length, so it has no fixed size
-    size_of(Shape); //~ error[T0043]: owned interfaces as type arguments are not supported yet
+    size_of(Shape); //~ error[T0043]: owned interfaces as type arguments are not supported
     size_of(x); //~ error[T0021]: `x` is a value, not a type
     size_of(1 + 2); //~ error[T0021]: `1 + 2` is a value, not a type
     size_of(Node, Node); //~ error[T0006]: `size_of` takes 1 argument, but 2 were given

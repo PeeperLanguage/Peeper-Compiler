@@ -93,10 +93,10 @@ fn TwoMuts() {
 
 // Nothing follows a raw pointer to say what it may point into.
 fn Pointer(p: *[2]&i32) {
-    println(p.*[0].*); //~ error[T0043]: raw pointers to arrays holding references are not supported yet
+    println(p.*[0].*); //~ error[T0043]: raw pointers to arrays holding references are not supported
 }
 
-fn PointerToReference(p: *&i32) {} //~ error[T0043]: raw pointers to references are not supported yet
+fn PointerToReference(p: *&i32) {} //~ error[T0043]: raw pointers to references are not supported
 
 // An interface reference prints nothing of its own yet.
 fn PrintShapes() {
@@ -109,7 +109,7 @@ fn PrintShapes() {
 fn TooMany(refs: &[4097]&i32) {} //~ error[P0011]: `[4097]&i32` holds more than 4096 references and slices
 
 #[extern("takes")]
-fn takes(refs: &[2]&i32); //~ error[T0043]: references to arrays holding references in `extern` functions are not supported yet
+fn takes(refs: &[2]&i32); //~ error[T0043]: references to arrays holding references in `extern` functions are not supported
 
 fn ImmutableView() {
     let numbers = [1]i32{ 1 };

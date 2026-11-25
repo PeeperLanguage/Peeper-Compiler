@@ -5,7 +5,7 @@ use crate::builder;
 use model::thir;
 use source::Span;
 
-/// A character literal at `span`, which no check exists for yet.
+/// A character literal at `span`, which no check exists for.
 pub(crate) fn check_char_literal(
     builder: &mut builder::ThirBuilder<'_, '_>,
     span: Span,
@@ -28,6 +28,6 @@ mod tests {
         let found: Vec<(&str, &str)> = (reported.iter())
             .map(|(_, message, text)| (message.as_str(), text.as_str()))
             .collect();
-        assert_eq!(found, [("character literals are not supported yet", "'x'")]);
+        assert_eq!(found, [("character literals are not supported", "'x'")]);
     }
 }
