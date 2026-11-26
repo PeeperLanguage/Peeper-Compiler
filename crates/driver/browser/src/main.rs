@@ -110,7 +110,7 @@ fn load(project: &project::Project, files: HashMap<String, String>) -> model::pr
     let library_files = (LIBRARY_FILES.iter())
         .map(|&(path, text)| (Path::new(LIBRARY_ROOT).join(path), text.to_string()));
     let open_files: HashMap<PathBuf, String> = page_files.chain(library_files).collect();
-    project::load(project, &open_files)
+    project::load(project, &open_files, None)
 }
 
 /// The diagnostics of the program `files` make up, as `peeper check` finds

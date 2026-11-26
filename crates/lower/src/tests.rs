@@ -30,7 +30,7 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
     assert!(parse.is_empty(), "{parse:?}");
     let modules = [model::program::Module {
         path: "app:main".to_string(),
-        ast,
+        ast: Arc::new(ast),
         imports: Vec::new(),
     }];
     let target = Machine::named(target).unwrap();

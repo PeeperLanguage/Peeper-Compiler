@@ -17,6 +17,7 @@ use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 use std::path::Prefix;
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::mpsc;
 
@@ -27,6 +28,7 @@ use packages::SOURCE_EXTENSION;
 use packages::file_of;
 use packages::import_path_of;
 use packages::is_source_file;
+use tree::ast::Tree;
 
 use crate::loading::Job;
 use crate::loading::load_module;
@@ -257,7 +259,14 @@ pub fn library_packages(
 /// keys, like `project`'s paths, are spelled as `canonical_path` spells them.
 /// Each `.peep` file of a package in it is loaded too, imported or not, so an
 /// editor checks the file it has open.
-pub fn load(project: &Project, open_files: &HashMap<PathBuf, impl AsRef<str> + Sync>) -> Program {
+///
+/// A file still holding the text it had in `previous`, a load of the same
+/// project, takes its tree from there instead of being parsed again.
+pub fn load(
+    project: &Project,
+    open_files: &HashMap<PathBuf, impl AsRef<str> + Sync>,
+    previous: Option<&Program>,
+) -> Program {
     let with_prelude = file_of(&project.packages, PRELUDE_PATH)
         .is_some_and(|file| file.is_file() || open_files.contains_key(&file));
     let workers = if cfg!(target_family = "wasm") {
@@ -288,6 +297,21 @@ pub fn load(project: &Project, open_files: &HashMap<PathBuf, impl AsRef<str> + S
     };
     let entry_path =
         (project.entry.as_ref()).map(|entry| import_path_of(&project.packages, entry).0);
+    // A file that gave a diagnostic is parsed again, which gives it again; an
+    // unreadable file's has no place, but its tree is not complete.
+    let unchanged: HashMap<&str, &Arc<Tree>> = previous.map_or_else(HashMap::new, |previous| {
+        let labels = previous
+            .diagnostics
+            .iter()
+            .flat_map(|diagnostic| &diagnostic.labels);
+        let reported: HashSet<&str> = labels.map(|label| label.file.path.as_str()).collect();
+        let trees = previous.modules.iter().map(|module| &module.ast);
+        trees
+            .filter(|tree| tree.complete && !reported.contains(tree.file.path.as_str()))
+            .map(|tree| (tree.file.path.as_str(), tree))
+            .collect()
+    });
+    let unchanged = &unchanged;
     let mut modules = HashMap::new();
     let (send_job, jobs) = mpsc::channel::<Job>();
     let jobs = Mutex::new(jobs);
@@ -307,7 +331,7 @@ pub fn load(project: &Project, open_files: &HashMap<PathBuf, impl AsRef<str> + S
                     // A panic goes to the main thread, which would
                     // otherwise wait for this module forever.
                     let loaded = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                        load_module(&project.packages, open_files, job, with_prelude)
+                        load_module(&project.packages, open_files, unchanged, job, with_prelude)
                     }));
                     _ = send_module.send(loaded);
                 }
@@ -342,7 +366,7 @@ pub fn load(project: &Project, open_files: &HashMap<PathBuf, impl AsRef<str> + S
             let loaded = if workers == 0 {
                 let job = jobs.lock().expect("no worker holds the lock").try_recv();
                 let job = job.expect("each pending module has a job");
-                load_module(&project.packages, open_files, job, with_prelude)
+                load_module(&project.packages, open_files, unchanged, job, with_prelude)
             } else {
                 // This thread holds `send_module`, so a receive always ends.
                 let loaded = done.recv().expect("this thread holds a sender");

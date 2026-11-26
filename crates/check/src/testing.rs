@@ -30,7 +30,7 @@ pub(crate) fn module(
     assert!(parse.is_empty(), "{parse:?}");
     model::program::Module {
         path: path.to_string(),
-        ast,
+        ast: Arc::new(ast),
         imports,
     }
 }

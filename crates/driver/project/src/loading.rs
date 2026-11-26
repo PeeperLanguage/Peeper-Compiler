@@ -28,7 +28,7 @@ use crate::path_text;
 /// has its place in the program's order.
 pub(crate) struct Loaded {
     pub(crate) path: String,
-    pub(crate) ast: Tree,
+    pub(crate) ast: Arc<Tree>,
     pub(crate) imports: Vec<(ImportKind, String)>, // with the imported module's path
     pub(crate) imports_complete: bool, // every written import names a module it brings in
     pub(crate) diagnostics: Vec<Diagnostic>,
@@ -41,11 +41,14 @@ pub(crate) struct Job {
 }
 
 /// Reads, parses and resolves the imports of one module, taking
-/// its text from `open_files` when it is open there. A file that cannot be
-/// read, or is not UTF-8, gets an empty tree and one error.
+/// its text from `open_files` when it is open there. A file whose text is
+/// that of its tree in `unchanged` (by file) takes that tree, and is not
+/// parsed again. A file that cannot be read, or is not UTF-8, gets an empty
+/// tree and one error.
 pub(crate) fn load_module(
     packages: &HashMap<String, PathBuf>,
     open_files: &HashMap<PathBuf, impl AsRef<str>>,
+    unchanged: &HashMap<&str, &Arc<Tree>>,
     job: Job,
     with_prelude: bool,
 ) -> Loaded {
@@ -62,7 +65,16 @@ pub(crate) fn load_module(
         text => text,
     };
     let (ast, diagnostics) = match text.map(String::from_utf8) {
-        Ok(Ok(text)) => parser::parse(&Arc::new(SourceFile::new(path, text))),
+        Ok(Ok(text))
+            if let Some(&tree) = unchanged.get(path.as_str())
+                && tree.file.text == text =>
+        {
+            (tree.clone(), Vec::new())
+        }
+        Ok(Ok(text)) => {
+            let (tree, errors) = parser::parse(&Arc::new(SourceFile::new(path, text)));
+            (Arc::new(tree), errors)
+        }
         Ok(Err(error)) => {
             // The text up to the bad byte is kept as is, so the error points at it.
             let at = error.utf8_error().valid_up_to();
@@ -73,13 +85,13 @@ pub(crate) fn load_module(
                 Diagnostic::new(diagnostics::UNEXPECTED_CHARACTER, "file is not valid UTF-8")
                     .label(&file, bad, "this byte is not UTF-8")
                     .note("Peeper source files must be UTF-8 text");
-            (Tree::new(file), vec![error])
+            (Arc::new(Tree::new(file)), vec![error])
         }
         Err(error) => {
             let message = format!("read module: {path}: {error}");
             let file = Arc::new(SourceFile::new(path, ""));
             let error = Diagnostic::new(diagnostics::MODULE_NOT_FOUND, message);
-            (Tree::new(file), vec![error])
+            (Arc::new(Tree::new(file)), vec![error])
         }
     };
     let mut loaded = Loaded {

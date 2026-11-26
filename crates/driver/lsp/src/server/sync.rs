@@ -155,7 +155,8 @@ impl Server<'_> {
         project: project::Project,
         file: &Path,
     ) -> Result<(), BoxError> {
-        let program = project::load(&project, &self.open_files);
+        let previous = (self.checked.get(&key)).and_then(|checked| checked.found.program.as_ref());
+        let program = project::load(&project, &self.open_files, previous);
         let mut checked = self.checked.remove(&key).unwrap_or_default();
         // A program that cannot be checked keeps the last compile for the next.
         if program.checkable {

@@ -612,6 +612,7 @@ dependencies = [
  "model",
  "parser",
  "source",
+ "test_programs",
  "toml_edit",
  "tree",
 ]

@@ -1194,6 +1194,9 @@ fn answers_only_from_the_current_text() {
         serde_json::Value::Null,
         "not loaded"
     );
+    // The next load takes its unchanged trees from the last program checked.
+    notify(&mut server, "textDocument/didOpen", &second, uses);
+    assert_eq!(hover(&server, &second), value("2"), "loaded again");
 }
 
 /// What a name is written as, for the names hover gives nothing for yet,

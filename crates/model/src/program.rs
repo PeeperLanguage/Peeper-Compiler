@@ -29,8 +29,8 @@ use tree::ast::Tree;
 /// `load` read never changes; what a compile finds, its scope included, is
 /// kept by the compile (`check::Checker`).
 pub struct Module {
-    pub path: String, // import path, such as "myapp:utils/file" or "core:global"
-    pub ast: Tree,
+    pub path: String,         // import path, such as "myapp:utils/file" or "core:global"
+    pub ast: Arc<Tree>,       // shared with the next load while its text stays the same
     pub imports: Vec<Import>, // in source order; the implicit prelude import last, in every module but the prelude
 }
 

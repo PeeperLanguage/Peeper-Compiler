@@ -79,7 +79,7 @@ impl<W: Write> Command<W> {
         }
         // Read and parse every module, following imports. No editor has
         // unsaved text here, so every file is read from disk.
-        let program = project::load(&project, &HashMap::<PathBuf, String>::new());
+        let program = project::load(&project, &HashMap::<PathBuf, String>::new(), None);
         match goal {
             Goal::Check {
                 dumps,

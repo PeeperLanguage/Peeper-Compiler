@@ -16,6 +16,7 @@ parser.workspace = true
 toml_edit.workspace = true
 
 [dev-dependencies]
+test_programs.workspace = true
 
 [lints]
 workspace = true
