@@ -13,6 +13,9 @@ fn Limit::f() {} //~ error[P0005]: `Limit` is not a type declared in this module
 fn Missing::f() {} //~ error[P0005]: `Missing` is not a type declared in this module
 fn Local::f() {}
 fn Local::f() {} //~ error[T0003]: `f` is already declared in this type
+// A field's name is the type's name too, with or without `self`.
+fn Local::x() {} //~ error[T0003]: `x` is already declared in this type
+fn Local::x(&self) {} //~ error[T0003]: `x` is already declared in this type
 
 // `self` is the first parameter of a type's function.
 fn plain(&self) {} //~ error[P0005]: only a type's function takes `self`: `fn Point::name(&self)`

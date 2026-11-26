@@ -231,15 +231,26 @@ pub fn collect<'p>(
             );
             continue;
         };
-        // An interface's own methods are its names too: a call through it
-        // must mean one.
+        // A struct's fields and an interface's methods are its names too:
+        // `p.x` and a call through an interface must each mean one thing.
         let text = name.text(file);
-        let methods = model::program::interface_methods(modules, owner_type).into_iter();
-        if let Some(method) = methods
-            .flatten()
-            .find(|method| method.name.text(file) == text)
-        {
-            let diagnostic = report_redeclared(file, text, "type", name.span, method.name.span);
+        let &ast::Decl::Type(written) = model::program::declaration(modules, owner_type) else {
+            unreachable!("`owner_named` gives a type declaration")
+        };
+        let own = match tree.types[written.ty] {
+            ast::Type::Struct { fields } => (tree.children.lists.items(fields))
+                .map(|field| tree.children.fields[field].name)
+                .find(|field| field.text(file) == text),
+            ast::Type::Interface { .. } => {
+                let methods = model::program::interface_methods(modules, owner_type);
+                (methods.expect("an interface declares methods"))
+                    .map(|method| method.name)
+                    .find(|method| method.text(file) == text)
+            }
+            _ => None,
+        };
+        if let Some(first) = own {
+            let diagnostic = report_redeclared(file, text, "type", name.span, first.span);
             diagnostics.push(diagnostic);
             continue;
         }
@@ -306,6 +317,51 @@ mod tests {
             [
                 ("T0003", "`utils` is already declared in this module", 2),
                 ("T0003", "`A` is already declared in this module", 2),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_function_may_not_take_a_field_name() {
+        let text = "struct Point { x: i32, y: i32 }\n\
+            struct Box<T> { value: T }\n\
+            fn Point::x() {}\n\
+            fn Point::y(&self) {}\n\
+            fn Box::value(&self) {}\n\
+            fn Point::sum(&self) {}\n";
+        let modules = [module("app:main", text, Vec::new())];
+        let mut diagnostics = Vec::new();
+        let scope = collect(ModuleId::from_index(0), &modules, &mut diagnostics);
+        let point = Owner::Type(definition(0, 0));
+        assert_eq!(scope.get(point, "x"), None);
+        assert_eq!(scope.get(point, "y"), None);
+        assert_eq!(scope.get(Owner::Type(definition(0, 1)), "value"), None);
+        assert_eq!(
+            scope.get(point, "sum"),
+            Some(Symbol::Function(definition(0, 5)))
+        );
+        // Each error points at the function, then at the field.
+        let file = &modules[0].ast.file;
+        let found: Vec<_> = diagnostics
+            .iter()
+            .map(|d| {
+                let lines = d
+                    .labels
+                    .iter()
+                    .map(|label| file.line(label.span.start as usize));
+                (d.code.id, d.message.as_str(), lines.collect::<Vec<_>>())
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("T0003", "`x` is already declared in this type", vec![3, 1]),
+                ("T0003", "`y` is already declared in this type", vec![4, 1]),
+                (
+                    "T0003",
+                    "`value` is already declared in this type",
+                    vec![5, 2]
+                ),
             ]
         );
     }
