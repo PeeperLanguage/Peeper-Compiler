@@ -386,16 +386,31 @@ impl<'p> Checker<'p> {
             self.report_cycle(start, used_at);
             return on_cycle;
         }
+        let arguments = self.own_arguments(definition);
         let checking = Checking {
             definition,
-            arguments: self.own_arguments(definition),
+            arguments,
             used_at,
             records_facts: true,
         };
+        // A type parameter's name where it is declared means what its uses
+        // do (`resolve_global`).
+        let parameters = model::program::declaration_copy_parameters(self.modules, definition);
+        let given = parameters.zip(self.types.arguments(arguments));
+        let type_parameters: Vec<(Span, TypeId)> = given
+            .filter_map(|(declared, given)| match (declared, given) {
+                (Some(declared), &ConstArgument::Type(ty)) => Some((declared, ty)),
+                _ => None,
+            })
+            .collect();
         // A long chain of declarations, each asking for the next, is a deep
         // recursion here.
         let result = source::grow_stack(|| {
             self.checking_in(checking, |checker| {
+                for (declared, ty) in type_parameters {
+                    let symbol = Symbol::TypeArgument { ty, declared };
+                    checker.record(declared, FactKind::Name(symbol));
+                }
                 checker.check_attributes(definition);
                 check(checker, definition)
             })
@@ -616,16 +631,29 @@ impl<'p> Checker<'p> {
     /// The facts of `module` no function took (`function_facts`), by
     /// declaration: of its types and constants, and of functions with no
     /// body or an error in their signature, whose locals no body declares,
-    /// so no name among them stands for a local.
+    /// so no name among them stands for a local; then each import's alias,
+    /// naming the module the loader found for it.
     pub fn other_facts(&mut self, module: ModuleId) -> Vec<Fact> {
         let mut rest: Vec<(DefId, Vec<Fact>)> =
             std::mem::take(&mut self.module_checks[module.index()].facts)
                 .into_iter()
                 .collect();
         rest.sort_unstable_by_key(|(definition, _)| definition.index);
+        let checked = &self.modules[module.index()];
+        let aliases = (checked.imports.iter())
+            .filter(|_| self.internals.records_editor_facts)
+            .filter_map(|import| {
+                let alias = import.kind.declaration(&checked.ast)?.alias?;
+                let kind = FactKind::Name(Symbol::Module(import.module));
+                Some(Fact {
+                    span: alias.span,
+                    kind,
+                })
+            });
         (rest.into_iter())
             .flat_map(|(_, facts)| facts)
             .filter(|fact| !matches!(fact.kind, FactKind::Name(Symbol::Local(_))))
+            .chain(aliases)
             .collect()
     }
 

@@ -10,6 +10,7 @@ use arena::Id;
 use diagnostics::Diagnostic;
 use model::DefId;
 use model::semantic_types;
+use model::thir;
 use source::Span;
 use tree::ast;
 
@@ -86,16 +87,20 @@ impl Checker<'_> {
             body,
             ..
         } = model::program::function_declaration(self.modules, definition);
-        // `fn Box<T>::name` names each of the type's parameters.
+        // The type the function belongs to; `fn Box<T>::name` names each of
+        // its parameters.
         if let Some(written) = owner
             && let Some(owner) = (self.scope()).owner_named(self.modules, written.text(&tree.file))
-            && let count = model::program::declaration_copy_parameters(self.modules, owner).count()
-            && let given = signature.owner_parameters.len()
-            && given != count
         {
-            let name = written.text(&tree.file);
-            self.report_type_argument_count(name, count, given, written.span);
-            return semantic_types::TypeId::INVALID;
+            let symbol = thir::Symbol::Type(owner);
+            self.record(written.span, thir::FactKind::Name(symbol));
+            let count = model::program::declaration_copy_parameters(self.modules, owner).count();
+            let given = signature.owner_parameters.len();
+            if given != count {
+                let name = written.text(&tree.file);
+                self.report_type_argument_count(name, count, given, written.span);
+                return semantic_types::TypeId::INVALID;
+            }
         }
         let symbol = model::program::extern_symbol(self.modules, definition);
         if let Err(span) = symbol {

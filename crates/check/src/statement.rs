@@ -167,6 +167,16 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                 self.declare(name, Local::Constant(constant));
             }
         }
+        // A name after `in` is a parameter's; the signature reported any
+        // other (`result_origins`).
+        for origin in tree.children.lists.items(signature.origins) {
+            let span = tree.children.names.span(origin);
+            if let Some(&position) = self.innermost.get(tree.file.slice(span)) {
+                let local = self.names[position].local;
+                self.checker
+                    .record(span, FactKind::Name(Symbol::Local(local)));
+            }
+        }
     }
 
     /// The THIR of `statements`, in the current block, after `first`, a

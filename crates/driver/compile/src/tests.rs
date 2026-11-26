@@ -1411,9 +1411,10 @@ fn a_function_with_const_parameters_records_its_signature_once() {
             found.extend(facts.iter().map(|fact| tree.file.slice(fact.span)));
         },
     );
-    // Its signature, checked at the first call, goes with its own body.
+    // Its signature, checked at the first call, goes with its own body,
+    // first `T` where it is declared.
     let main = ["Pick", "i32", "2", "3", "x", "Pick", "i32", "4", "5", "y"];
-    let pick = ["i64", "T", "T", "n", "x", "x"];
+    let pick = ["T", "i64", "T", "T", "n", "x", "x"];
     assert_eq!(found, [&main[..], &pick[..]].concat());
 }
 

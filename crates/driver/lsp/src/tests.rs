@@ -1199,24 +1199,95 @@ fn answers_only_from_the_current_text() {
     assert_eq!(hover(&server, &second), value("2"), "loaded again");
 }
 
+/// Names that declare or point at a declaration outside a body: an import's
+/// alias, the type in `fn Box<T>::get`, each kind of type parameter where it
+/// is declared, and a name after `in`; each answers what it means and where.
+#[test]
+fn answers_on_names_outside_bodies() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-outside-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(
+        folder.join("peeper.toml"),
+        "name = \"app\"\nbuild = \"program\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("src/utils.peep"),
+        "fn One() -> i32 { return 1; }\n",
+    )
+    .unwrap();
+    let text = "import \"app:utils\" as u;
+struct Box<T> { value: T }
+fn Box<T>::get(&self) -> i32 {
+    return 1;
+}
+fn first<T>(left: &T, right: &T) -> &T in left {
+    return left;
+}
+fn size(const T: type) -> i32 {
+    return u::One();
+}
+fn main() {}
+";
+    let file = folder.join("src/main.peep");
+    std::fs::write(&file, text).unwrap();
+    let uri = Url::from_file_path(&file).unwrap();
+    let (connection, _client) = Connection::memory();
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
+    let open = Notification::new(
+        "textDocument/didOpen".to_string(),
+        json!({ "textDocument": document }),
+    );
+    server.apply_notification(open).unwrap();
+    server.check_pending().unwrap();
+    let ask = |method: &str, needle: &str, nth: usize| {
+        let params = place(&uri, text, needle, nth);
+        let request = Request::new(RequestId::from(1), method.to_string(), params);
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        result.unwrap()
+    };
+    // The first line of the hover, and the file and line it is declared at.
+    let answer = |needle: &str, nth: usize| {
+        let hover = ask("textDocument/hover", needle, nth);
+        let hover = hover["contents"]["value"].as_str().unwrap();
+        let shown = hover.lines().nth(1).unwrap().to_string();
+        let found = ask("textDocument/definition", needle, nth);
+        let declared: Url = serde_json::from_value(found["uri"].clone()).unwrap();
+        let declared = declared.to_file_path().unwrap();
+        let name = declared.file_name().unwrap().to_str().unwrap().to_string();
+        (
+            shown,
+            name,
+            found["range"]["start"]["line"].as_u64().unwrap(),
+        )
+    };
+    let main = "main.peep".to_string();
+    let import = "import \"app:utils\"".to_string();
+    assert_eq!(answer("u;", 0), (import, "utils.peep".to_string(), 0));
+    let boxed = "struct Box<T> { value: T }".to_string();
+    assert_eq!(answer("Box", 1), (boxed, main.clone(), 1));
+    let parameter = || "T: type".to_string();
+    assert_eq!(answer("T", 0), (parameter(), main.clone(), 1)); // a type's
+    assert_eq!(answer("T", 2), (parameter(), main.clone(), 2)); // its owner's
+    assert_eq!(answer("T", 3), (parameter(), main.clone(), 5)); // a function's
+    assert_eq!(answer("T", 7), (parameter(), main.clone(), 8)); // `const T: type`
+    assert_eq!(answer("left", 1), ("left: &T".to_string(), main, 5));
+}
+
 /// What a name is written as, for the names hover gives nothing for yet,
 /// sorted. The rest must all have a hover. A kind goes once each of its names
 /// has one.
-const KINDS_WITHOUT_HOVER: [&str; 14] = [
+const KINDS_WITHOUT_HOVER: [&str; 7] = [
     "attribute",         // means nothing to look up: stays
     "called with a dot", // of an interface, or in a generic body
     "field declaration",
     "field in a struct literal",
-    "function's type parameter",
-    "import alias",
     "interface method declaration",
-    "origin after `in`",
-    "owner in `fn Owner::`",
-    "owner's type parameter",
     "parameter of a function without a body",
-    "parameter taking a type",
     "read with a dot",
-    "type's type parameter",
 ];
 
 /// Which of `KINDS_WITHOUT_HOVER` each name of `tree` is written as, by its
@@ -1225,9 +1296,6 @@ fn kinds_without_hover(tree: &ast::Tree) -> HashMap<Span, &'static str> {
     let mut kinds = HashMap::new();
     let children = &tree.children;
     let lists = &children.lists;
-    for import in &tree.imports {
-        kinds.extend(import.alias.map(|alias| (alias.span, "import alias")));
-    }
     for attribute in children.attributes.ids() {
         kinds.insert(children.attributes[attribute].name.span, "attribute");
     }
@@ -1259,46 +1327,13 @@ fn kinds_without_hover(tree: &ast::Tree) -> HashMap<Span, &'static str> {
         }
     }
     for declaration in tree.decls.ids() {
-        let named = match tree.decls[declaration] {
-            ast::Decl::Function(function) => {
-                let signature = function.signature;
-                kinds.extend(
-                    function
-                        .owner
-                        .map(|owner| (owner.span, "owner in `fn Owner::`")),
-                );
-                if function.body.is_none() {
-                    let parameters = lists.items(signature.parameters);
-                    let names = parameters.filter_map(|parameter| children.params[parameter].name);
-                    let kind = "parameter of a function without a body";
-                    kinds.extend(names.map(|name| (name.span, kind)));
-                }
-                vec![
-                    (signature.origins, "origin after `in`"),
-                    (signature.owner_parameters, "owner's type parameter"),
-                    (signature.type_parameters, "function's type parameter"),
-                ]
-            }
-            ast::Decl::Type(written) | ast::Decl::Alias(written) => {
-                vec![(written.type_parameters, "type's type parameter")]
-            }
-            ast::Decl::Const { .. } => continue,
-        };
-        for (names, kind) in named {
-            kinds.extend(
-                lists
-                    .items(names)
-                    .map(|name| (children.names.span(name), kind)),
-            );
-        }
-    }
-    for parameter in children.params.ids() {
-        let parameter = children.params[parameter];
-        if let Some(name) = parameter.name
-            && parameter.constant
-            && let ast::Type::Type = tree.types[parameter.ty]
+        if let ast::Decl::Function(function) = tree.decls[declaration]
+            && function.body.is_none()
         {
-            kinds.insert(name.span, "parameter taking a type");
+            let parameters = lists.items(function.signature.parameters);
+            let names = parameters.filter_map(|parameter| children.params[parameter].name);
+            let kind = "parameter of a function without a body";
+            kinds.extend(names.map(|name| (name.span, kind)));
         }
     }
     kinds
