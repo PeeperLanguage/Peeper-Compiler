@@ -91,6 +91,26 @@ impl Checker<'_> {
                 tree.blocks.span(block),
             );
             builder.declare_parameters(function.signature, arguments, &parameters, outermost);
+            // Only the body records what the parameters' names mean, as the
+            // `where` check declares them too (`constraints_hold`): a `const`
+            // value where declared, the others being the signature's
+            // (`signature_type`), and each name after `in`.
+            for declared in &builder.names {
+                if let Local::Constant(_) = declared.local {
+                    let span = builder.body.declared_at(declared.local);
+                    let symbol = Symbol::Local(declared.local);
+                    builder.checker.record(span, FactKind::Name(symbol));
+                }
+            }
+            for origin in tree.children.lists.items(function.signature.origins) {
+                let span = tree.children.names.span(origin);
+                if let Some(&position) = builder.innermost.get(tree.file.slice(span)) {
+                    let local = builder.names[position].local;
+                    builder
+                        .checker
+                        .record(span, FactKind::Name(Symbol::Local(local)));
+                }
+            }
             let statements = builder.check_statements(None, tree.blocks[block].statements);
             builder.body.blocks[outermost].statements = statements;
         });
@@ -114,7 +134,8 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
     /// `arguments` give it or, in the function's own body or signature
     /// (`own_arguments`), one known by its type only, each copy giving the
     /// value (`CheckedConstant::PerCopy`). A type parameter, `<T>` or
-    /// `const T: type`, is a type (`resolve_global`).
+    /// `const T: type`, is a type (`resolve_global`). Nothing is recorded
+    /// (`check_body`).
     pub(crate) fn declare_parameters(
         &mut self,
         signature: ast::Signature,
@@ -145,7 +166,7 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                     },
                     name.span,
                 );
-                self.declare(name, Local::Variable(variable));
+                self.bind(name, Local::Variable(variable), "parameter list");
                 continue;
             }
             let given = given.next();
@@ -164,17 +185,7 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                     CheckedConstant::PerCopy(ty)
                 };
                 let constant = self.body.constants.push(Some(constant), name.span);
-                self.declare(name, Local::Constant(constant));
-            }
-        }
-        // A name after `in` is a parameter's; the signature reported any
-        // other (`result_origins`).
-        for origin in tree.children.lists.items(signature.origins) {
-            let span = tree.children.names.span(origin);
-            if let Some(&position) = self.innermost.get(tree.file.slice(span)) {
-                let local = self.names[position].local;
-                self.checker
-                    .record(span, FactKind::Name(Symbol::Local(local)));
+                self.bind(name, Local::Constant(constant), "parameter list");
             }
         }
     }
@@ -315,16 +326,26 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
         self.body.add(variable, span)
     }
 
-    /// Declares `name` in the current block. It may
-    /// shadow a name of an outer block until the block ends. A name the block
-    /// already declares is reported and keeps its first meaning; the
-    /// parameters are in the body's outermost block, as in Go. A type's name,
-    /// built-in or declared, is reported and stays the type's: a value never
-    /// hides a type.
+    /// Declares `name` in the current block as `local` (`bind`), recorded
+    /// as what it is where it is declared.
     pub(crate) fn declare(&mut self, name: Ident, local: Local) {
+        if self.bind(name, local, "block") {
+            self.checker
+                .record(name.span, FactKind::Name(Symbol::Local(local)));
+        }
+    }
+
+    /// Brings `name` into the current scope as `local`, the `place` messages
+    /// name: a block, or the parameter list, a scope of its own around the
+    /// body's (`check_body`); whether it did. It may shadow a name of an
+    /// outer scope until the scope ends. A name the scope already declares is
+    /// reported and keeps its first meaning. A type's name, built-in or
+    /// declared, is reported and stays the type's: a value never hides a
+    /// type.
+    fn bind(&mut self, name: Ident, local: Local, place: &str) -> bool {
         let text = name.text(&self.checker.module().ast.file);
         if text.is_empty() {
-            return; // missing after a syntax error
+            return false; // missing after a syntax error
         }
         if let Some(&position) = self.innermost.get(text)
             && position >= self.block_start
@@ -333,27 +354,25 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
             let diagnostic = report_redeclared(
                 &self.checker.module().ast.file,
                 text,
-                "block",
+                place,
                 name.span,
                 first,
             );
             self.checker.report(diagnostic);
-            return;
+            return false;
         }
         // No local holds a type's name, so only top-level names can clash.
         let ty = match self.checker.resolve_global(text) {
             Some(Symbol::Builtin(_) | Symbol::TypeArgument { .. }) => None,
             Some(Symbol::Type(definition)) => Some(definition),
             _ => {
-                self.checker
-                    .record(name.span, FactKind::Name(Symbol::Local(local)));
                 let hides = self.innermost.insert(text, self.names.len());
                 self.names.push(Declared {
                     name: text,
                     local,
                     hides,
                 });
-                return;
+                return true;
             }
         };
         let file = &self.checker.module().ast.file;
@@ -369,6 +388,7 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
             diagnostic = diagnostic.label(declared_in, declared.span, "the type is declared here");
         }
         self.checker.report(diagnostic);
+        false
     }
 
     /// What the name written at `span` stands for: a name of the current

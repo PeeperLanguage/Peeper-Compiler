@@ -1199,12 +1199,15 @@ fn answers_only_from_the_current_text() {
     assert_eq!(hover(&server, &second), value("2"), "loaded again");
 }
 
-/// Names that declare or point at a declaration outside a body: an import's
-/// alias, the type in `fn Box<T>::get`, each kind of type parameter where it
-/// is declared, and a name after `in`; each answers what it means and where.
+/// Names outside bodies and members, each answering what it is and where:
+/// an import's alias, the type in `fn Box<T>::get`, each kind of type
+/// parameter where declared, a name after `in`; a field where declared,
+/// read and given in a literal, in this module and another; an interface
+/// method where declared and called; a parameter of a function without a
+/// body.
 #[test]
-fn answers_on_names_outside_bodies() {
-    let folder = std::env::temp_dir().join(format!("peeper-lsp-outside-{}", std::process::id()));
+fn answers_on_declared_names_and_members() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-members-{}", std::process::id()));
     _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join("src")).unwrap();
     std::fs::write(
@@ -1212,11 +1215,8 @@ fn answers_on_names_outside_bodies() {
         "name = \"app\"\nbuild = \"program\"\n",
     )
     .unwrap();
-    std::fs::write(
-        folder.join("src/utils.peep"),
-        "fn One() -> i32 { return 1; }\n",
-    )
-    .unwrap();
+    let utils = "fn One() -> i32 { return 1; }\nstruct Spot { x: i32 }\n";
+    std::fs::write(folder.join("src/utils.peep"), utils).unwrap();
     let text = "import \"app:utils\" as u;
 struct Box<T> { value: T }
 fn Box<T>::get(&self) -> i32 {
@@ -1228,7 +1228,24 @@ fn first<T>(left: &T, right: &T) -> &T in left {
 fn size(const T: type) -> i32 {
     return u::One();
 }
-fn main() {}
+iface Shape {
+    fn area(&self, scale: i32) -> i32
+}
+struct Square { side: i32 }
+fn Square::area(&self, scale: i32) -> i32 {
+    return self.side * scale;
+}
+#[extern(\"abs\")] fn Abs(value: i32) -> i32;
+fn measured(shape: &Shape) -> i32 {
+    return shape.area(2);
+}
+fn read(spot: &u::Spot) -> i32 {
+    return spot.x;
+}
+fn main() {
+    let square = Square.{ side = 2 };
+    println(measured(&square));
+}
 ";
     let file = folder.join("src/main.peep");
     std::fs::write(&file, text).unwrap();
@@ -1258,36 +1275,41 @@ fn main() {}
         let declared: Url = serde_json::from_value(found["uri"].clone()).unwrap();
         let declared = declared.to_file_path().unwrap();
         let name = declared.file_name().unwrap().to_str().unwrap().to_string();
-        (
-            shown,
-            name,
-            found["range"]["start"]["line"].as_u64().unwrap(),
-        )
+        let line = found["range"]["start"]["line"].as_u64().unwrap();
+        (shown, name, line)
     };
-    let main = "main.peep".to_string();
+    let shown = |written: &str, line: u64| (written.to_string(), "main.peep".to_string(), line);
     let import = "import \"app:utils\"".to_string();
     assert_eq!(answer("u;", 0), (import, "utils.peep".to_string(), 0));
-    let boxed = "struct Box<T> { value: T }".to_string();
-    assert_eq!(answer("Box", 1), (boxed, main.clone(), 1));
-    let parameter = || "T: type".to_string();
-    assert_eq!(answer("T", 0), (parameter(), main.clone(), 1)); // a type's
-    assert_eq!(answer("T", 2), (parameter(), main.clone(), 2)); // its owner's
-    assert_eq!(answer("T", 3), (parameter(), main.clone(), 5)); // a function's
-    assert_eq!(answer("T", 7), (parameter(), main.clone(), 8)); // `const T: type`
-    assert_eq!(answer("left", 1), ("left: &T".to_string(), main, 5));
+    assert_eq!(answer("Box", 1), shown("struct Box<T> { value: T }", 1));
+    assert_eq!(answer("T", 0), shown("T: type", 1)); // a type's
+    assert_eq!(answer("T", 2), shown("T: type", 2)); // its owner's
+    assert_eq!(answer("T", 3), shown("T: type", 5)); // a function's
+    assert_eq!(answer("T", 7), shown("T: type", 8)); // `const T: type`
+    assert_eq!(answer("left", 1), shown("left: &T", 5));
+    assert_eq!(answer("side", 0), shown("side: i32", 14)); // declared
+    assert_eq!(answer("side", 1), shown("side: i32", 14)); // read
+    assert_eq!(answer("side", 2), shown("side: i32", 14)); // in a literal
+    let area = "fn area(&self, scale: i32) -> i32";
+    assert_eq!(answer("area", 0), shown(area, 12)); // declared
+    assert_eq!(answer("area", 2), shown(area, 12)); // called through the interface
+    assert_eq!(answer("scale", 0), shown("scale: i32", 12));
+    // `self` shows its binding, as in a function with a body.
+    let hover = ask("textDocument/hover", "self", 1);
+    let hover = hover["contents"]["value"].as_str().unwrap();
+    assert_eq!(hover.lines().nth(1), Some("self: &Shape"), "{hover}");
+    assert_eq!(answer("value: i32", 0), shown("value: i32", 18));
+    let spot = ("x: i32".to_string(), "utils.peep".to_string(), 1);
+    assert_eq!(answer("x;", 0), spot);
 }
 
 /// What a name is written as, for the names hover gives nothing for yet,
 /// sorted. The rest must all have a hover. A kind goes once each of its names
 /// has one.
-const KINDS_WITHOUT_HOVER: [&str; 7] = [
-    "attribute",         // means nothing to look up: stays
-    "called with a dot", // of an interface, or in a generic body
-    "field declaration",
-    "field in a struct literal",
-    "interface method declaration",
-    "parameter of a function without a body",
-    "read with a dot",
+const KINDS_WITHOUT_HOVER: [&str; 3] = [
+    "`len` of an array",        // goes when `len` is a free function
+    "attribute",                // means nothing to look up: stays
+    "member in a generic body", // only a copy knows its type
 ];
 
 /// Which of `KINDS_WITHOUT_HOVER` each name of `tree` is written as, by its
@@ -1295,45 +1317,41 @@ const KINDS_WITHOUT_HOVER: [&str; 7] = [
 fn kinds_without_hover(tree: &ast::Tree) -> HashMap<Span, &'static str> {
     let mut kinds = HashMap::new();
     let children = &tree.children;
-    let lists = &children.lists;
     for attribute in children.attributes.ids() {
         kinds.insert(children.attributes[attribute].name.span, "attribute");
     }
-    for field in children.fields.ids() {
-        kinds.insert(children.fields[field].name.span, "field declaration");
+    // The bodies of functions with a parameter that stands for a type,
+    // which only their copies check whole.
+    let generic_bodies: Vec<Span> = (tree.decls.ids())
+        .filter_map(|declaration| match tree.decls[declaration] {
+            ast::Decl::Function(function)
+                if model::program::copy_parameters(tree, function.signature)
+                    .flatten()
+                    .next()
+                    .is_some() =>
+            {
+                function.body.map(|body| tree.blocks.span(body))
+            }
+            _ => None,
+        })
+        .collect();
+    let in_generic_body = |name: Span| {
+        (generic_bodies.iter()).any(|body| body.start <= name.start && name.end <= body.end)
+    };
+    for expression in tree.exprs.ids() {
+        let ast::Expr::Selector { field, .. } = tree.exprs[expression] else {
+            continue;
+        };
+        if field.text(&tree.file) == "len" {
+            kinds.insert(field.span, "`len` of an array");
+        } else if in_generic_body(field.span) {
+            kinds.insert(field.span, "member in a generic body");
+        }
     }
     for value in children.field_values.ids() {
         let name = children.field_values[value].name.span;
-        kinds.insert(name, "field in a struct literal");
-    }
-    for expression in tree.exprs.ids() {
-        if let ast::Expr::Selector { field, .. } = tree.exprs[expression] {
-            kinds.insert(field.span, "read with a dot");
-        }
-    }
-    for expression in tree.exprs.ids() {
-        if let ast::Expr::Call { callee, .. } = tree.exprs[expression]
-            && let ast::Expr::Selector { field, .. } = tree.exprs[callee]
-        {
-            kinds.insert(field.span, "called with a dot");
-        }
-    }
-    for ty in tree.types.ids() {
-        if let ast::Type::Interface { methods } = tree.types[ty] {
-            for method in lists.items(methods) {
-                let name = tree.decls[method].name().span;
-                kinds.insert(name, "interface method declaration");
-            }
-        }
-    }
-    for declaration in tree.decls.ids() {
-        if let ast::Decl::Function(function) = tree.decls[declaration]
-            && function.body.is_none()
-        {
-            let parameters = lists.items(function.signature.parameters);
-            let names = parameters.filter_map(|parameter| children.params[parameter].name);
-            let kind = "parameter of a function without a body";
-            kinds.extend(names.map(|name| (name.span, kind)));
+        if in_generic_body(name) {
+            kinds.insert(name, "member in a generic body");
         }
     }
     kinds

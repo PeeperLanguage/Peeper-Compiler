@@ -207,8 +207,9 @@ fn a_block_declares_a_name_once() {
             }",
     );
     let again = "is already declared in this block";
+    let twice = "`a` is already declared in this parameter list";
     let expected = reported(&[
-        ("T0003", &format!("`a` {again}"), "a"),
+        ("T0003", twice, "a"),
         ("T0003", &format!("`b` {again}"), "b"),
         ("T0003", &format!("`C` {again}"), "C"),
         ("T0003", &format!("`a` {again}"), "a"),

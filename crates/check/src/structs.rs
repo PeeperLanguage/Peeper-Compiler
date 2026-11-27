@@ -45,6 +45,11 @@ pub(crate) fn declare_struct_type(
     let name_of = |field: Id<ast::Field>| tree.children.fields[field].name;
     for (index, field) in tree.children.lists.items(fields).enumerate() {
         let ast::Field { name, ty } = tree.children.fields[field];
+        let member = thir::FactKind::Member {
+            owner: definition,
+            place: index as u32,
+        };
+        checker.record(name.span, member);
         let text = name.text(&tree.file);
         // A struct has few fields, so the ones before are searched.
         let mut before = tree.children.lists.items(fields).take(index).map(name_of);
@@ -250,6 +255,11 @@ fn field_index(
             .report_unknown(diagnostics::UNKNOWN_FIELD, name.span, message, meant);
         return None;
     };
+    let member = thir::FactKind::Member {
+        owner: definition,
+        place: index as u32,
+    };
+    builder.checker.record(name.span, member);
     let field_type = match builder.checker.types[ty] {
         semantic_types::Type::Named { arguments, .. } => {
             field_types_given(builder.checker, definition, arguments, name.span)[index]

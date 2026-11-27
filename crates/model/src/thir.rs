@@ -122,6 +122,15 @@ pub enum FactKind {
         function: DeclarationCopy,
         ty: TypeId,
     },
+    /// A field of a struct or a method of an interface, where it is
+    /// declared or used: the type declaration `owner`, and its place among
+    /// the fields or methods.
+    Member { owner: DefId, place: u32 },
+    /// A parameter that is not `const`, where it is declared, with or
+    /// without a body: its type in the function's signature, invalid after
+    /// an error, and whether it is written `mut`. A body's uses of it name
+    /// the variable the body makes for it (`Symbol::Local`).
+    Parameter { ty: TypeId, mutable: bool },
 }
 
 /// A parameter or a `let` binding, or one the checker makes.

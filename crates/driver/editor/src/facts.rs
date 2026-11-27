@@ -104,6 +104,14 @@ pub enum CachedKind {
     Builtin,
     /// A number or string literal, with its type's text.
     Literal { ty: String },
+    /// A field or interface method: the one at `place` of the type
+    /// declaration at `position` among those of the module read from
+    /// `file`, kept as `Declaration` keeps its position.
+    Member {
+        file: PathBuf,
+        position: u32,
+        place: u32,
+    },
 }
 impl CachedFact {
     /// `fact`, about the text of a module of `program`, whose types are of
@@ -115,6 +123,12 @@ impl CachedFact {
         types: &semantic_types::Types,
     ) -> CachedFact {
         let file = |module: ModuleId| PathBuf::from(&program.modules[module.index()].ast.file.path);
+        // A variable whose type was reported shows none.
+        let variable_kind = |mutable: bool, ty: semantic_types::TypeId| CachedKind::Variable {
+            mutable,
+            ty: (ty != semantic_types::TypeId::INVALID)
+                .then(|| model::program::type_text(&program.modules, types, ty)),
+        };
         let kind = match fact.kind {
             thir::FactKind::Literal(ty) => CachedKind::Literal {
                 ty: model::program::type_text(&program.modules, types, ty),
@@ -126,13 +140,8 @@ impl CachedFact {
                 match local {
                     _ if fact.span != declared => CachedKind::Local { declared },
                     thir::Local::Variable(variable) => {
-                        let variable = body.variables[variable];
-                        CachedKind::Variable {
-                            mutable: variable.mutable,
-                            ty: (variable.ty != semantic_types::TypeId::INVALID).then(|| {
-                                model::program::type_text(&program.modules, types, variable.ty)
-                            }),
-                        }
+                        let checked = body.variables[variable];
+                        variable_kind(checked.mutable, checked.ty)
                     }
                     thir::Local::Constant(constant) => CachedKind::Constant {
                         text: match &body.constants[constant] {
@@ -164,6 +173,12 @@ impl CachedFact {
                 CachedKind::TypeParameter { declared }
             }
             thir::FactKind::Name(thir::Symbol::Builtin(_)) => CachedKind::Builtin,
+            thir::FactKind::Member { owner, place } => CachedKind::Member {
+                file: file(owner.module),
+                position: owner.index,
+                place,
+            },
+            thir::FactKind::Parameter { ty, mutable } => variable_kind(mutable, ty),
         };
         CachedFact {
             span: fact.span,

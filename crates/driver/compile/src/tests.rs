@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use super::CheckedFunction;
@@ -9,6 +10,7 @@ use super::Results;
 use super::run;
 use diagnostics::Diagnostic;
 use model::machine::Machine;
+use model::thir;
 
 /// The machine the tests check for, but where they test another.
 fn x86_64() -> &'static Machine {
@@ -1136,16 +1138,16 @@ fn a_function_run_at_compile_time_records_its_facts_once() {
     // function is handed on with, comes last.
     let expected = [
         ("i32", "twice"),
-        ("i32", "twice"),
         ("n", "twice"),
+        ("i32", "twice"),
         ("inner", "twice"),
         ("n", "twice"),
         ("2", "twice"),
         ("doubled", "twice"),
         ("doubled", "twice"),
         ("i32", "inner"),
-        ("i32", "inner"),
         ("n", "inner"),
+        ("i32", "inner"),
         ("n", "inner"),
         ("twice", "module"),
         ("2", "module"),
@@ -1381,6 +1383,28 @@ fn a_type_parameter_body_edit_checks_its_importers() {
     assert_eq!(checked, ["app:main"]);
 }
 
+/// Every fact the compile of `program` records, in the order it hands
+/// them on.
+fn recorded_facts(program: &model::program::Program) -> Vec<thir::Fact> {
+    let mut recorded = Vec::new();
+    run(
+        program,
+        x86_64(),
+        Results::default(),
+        Options {
+            record_facts: true,
+            ..Options::default()
+        },
+        &mut |output| match output {
+            Output::Function(CheckedFunction { facts, .. }) | Output::Facts { facts, .. } => {
+                recorded.extend(facts.iter().copied());
+            }
+            Output::Constant { .. } => {}
+        },
+    );
+    recorded
+}
+
 /// A function with `const` parameters records the facts of its own
 /// signature once, though each call reads a value parameter's type again;
 /// a copy records none.
@@ -1392,30 +1416,41 @@ fn a_function_with_const_parameters_records_its_signature_once() {
             fn Pick(const T: type, const n: i64, x: T) -> T { return x; }",
     )]);
     let tree = &program.modules[0].ast;
-    let mut found: Vec<&str> = Vec::new();
-    run(
-        &program,
-        x86_64(),
-        Results::default(),
-        Options {
-            record_facts: true,
-            ..Options::default()
-        },
-        &mut |output| {
-            let facts = match output {
-                Output::Function(CheckedFunction { facts, .. }) | Output::Facts { facts, .. } => {
-                    facts
-                }
-                Output::Constant { .. } => return,
-            };
-            found.extend(facts.iter().map(|fact| tree.file.slice(fact.span)));
-        },
-    );
-    // Its signature, checked at the first call, goes with its own body,
-    // first `T` where it is declared.
+    let found: Vec<&str> = (recorded_facts(&program).iter())
+        .map(|fact| tree.file.slice(fact.span))
+        .collect();
+    // Its signature, checked at the first call, goes with its own body:
+    // `T` where it is declared, then each parameter's type before its name,
+    // and the result's; then the body.
     let main = ["Pick", "i32", "2", "3", "x", "Pick", "i32", "4", "5", "y"];
-    let pick = ["T", "i64", "T", "T", "n", "x", "x"];
+    let pick = ["T", "i64", "T", "x", "T", "n", "x"];
     assert_eq!(found, [&main[..], &pick[..]].concat());
+}
+
+/// A function's `where` check declares its parameters again, in a body of
+/// its own, and records only the names after `where`: each place of the
+/// text has one fact.
+#[test]
+fn a_where_check_records_no_parameter_again() {
+    let program = load(&[(
+        "app:main",
+        "fn main() { let a = 1; let r = Keep(2, &a); }
+            fn Positive(const N: usize) -> bool { return N > 0; }
+            fn Keep(const N: usize, kept: &i32) -> &i32 in kept
+            where
+                N: Positive
+            { return kept; }",
+    )]);
+    let tree = &program.modules[0].ast;
+    let mut places = HashSet::new();
+    for fact in recorded_facts(&program) {
+        let place = fact.span.start;
+        assert!(
+            places.insert(place),
+            "two facts at {:?}",
+            tree.file.slice(fact.span)
+        );
+    }
 }
 
 /// The own body of a function with `const` parameters, which no call

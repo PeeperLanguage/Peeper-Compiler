@@ -8,6 +8,7 @@ use crate::functions;
 use crate::scope;
 use model::DefId;
 use model::semantic_types;
+use model::thir;
 use source::Span;
 use tree::ast;
 
@@ -38,6 +39,11 @@ pub(crate) fn declare_interface_type(
         .collect();
     let mut methods = Vec::with_capacity(declared.len());
     for (index, method) in declared.iter().enumerate() {
+        let member = thir::FactKind::Member {
+            owner: definition,
+            place: index as u32,
+        };
+        checker.record(method.name.span, member);
         let text = method.name.text(&tree.file);
         // An interface has few methods, so the ones before are searched.
         if let Some(first) = declared[..index]

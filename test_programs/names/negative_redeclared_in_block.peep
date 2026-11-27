@@ -30,6 +30,6 @@ fn InnerBlockAgain(ready: bool) -> i32 {
     return 0;
 }
 
-fn ParametersTwice(value: i32, value: i64) -> i32 { //~ error[T0003]: `value` is already declared in this block
+fn ParametersTwice(value: i32, value: i64) -> i32 { //~ error[T0003]: `value` is already declared in this parameter list
     return value;
 }

@@ -221,6 +221,37 @@ fn declaration_of<'a>(
             };
             Some((&tree.file, declared, hover))
         }
+        facts::CachedKind::Member {
+            file,
+            position,
+            place,
+        } => {
+            let declared_in = program.module_of(&file)?;
+            let tree = &declared_in.ast;
+            let path = &declared_in.path;
+            // In range, as for `Declaration`.
+            let &ast::Decl::Type(written) = &tree.decls[tree.declaration(position)] else {
+                unreachable!("a member's owner is a type declaration")
+            };
+            let (declared, hover) = match tree.types[written.ty] {
+                ast::Type::Struct { fields } => {
+                    let field = (tree.children.lists.items(fields)).nth(place as usize)?;
+                    let declared = tree.children.fields[field].name.span;
+                    let shown = tree.file.slice(tree.children.fields.span(field));
+                    let hover = markdown::hover_text(&tree.file, path, declared, shown, None, None);
+                    (declared, hover)
+                }
+                ast::Type::Interface { methods } => {
+                    let method = (tree.children.lists.items(methods)).nth(place as usize)?;
+                    let elsewhere = declared_in.path != module.path;
+                    let hover =
+                        markdown::declaration_hover(tree, method, path, None, None, elsewhere);
+                    (tree.decls[method].name().span, hover)
+                }
+                _ => unreachable!("only a struct or an interface has members"),
+            };
+            Some((&tree.file, declared, hover))
+        }
         facts::CachedKind::Declaration {
             file,
             position,

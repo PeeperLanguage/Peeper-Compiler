@@ -206,7 +206,11 @@ impl Checker<'_> {
     /// Invalid when the signature is reported; a parameter or result whose
     /// type is reported is invalid inside it. A `const T: type` parameter is
     /// not among its parameters: each call gives it a type, which makes its
-    /// own copy (`copy_type`).
+    /// own copy (`copy_type`). Each other parameter is recorded where it is
+    /// declared, with its type (`FactKind::Parameter`), up to one reported;
+    /// a `const` value is a constant of the body (`check_body`).
+    // shortcut: a `const` value of a function without a body records
+    // nothing; none takes one; record it when one does.
     pub(crate) fn signature_type(
         &mut self,
         name: ast::Ident,
@@ -305,7 +309,15 @@ impl Checker<'_> {
                 }
             }
             variadic |= is_variadic;
-            parameters.push(self.resolve_signature_type(parameter.ty, kind.c_types));
+            let ty = self.resolve_signature_type(parameter.ty, kind.c_types);
+            if let Some(name) = parameter.name {
+                let fact = thir::FactKind::Parameter {
+                    ty,
+                    mutable: parameter.mutable,
+                };
+                self.record(name.span, fact);
+            }
+            parameters.push(ty);
         }
         let result = signature
             .result
