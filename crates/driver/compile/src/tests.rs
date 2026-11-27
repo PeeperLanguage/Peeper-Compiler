@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::path::Path;
 use std::path::PathBuf;
 
 use super::CheckedFunction;
@@ -7,10 +8,13 @@ use super::ModuleResults;
 use super::Options;
 use super::Output;
 use super::Results;
+use super::reported;
 use super::run;
 use diagnostics::Diagnostic;
 use model::machine::Machine;
 use model::thir;
+use source::Span;
+use tree::ast;
 
 /// The machine the tests check for, but where they test another.
 fn x86_64() -> &'static Machine {
@@ -1730,4 +1734,95 @@ fn a_fixed_body_checks_its_callers_again() {
     let (second, checked) = recompile(&[fixed, main], first);
     assert_eq!(checked, ["app:utils", "app:main"]);
     assert!(messages(&second).is_empty(), "{:?}", messages(&second));
+}
+
+/// Each edit of a module another module of a test program may import,
+/// compiled after the compile before it, reports what a fresh compile of
+/// the edited program does: deleting a declaration, a struct field or an
+/// interface method brings its error into each importer that used it, and
+/// adding an unused function changes nothing else. The edits come from the
+/// tree, so they name no feature.
+#[test]
+fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
+    let projects =
+        std::env::temp_dir().join(format!("peeper-compile-edits-{}", std::process::id()));
+    let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
+    let none = HashMap::<PathBuf, String>::new();
+    let compile = |program: &model::program::Program, previous: Results| {
+        run(program, x86_64(), previous, Options::default(), &mut |_| {})
+    };
+    // Each diagnostic with every place it points at.
+    let shown = |program: &model::program::Program, results: &Results| {
+        let shown = reported(program, results).map(|diagnostic| {
+            let labels = diagnostic.labels.iter();
+            let places: Vec<String> = labels
+                .map(|label| format!("{}:{:?}", label.file.path, label.span))
+                .collect();
+            let message = diagnostic.full_message();
+            format!("{} {message} at {places:?}", diagnostic.code.id)
+        });
+        shown.collect::<Vec<String>>()
+    };
+    let mut edits = 0;
+    for program in test_programs::all() {
+        if program.sources.len() < 2 {
+            continue;
+        }
+        let folder = projects.join(&program.name);
+        program.write_project(&folder);
+        let project = project::find(&folder, &libraries).unwrap();
+        let first = project::load(&project, &none, None);
+        for (file, _) in &program.sources {
+            let path = project::canonical_path(&folder.join("src").join(file)).unwrap();
+            let Some(module) =
+                (first.modules.iter()).find(|module| Path::new(&module.ast.file.path) == path)
+            else {
+                continue; // a file no module loads
+            };
+            let tree = &module.ast;
+            let text = &tree.file.text;
+            let mut deleted: Vec<Span> = Vec::new();
+            for declaration in tree.declarations() {
+                deleted.push(tree.decls.span(declaration));
+                let ast::Decl::Type(written) = tree.decls[declaration] else {
+                    continue;
+                };
+                let lists = &tree.children.lists;
+                if let ast::Type::Struct { fields } = tree.types[written.ty] {
+                    let fields = lists.items(fields);
+                    deleted.extend(fields.map(|field| tree.children.fields.span(field)));
+                }
+                if let ast::Type::Interface { methods } = tree.types[written.ty] {
+                    let methods = lists.items(methods);
+                    deleted.extend(methods.map(|method| tree.decls.span(method)));
+                }
+            }
+            // A deleted field or method takes the `,` or `;` after it.
+            let without = |span: Span| {
+                let after = text[span.end as usize..].trim_start();
+                let end = text.len() - after.len() + usize::from(after.starts_with([',', ';']));
+                format!("{}{}", &text[..span.start as usize], &text[end..])
+            };
+            let mut texts: Vec<String> = deleted.into_iter().map(without).collect();
+            texts.push(format!(
+                "{text}\nfn AddedByTheTest() -> i32 {{\n    return 1;\n}}\n"
+            ));
+            for edited_text in texts {
+                let open = HashMap::from([(path.clone(), edited_text)]);
+                let edited = project::load(&project, &open, Some(&first));
+                let reused = compile(&edited, compile(&first, Results::default()));
+                let fresh = compile(&edited, Results::default());
+                let name = &program.name;
+                assert_eq!(
+                    shown(&edited, &reused),
+                    shown(&edited, &fresh),
+                    "{name}, an edit of {file}"
+                );
+                edits += 1;
+            }
+        }
+    }
+    _ = std::fs::remove_dir_all(&projects);
+    assert!(edits > 100, "only {edits} edits");
+    println!("{edits} edits");
 }

@@ -110,6 +110,7 @@ dependencies = [
  "project",
  "runtime_abi",
  "source",
+ "test_programs",
  "tree",
 ]
 
