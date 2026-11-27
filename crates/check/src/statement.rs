@@ -111,6 +111,10 @@ impl Checker<'_> {
                         .record(span, FactKind::Name(Symbol::Local(local)));
                 }
             }
+            // The body's names are a scope inside the parameters' own, so a
+            // `let` there may hide a parameter, as an inner block's may hide
+            // an outer name.
+            builder.block_start = builder.names.len();
             let statements = builder.check_statements(None, tree.blocks[block].statements);
             builder.body.blocks[outermost].statements = statements;
         });

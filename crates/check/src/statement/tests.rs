@@ -192,8 +192,9 @@ fn types_and_values_share_names() {
     assert_eq!(found, expected);
 }
 
-/// A block declares each name once; the parameters are in the body's
-/// outermost block. The first declaration keeps the name.
+/// A block declares each name once, and so does the parameter list, a scope
+/// of its own: the body may hide a parameter. The first declaration keeps
+/// the name.
 #[test]
 fn a_block_declares_a_name_once() {
     let (shown, found) = bodies(
@@ -212,7 +213,6 @@ fn a_block_declares_a_name_once() {
         ("T0003", twice, "a"),
         ("T0003", &format!("`b` {again}"), "b"),
         ("T0003", &format!("`C` {again}"), "C"),
-        ("T0003", &format!("`a` {again}"), "a"),
     ]);
     assert_eq!(found, expected);
     assert!(shown.is_empty(), "{shown:?}");

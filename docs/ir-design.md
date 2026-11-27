@@ -749,14 +749,15 @@ missing-return check, and there is no warning that a condition is always true
 or false: `if DEBUG` with a constant is how code is switched off (decided by
 the owner, 2026-10-17).
 
-The checker warns (W0018) at an inner block's `let` that hides an outer `mut`
-local: the `let` was likely meant as an assignment, and the outer local is
-unchanged. Shadowing an outer block's name is otherwise silent (decided by the
-owner). A block declares each name once: a `let`, body `const` or parameter
-reusing a name of its own block is T0003, and the first keeps the name. The
-parameters are in the body's outermost block, as in Go, so a `let` there
-cannot reuse one; named results can join that block later (owner, 2026-10-18).
-These live in the checker, which knows the blocks. The blocks are the body's
+The checker warns (W0018) at a `let` that hides an outer `mut` local: the
+`let` was likely meant as an assignment, and the outer local is unchanged.
+Shadowing an outer scope's name is otherwise silent (decided by the owner). A
+block declares each name once: a `let` or body `const` reusing a name of its
+own block is T0003, and the first keeps the name; so is a parameter reusing
+another's name in the parameter list. The parameters are a scope of their
+own, around the body's, so a `let` in the body may hide one (owner,
+2026-11-27; until then they were in the body's outermost block). These live in
+the checker, which knows the blocks. The blocks are the body's
 scopes: THIR's `blocks` arena holds each with its parent, the function's
 first, and each local names its block. Lowering copies them into MIR's
 `debug_scopes` by the same ids, and stamps each instruction, terminator and
