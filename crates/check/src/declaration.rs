@@ -8,9 +8,9 @@ use diagnostics::Diagnostic;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
+use model::entries::BUILTIN_ATTRIBUTE;
+use model::entries::EXTERN_ATTRIBUTE;
 use model::layout::layout;
-use model::program::BUILTIN_ATTRIBUTE;
-use model::program::EXTERN_ATTRIBUTE;
 use model::semantic_types;
 use model::semantic_types::CheckedConstant;
 use model::semantic_types::ConstArgument;
@@ -218,9 +218,9 @@ impl Checker<'_> {
     pub(crate) fn is_interface(&self, ty: TypeId) -> bool {
         match self.types[ty] {
             Type::Interface { .. } => true,
-            Type::Named { definition, .. } => {
-                model::program::interface_methods(self.modules, definition).is_some()
-            }
+            Type::Named { definition, .. } => model::program::entry(self.modules, definition)
+                .methods()
+                .is_some(),
             _ => false,
         }
     }

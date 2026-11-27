@@ -5,6 +5,7 @@
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
+use model::entries::Runs;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -47,12 +48,10 @@ impl Checker<'_> {
             unreachable!("a checked interface is `Type::Interface`")
         };
         let signatures = methods.clone();
-        let declared = model::program::interface_methods(modules, definition)
+        let declared = model::program::method_names(modules, definition)
             .expect("an interface declaration has methods");
-        let file = &modules[definition.module.index()].ast.file;
         let mut found = Vec::with_capacity(signatures.len());
-        for (method, &signature) in declared.zip(&signatures) {
-            let name = method.name.text(file);
+        for (name, &signature) in declared.zip(&signatures) {
             let function = match self.module_checks[owner.module.index()]
                 .scope
                 .get(Owner::Type(owner), name)
@@ -82,7 +81,10 @@ impl Checker<'_> {
                     match copy {
                         None => return None, // reported
                         Some((copy, ty)) if ty == expected => {
-                            if model::program::is_extern(modules, function) {
+                            if matches!(
+                                model::program::entry(modules, function).function().runs,
+                                Runs::C { .. }
+                            ) {
                                 self.not_supported(span, "C functions as interface methods");
                                 return None;
                             }

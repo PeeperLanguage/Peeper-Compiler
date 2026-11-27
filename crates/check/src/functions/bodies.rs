@@ -9,6 +9,7 @@ use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::constant;
+use model::entries::Runs;
 use model::mir;
 use model::semantic_types;
 use model::thir;
@@ -148,9 +149,10 @@ impl Checker<'_> {
             Some(State::Done(Some(summary))) => CalleeLoans::Summary(summary),
             Some(State::Done(None)) | None => CalleeLoans::Signature,
             Some(State::NotStarted)
-                if model::program::function_declaration(self.modules, definition)
-                    .body
-                    .is_none() =>
+                if model::program::entry(self.modules, definition)
+                    .function()
+                    .runs
+                    != Runs::Body =>
             {
                 CalleeLoans::Signature
             }
@@ -207,7 +209,7 @@ impl Checker<'_> {
         arguments: &[constant::Value],
         span: Span,
     ) -> Option<constant::Value> {
-        if model::program::is_builtin(self.modules, function.definition) {
+        if model::program::entry(self.modules, function.definition).is_builtin() {
             return self.builtin_value(function, span);
         }
         // Every function the run may reach, built first: the run then only
@@ -312,9 +314,10 @@ impl Checker<'_> {
                 self.report_cycle(start, span);
                 return None;
             }
-            if model::program::function_declaration(self.modules, callee.definition)
-                .body
-                .is_some()
+            if model::program::entry(self.modules, callee.definition)
+                .function()
+                .runs
+                == Runs::Body
             {
                 return None; // its error was reported
             }

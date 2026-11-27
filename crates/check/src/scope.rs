@@ -65,7 +65,7 @@ impl<'p> Scope<'p> {
     }
 
     /// The type this module declares as `name`, which can have functions
-    /// (`fn Point::name`, `has_functions`); `None` for any other name. A type
+    /// (`fn Point::name`, `Entry::is_type`); `None` for any other name. A type
     /// here is always this module's: imports bring in modules, and the
     /// prelude is not copied in.
     pub(crate) fn owner_named(
@@ -74,7 +74,9 @@ impl<'p> Scope<'p> {
         name: &str,
     ) -> Option<DefId> {
         match self.get(Owner::Module, name) {
-            Some(Symbol::Type(definition)) if has_functions(modules, definition) => {
+            Some(Symbol::Type(definition))
+                if model::program::entry(modules, definition).is_type() =>
+            {
                 Some(definition)
             }
             _ => None,
@@ -104,16 +106,6 @@ impl<'p> Scope<'p> {
             Ok(())
         }
     }
-}
-
-/// Whether the declaration `definition` can have functions
-/// (`fn Point::name`): any type it declares, not an alias, which names a
-/// type declared elsewhere.
-pub(crate) fn has_functions(modules: &[model::program::Module], definition: DefId) -> bool {
-    matches!(
-        model::program::declaration(modules, definition),
-        ast::Decl::Type(_)
-    )
 }
 
 /// The name nearest to `name` (`nearest_name`): one of `first`, else one of

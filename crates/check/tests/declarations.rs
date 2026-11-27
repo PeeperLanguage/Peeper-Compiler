@@ -30,6 +30,7 @@ fn module(path: &str, text: &str, imports: Vec<Import>) -> model::program::Modul
     assert!(parse.is_empty(), "{parse:?}");
     model::program::Module {
         path: path.to_string(),
+        entries: project::entries::module_entries(&ast).into(),
         ast: Arc::new(ast),
         imports,
     }

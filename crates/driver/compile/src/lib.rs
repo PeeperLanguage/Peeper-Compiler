@@ -617,10 +617,10 @@ fn interface(checker: &Checker, id: ModuleId, done: &[ModuleResults]) -> u64 {
                         methods,
                     },
                 ) => {
-                    let declared = model::program::interface_methods(modules, *definition)
+                    let declared = model::program::method_names(modules, *definition)
                         .expect("an interface is declared with its methods");
-                    for (method, &signature) in declared.zip(methods) {
-                        method.name.text(&tree.file).hash(&mut hasher);
+                    for (name, &signature) in declared.zip(methods) {
+                        name.hash(&mut hasher);
                         hash_type(checker, signature, &mut hasher);
                     }
                 }

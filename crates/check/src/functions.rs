@@ -9,6 +9,7 @@ pub(crate) mod calls;
 use arena::Id;
 use diagnostics::Diagnostic;
 use model::DefId;
+use model::entries::Runs;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -94,7 +95,9 @@ impl Checker<'_> {
         {
             let symbol = thir::Symbol::Type(owner);
             self.record(written.span, thir::FactKind::Name(symbol));
-            let count = model::program::declaration_copy_parameters(self.modules, owner).count();
+            let count = model::program::entry(self.modules, owner)
+                .copy_parameters
+                .len();
             let given = signature.owner_parameters.len();
             if given != count {
                 let name = written.text(&tree.file);
@@ -102,20 +105,18 @@ impl Checker<'_> {
                 return semantic_types::TypeId::INVALID;
             }
         }
-        let symbol = model::program::extern_symbol(self.modules, definition);
-        if let Err(span) = symbol {
+        let runs = &model::program::entry(self.modules, definition)
+            .function()
+            .runs;
+        if let Runs::C { symbol: Err(span) } = *runs {
             let message = "write `#[extern(\"name\")]` once, with the C function's name";
             self.error(diagnostics::INVALID_DECLARATION, message, span);
         }
-        // A malformed `extern` is still read as one, so its signature gets
-        // the C rules.
-        let builtin = model::program::is_builtin(self.modules, definition);
-        let kind = if symbol != Ok(None) {
-            &FunctionKind::C
-        } else if builtin {
-            &FunctionKind::COMPILER
-        } else {
-            &FunctionKind::BODY
+        let builtin = *runs == Runs::Builtin;
+        let kind = match runs {
+            Runs::C { .. } => &FunctionKind::C,
+            Runs::Builtin => &FunctionKind::COMPILER,
+            Runs::Body | Runs::Nothing => &FunctionKind::BODY,
         };
         let first_const = generics::first_copy_parameter(tree, signature);
         let module = definition.module.index();
@@ -145,7 +146,7 @@ impl Checker<'_> {
             return self.error(diagnostics::INVALID_DECLARATION, message, name.span);
         }
         // Reported above; invalid, so no call of it is lowered.
-        if symbol.is_err() {
+        if let Runs::C { symbol: Err(_) } = runs {
             return semantic_types::TypeId::INVALID;
         }
         ty

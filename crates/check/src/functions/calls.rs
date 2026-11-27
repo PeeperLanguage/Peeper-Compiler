@@ -16,7 +16,6 @@ use source::Span;
 use tree::ast;
 
 use crate::builder;
-use crate::generics;
 use crate::scope;
 use crate::scope::Owner;
 
@@ -120,10 +119,9 @@ impl builder::ThirBuilder<'_, '_> {
         let mut checked_early: Vec<Option<thir::Expr>> = Vec::new();
         let type_parameters = match found {
             Some((Callee::Function(function), _)) => {
-                model::program::function_declaration(self.checker.modules, function.definition)
-                    .signature
+                model::program::entry(self.checker.modules, function.definition)
+                    .function()
                     .type_parameters
-                    .len()
             }
             _ => 0,
         };
@@ -137,10 +135,9 @@ impl builder::ThirBuilder<'_, '_> {
         let found = match found {
             Some((Callee::Function(function), _))
                 if let definition = function.definition
-                    && let declared =
-                        model::program::function_declaration(self.checker.modules, definition)
-                    && let tree = &self.checker.modules[definition.module.index()].ast
-                    && generics::first_copy_parameter(tree, declared.signature).is_some() =>
+                    && !model::program::entry(self.checker.modules, definition)
+                        .copy_parameters
+                        .is_empty() =>
             {
                 let early = &mut checked_early;
                 // The type that gives the owner's type parameters.
@@ -257,7 +254,7 @@ impl builder::ThirBuilder<'_, '_> {
             if self.checker.types.arguments_open(function.arguments));
         if let Callee::Function(function) = callee
             && runs_now
-            && model::program::is_builtin(self.checker.modules, function.definition)
+            && model::program::entry(self.checker.modules, function.definition).is_builtin()
         {
             // Its answer is known now, wherever the call is.
             let Some(value) = self.checker.evaluate_call(function, &[], span) else {
@@ -413,12 +410,10 @@ impl builder::ThirBuilder<'_, '_> {
             return None;
         }
         let modules = self.checker.modules;
-        let file = &modules[definition.module.index()].ast.file;
         let text = name.text(&self.checker.module().ast.file);
         let names = || {
-            model::program::interface_methods(modules, definition)
+            model::program::method_names(modules, definition)
                 .expect("an interface declaration has methods")
-                .map(|method| method.name.text(file))
         };
         let head = self.checker.type_text(interface);
         let Some(slot) = names().position(|method| method == text) else {
@@ -471,18 +466,14 @@ impl builder::ThirBuilder<'_, '_> {
     /// `self` first; reported when it does not.
     fn takes_self(&mut self, function: DefId, span: Span) -> bool {
         let modules = self.checker.modules;
-        let tree = &modules[function.module.index()].ast;
-        let declared = model::program::function_declaration(modules, function);
-        let first = tree
-            .children
-            .lists
-            .items(declared.signature.parameters)
-            .next();
-        if first.is_some_and(|first| tree.is_self(tree.children.params[first])) {
+        if model::program::entry(modules, function)
+            .function()
+            .takes_self
+        {
             return true;
         }
         let path = model::program::declared_path(modules, function);
-        let name = declared.name.text(&tree.file);
+        let name = model::program::declared_text(modules, function);
         let message = format!("`{name}` takes no `self`: call it as `{path}(...)`");
         self.checker
             .error(diagnostics::INVALID_OPERATION, message, span);

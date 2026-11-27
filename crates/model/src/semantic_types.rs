@@ -93,7 +93,7 @@ pub enum Type {
     Invalid,
     /// The `place`-th parameter a copy of the declaration `definition` is
     /// made for that stands for a type, `<T>` or `const T: type`
-    /// (`program::declaration_copy_parameters`), in the declaration's own
+    /// (`entries::Entry::copy_parameters`), in the declaration's own
     /// check, where no copy has given it one. A type that holds it is open
     /// (`Types::is_open`).
     Parameter {

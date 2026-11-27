@@ -11,6 +11,7 @@ use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
 use diagnostics::suggest::nearest_name;
 use model::ModuleId;
+use model::entries::Entry;
 use model::program::Import;
 use model::program::ImportKind;
 use model::program::Module;
@@ -20,6 +21,7 @@ use source::Span;
 use tree::ast::Tree;
 
 use crate::PRELUDE_PATH;
+use crate::entries;
 use crate::packages::SOURCE_EXTENSION;
 use crate::packages::resolve;
 use crate::path_text;
@@ -29,6 +31,7 @@ use crate::path_text;
 pub(crate) struct Loaded {
     pub(crate) path: String,
     pub(crate) ast: Arc<Tree>,
+    pub(crate) entries: Arc<[Entry]>,              // of `ast`
     pub(crate) imports: Vec<(ImportKind, String)>, // with the imported module's path
     pub(crate) imports_complete: bool, // every written import names a module it brings in
     pub(crate) diagnostics: Vec<Diagnostic>,
@@ -42,13 +45,13 @@ pub(crate) struct Job {
 
 /// Reads, parses and resolves the imports of one module, taking
 /// its text from `open_files` when it is open there. A file whose text is
-/// that of its tree in `unchanged` (by file) takes that tree, and is not
-/// parsed again. A file that cannot be read, or is not UTF-8, gets an empty
-/// tree and one error.
+/// that of its tree in `unchanged` (by file) takes that tree and its
+/// entries, and is not parsed again. A file that cannot be read, or is not
+/// UTF-8, gets an empty tree and one error.
 pub(crate) fn load_module(
     packages: &HashMap<String, PathBuf>,
     open_files: &HashMap<PathBuf, impl AsRef<str>>,
-    unchanged: &HashMap<&str, &Arc<Tree>>,
+    unchanged: &HashMap<&str, &Module>,
     job: Job,
     with_prelude: bool,
 ) -> Loaded {
@@ -64,16 +67,18 @@ pub(crate) fn load_module(
         }
         text => text,
     };
-    let (ast, diagnostics) = match text.map(String::from_utf8) {
+    // A tree that is not parsed has no declarations, so no entries.
+    let (ast, entries, diagnostics) = match text.map(String::from_utf8) {
         Ok(Ok(text))
-            if let Some(&tree) = unchanged.get(path.as_str())
-                && tree.file.text == text =>
+            if let Some(&module) = unchanged.get(path.as_str())
+                && module.ast.file.text == text =>
         {
-            (tree.clone(), Vec::new())
+            (module.ast.clone(), module.entries.clone(), Vec::new())
         }
         Ok(Ok(text)) => {
             let (tree, errors) = parser::parse(&Arc::new(SourceFile::new(path, text)));
-            (Arc::new(tree), errors)
+            let entries = entries::module_entries(&tree).into();
+            (Arc::new(tree), entries, errors)
         }
         Ok(Err(error)) => {
             // The text up to the bad byte is kept as is, so the error points at it.
@@ -85,18 +90,19 @@ pub(crate) fn load_module(
                 Diagnostic::new(diagnostics::UNEXPECTED_CHARACTER, "file is not valid UTF-8")
                     .label(&file, bad, "this byte is not UTF-8")
                     .note("Peeper source files must be UTF-8 text");
-            (Arc::new(Tree::new(file)), vec![error])
+            (Arc::new(Tree::new(file)), Arc::default(), vec![error])
         }
         Err(error) => {
             let message = format!("read module: {path}: {error}");
             let file = Arc::new(SourceFile::new(path, ""));
             let error = Diagnostic::new(diagnostics::MODULE_NOT_FOUND, message);
-            (Arc::new(Tree::new(file)), vec![error])
+            (Arc::new(Tree::new(file)), Arc::default(), vec![error])
         }
     };
     let mut loaded = Loaded {
         path: job.path,
         ast,
+        entries,
         imports: Vec::new(),
         imports_complete: true,
         diagnostics,
@@ -116,6 +122,7 @@ impl Loaded {
             path: self.path,
             ast: self.ast,
             imports: imports.collect(),
+            entries: self.entries,
         }
     }
 

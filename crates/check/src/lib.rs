@@ -325,7 +325,7 @@ impl<'p> Checker<'p> {
     /// (`Type::Named`, a struct's once checked), so naming it checks nothing;
     /// an alias names its declared type (`Type::Alias`).
     pub(crate) fn named_type(&mut self, definition: DefId, used_at: Span) -> TypeId {
-        if let ast::Decl::Type(_) = model::program::declaration(self.modules, definition) {
+        if model::program::entry(self.modules, definition).is_type() {
             return self.types.intern(Type::Named {
                 definition,
                 arguments: ConstArguments::NONE,
@@ -395,7 +395,10 @@ impl<'p> Checker<'p> {
         };
         // A type parameter's name where it is declared means what its uses
         // do (`resolve_global`).
-        let parameters = model::program::declaration_copy_parameters(self.modules, definition);
+        let parameters = model::program::entry(self.modules, definition)
+            .copy_parameters
+            .iter()
+            .copied();
         let given = parameters.zip(self.types.arguments(arguments));
         let type_parameters: Vec<(Span, TypeId)> = given
             .filter_map(|(declared, given)| match (declared, given) {
@@ -671,12 +674,12 @@ impl<'p> Checker<'p> {
             .expect("a declaration is being checked");
         if checking.arguments != ConstArguments::NONE {
             let file = &self.module().ast.file;
-            let found =
-                model::program::declaration_copy_parameters(self.modules, checking.definition)
-                    .enumerate()
-                    .find(|(_, parameter)| {
-                        parameter.is_some_and(|written| file.slice(written) == name)
-                    });
+            let found = (model::program::entry(self.modules, checking.definition)
+                .copy_parameters
+                .iter())
+            .copied()
+            .enumerate()
+            .find(|(_, parameter)| parameter.is_some_and(|written| file.slice(written) == name));
             if let Some((place, Some(declared))) = found
                 && let ConstArgument::Type(ty) = self.types.arguments(checking.arguments)[place]
             {
@@ -772,7 +775,8 @@ impl<'p> Checker<'p> {
     /// `ty` has; `None` for a type with none. Calls with a dot, paths and
     /// interfaces all find a type's functions through it.
     pub(crate) fn functions_of(&self, ty: TypeId) -> Option<DefId> {
-        (self.types[ty].definition()).filter(|&owner| scope::has_functions(self.modules, owner))
+        (self.types[ty].definition())
+            .filter(|&owner| model::program::entry(self.modules, owner).is_type())
     }
 
     /// What the name written at `span` stands for among the names of `owner`
@@ -848,7 +852,7 @@ impl<'p> Checker<'p> {
     /// `symbol`: it is exported, or a `#[builtin]` function, which is part
     /// of the language.
     fn prelude_shares(&self, name: &str, symbol: Symbol) -> bool {
-        let builtin = |definition| model::program::is_builtin(self.modules, definition);
+        let builtin = |definition| model::program::entry(self.modules, definition).is_builtin();
         model::program::is_exported(name)
             || matches!(symbol, Symbol::Function(definition) if builtin(definition))
     }

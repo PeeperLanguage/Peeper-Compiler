@@ -89,6 +89,7 @@ dependencies = [
  "lower",
  "model",
  "parser",
+ "project",
  "runtime_abi",
  "rustc-hash",
  "source",
@@ -608,6 +609,7 @@ dependencies = [
 name = "project"
 version = "0.3.1"
 dependencies = [
+ "arena",
  "diagnostics",
  "literal",
  "model",

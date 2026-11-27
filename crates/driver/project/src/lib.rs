@@ -2,6 +2,7 @@
 //! and orders the modules so each comes after the modules it imports. `find`
 //! gives the packages and entry file of a project folder or a single file.
 
+pub mod entries;
 mod loading;
 pub mod manifest;
 mod order;
@@ -17,7 +18,6 @@ use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 use std::path::Prefix;
-use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::mpsc;
 
@@ -28,7 +28,6 @@ use packages::SOURCE_EXTENSION;
 use packages::file_of;
 use packages::import_path_of;
 use packages::is_source_file;
-use tree::ast::Tree;
 
 use crate::loading::Job;
 use crate::loading::load_module;
@@ -299,18 +298,20 @@ pub fn load(
         (project.entry.as_ref()).map(|entry| import_path_of(&project.packages, entry).0);
     // A file that gave a diagnostic is parsed again, which gives it again; an
     // unreadable file's has no place, but its tree is not complete.
-    let unchanged: HashMap<&str, &Arc<Tree>> = previous.map_or_else(HashMap::new, |previous| {
-        let labels = previous
-            .diagnostics
-            .iter()
-            .flat_map(|diagnostic| &diagnostic.labels);
-        let reported: HashSet<&str> = labels.map(|label| label.file.path.as_str()).collect();
-        let trees = previous.modules.iter().map(|module| &module.ast);
-        trees
-            .filter(|tree| tree.complete && !reported.contains(tree.file.path.as_str()))
-            .map(|tree| (tree.file.path.as_str(), tree))
-            .collect()
-    });
+    let unchanged: HashMap<&str, &model::program::Module> =
+        previous.map_or_else(HashMap::new, |previous| {
+            let labels = previous
+                .diagnostics
+                .iter()
+                .flat_map(|diagnostic| &diagnostic.labels);
+            let reported: HashSet<&str> = labels.map(|label| label.file.path.as_str()).collect();
+            (previous.modules.iter())
+                .filter(|module| {
+                    module.ast.complete && !reported.contains(module.ast.file.path.as_str())
+                })
+                .map(|module| (module.ast.file.path.as_str(), module))
+                .collect()
+        });
     let unchanged = &unchanged;
     let mut modules = HashMap::new();
     let (send_job, jobs) = mpsc::channel::<Job>();

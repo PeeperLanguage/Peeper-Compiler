@@ -6,7 +6,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use arena::List;
 use diagnostics::Diagnostic;
 use source::SourceFile;
 use source::Span;
@@ -15,6 +14,10 @@ use crate::DeclarationCopy;
 use crate::DefId;
 use crate::ModuleId;
 use crate::constant::Value;
+use crate::entries::Entry;
+use crate::entries::EntryKind;
+use crate::entries::FunctionEntry;
+use crate::entries::Runs;
 use crate::semantic_types::CheckedConstant;
 use crate::semantic_types::ConstArgument;
 use crate::semantic_types::Constant;
@@ -32,6 +35,16 @@ pub struct Module {
     pub path: String,         // import path, such as "myapp:utils/file" or "core:global"
     pub ast: Arc<Tree>,       // shared with the next load while its text stays the same
     pub imports: Vec<Import>, // in source order; the implicit prelude import last, in every module but the prelude
+    /// What other modules and later phases read of each top-level
+    /// declaration, by its place (`entry`): `entries::module_entries` of
+    /// `ast`, shared with the next load with it.
+    pub entries: Arc<[Entry]>,
+}
+
+/// What other modules and later phases read of the declaration
+/// `definition` of `modules`: its entry.
+pub fn entry(modules: &[Module], definition: DefId) -> &Entry {
+    &modules[definition.module.index()].entries[definition.index as usize]
 }
 
 /// The declaration `definition` of `modules` names.
@@ -60,8 +73,7 @@ pub fn named_text(modules: &[Module], naming: Naming) -> &str {
     match naming {
         Naming::Declaration(definition) => declared_text(modules, definition),
         Naming::Parameter { definition, place } => {
-            let span = (declaration_copy_parameters(modules, definition).nth(place as usize))
-                .flatten()
+            let span = entry(modules, definition).copy_parameters[place as usize]
                 .expect("a type parameter's place");
             modules[definition.module.index()].ast.file.slice(span)
         }
@@ -76,14 +88,12 @@ pub fn is_exported(name: &str) -> bool {
 /// The name of the declaration `definition` of `modules` as a program calls
 /// it: its own name, or `Owner::name` for a function of the type `Owner`.
 pub fn declared_path(modules: &[Module], definition: DefId) -> String {
-    let name = declared_text(modules, definition);
-    match declaration(modules, definition) {
-        ast::Decl::Function(ast::Function {
+    let (name, file) = declared_name(modules, definition);
+    let name = name.text(file);
+    match &entry(modules, definition).kind {
+        EntryKind::Function(FunctionEntry {
             owner: Some(owner), ..
-        }) => {
-            let file = &modules[definition.module.index()].ast.file;
-            format!("{}::{name}", owner.text(file))
-        }
+        }) => format!("{}::{name}", owner.text(file)),
         _ => name.to_string(),
     }
 }
@@ -98,68 +108,9 @@ pub fn type_text(modules: &[Module], types: &Types, ty: TypeId) -> String {
 /// it is in.
 pub fn declared_name(modules: &[Module], definition: DefId) -> (Ident, &Arc<SourceFile>) {
     (
-        declaration(modules, definition).name(),
+        entry(modules, definition).name,
         &modules[definition.module.index()].ast.file,
     )
-}
-
-/// The name of the attribute that makes a function a C function.
-pub const EXTERN_ATTRIBUTE: &str = "extern";
-
-/// The name in `#[extern("name")]` on the function `definition` of
-/// `modules`, if it has one: it is a C function, linked by that name. The
-/// error is where an `extern` attribute of another shape, a second one, or
-/// one whose name no symbol can have is written, which the checker
-/// reports.
-pub fn extern_symbol(modules: &[Module], definition: DefId) -> Result<Option<String>, Span> {
-    let tree = &modules[definition.module.index()].ast;
-    let ast::Decl::Function(function) = declaration(modules, definition) else {
-        return Ok(None);
-    };
-    let mut symbol = None;
-    for attribute in tree.children.lists.items(function.metadata.attributes) {
-        let span = tree.children.attributes.span(attribute);
-        let attribute = &tree.children.attributes[attribute];
-        if attribute.name.text(&tree.file) != EXTERN_ATTRIBUTE {
-            continue;
-        }
-        let mut arguments = tree.children.lists.items(attribute.arguments);
-        let (None, Some(argument), None) = (&symbol, arguments.next(), arguments.next()) else {
-            return Err(span);
-        };
-        let ast::Expr::String(_) = tree.exprs[argument] else {
-            return Err(span);
-        };
-        let text = tree.file.slice(tree.exprs.span(argument));
-        let name = String::from_utf8_lossy(&literal::value(text)).into_owned();
-        // No symbol has an empty name or one with a zero byte, which ends a
-        // C name; `main` is the program's own, and `llvm.` names are LLVM's.
-        if name.is_empty() || name.contains('\0') || name == "main" || name.starts_with("llvm.") {
-            return Err(span);
-        }
-        symbol = Some(name);
-    }
-    Ok(symbol)
-}
-
-/// What a copy of the declaration `definition` of `modules` is made for, as
-/// `copy_parameters` says: a function's from its signature, a type's its
-/// `<T>`, as in `struct Box<T>`; none for any other declaration.
-pub fn declaration_copy_parameters(
-    modules: &[Module],
-    definition: DefId,
-) -> impl Iterator<Item = Option<Span>> {
-    let tree = &modules[definition.module.index()].ast;
-    let (signature, type_parameters) = match declaration(modules, definition) {
-        ast::Decl::Function(function) => (Some(function.signature), List::EMPTY),
-        ast::Decl::Type(written) | ast::Decl::Alias(written) => (None, written.type_parameters),
-        _ => (None, List::EMPTY),
-    };
-    let declared_type = (tree.children.lists.items(type_parameters))
-        .map(|parameter| Some(tree.children.names.span(parameter)));
-    (signature.into_iter())
-        .flat_map(|signature| copy_parameters(tree, signature))
-        .chain(declared_type)
 }
 
 /// What a copy of the function with `signature`, in `tree`, is made for, in
@@ -184,32 +135,18 @@ pub fn copy_parameters(
     type_parameters.chain(const_parameters)
 }
 
-/// The name of the attribute on a function the compiler answers itself.
-pub const BUILTIN_ATTRIBUTE: &str = "builtin";
-
-/// Whether the declaration `definition` of `modules` is a function with a
-/// `#[builtin]`: it has no body, and a call of it is a constant the checker
-/// works out from the type it is given.
-pub fn is_builtin(modules: &[Module], definition: DefId) -> bool {
-    let tree = &modules[definition.module.index()].ast;
-    let ast::Decl::Function(function) = declaration(modules, definition) else {
-        return false;
-    };
-    (tree.children.lists.items(function.metadata.attributes)).any(|attribute| {
-        tree.children.attributes[attribute].name.text(&tree.file) == BUILTIN_ATTRIBUTE
-    })
-}
-
-/// Whether the function `definition` of `modules` is a C function: it has
-/// an `extern`, well formed or not, so the checker gives it C's rules.
-pub fn is_extern(modules: &[Module], definition: DefId) -> bool {
-    extern_symbol(modules, definition) != Ok(None)
-}
-
 /// The C name of the function `definition` of a program the checker
-/// accepted, if it is a C function (`extern_symbol`).
+/// accepted, if it is a C function (`Runs::C`).
 pub fn c_symbol(modules: &[Module], definition: DefId) -> Option<String> {
-    extern_symbol(modules, definition).expect("the checker reported a malformed `extern`")
+    match &entry(modules, definition).function().runs {
+        Runs::C { symbol } => {
+            let symbol = symbol
+                .as_deref()
+                .expect("the checker reported a malformed `extern`");
+            Some(symbol.to_string())
+        }
+        _ => None,
+    }
 }
 
 /// The name the linker knows the function `definition` by: its `#[extern]`
@@ -264,15 +201,16 @@ pub fn copy_name(modules: &[Module], types: &Types, copy: DeclarationCopy) -> St
 /// The names of the fields of the struct declaration `definition` of
 /// `modules`, in order.
 pub fn field_names(modules: &[Module], definition: DefId) -> impl Iterator<Item = &str> {
-    let tree = &modules[definition.module.index()].ast;
-    let &ast::Decl::Type(written) = declaration(modules, definition) else {
-        unreachable!("`{definition:?}` is a type declaration")
-    };
-    let ast::Type::Struct { fields } = tree.types[written.ty] else {
-        unreachable!("`{definition:?}` declares a struct")
-    };
-    let names = tree.children.lists.items(fields);
-    names.map(move |field| tree.children.fields[field].name.text(&tree.file))
+    let file = &modules[definition.module.index()].ast.file;
+    (entry(modules, definition).fields().iter()).map(|field| field.text(file))
+}
+
+/// The names of the methods of the interface `definition` of `modules`, in
+/// order; `None` when it declares something else.
+pub fn method_names(modules: &[Module], definition: DefId) -> Option<impl Iterator<Item = &str>> {
+    let file = &modules[definition.module.index()].ast.file;
+    let methods = entry(modules, definition).methods()?;
+    Some(methods.iter().map(|method| method.text(file)))
 }
 
 /// The method declarations of the interface `definition`, in order; `None`

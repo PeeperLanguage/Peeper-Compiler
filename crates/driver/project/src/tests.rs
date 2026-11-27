@@ -1,4 +1,5 @@
 use std::fmt::Write;
+use std::sync::Arc;
 
 use model::program::Import;
 use model::program::Module;
@@ -694,8 +695,8 @@ fn open_files_win_over_disk() {
     assert_eq!(module_named(&program, "myapp:b").ast.file.text, "fn B() {}");
 }
 
-/// A file whose text is as in the previous load keeps its tree; one changed
-/// on disk or in an editor is parsed again.
+/// A file whose text is as in the previous load keeps its tree and its
+/// entries; one changed on disk or in an editor is parsed again.
 #[test]
 fn keeps_the_trees_of_unchanged_files() {
     let main = "import \"myapp:a\";\nimport \"myapp:b\";\nimport \"myapp:c\";\nfn main() {}";
@@ -718,7 +719,9 @@ fn keeps_the_trees_of_unchanged_files() {
     let second = load(&project, &open, Some(&first));
     let kept = |path| {
         let (old, new) = (module_named(&first, path), module_named(&second, path));
-        Arc::ptr_eq(&old.ast, &new.ast)
+        let same_entries = Arc::ptr_eq(&old.entries, &new.entries);
+        assert_eq!(Arc::ptr_eq(&old.ast, &new.ast), same_entries, "{path}");
+        same_entries
     };
     assert!(kept("myapp:main") && kept("myapp:b"));
     assert!(!kept("myapp:a") && !kept("myapp:c"));

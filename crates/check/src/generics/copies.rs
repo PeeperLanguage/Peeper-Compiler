@@ -176,7 +176,7 @@ impl Checker<'_> {
     }
 
     /// What the declaration `definition` is checked with outside any copy
-    /// (`declaration_copy_parameters`): each parameter that stands for a
+    /// (`Entry::copy_parameters`): each parameter that stands for a
     /// type, `<T>` or `const T: type`, is itself (`Type::Parameter`), so
     /// what depends on it each copy decides; a `const` value's place holds
     /// no value: `declare_parameters` gives it its type (`const_value_type`).
@@ -184,8 +184,7 @@ impl Checker<'_> {
     /// that check (`signature_type`) may report the type; it is read again
     /// only once that check passed, silently. Nothing when it has none.
     pub(crate) fn own_arguments(&mut self, definition: DefId) -> ConstArguments {
-        let parameters: Vec<Option<Span>> =
-            model::program::declaration_copy_parameters(self.modules, definition).collect();
+        let parameters = &model::program::entry(self.modules, definition).copy_parameters;
         if parameters.is_empty() {
             return ConstArguments::NONE;
         }
@@ -206,7 +205,7 @@ impl Checker<'_> {
     /// The types `written` at `span` after `name`, the type declaration
     /// `definition`: `Box<i32>`, or none, as a bare `Box` is written. `None`
     /// after reporting that their count is not its type parameters' count
-    /// (`declaration_copy_parameters`).
+    /// (`Entry::copy_parameters`).
     pub(crate) fn written_type_arguments(
         &mut self,
         definition: DefId,
@@ -214,7 +213,9 @@ impl Checker<'_> {
         written: List<ast::Type>,
         span: Span,
     ) -> Option<Vec<Id<ast::Type>>> {
-        let count = model::program::declaration_copy_parameters(self.modules, definition).count();
+        let count = model::program::entry(self.modules, definition)
+            .copy_parameters
+            .len();
         let written: Vec<Id<ast::Type>> = self.module().ast.children.lists.items(written).collect();
         if written.len() == count {
             return Some(written);
