@@ -55,10 +55,6 @@ impl Checker<'_> {
             definition,
             arguments,
         } = copy;
-        let function = model::program::function_declaration(self.modules, definition);
-        let Some(block) = function.body else {
-            return false;
-        };
         let ty = self.copy_type(copy, used_at);
         let module = definition.module.index();
         let reported = self.module_checks[module].diagnostics.len();
@@ -69,7 +65,6 @@ impl Checker<'_> {
             return false; // the signature's error was reported
         };
         let (parameters, result) = (parameters.clone(), *result);
-        let tree = &self.modules[module].ast;
         let arguments = match arguments {
             ConstArguments::NONE => self.own_arguments(definition),
             copy => copy,
@@ -80,7 +75,12 @@ impl Checker<'_> {
             used_at,
             records_facts,
         };
-        self.checking_in(checking, |checker| {
+        let has_body = self.checking_in(checking, |checker| {
+            let function = checker.function_declaration(definition);
+            let Some(block) = function.body else {
+                return false;
+            };
+            let tree = &checker.module().ast;
             body.clear();
             let mut builder = ThirBuilder::new(checker, body, result);
             let outermost = builder.body.add(
@@ -117,7 +117,11 @@ impl Checker<'_> {
             builder.block_start = builder.names.len();
             let statements = builder.check_statements(None, tree.blocks[block].statements);
             builder.body.blocks[outermost].statements = statements;
+            true
         });
+        if !has_body {
+            return false;
+        }
         // A part of the signature that failed was reported with the signature,
         // and so was what a call of another function with such a signature
         // leaves here: an invalid expression, with nothing reported again.
@@ -153,7 +157,7 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
         // The type parameters come first (`copy_parameters`).
         let mut given = given.into_iter().skip(signature.type_parameter_count());
         let mut types = types.iter();
-        for parameter in tree.children.lists.items(signature.parameters) {
+        for (place, parameter) in tree.children.lists.items(signature.parameters).enumerate() {
             let parameter = tree.children.params[parameter];
             let name = parameter.name.unwrap_or_default();
             if !parameter.constant {
@@ -183,9 +187,7 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                     let checking = (self.checker.internals.declarations_being_checked.last())
                         .expect("a declaration is being checked");
                     let (definition, used_at) = (checking.definition, checking.used_at);
-                    let ty = self
-                        .checker
-                        .const_value_type(definition, parameter.ty, used_at);
+                    let ty = self.checker.const_value_type(definition, place, used_at);
                     CheckedConstant::PerCopy(ty)
                 };
                 let constant = self.body.constants.push(Some(constant), name.span);

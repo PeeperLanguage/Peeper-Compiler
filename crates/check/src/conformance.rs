@@ -64,11 +64,8 @@ impl Checker<'_> {
             // is not one function; its owner's (`fn Box<T>::name`) are given
             // `ty`'s arguments.
             let own_copies = |function: DefId| {
-                let tree = &modules[function.module.index()].ast;
-                let signature = model::program::function_declaration(modules, function).signature;
-                let mut parameters = tree.children.lists.items(signature.parameters);
-                !signature.type_parameters.is_empty()
-                    || parameters.any(|parameter| tree.children.params[parameter].constant)
+                let entry = model::program::entry(modules, function);
+                entry.copy_parameters.len() > entry.function().owner_parameters
             };
             let message = match function {
                 Some(function) if own_copies(function) => {
@@ -123,11 +120,11 @@ impl Checker<'_> {
         ty: semantic_types::TypeId,
         span: Span,
     ) -> Option<(DeclarationCopy, semantic_types::TypeId)> {
-        let owner_parameters = (model::program::function_declaration(self.modules, function))
-            .signature
+        let owner_parameters = model::program::entry(self.modules, function)
+            .function()
             .owner_parameters;
         // One whose parameter count was wrong was reported, and takes none.
-        let arguments = if owner_parameters.is_empty() {
+        let arguments = if owner_parameters == 0 {
             ConstArguments::NONE
         } else {
             self.types[ty].arguments()

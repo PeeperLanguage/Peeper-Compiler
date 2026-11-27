@@ -7,14 +7,13 @@ mod interfaces;
 mod structs;
 
 use arena::List;
-use model::entries::Entry;
-use model::entries::EntryKind;
+use model::entries;
 use source::Span;
 use tree::ast;
 use tree::ast::Tree;
 
 /// The entry of each top-level declaration of `tree`, by its place.
-pub fn module_entries(tree: &Tree) -> Vec<Entry> {
+pub fn module_entries(tree: &Tree) -> Vec<entries::Entry> {
     let entry = |declaration| {
         let declared = tree.decls[declaration];
         let (kind, copy_parameters) = match declared {
@@ -23,18 +22,18 @@ pub fn module_entries(tree: &Tree) -> Vec<Entry> {
                 let kind = match tree.types[written.ty] {
                     ast::Type::Struct { fields } => structs::entry(tree, fields),
                     ast::Type::Interface { methods } => interfaces::entry(tree, methods),
-                    ast::Type::Enum { .. } => EntryKind::Enum,
+                    ast::Type::Enum { .. } => entries::EntryKind::Enum,
                     _ => unreachable!("only `struct`, `iface` and `enum` begin a type declaration"),
                 };
                 (kind, type_parameters(tree, written.type_parameters))
             }
             ast::Decl::Alias(written) => (
-                EntryKind::Alias,
+                entries::EntryKind::Alias,
                 type_parameters(tree, written.type_parameters),
             ),
-            ast::Decl::Const { .. } => (EntryKind::Constant, Box::default()),
+            ast::Decl::Const { .. } => (entries::EntryKind::Constant, Box::default()),
         };
-        Entry {
+        entries::Entry {
             name: declared.name(),
             copy_parameters,
             kind,

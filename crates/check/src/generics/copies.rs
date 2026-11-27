@@ -13,6 +13,7 @@ use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
+use model::entries;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -37,8 +38,8 @@ impl Checker<'_> {
     /// `Types::substitute`).
     pub fn copy_type(&mut self, copy: DeclarationCopy, used_at: Span) -> semantic_types::TypeId {
         let has_body = matches!(
-            model::program::declaration(self.modules, copy.definition),
-            ast::Decl::Function(_)
+            model::program::entry(self.modules, copy.definition).kind,
+            entries::EntryKind::Function(_)
         );
         let check = if has_body {
             Checker::check_function

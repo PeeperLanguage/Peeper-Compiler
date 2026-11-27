@@ -11,6 +11,7 @@ use model::Callee;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
+use model::entries;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -98,16 +99,20 @@ impl builder::ThirBuilder<'_, '_> {
         span: Span,
     ) -> Option<(Callee, semantic_types::TypeId)> {
         let modules = self.checker.modules;
-        let tree = &modules[definition.module.index()].ast;
-        let declared = model::program::function_declaration(modules, definition);
-        let parameters = tree.children.lists.items(declared.signature.parameters);
+        let entry = model::program::entry(modules, definition);
+        let function_entry = entry.function();
         // The parameters past the receiver, each with its written argument's place.
-        let written_parameters: Vec<(usize, ast::Param)> = (parameters.skip(first))
-            .map(|parameter| tree.children.params[parameter])
-            .enumerate()
-            .collect();
+        let written_parameters: Vec<(usize, entries::ParameterKind)> =
+            (function_entry.parameters[first..].iter().copied())
+                .enumerate()
+                .collect();
         let const_parameters = (written_parameters.iter().copied())
-            .filter(|(_, parameter)| parameter.constant)
+            .filter(|(_, kind)| {
+                matches!(
+                    kind,
+                    entries::ParameterKind::Type | entries::ParameterKind::Constant
+                )
+            })
             .collect::<Vec<_>>();
         const_places.extend(const_parameters.iter().map(|&(place, _)| place));
         let pattern = self.checker.function_type(definition, span);
@@ -116,9 +121,7 @@ impl builder::ThirBuilder<'_, '_> {
         }
         // Too few arguments: `check_call` reports it, by the function's own type.
         let required = (written_parameters.iter())
-            .filter(|(_, parameter)| {
-                !matches!(tree.types[parameter.ty], ast::Type::Variadic { .. })
-            })
+            .filter(|&&(_, kind)| kind != entries::ParameterKind::Variadic)
             .count();
         if arguments.len() < required {
             let function = DeclarationCopy {
@@ -139,25 +142,28 @@ impl builder::ThirBuilder<'_, '_> {
         };
         let mut pattern_parameters = pattern_parameters.clone().into_iter().skip(first);
         let parameter_types: Vec<Option<semantic_types::TypeId>> = (written_parameters.iter())
-            .map(|&(_, parameter)| match tree.types[parameter.ty] {
-                _ if !parameter.constant => pattern_parameters.next(),
-                ast::Type::Type => None,
-                _ => Some(
-                    self.checker
-                        .const_value_type(definition, parameter.ty, span),
-                ),
+            .map(|&(place, kind)| match kind {
+                entries::ParameterKind::Value | entries::ParameterKind::Variadic => {
+                    pattern_parameters.next()
+                }
+                entries::ParameterKind::Type => None,
+                entries::ParameterKind::Constant => Some(self.checker.const_value_type(
+                    definition,
+                    first + place,
+                    span,
+                )),
             })
             .collect();
         // Its type parameters, its owner's (`fn Box<T>::name`) then its own (`<T>`),
         // which take no argument of their own. The receiver gives its
         // type's; the types written at the call, or else those found from
         // the arguments, give the rest.
-        let lists = &tree.children.lists;
-        let names: Vec<&str> = (lists.items(declared.signature.owner_parameters))
-            .chain(lists.items(declared.signature.type_parameters))
-            .map(|parameter| tree.file.slice(tree.children.names.span(parameter)))
+        let file = &modules[definition.module.index()].ast.file;
+        let owner_count = function_entry.owner_parameters;
+        let type_parameters = owner_count + function_entry.type_parameters;
+        let names: Vec<&str> = (entry.copy_parameters[..type_parameters].iter())
+            .map(|parameter| file.slice(parameter.expect("a type parameter is named")))
             .collect();
-        let owner_count = declared.signature.owner_parameters.len();
         let calling = &self.checker.module().ast;
         let written_types: Vec<Id<ast::Type>> =
             calling.children.lists.items(type_arguments).collect();
@@ -192,8 +198,7 @@ impl builder::ThirBuilder<'_, '_> {
             }
         } else if !names.is_empty() {
             checked_early.resize(arguments.len(), None);
-            for (&(place, parameter), &parameter_type) in
-                written_parameters.iter().zip(&parameter_types)
+            for (&(place, kind), &parameter_type) in written_parameters.iter().zip(&parameter_types)
             {
                 // The rest are checked as the copy's parameters, so a
                 // literal takes the found type: `Max(small, 1)`.
@@ -207,14 +212,14 @@ impl builder::ThirBuilder<'_, '_> {
                     continue; // a type, `const T: type`
                 };
                 if place >= arguments.len()
-                    || matches!(tree.types[parameter.ty], ast::Type::Variadic { .. })
+                    || kind == entries::ParameterKind::Variadic
                     || !(self.checker.types)
                         .parameters_named(parameter_type, definition, names.len())
                         .contains(&true)
                 {
                     continue;
                 }
-                let checked = if parameter.constant {
+                let checked = if kind == entries::ParameterKind::Constant {
                     self.check_in_constant(arguments[place], None)
                 } else {
                     self.check_expr(arguments[place], None)
@@ -275,9 +280,9 @@ impl builder::ThirBuilder<'_, '_> {
                 given.push(own[given.len()].clone());
             }
         }
-        for (place, parameter) in const_parameters {
+        for (place, kind) in const_parameters {
             let argument = arguments[place];
-            if let ast::Type::Type = tree.types[parameter.ty] {
+            if kind == entries::ParameterKind::Type {
                 let ty = self.written_type_argument(argument);
                 failed |= ty == semantic_types::TypeId::INVALID;
                 given.push(semantic_types::ConstArgument::Type(

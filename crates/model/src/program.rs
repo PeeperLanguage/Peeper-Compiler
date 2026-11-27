@@ -53,14 +53,6 @@ pub fn declaration(modules: &[Module], definition: DefId) -> &ast::Decl {
     &tree.decls[tree.declaration(definition.index)]
 }
 
-/// The function `definition`, as written.
-pub fn function_declaration(modules: &[Module], definition: DefId) -> &ast::Function {
-    match declaration(modules, definition) {
-        ast::Decl::Function(function) => function,
-        _ => unreachable!("`{definition:?}` is a function"),
-    }
-}
-
 /// The text of the name the declaration `definition` of `modules` declares.
 pub fn declared_text(modules: &[Module], definition: DefId) -> &str {
     let (name, file) = declared_name(modules, definition);
@@ -211,30 +203,6 @@ pub fn method_names(modules: &[Module], definition: DefId) -> Option<impl Iterat
     let file = &modules[definition.module.index()].ast.file;
     let methods = entry(modules, definition).methods()?;
     Some(methods.iter().map(|method| method.text(file)))
-}
-
-/// The method declarations of the interface `definition`, in order; `None`
-/// when it declares something else. The parser puts only functions in one.
-pub fn interface_methods(
-    modules: &[Module],
-    definition: DefId,
-) -> Option<impl ExactSizeIterator<Item = &ast::Function>> {
-    let tree = &modules[definition.module.index()].ast;
-    let &ast::Decl::Type(written) = declaration(modules, definition) else {
-        return None;
-    };
-    let ast::Type::Interface { methods } = tree.types[written.ty] else {
-        return None;
-    };
-    Some(
-        tree.children
-            .lists
-            .items(methods)
-            .map(|method| match &tree.decls[method] {
-                ast::Decl::Function(function) => function,
-                _ => unreachable!("an interface holds functions"),
-            }),
-    )
 }
 
 /// One resolved import of a module.

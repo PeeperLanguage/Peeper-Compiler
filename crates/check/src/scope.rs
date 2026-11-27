@@ -11,6 +11,7 @@ use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
 use model::DefId;
 use model::ModuleId;
+use model::entries;
 use model::program::ImportKind;
 use model::thir::Symbol;
 use rustc_hash::FxHashMap;
@@ -226,21 +227,12 @@ pub fn collect<'p>(
         // A struct's fields and an interface's methods are its names too:
         // `p.x` and a call through an interface must each mean one thing.
         let text = name.text(file);
-        let &ast::Decl::Type(written) = model::program::declaration(modules, owner_type) else {
-            unreachable!("`owner_named` gives a type declaration")
+        let members = match &model::program::entry(modules, owner_type).kind {
+            entries::EntryKind::Struct { fields } => &fields[..],
+            entries::EntryKind::Interface { methods } => &methods[..],
+            _ => &[],
         };
-        let own = match tree.types[written.ty] {
-            ast::Type::Struct { fields } => (tree.children.lists.items(fields))
-                .map(|field| tree.children.fields[field].name)
-                .find(|field| field.text(file) == text),
-            ast::Type::Interface { .. } => {
-                let methods = model::program::interface_methods(modules, owner_type);
-                (methods.expect("an interface declares methods"))
-                    .map(|method| method.name)
-                    .find(|method| method.text(file) == text)
-            }
-            _ => None,
-        };
+        let own = members.iter().find(|member| member.text(file) == text);
         if let Some(first) = own {
             let diagnostic = report_redeclared(file, text, "type", name.span, first.span);
             diagnostics.push(diagnostic);

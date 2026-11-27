@@ -48,8 +48,7 @@ impl Checker<'_> {
     /// its name given nothing (`Type::Named`), which no value has; invalid
     /// when that check reported an error.
     pub(crate) fn check_type_declaration(&mut self, definition: DefId) -> TypeId {
-        let tree = &self.module().ast;
-        let (written, is_alias) = match tree.decls[tree.declaration(definition.index)] {
+        let (written, is_alias) = match *self.declaration(definition) {
             ast::Decl::Type(written) => (written, false),
             ast::Decl::Alias(written) => (written, true),
             _ => unreachable!("`{definition:?}` is a type declaration"),
@@ -111,7 +110,7 @@ impl Checker<'_> {
     /// `check_function` checks their shape.
     pub(crate) fn check_attributes(&mut self, definition: DefId) {
         let tree = &self.module().ast;
-        let declaration = &tree.decls[tree.declaration(definition.index)];
+        let declaration = self.declaration(definition);
         let function = matches!(declaration, ast::Decl::Function(_));
         for attribute in tree.children.lists.items(declaration.metadata().attributes) {
             let name = tree.children.attributes[attribute].name.text(&tree.file);
@@ -131,15 +130,15 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of the `const` value parameter written `ty` of the function
-    /// `definition`, for its call at `used_at`. The function's own signature
-    /// read it with no error and no type parameter (`signature_type`), so
-    /// reading it again reports nothing, and records nothing: its facts are
-    /// the signature's.
+    /// The type of the `const` value parameter at `place` of the function
+    /// `definition`, for its call at `used_at`, read in its module. The
+    /// function's own signature read it with no error and no type parameter
+    /// (`signature_type`), so reading it again reports nothing, and records
+    /// nothing: its facts are the signature's.
     pub(crate) fn const_value_type(
         &mut self,
         definition: DefId,
-        ty: Id<ast::Type>,
+        place: usize,
         used_at: Span,
     ) -> TypeId {
         let checking = Checking {
@@ -148,7 +147,13 @@ impl Checker<'_> {
             used_at,
             records_facts: false,
         };
-        self.checking_in(checking, |checker| checker.resolve_value_type(ty))
+        self.checking_in(checking, |checker| {
+            let tree = &checker.module().ast;
+            let signature = checker.function_declaration(definition).signature;
+            let parameter = tree.children.lists.items(signature.parameters).nth(place);
+            let parameter = parameter.expect("the function has a parameter at `place`");
+            checker.resolve_value_type(tree.children.params[parameter].ty)
+        })
     }
 
     /// The type and value of the module's constant `definition`; `None` when
@@ -564,8 +569,7 @@ impl Checker<'_> {
                         .declarations_being_checked
                         .last()
                         .expect("a declaration is being checked");
-                    let declaration =
-                        model::program::declaration(self.modules, checking.definition);
+                    let declaration = self.declaration(checking.definition);
                     let (owner, owner_parameters) = match declaration {
                         ast::Decl::Function(ast::Function {
                             owner: Some(owner),

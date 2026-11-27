@@ -87,7 +87,7 @@ impl Checker<'_> {
             signature,
             body,
             ..
-        } = model::program::function_declaration(self.modules, definition);
+        } = self.function_declaration(definition);
         // The type the function belongs to; `fn Box<T>::name` names each of
         // its parameters.
         if let Some(written) = owner
@@ -160,7 +160,7 @@ impl Checker<'_> {
         let tree = &self.module().ast;
         let &ast::Function {
             name, signature, ..
-        } = model::program::function_declaration(self.modules, definition);
+        } = self.function_declaration(definition);
         let text = name.text(&tree.file);
         let message = match builtin::type_fact(text) {
             // A module with no prelude is one, as a test's is.

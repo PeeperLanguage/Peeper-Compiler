@@ -75,6 +75,7 @@ use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
+use model::entries;
 use model::machine::Machine;
 use model::mir;
 use model::semantic_types::CheckedConstant;
@@ -262,7 +263,7 @@ impl<'p> Checker<'p> {
                 let mut diagnostics = Vec::new();
                 let id = ModuleId::from_index(index);
                 let scope = scope::collect(id, modules, &mut diagnostics);
-                let declarations = modules[index].ast.top_level.len();
+                let declarations = modules[index].entries.len();
                 ModuleChecks {
                     scope,
                     declared_types: vec![State::NotStarted; declarations],
@@ -504,16 +505,16 @@ impl<'p> Checker<'p> {
         let cycle = &self.internals.declarations_being_checked[start..];
         let first = cycle[0].definition;
         let (first_name, first_file) = model::program::declared_name(modules, first);
-        let only_aliases = (cycle.iter()).all(|asker| {
-            matches!(
-                model::program::declaration(modules, asker.definition),
-                ast::Decl::Alias(_)
-            )
-        });
-        let what = match model::program::declaration(modules, first) {
-            ast::Decl::Alias(_) if only_aliases => "is an alias of itself",
-            ast::Decl::Type(_) | ast::Decl::Alias(_) => "holds itself",
-            ast::Decl::Const { .. } | ast::Decl::Function(_) => "depends on itself",
+        let kind = |definition| &model::program::entry(modules, definition).kind;
+        let only_aliases =
+            (cycle.iter()).all(|asker| matches!(kind(asker.definition), entries::EntryKind::Alias));
+        let what = match kind(first) {
+            entries::EntryKind::Alias if only_aliases => "is an alias of itself",
+            entries::EntryKind::Constant | entries::EntryKind::Function(_) => "depends on itself",
+            entries::EntryKind::Struct { .. }
+            | entries::EntryKind::Interface { .. }
+            | entries::EntryKind::Enum
+            | entries::EntryKind::Alias => "holds itself",
         };
         let first_text = model::program::declared_path(modules, first);
         let mut diagnostic = Diagnostic::new(
@@ -532,10 +533,12 @@ impl<'p> Checker<'p> {
             .chain([(first, closing)]);
         for (step, (asker, (asked, span))) in cycle.iter().zip(asked).enumerate() {
             let asker = asker.definition;
-            let verb = match model::program::declaration(modules, asker) {
-                ast::Decl::Type(_) => "holds",
-                ast::Decl::Alias(_) => "is an alias of",
-                ast::Decl::Const { .. } | ast::Decl::Function(_) => "uses",
+            let verb = match kind(asker) {
+                entries::EntryKind::Alias => "is an alias of",
+                entries::EntryKind::Constant | entries::EntryKind::Function(_) => "uses",
+                entries::EntryKind::Struct { .. }
+                | entries::EntryKind::Interface { .. }
+                | entries::EntryKind::Enum => "holds",
             };
             let file = &modules[asker.module.index()].ast.file;
             let asker_text = model::program::declared_path(modules, asker);
@@ -569,6 +572,26 @@ impl<'p> Checker<'p> {
             .expect("a declaration is being checked")
             .definition
             .module
+    }
+
+    /// The declaration `definition` as written. A module's tree is read
+    /// only by work running in that module's context (`checking_in`): what
+    /// others read of a declaration is its entry (`model::program::entry`).
+    pub(crate) fn declaration(&self, definition: DefId) -> &'p ast::Decl {
+        assert_eq!(
+            definition.module,
+            self.current_module(),
+            "another module's declaration is read through its entry"
+        );
+        model::program::declaration(self.modules, definition)
+    }
+
+    /// The function `definition` as written (`declaration`).
+    pub(crate) fn function_declaration(&self, definition: DefId) -> &'p ast::Function {
+        match self.declaration(definition) {
+            ast::Decl::Function(function) => function,
+            _ => unreachable!("`{definition:?}` is a function"),
+        }
     }
 
     /// The module being checked.

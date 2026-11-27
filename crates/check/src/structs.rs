@@ -292,16 +292,6 @@ pub(crate) fn field_types_given<'c>(
     if checker.internals.open_struct_fields.contains_key(&given) {
         return &checker.internals.open_struct_fields[&given];
     }
-    let tree = &checker.modules[definition.module.index()].ast;
-    let ast::Decl::Type(written) = tree.decls[tree.declaration(definition.index)] else {
-        unreachable!("only a struct declaration is given type arguments");
-    };
-    let ast::Type::Struct { fields } = tree.types[written.ty] else {
-        unreachable!("only a struct declaration is given type arguments");
-    };
-    let written: Vec<Id<ast::Type>> = (tree.children.lists.items(fields))
-        .map(|field| tree.children.fields[field].ty)
-        .collect();
     let checking = Checking {
         definition,
         arguments,
@@ -309,8 +299,15 @@ pub(crate) fn field_types_given<'c>(
         records_facts: false,
     };
     let fields = checker.checking_in(checking, |checker| {
-        (written.into_iter())
-            .map(|ty| checker.resolve_value_type(ty))
+        let tree = &checker.module().ast;
+        let &ast::Decl::Type(written) = checker.declaration(definition) else {
+            unreachable!("only a struct declaration is given type arguments");
+        };
+        let ast::Type::Struct { fields } = tree.types[written.ty] else {
+            unreachable!("only a struct declaration is given type arguments");
+        };
+        (tree.children.lists.items(fields))
+            .map(|field| checker.resolve_value_type(tree.children.fields[field].ty))
             .collect()
     });
     checker

@@ -2,7 +2,8 @@
 //! their checked results: each one's entry, made from the module's tree
 //! when it is loaded (`project`'s `module_entries`). A phase that may be given
 //! another module's declaration reads its entry, never that module's tree;
-//! only a declaration's own check, and a copy of it, read the tree.
+//! only work in that module's context reads it (the checker's
+//! `declaration`).
 //! Entries hold places in the module's file (`ast.file`), not text.
 
 use source::Span;
@@ -41,8 +42,26 @@ pub struct FunctionEntry {
     pub runs: Runs,
     /// Whether its first parameter is `self`.
     pub takes_self: bool,
+    /// What a call gives each of its parameters, in order.
+    pub parameters: Box<[ParameterKind]>,
+    /// How many of its owner's type parameters it names: the `T` of
+    /// `fn Box<T>::name`.
+    pub owner_parameters: usize,
     /// How many `<T>` it declares, its owner's not counted.
     pub type_parameters: usize,
+}
+
+/// What a call gives one parameter of a function.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ParameterKind {
+    /// A value, of the type the function's own type gives it.
+    Value,
+    /// `...T`: the rest of the arguments.
+    Variadic,
+    /// `const T: type`: a type.
+    Type,
+    /// A `const` value.
+    Constant,
 }
 
 /// What a call of a function runs. A function written with more than one

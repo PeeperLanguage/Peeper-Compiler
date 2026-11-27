@@ -76,6 +76,16 @@ fn Point::With<T>(&self, extra: T) -> T {
     return extra;
 }
 
+// Its `const` value is counted after `self`.
+fn Point::Shifted<T>(&self, const BY: i32, extra: T) -> i32 {
+    return self.x + BY;
+}
+
+// A `...T` may be given nothing; its first value says what `T` is.
+fn Count<T>(first: T, rest: ...T) -> usize {
+    return rest.len + 1;
+}
+
 // A copy calls copies, of itself for another type too.
 fn Twice<T>(value: T) -> T {
     return Id(Id(value));
@@ -137,4 +147,5 @@ fn main() {
     Kind(Point.{ x = 1 });
     println(Sizes(true), Sizes(1u16));
     println(Operators(3, 4), Operators(-2i64, -5i64), Logic(false, true));
+    println(Point.{ x = 1 }.Shifted(5, true), Count(1), Count(true, false, true));
 }

@@ -32,10 +32,19 @@ pub(crate) fn declare_interface_type(
     checker: &mut Checker<'_>,
     definition: DefId,
 ) -> semantic_types::TypeId {
-    let modules = checker.modules;
-    let tree = &modules[definition.module.index()].ast;
-    let declared: Vec<&ast::Function> = model::program::interface_methods(modules, definition)
-        .expect("an interface declaration has methods")
+    let tree = &checker.module().ast;
+    let &ast::Decl::Type(written) = checker.declaration(definition) else {
+        unreachable!("an interface is a type declaration")
+    };
+    let ast::Type::Interface { methods } = tree.types[written.ty] else {
+        unreachable!("`{definition:?}` declares an interface")
+    };
+    // The parser puts only functions in one.
+    let declared: Vec<&ast::Function> = (tree.children.lists.items(methods))
+        .map(|method| match &tree.decls[method] {
+            ast::Decl::Function(function) => function,
+            _ => unreachable!("an interface holds functions"),
+        })
         .collect();
     let mut methods = Vec::with_capacity(declared.len());
     for (index, method) in declared.iter().enumerate() {
