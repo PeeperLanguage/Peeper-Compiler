@@ -6,12 +6,20 @@
 //! (`core:global`) are not copied in; a lookup that misses goes on to the
 //! prelude's exported names.
 
+use arena::Id;
+use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
+use model::ConstArguments;
 use model::DefId;
 use model::ModuleId;
 use model::entries;
 use model::program::ImportKind;
+use model::semantic_types::ConstArgument;
+use model::semantic_types::TypeId;
+use model::thir::FactKind;
 use model::thir::Symbol;
+use source::Span;
+use tree::ast;
 
 use crate::Checker;
 
@@ -121,6 +129,198 @@ impl<'p> Checker<'p> {
             | entries::EntryKind::Enum
             | entries::EntryKind::Alias => Symbol::Type(definition),
         }
+    }
+
+    /// What `name` stands for at the top level: a type parameter of the
+    /// function or struct being checked, `<T>` or `const T: type`, the type
+    /// it is given (`Checking::arguments`; a `const` value is a local of the
+    /// body); else a built-in type, which no declaration
+    /// hides; else a name in the module's scope; else an exported name of
+    /// the prelude.
+    pub(crate) fn resolve_global(&mut self, name: &str) -> Option<Symbol> {
+        let checking = self
+            .declarations_being_checked
+            .last()
+            .expect("a declaration is being checked");
+        if checking.arguments != ConstArguments::NONE {
+            let file = &self.module().ast.file;
+            let found = (model::program::entry(self.modules, checking.definition)
+                .copy_parameters
+                .iter())
+            .copied()
+            .enumerate()
+            .find(|(_, parameter)| parameter.is_some_and(|written| file.slice(written) == name));
+            if let Some((place, Some(declared))) = found
+                && let ConstArgument::Type(ty) = self.types.arguments(checking.arguments)[place]
+            {
+                return Some(Symbol::TypeArgument { ty, declared });
+            }
+        }
+        if let Some(builtin) = self.types.builtin(name) {
+            return Some(Symbol::Builtin(builtin));
+        }
+        let in_prelude = || {
+            self.name_in(self.prelude()?, Owner::Module, name)
+                .filter(|&symbol| self.prelude_shares(name, symbol))
+        };
+        (self.name_in(self.current_module(), Owner::Module, name)).or_else(in_prelude)
+    }
+
+    /// What the path written as the type expression `path` stands for:
+    /// `module::name`, `Type::name` for a function of `Type`, or
+    /// `module::Type::name`; with the type `Type::<i32>::name` gives the
+    /// function's owner, whose parameters it names first (`copy_called`). A
+    /// path that names nothing or is not supported is reported. Another
+    /// module's name is reachable only if it starts with an upper case
+    /// letter.
+    pub(crate) fn resolve_path(&mut self, path: Id<ast::Type>) -> Option<(Symbol, Option<TypeId>)> {
+        let tree = &self.module().ast;
+        let span = tree.types.span(path);
+        // A `Type::Generic` alone, as `Box<T>`, is one segment.
+        let segments: Vec<Id<ast::Type>> = match tree.types[path] {
+            ast::Type::Path(segments) => tree.children.lists.items(segments).collect(),
+            _ => vec![path],
+        };
+        let (&first, rest) = segments.split_first().expect("a path has a name");
+        // `Box::<i32>::name`: only a type before its function is given
+        // arguments.
+        let given = match tree.types[first] {
+            ast::Type::Generic { name, .. } if !rest.is_empty() => Some(name),
+            _ => None,
+        };
+        let written = |&segment: &Id<ast::Type>| matches!(tree.types[segment], ast::Type::Name);
+        if !(given.is_some() || written(&first)) || !rest.iter().all(written) {
+            self.not_supported(span, "paths with type arguments");
+            return None;
+        }
+        // Each name after the first is looked up in what the one before it
+        // names: a module's own names, or a type's functions, which the
+        // module that declares the type holds under the type's id.
+        let mut head_span = given.map_or(tree.types.span(first), |name| name.span);
+        let mut head = tree.file.slice(head_span);
+        let written_owner = given.map(|_| self.resolve_value_type(first));
+        let mut symbol = if given.is_some() {
+            self.resolve_global(head)? // an unknown type was reported
+        } else if let Some(symbol) = self.resolve_global(head) {
+            self.record(head_span, FactKind::Name(symbol));
+            symbol
+        } else {
+            self.report_unknown_name(head, head_span, std::iter::empty());
+            return None;
+        };
+        let mut given_type = written_owner;
+        for &member in rest {
+            let owner = match (symbol, given_type.take()) {
+                (_, Some(TypeId::INVALID)) => return None, // reported
+                (_, Some(ty)) => self.functions_of(self.types.real(ty)),
+                (Symbol::Type(definition), None) => {
+                    let named = self.named_type(definition, head_span);
+                    self.functions_of(self.types.real(named))
+                }
+                _ => None,
+            };
+            let (module, owner) = match (symbol, owner) {
+                (Symbol::Module(imported), _) => (imported, Owner::Module),
+                (_, Some(owner)) => (owner.module, Owner::Type(owner)),
+                (Symbol::Type(_) | Symbol::Builtin(_) | Symbol::TypeArgument { .. }, None) => {
+                    let message = format!("`{head}` has no functions");
+                    self.error(diagnostics::INVALID_OPERATION, message, head_span);
+                    return None;
+                }
+                _ => {
+                    let message = format!("`{head}` is not a module or a type");
+                    self.error(diagnostics::INVALID_OPERATION, message, head_span);
+                    return None;
+                }
+            };
+            let member_span = tree.types.span(member);
+            let found = self.member(module, owner, head, member_span)?;
+            (symbol, head, head_span) = (found, tree.file.slice(member_span), member_span);
+        }
+        Some((symbol, written_owner))
+    }
+
+    /// The declaration whose functions (`fn Point::name`) a value of the type
+    /// `ty` has; `None` for a type with none. Calls with a dot, paths and
+    /// interfaces all find a type's functions through it.
+    pub(crate) fn functions_of(&self, ty: TypeId) -> Option<DefId> {
+        (self.types[ty].definition())
+            .filter(|&owner| model::program::entry(self.modules, owner).is_type())
+    }
+
+    /// What the name written at `span` stands for among the names of `owner`
+    /// in `module`: the module's own names, or the functions of a type.
+    /// `head` names where, for messages: "module `utils`", "type `Point`".
+    /// An unknown name is reported with the nearest one; another module's
+    /// name is reachable only if it starts with an upper case letter.
+    pub(crate) fn member(
+        &mut self,
+        module: ModuleId,
+        owner: Owner,
+        head: &str,
+        span: Span,
+    ) -> Option<Symbol> {
+        let file = &self.module().ast.file;
+        let name = file.slice(span);
+        let elsewhere = module != self.current_module();
+        let Some(found) = self.name_in(module, owner, name) else {
+            let declared = self.names_in(module, owner).map(|(declared, _)| declared);
+            let meant = nearest(
+                name,
+                std::iter::empty(),
+                declared.filter(|declared| !elsewhere || model::program::is_exported(declared)),
+            );
+            let message = format!("unknown name `{name}` in {} `{head}`", owner.noun());
+            self.report_unknown(diagnostics::UNDEFINED_NAME, span, message, meant);
+            return None;
+        };
+        self.record(span, FactKind::Name(found));
+        if elsewhere && !model::program::is_exported(name) {
+            self.report(
+                Diagnostic::new(
+                    diagnostics::NOT_EXPORTED,
+                    format!("`{name}` is not exported from `{head}`"),
+                )
+                .label(file, span, "")
+                .note(
+                    "names that start with an upper case letter are exported; others are private",
+                ),
+            );
+            return None;
+        }
+        Some(found)
+    }
+
+    /// Reports `name`, written at `span`, which nothing in scope declares,
+    /// with the nearest of `locals` and the top-level names.
+    pub(crate) fn report_unknown_name<'a>(
+        &mut self,
+        name: &str,
+        span: Span,
+        locals: impl Iterator<Item = &'a str>,
+    ) {
+        let globals = self.visible_symbols().map(|(declared, _)| declared);
+        let meant = nearest(name, locals, globals);
+        let message = format!("unknown name `{name}`");
+        self.report_unknown(diagnostics::UNDEFINED_NAME, span, message, meant);
+    }
+
+    /// The names the module uses unqualified, with what each stands for: its
+    /// scope's, then the prelude's exported ones.
+    pub(crate) fn visible_symbols(&self) -> impl Iterator<Item = (&str, Symbol)> {
+        let prelude =
+            (self.prelude().into_iter()).flat_map(|prelude| self.names_in(prelude, Owner::Module));
+        let exported = prelude.filter(|&(name, symbol)| self.prelude_shares(name, symbol));
+        (self.names_in(self.current_module(), Owner::Module)).chain(exported)
+    }
+
+    /// Whether every module sees the prelude's `name`, which stands for
+    /// `symbol`: it is exported, or a `#[builtin]` function, which is part
+    /// of the language.
+    fn prelude_shares(&self, name: &str, symbol: Symbol) -> bool {
+        let builtin = |definition| model::program::entry(self.modules, definition).is_builtin();
+        model::program::is_exported(name)
+            || matches!(symbol, Symbol::Function(definition) if builtin(definition))
     }
 }
 

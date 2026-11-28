@@ -9,6 +9,7 @@ use std::sync;
 use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
+use flow::loans::LoanSummary;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
@@ -19,11 +20,39 @@ use model::thir;
 use source::Span;
 use tree::ast;
 
-use crate::COPY_DEPTH_LIMIT;
 use crate::Checker;
-use crate::Copied;
 use crate::State;
 use crate::structs;
+
+/// A copy of a declaration with type or `const` parameters
+/// (`CheckerInternals::copies`).
+pub(crate) struct Copied {
+    /// A function copy's function type, or a type copy's type; `None`
+    /// while it is checked. One with an error is removed (`copy_type`).
+    ty: Option<semantic_types::TypeId>,
+    /// The copies it is made inside, each in the one before, counting
+    /// itself: 1 for one a declaration given nothing makes.
+    depth: u32,
+    /// The copy at depth 1 it grew from: itself, or the root of the one
+    /// it is made inside.
+    root: DeclarationCopy,
+    /// The module whose check made it, or the copy it is made inside: what
+    /// the check of a function copy's body finds is reported there. Its own
+    /// check's errors go to the use's module, as the use's.
+    pub(crate) reported_in: ModuleId,
+    /// The use it was made for, a call or a type, in the module `used_in`.
+    pub(crate) used_in: ModuleId,
+    pub(crate) used_at: Span,
+    /// A function copy's loan summary, as `ModuleChecks::loan_summaries`.
+    pub(crate) loan_summary: State<Option<LoanSummary>>,
+}
+
+/// How deep copies may be made inside each other (`Copied::depth`): a
+/// function whose copy calls a copy for a new type each time would make
+/// copies without end. A type cannot: one that holds a new copy of itself,
+/// `struct S<T> { next: S<[2]T> }`, holds itself, found in its own check
+/// (`open_struct`).
+const COPY_DEPTH_LIMIT: u32 = 64;
 
 impl Checker<'_> {
     /// The type of `copy`, asked for at `used_at`: given nothing, its
@@ -225,7 +254,7 @@ impl Checker<'_> {
         let message = if count == 0 {
             format!("`{name}` takes no type arguments")
         } else {
-            crate::argument_count_message(name, "type argument", count, false, given)
+            crate::reporting::argument_count_message(name, "type argument", count, false, given)
         };
         self.error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
     }

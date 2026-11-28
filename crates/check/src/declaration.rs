@@ -38,6 +38,46 @@ use crate::scope;
 const MOST_HOLDERS: usize = 4_096;
 
 impl Checker<'_> {
+    /// The name the type declaration `definition`, being checked, gives its
+    /// type: with what its copy is given, for a type with type parameters
+    /// (`copy_type`).
+    pub(crate) fn declared_name(&mut self, definition: DefId) -> TypeId {
+        let checking =
+            (self.declarations_being_checked.last()).expect("a declaration is being checked");
+        debug_assert_eq!(checking.definition, definition);
+        let arguments = checking.arguments;
+        self.types.intern(Type::Named {
+            definition,
+            arguments,
+        })
+    }
+
+    /// The type the name of the type declaration or alias `definition` stands
+    /// for, named at `used_at`. A type declaration of the module whose table
+    /// is in use makes its type (`Type::Named`, a struct's once checked), so
+    /// naming it checks nothing; another module's is brought in from its
+    /// table once checked there; an alias names its declared type
+    /// (`Type::Alias`).
+    pub(crate) fn named_type(&mut self, definition: DefId, used_at: Span) -> TypeId {
+        let is_type = model::program::entry(self.modules, definition).is_type();
+        if is_type && definition.module == self.table {
+            return self.types.intern(Type::Named {
+                definition,
+                arguments: ConstArguments::NONE,
+            });
+        }
+        // Another table's type is brought in from its declaration's check,
+        // which its module's compile finished before this one's (`compile`).
+        let target = self.declared_type(definition, used_at);
+        if is_type || target == TypeId::INVALID {
+            return target; // an error was reported
+        }
+        self.types.intern(Type::Alias {
+            definition,
+            real: target,
+        })
+    }
+
     /// The type the module's type declaration or alias `definition` declares:
     /// a struct, interface or enum (`declare_written_type`), or the type an
     /// alias names. One with

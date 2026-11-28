@@ -12,6 +12,8 @@ use diagnostics::Code;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
 use model::constant::Value;
+use model::semantic_types::CheckedConstant;
+use model::semantic_types::Constant;
 use model::semantic_types::Conversion;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
@@ -22,6 +24,22 @@ use tree::ast;
 use tree::operators::Precedence;
 
 use crate::builder::ThirBuilder;
+
+/// The value of a constant as an expression: each copy's, when only its
+/// type is known.
+pub(crate) fn constant_expr(constant: Option<CheckedConstant>) -> Expr {
+    match constant {
+        Some(CheckedConstant::Known(Constant { ty, value })) => Expr {
+            ty,
+            kind: ExprKind::Constant(value),
+        },
+        Some(CheckedConstant::PerCopy(ty)) => Expr {
+            ty,
+            kind: ExprKind::Undecided,
+        },
+        None => Expr::INVALID,
+    }
+}
 
 impl ThirBuilder<'_, '_> {
     /// `expression` (`check_expr`), added to the body.

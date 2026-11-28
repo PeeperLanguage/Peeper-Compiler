@@ -23,11 +23,11 @@ impl builder::ThirBuilder<'_, '_> {
                 };
             }
             Some(thir::Symbol::Local(thir::Local::Constant(constant))) => {
-                return crate::constant_expr(self.body.constants[constant].clone());
+                return super::constant_expr(self.body.constants[constant].clone());
             }
             Some(thir::Symbol::Constant(constant)) => {
                 let constant = self.checker.constant(constant, span);
-                return crate::constant_expr(constant.map(semantic_types::CheckedConstant::Known));
+                return super::constant_expr(constant.map(semantic_types::CheckedConstant::Known));
             }
             Some(thir::Symbol::Function(_)) => {
                 self.checker.not_supported(span, "functions as values");

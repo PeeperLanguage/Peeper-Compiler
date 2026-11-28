@@ -3,7 +3,7 @@
 //! (`copies`) and the constraints after `where` (`constraints`).
 
 mod constraints;
-mod copies;
+pub(crate) mod copies;
 
 use arena::Id;
 use arena::List;
@@ -190,8 +190,13 @@ impl builder::ThirBuilder<'_, '_> {
                 }
             } else {
                 let (count, given) = (own.len(), written_types.len());
-                let message =
-                    crate::argument_count_message(&function, "type argument", count, false, given);
+                let message = crate::reporting::argument_count_message(
+                    &function,
+                    "type argument",
+                    count,
+                    false,
+                    given,
+                );
                 self.checker
                     .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
                 failed = true;

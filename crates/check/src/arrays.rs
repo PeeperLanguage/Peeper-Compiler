@@ -141,7 +141,7 @@ pub(crate) fn check_length(
     if runs_nothing
         && let semantic_types::Type::Array { length, .. } = &builder.checker.types[viewed]
     {
-        return crate::constant_expr(Some(length.clone()));
+        return crate::expression::constant_expr(Some(length.clone()));
     }
     let value = builder.through_pointer(value, builder.body.exprs.span(value));
     thir::Expr {

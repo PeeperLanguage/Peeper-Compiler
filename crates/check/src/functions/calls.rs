@@ -201,8 +201,13 @@ impl builder::ThirBuilder<'_, '_> {
             arguments.len() == all
         };
         if !arity_matches {
-            let message =
-                crate::argument_count_message(text, "argument", all, variadic, arguments.len());
+            let message = crate::reporting::argument_count_message(
+                text,
+                "argument",
+                all,
+                variadic,
+                arguments.len(),
+            );
             self.checker
                 .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
         }
