@@ -68,6 +68,7 @@ pub(crate) fn with_checker<T>(
     ];
     let file = modules[1].ast.file.clone();
     let mut checker = Checker::new(&modules, Machine::named("x86_64-linux").unwrap(), false);
+    checker.use_table(main_id);
     let result = work(&mut checker, main_id);
     let reported = checker
         .module_checks

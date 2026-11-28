@@ -29,7 +29,6 @@ use tree::ast;
 use tree::ast::Ident;
 
 use crate::Checker;
-use crate::Checking;
 use crate::builder::Declared;
 use crate::builder::ThirBuilder;
 
@@ -68,12 +67,7 @@ impl Checker<'_> {
             ConstArguments::NONE => self.own_arguments(definition),
             copy => copy,
         };
-        let checking = Checking {
-            definition,
-            arguments,
-            used_at,
-            records_facts,
-        };
+        let checking = self.checking(definition, arguments, used_at, records_facts);
         let has_body = self.checking_in(checking, |checker| {
             let function = checker.function_declaration(definition);
             let Some(block) = function.body else {
@@ -183,7 +177,7 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                 let constant = if let Some(ConstArgument::Value(constant)) = given {
                     constant
                 } else {
-                    let checking = (self.checker.internals.declarations_being_checked.last())
+                    let checking = (self.checker.declarations_being_checked.last())
                         .expect("a declaration is being checked");
                     let (definition, used_at) = (checking.definition, checking.used_at);
                     let ty = self.checker.const_value_type(definition, place, used_at);

@@ -26,8 +26,8 @@ impl Checker<'_> {
         signature: ast::Signature,
         parameters: &[semantic_types::TypeId],
     ) -> bool {
-        let checking = (self.internals.declarations_being_checked.last())
-            .expect("a declaration is being checked");
+        let checking =
+            (self.declarations_being_checked.last()).expect("a declaration is being checked");
         let (arguments, copy) = (checking.arguments, checking.copy());
         let known = !self.in_own_check();
         let module = copy.definition.module.index();

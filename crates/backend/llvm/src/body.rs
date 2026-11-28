@@ -10,7 +10,9 @@ use std::fmt::Display;
 use std::fmt::Write;
 
 use arena::Id;
+use model::ConstArguments;
 use model::DeclarationCopy;
+use model::machine;
 use model::mir;
 use runtime_abi::abi;
 use runtime_abi::messages;
@@ -40,7 +42,8 @@ pub(crate) struct Defined {
 
 impl Module<'_> {
     /// Adds the function `defined`, written in `file`: one of this module,
-    /// or a copy of another module's function this module called first.
+    /// or a copy this module calls, which each module that calls it writes
+    /// and the linker keeps once.
     /// `symbols` holds the symbol of it and of each function it names;
     /// `debug_types` what its slots' debug types are, in a debug build.
     pub(crate) fn add_body(
@@ -95,11 +98,19 @@ impl Module<'_> {
                 None => write!(out, "{ty} %result"),
             })
         });
+        // A Mach-O file has no comdats: its linker keeps one weak copy.
+        let is_copy = copy.arguments != ConstArguments::NONE;
+        let comdat = is_copy && writer.module.target.os != machine::Os::Macos;
+        if comdat {
+            _ = writeln!(out, "${} = comdat any", text::quoted(symbol.as_bytes()));
+        }
         _ = write!(
             out,
-            "define {result} {}({})",
+            "define {}{result} {}({}){}",
+            if is_copy { "linkonce_odr " } else { "" },
             text::global(symbol),
-            text::comma_separated(parameters)
+            text::comma_separated(parameters),
+            if comdat { " comdat" } else { "" },
         );
         if let Some(subprogram) = subprogram {
             _ = write!(out, " !dbg !{subprogram}");

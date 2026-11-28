@@ -396,7 +396,7 @@ a table and a call through the pointer. It is shaped like LLVM IR at `-O0`
 and every part keeps the source place it came from. Decided by the owner:
 flat and close to LLVM (2026-10-17), core concepts only (2026-11-10). The
 logic lives in the `lower` crate, the only phase after checking that reads
-the program's types.
+the checker's types.
 
 - **Slots.** Each parameter, `let` and temporary is a slot of a size and an
   alignment, with the offset of each pointer in it that may hold a loan

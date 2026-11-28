@@ -276,7 +276,7 @@ impl Checker<'_> {
                 }
                 // A call gives the value's type its parameters before the
                 // value's own (`copy_called`): a type it names comes first.
-                let checking = (self.internals.declarations_being_checked.last())
+                let checking = (self.declarations_being_checked.last())
                     .expect("a declaration is being checked");
                 let count = model::program::copy_parameters(tree, signature).count();
                 let named = self.types.parameters_named(ty, checking.definition, count);

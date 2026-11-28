@@ -26,7 +26,6 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::Checking;
 use crate::builder::ThirBuilder;
 use crate::scope;
 
@@ -141,12 +140,8 @@ impl Checker<'_> {
         place: usize,
         used_at: Span,
     ) -> TypeId {
-        let checking = Checking {
-            definition,
-            arguments: self.own_arguments(definition),
-            used_at,
-            records_facts: false,
-        };
+        let arguments = self.own_arguments(definition);
+        let checking = self.checking(definition, arguments, used_at, false);
         self.checking_in(checking, |checker| {
             let tree = &checker.module().ast;
             let signature = checker.function_declaration(definition).signature;
@@ -565,7 +560,6 @@ impl Checker<'_> {
                 // was reported by `project`'s `module_names`.
                 ast::Type::Owner => {
                     let checking = self
-                        .internals
                         .declarations_being_checked
                         .last()
                         .expect("a declaration is being checked");

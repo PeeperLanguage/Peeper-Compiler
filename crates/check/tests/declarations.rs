@@ -43,8 +43,8 @@ type Reported = (&'static str, String, String);
 /// Runs `work` on a checker of the module `app:main` written as `text`, given
 /// its id, which imports `app:utils` as `utils` (an import added after
 /// `text`, so the places in `text` stay as written), which declares `Shown`
-/// and the private `hidden`. Gives what `work` gives, the program's types and
-/// the diagnostics.
+/// and the private `hidden`. Gives what `work` gives, the types of `main`'s
+/// table and the diagnostics.
 fn with_checker<T>(
     text: &str,
     work: impl FnOnce(&mut Checker, ModuleId) -> T,
@@ -64,6 +64,7 @@ fn with_checker<T>(
     ];
     let file = modules[1].ast.file.clone();
     let mut checker = Checker::new(&modules, Machine::named("x86_64-linux").unwrap(), false);
+    checker.use_table(main_id);
     let result = work(&mut checker, main_id);
     let reported = checker
         .module_checks

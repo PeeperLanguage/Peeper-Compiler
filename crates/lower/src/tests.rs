@@ -66,7 +66,7 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
         .map(|diagnostic| diagnostic.message.clone())
         .collect();
     assert!(reported.is_empty(), "{reported:?}");
-    let mut debug_types = super::ProgramDebugTypes::default();
+    let mut debug_types = super::TableDebugTypes::default();
     let mir = super::lower(
         &body,
         ty,

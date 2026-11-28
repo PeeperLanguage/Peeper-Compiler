@@ -25,6 +25,7 @@ mod ranges;
 mod raw_pointers;
 mod slices;
 mod structs;
+mod tables;
 /// The value of a constant as an expression: each copy's, when only its
 /// type is known.
 pub(crate) fn constant_expr(constant: Option<CheckedConstant>) -> thir::Expr {
@@ -70,7 +71,7 @@ use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
 use flow::loans::LoanSummary;
 use functions::bodies;
-use lower::ProgramDebugTypes;
+use lower::TableDebugTypes;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
@@ -104,29 +105,41 @@ pub struct Checker<'p> {
     pub modules: &'p [model::program::Module], // in the program's order
     /// What checking each module found so far, by `ModuleId`.
     pub module_checks: Vec<ModuleChecks>,
-    pub types: Types, // the program's types, built-in and declared
-    /// The debug type of each type the program's lowered bodies name so far
-    /// (`lower::lower`); only a backend reads them.
-    pub debug_types: ProgramDebugTypes,
+    /// The types of the table in use, `table`'s (`tables`): built-in and
+    /// declared, its own and those it brought in.
+    pub types: Types,
+    /// The debug type of each type of the table in use that its lowered
+    /// bodies name so far (`lower::lower`); only a backend reads them.
+    pub debug_types: TableDebugTypes,
     /// The machine the program is for: the width of `isize` and `usize` is
     /// its `pointer_bits`, and a value may take its `largest_object` bytes.
     pub target: &'static Machine,
+    /// What the table in use keeps by its types' numbers.
     internals: CheckerInternals,
-}
-
-/// What checking keeps track of on its way, which no declaration of the
-/// program states (`Checker::internals`).
-struct CheckerInternals {
-    /// Each type and interface pair found to implement (`implementation`),
-    /// so its methods are looked up once.
-    known_implementations: FxHashMap<(TypeId, TypeId), ImplementationId>,
+    /// The module whose table is in use: `types`, `debug_types` and
+    /// `internals` are its; every other module's is parked with what its
+    /// checks found (`tables::OwnTable`).
+    table: ModuleId,
     /// Whether the facts found are recorded (`ModuleChecks::facts`), as for
     /// an editor.
     records_editor_facts: bool,
     /// The declarations being checked, outermost first: the innermost's
-    /// module is the module being checked (`current_module`). One asked for
-    /// again while it is here depends on itself.
+    /// module is the module being checked (`current_module`), and its table
+    /// is the one in use. One asked for again while it is here depends on
+    /// itself.
     declarations_being_checked: Vec<Checking>,
+}
+
+/// What checking keeps by the numbers of one type table on its way, which
+/// no declaration of the program states (`Table`).
+#[derive(Default)]
+struct CheckerInternals {
+    /// Each type and interface pair found to implement (`implementation`),
+    /// so its methods are looked up once.
+    known_implementations: FxHashMap<(TypeId, TypeId), ImplementationId>,
+    /// Each type of another table brought into this one, by that table's
+    /// module and its number there (`bring_in`).
+    brought: FxHashMap<(ModuleId, TypeId), TypeId>,
     /// How far the body of each function, or each copy of one, is built
     /// (`build_function`).
     built_bodies: FxHashMap<DeclarationCopy, bodies::Built>,
@@ -179,9 +192,12 @@ struct Copied {
 /// (`open_struct`).
 const COPY_DEPTH_LIMIT: u32 = 64;
 
-/// A declaration being checked (`CheckerInternals::declarations_being_checked`).
+/// A declaration being checked (`Checker::declarations_being_checked`).
 struct Checking {
     definition: DefId,
+    /// The module whose table it is checked in: its own, or for a copy or a
+    /// body built to run at compile time, the one it is made for.
+    table: ModuleId,
     /// What its type and `const` parameters are given, when it is a
     /// function or a struct that has them: a copy's, or each type
     /// parameter itself in its own check (`own_arguments`); else
@@ -201,6 +217,12 @@ struct Checking {
 }
 
 impl Checking {
+    /// Whether it is `copy` of `table`, whose arguments' numbers are that
+    /// table's.
+    fn is(&self, table: ModuleId, copy: DeclarationCopy) -> bool {
+        self.table == table && self.copy() == copy
+    }
+
     /// The declaration, or copy of one, it is.
     fn copy(&self) -> DeclarationCopy {
         DeclarationCopy {
@@ -211,16 +233,12 @@ impl Checking {
 }
 
 /// What checking one module found so far (`Checker::module_checks`). A
-/// table of declarations holds a slot for each top-level declaration, by
-/// its place; a slot whose declaration's kind it does not hold stays
-/// `NotStarted`.
+/// list of declarations holds a slot for each top-level declaration, by its
+/// place.
 pub struct ModuleChecks {
-    /// Each type declaration, alias and function: the type it declares
-    /// (`check_type_declaration`), or the function's type (`check_function`).
-    pub declared_types: Vec<State<TypeId>>,
-    /// Each module constant: its type and value, `None` when it had an error
-    /// (`check_constant`).
-    pub constants: Vec<State<Option<Constant>>>,
+    /// Its type table, and the types and constants its declarations' checks
+    /// found in it.
+    own_table: tables::OwnTable,
     /// The modules whose functions its constants may run at compile time
     /// (`evaluate_call`), so a constant's value depends on their bodies,
     /// which no interface holds.
@@ -240,7 +258,7 @@ pub struct ModuleChecks {
 /// Where the check of one declaration is.
 #[derive(Clone, Debug)]
 pub enum State<T> {
-    NotStarted, // or being checked: then it is in `CheckerInternals::declarations_being_checked`
+    NotStarted, // or being checked: then it is in `Checker::declarations_being_checked`
     Done(T),
 }
 
@@ -252,12 +270,15 @@ impl<'p> Checker<'p> {
         target: &'static Machine,
         record_facts: bool,
     ) -> Checker<'p> {
+        // The first module's table is in use; every other is parked. A copy
+        // of a fresh one is cheaper than interning the fixed types again.
+        let fresh = Types::new(target.pointer_bits);
         let module_checks = (0..modules.len())
             .map(|index| {
                 let declarations = modules[index].entries.len();
+                let parked = (index > 0).then(|| fresh.clone());
                 ModuleChecks {
-                    declared_types: vec![State::NotStarted; declarations],
-                    constants: vec![State::NotStarted; declarations],
+                    own_table: tables::OwnTable::new(declarations, parked),
                     ran_modules: Vec::new(),
                     facts: FxHashMap::default(),
                     diagnostics: Vec::new(),
@@ -268,41 +289,22 @@ impl<'p> Checker<'p> {
         Checker {
             modules,
             module_checks,
-            types: Types::new(target.pointer_bits),
-            debug_types: ProgramDebugTypes::default(),
+            types: fresh,
+            debug_types: TableDebugTypes::default(),
             target,
-            internals: CheckerInternals {
-                known_implementations: FxHashMap::default(),
-                records_editor_facts: record_facts,
-                declarations_being_checked: Vec::new(),
-                built_bodies: FxHashMap::default(),
-                waiting_loan_checks: Vec::new(),
-                copies: FxHashMap::default(),
-                copies_to_build: Vec::new(),
-                open_struct_fields: FxHashMap::default(),
-                roots_too_deep: FxHashSet::default(),
-            },
+            internals: CheckerInternals::default(),
+            table: ModuleId::from_index(0),
+            records_editor_facts: record_facts,
+            declarations_being_checked: Vec::new(),
         }
-    }
-
-    /// The type the type declaration or alias `definition` declares
-    /// (`check_type_declaration`), named at `used_at`.
-    pub fn declared_type(&mut self, definition: DefId, used_at: Span) -> TypeId {
-        self.check_once(
-            definition,
-            used_at,
-            |module| &mut module.declared_types,
-            TypeId::INVALID,
-            Checker::check_type_declaration,
-        )
     }
 
     /// The name the type declaration `definition`, being checked, gives its
     /// type: with what its copy is given, for a type with type parameters
     /// (`copy_type`).
     pub(crate) fn declared_name(&mut self, definition: DefId) -> TypeId {
-        let checking = (self.internals.declarations_being_checked.last())
-            .expect("a declaration is being checked");
+        let checking =
+            (self.declarations_being_checked.last()).expect("a declaration is being checked");
         debug_assert_eq!(checking.definition, definition);
         let arguments = checking.arguments;
         self.types.intern(Type::Named {
@@ -312,19 +314,24 @@ impl<'p> Checker<'p> {
     }
 
     /// The type the name of the type declaration or alias `definition` stands
-    /// for, named at `used_at`. A type declaration makes its type
-    /// (`Type::Named`, a struct's once checked), so naming it checks nothing;
-    /// an alias names its declared type (`Type::Alias`).
+    /// for, named at `used_at`. A type declaration of the module whose table
+    /// is in use makes its type (`Type::Named`, a struct's once checked), so
+    /// naming it checks nothing; another module's is brought in from its
+    /// table once checked there; an alias names its declared type
+    /// (`Type::Alias`).
     pub(crate) fn named_type(&mut self, definition: DefId, used_at: Span) -> TypeId {
-        if model::program::entry(self.modules, definition).is_type() {
+        let is_type = model::program::entry(self.modules, definition).is_type();
+        if is_type && definition.module == self.table {
             return self.types.intern(Type::Named {
                 definition,
                 arguments: ConstArguments::NONE,
             });
         }
+        // Another table's type is brought in from its declaration's check,
+        // which its module's compile finished before this one's (`compile`).
         let target = self.declared_type(definition, used_at);
-        if target == TypeId::INVALID {
-            return target; // its error was reported
+        if is_type || target == TypeId::INVALID {
+            return target; // an error was reported
         }
         self.types.intern(Type::Alias {
             definition,
@@ -332,93 +339,30 @@ impl<'p> Checker<'p> {
         })
     }
 
-    /// The type of the function or method `definition` (`check_function`),
-    /// named at `used_at`.
-    pub fn function_type(&mut self, definition: DefId, used_at: Span) -> TypeId {
-        self.check_once(
-            definition,
-            used_at,
-            |module| &mut module.declared_types,
-            TypeId::INVALID,
-            Checker::check_function,
-        )
-    }
-
-    /// The type and value of the constant `definition`, named at `used_at`;
-    /// `None` when it had an error (`check_constant`).
-    pub fn constant(&mut self, definition: DefId, used_at: Span) -> Option<Constant> {
-        self.check_once(
-            definition,
-            used_at,
-            |module| &mut module.constants,
-            None,
-            Checker::check_constant,
-        )
-    }
-
-    /// The result of `definition`, named at `used_at`, in `table`: the one
-    /// already found, `on_cycle` when it is asked for while its check runs
-    /// (a cycle, reported), or else what `check` finds in its module, kept
-    /// for the next ask, after its attributes are checked.
-    fn check_once<T: Clone>(
-        &mut self,
+    /// The frame of `definition` being checked in the table in use, given
+    /// `arguments` (`Checking`), asked for at `used_at`.
+    fn checking(
+        &self,
         definition: DefId,
+        arguments: ConstArguments,
         used_at: Span,
-        table: for<'m> fn(&'m mut ModuleChecks) -> &'m mut Vec<State<T>>,
-        on_cycle: T,
-        check: fn(&mut Self, DefId) -> T,
-    ) -> T {
-        let (module, index) = (definition.module.index(), definition.index as usize);
-        if let State::Done(result) = &table(&mut self.module_checks[module])[index] {
-            return result.clone();
-        }
-        let mut checking = self.internals.declarations_being_checked.iter();
-        if let Some(start) = checking.position(|checking| checking.definition == definition) {
-            self.report_cycle(start, used_at);
-            return on_cycle;
-        }
-        let arguments = self.own_arguments(definition);
-        let checking = Checking {
+        records_facts: bool,
+    ) -> Checking {
+        Checking {
             definition,
+            table: self.table,
             arguments,
             used_at,
-            records_facts: true,
-        };
-        // A type parameter's name where it is declared means what its uses
-        // do (`resolve_global`).
-        let parameters = model::program::entry(self.modules, definition)
-            .copy_parameters
-            .iter()
-            .copied();
-        let given = parameters.zip(self.types.arguments(arguments));
-        let type_parameters: Vec<(Span, TypeId)> = given
-            .filter_map(|(declared, given)| match (declared, given) {
-                (Some(declared), &ConstArgument::Type(ty)) => Some((declared, ty)),
-                _ => None,
-            })
-            .collect();
-        // A long chain of declarations, each asking for the next, is a deep
-        // recursion here.
-        let result = source::grow_stack(|| {
-            self.checking_in(checking, |checker| {
-                for (declared, ty) in type_parameters {
-                    let symbol = Symbol::TypeArgument { ty, declared };
-                    checker.record(declared, FactKind::Name(symbol));
-                }
-                checker.check_attributes(definition);
-                check(checker, definition)
-            })
-        });
-        table(&mut self.module_checks[module])[index] = State::Done(result.clone());
-        result
+            records_facts,
+        }
     }
 
     /// What `check` finds with `checking` the innermost declaration being
-    /// checked (`CheckerInternals::declarations_being_checked`).
+    /// checked (`Checker::declarations_being_checked`).
     fn checking_in<T>(&mut self, checking: Checking, check: impl FnOnce(&mut Self) -> T) -> T {
-        self.internals.declarations_being_checked.push(checking);
+        self.declarations_being_checked.push(checking);
         let result = check(self);
-        self.internals.declarations_being_checked.pop();
+        self.declarations_being_checked.pop();
         result
     }
 
@@ -426,7 +370,6 @@ impl<'p> Checker<'p> {
     /// declaration's own check (`own_arguments`) is none.
     pub(crate) fn in_copy(&self) -> bool {
         let checking = self
-            .internals
             .declarations_being_checked
             .last()
             .expect("a declaration is being checked");
@@ -437,8 +380,8 @@ impl<'p> Checker<'p> {
     /// check (`own_arguments`): neither a copy nor a declaration without
     /// type or `const` parameters.
     pub(crate) fn in_own_check(&self) -> bool {
-        let checking = (self.internals.declarations_being_checked.last())
-            .expect("a declaration is being checked");
+        let checking =
+            (self.declarations_being_checked.last()).expect("a declaration is being checked");
         checking.arguments != ConstArguments::NONE && !self.in_copy()
     }
 
@@ -492,7 +435,7 @@ impl<'p> Checker<'p> {
     /// declaration names the next.
     fn report_cycle(&mut self, start: usize, closing: Span) {
         let modules = self.modules;
-        let cycle = &self.internals.declarations_being_checked[start..];
+        let cycle = &self.declarations_being_checked[start..];
         let first = cycle[0].definition;
         let (first_name, first_file) = model::program::declared_name(modules, first);
         let kind = |definition| &model::program::entry(modules, definition).kind;
@@ -557,7 +500,7 @@ impl<'p> Checker<'p> {
 
     /// The module being checked: the innermost declaration's (`checking`).
     pub(crate) fn current_module(&self) -> ModuleId {
-        let checking = self.internals.declarations_being_checked.last();
+        let checking = self.declarations_being_checked.last();
         checking
             .expect("a declaration is being checked")
             .definition
@@ -609,10 +552,9 @@ impl<'p> Checker<'p> {
     /// whose facts are of what it is given only.
     pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
         let Some(checking) = self
-            .internals
             .declarations_being_checked
             .last()
-            .filter(|_| self.internals.records_editor_facts)
+            .filter(|_| self.records_editor_facts)
         else {
             return;
         };
@@ -652,7 +594,7 @@ impl<'p> Checker<'p> {
         rest.sort_unstable_by_key(|(definition, _)| definition.index);
         let checked = &self.modules[module.index()];
         let aliases = (checked.imports.iter())
-            .filter(|_| self.internals.records_editor_facts)
+            .filter(|_| self.records_editor_facts)
             .filter_map(|import| {
                 let alias = import.kind.declaration(&checked.ast)?.alias?;
                 let kind = FactKind::Name(Symbol::Module(import.module));
@@ -676,7 +618,6 @@ impl<'p> Checker<'p> {
     /// the prelude.
     pub(crate) fn resolve_global(&mut self, name: &str) -> Option<Symbol> {
         let checking = self
-            .internals
             .declarations_being_checked
             .last()
             .expect("a declaration is being checked");

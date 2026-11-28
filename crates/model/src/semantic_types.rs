@@ -375,12 +375,15 @@ pub enum Naming {
 /// `Type::Parameter` or `Type::Undecided`, so what depends on that, as its
 /// size or whether an operator applies to it, each copy decides. Found
 /// from its parts when it is added.
+#[derive(Clone)]
 struct Entry {
     ty: Type,
     open: bool,
 }
 
-/// The types of a program, for one compile (`check::Checker` holds them).
+/// The types of one module's type table, for one compile (`check::Checker`
+/// holds them): a number means a type only in its own table.
+#[derive(Clone)]
 pub struct Types {
     pub usize: TypeId, // as wide as a pointer of the target
     types: Vec<Entry>,
@@ -964,6 +967,18 @@ impl Types {
             ConstArgument::Value(value) => Some(value),
         });
         length.into_iter().chain(values)
+    }
+
+    /// The type `id` as kept: an alias is not looked through, as indexing
+    /// looks through it.
+    pub fn written(&self, id: TypeId) -> &Type {
+        &self.types[id.0 as usize].ty
+    }
+
+    /// Whether `id` means the same in every table made for the same target
+    /// (`new`): a fixed type, or `usize`.
+    pub fn is_fixed(&self, id: TypeId) -> bool {
+        (id.0 as usize) < builtin::FIXED.len() || id == self.usize
     }
 
     /// The type `id` stands for: itself, or the type an alias names.

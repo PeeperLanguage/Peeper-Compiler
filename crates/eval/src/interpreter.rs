@@ -24,6 +24,7 @@ use arena::Id;
 use bigint::Limbs;
 use model::DeclarationCopy;
 use model::DefId;
+use model::ModuleId;
 use model::constant::Value;
 use model::machine::Machine;
 use model::mir::Block;
@@ -130,14 +131,16 @@ const FUNCTION_STRIDE: u64 = 16;
 /// What `function`, whose MIR is `body`, returns for `arguments`, each a
 /// value with the shape of its parameter's type, for `target`: `None` for a
 /// function without a result, which has the shape `result` otherwise. A
-/// function it calls has the MIR `mir_of` gives, if any.
+/// function it calls has the MIR `mir_of` gives, if any (`MirOf`); `body`
+/// is of the type table of `table`.
 pub fn run_function<'b>(
     function: DefId,
     body: &'b Body,
+    table: ModuleId,
     arguments: &[(&Value, ConstantShape)],
     result: ConstantShape,
     target: &Machine,
-    mir_of: &dyn Fn(DeclarationCopy) -> Option<&'b Body>,
+    mir_of: MirOf<'_, 'b>,
 ) -> Result<Option<Value>, Failure> {
     let mut run = Interpreter::new(target, mir_of, Memory::for_constant());
     let span = body.blocks.span(Id::from_index(0));
@@ -163,10 +166,12 @@ pub fn run_function<'b>(
         let register = register.ok_or_else(|| failed(OUT_OF_STACK))?;
         run.registers.push(register);
     }
-    let (value, returned_at) = run.run_from(function, body).map_err(|halt| match halt {
-        Halt::Failed(failure) => failure,
-        Halt::Exited(_) => unreachable!("only a program's C call exits"),
-    })?;
+    let (value, returned_at) = run
+        .run_from(function, body, table)
+        .map_err(|halt| match halt {
+            Halt::Failed(failure) => failure,
+            Halt::Exited(_) => unreachable!("only a program's C call exits"),
+        })?;
     let value = match (value, kept_at) {
         (_, Some(at)) => u128::from(at),
         (Some(value), None) => value,
@@ -189,10 +194,26 @@ struct Layout {
     globals: Vec<u64>,
 }
 
+/// The MIR of the function a body of the type table of a module calls, with
+/// the module whose table that MIR is of: a body names its callees by that
+/// table's numbers (a copy's arguments), so the same copy of two tables is
+/// two functions. `None` for a function without MIR.
+pub type MirOf<'f, 'b> = &'f dyn Fn(ModuleId, DeclarationCopy) -> Option<(&'b Body, ModuleId)>;
+
+/// A function's MIR as a run calls it: its body, laid out, of the type
+/// table of `table` (`MirOf`).
+#[derive(Clone)]
+struct Called<'b> {
+    body: &'b Body,
+    layout: Rc<Layout>,
+    table: ModuleId,
+}
+
 /// One running call.
 struct Frame<'b> {
     function: DefId,
     body: &'b Body,
+    table: ModuleId, // whose type table `body` is of (`MirOf`)
     layout: Rc<Layout>,
     start: u64, // where the room for its frame starts; a program keeps its slots there
     /// In a constant's run, where each slot is now, if it started; empty in
@@ -208,16 +229,19 @@ struct Frame<'b> {
 
 struct Interpreter<'b, 'f> {
     target: &'f Machine,
-    mir_of: &'f dyn Fn(DeclarationCopy) -> Option<&'b Body>,
+    mir_of: MirOf<'f, 'b>,
     steps: u64, // run so far, by every call; past the limit the run stops, so it cannot wrap
     host: Host, // what a program printed; a constant's call prints nothing
     memory: Memory,
-    /// Each function called so far: its body and layout, or `None` when
-    /// `mir_of` gives it no body; asked once each.
-    called: FxHashMap<DeclarationCopy, Option<(&'b Body, Rc<Layout>)>>,
-    /// The functions whose addresses a table holds, in the order of their
-    /// addresses from `FUNCTIONS_START`.
-    functions: Vec<DeclarationCopy>,
+    /// Each function called so far, by the table of the body that named it:
+    /// its body, layout and table, or `None` when `mir_of` gives it no
+    /// body; asked once each.
+    called: FxHashMap<(ModuleId, DeclarationCopy), Option<Called<'b>>>,
+    /// The functions whose addresses a table holds, each with the table its
+    /// MIR is of (without MIR, that of the body that named it), in the
+    /// order of their addresses from `FUNCTIONS_START`: a function given
+    /// nothing has one address however many tables name it.
+    functions: Vec<(ModuleId, DeclarationCopy)>,
     frames: Vec<Frame<'b>>,
     /// Of every frame, the running one last. A register holds an integer
     /// of up to 128 bits, a float's bits or an address, with the bits above
@@ -232,11 +256,7 @@ struct Interpreter<'b, 'f> {
 }
 
 impl<'b, 'f> Interpreter<'b, 'f> {
-    fn new(
-        target: &'f Machine,
-        mir_of: &'f dyn Fn(DeclarationCopy) -> Option<&'b Body>,
-        memory: Memory,
-    ) -> Self {
+    fn new(target: &'f Machine, mir_of: MirOf<'f, 'b>, memory: Memory) -> Self {
         Interpreter {
             target,
             mir_of,
@@ -255,11 +275,21 @@ impl<'b, 'f> Interpreter<'b, 'f> {
 
     /// Runs `function`, whose arguments are the registers so far, until it
     /// returns: what it returned, and the `return` or `}` it returned at.
-    fn run_from(&mut self, function: DefId, body: &'b Body) -> Result<(Option<u128>, Span), Halt> {
+    fn run_from(
+        &mut self,
+        function: DefId,
+        body: &'b Body,
+        table: ModuleId,
+    ) -> Result<(Option<u128>, Span), Halt> {
         let span = body.blocks.span(Id::from_index(0));
         let start = memory::STACK_START;
-        let layout = Rc::new(self.layout_of(body));
-        self.push_frame(function, body, layout, None, start, 0, span)?;
+        let layout = Rc::new(self.layout_of(body, table));
+        let called = Called {
+            body,
+            layout,
+            table,
+        };
+        self.push_frame(function, called, None, start, 0, span)?;
         self.run_frames()
     }
 
@@ -315,20 +345,25 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         counted.map_err(|message| self.fail(message, self.span_of(id)))
     }
 
-    /// The body and layout of `function`, the first time it is called
-    /// worked out and kept; `None` when it has no body.
-    fn called(&mut self, function: DeclarationCopy) -> Option<(&'b Body, Rc<Layout>)> {
-        if let Some(called) = self.called.get(&function) {
+    /// The body, layout and table of `function`, named by a body of
+    /// `table`'s, the first time it is called worked out and kept; `None`
+    /// when it has no body.
+    fn called(&mut self, table: ModuleId, function: DeclarationCopy) -> Option<Called<'b>> {
+        if let Some(called) = self.called.get(&(table, function)) {
             return called.clone();
         }
-        let called = (self.mir_of)(function).map(|body| (body, Rc::new(self.layout_of(body))));
-        self.called.insert(function, called.clone());
+        let called = (self.mir_of)(table, function).map(|(body, table)| Called {
+            body,
+            layout: Rc::new(self.layout_of(body, table)),
+            table,
+        });
+        self.called.insert((table, function), called.clone());
         called
     }
 
-    /// Where the slots and globals of `body` are, its globals placed in
-    /// the run's data.
-    fn layout_of(&mut self, body: &'b Body) -> Layout {
+    /// Where the slots and globals of `body`, of `table`'s type table, are,
+    /// its globals placed in the run's data.
+    fn layout_of(&mut self, body: &'b Body, table: ModuleId) -> Layout {
         let mut size = 0u64;
         let slots = (body.slots.ids())
             .map(|id| {
@@ -343,12 +378,12 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             .map(|global| match global {
                 Global::Bytes(bytes) => self.memory.string_address(bytes),
                 Global::Functions(functions) => {
-                    let mut table = Vec::with_capacity(functions.len() * pointer);
+                    let mut addresses = Vec::with_capacity(functions.len() * pointer);
                     for &(function, _) in functions {
-                        let address = self.function_address(function);
-                        table.extend_from_slice(&address.to_le_bytes()[..pointer]);
+                        let address = self.function_address(table, function);
+                        addresses.extend_from_slice(&address.to_le_bytes()[..pointer]);
                     }
-                    self.memory.string_address(&table)
+                    self.memory.string_address(&addresses)
                 }
             })
             .collect();
@@ -359,11 +394,15 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         }
     }
 
-    /// The address of `function`, given it the first time.
-    fn function_address(&mut self, function: DeclarationCopy) -> u64 {
-        let known = self.functions.iter().position(|&known| known == function);
+    /// The address of `function`, named by a body of `table`'s, given it
+    /// the first time.
+    fn function_address(&mut self, table: ModuleId, function: DeclarationCopy) -> u64 {
+        // Not `called`: laying out its body may need this address.
+        let built_in = (self.mir_of)(table, function).map_or(table, |(_, built_in)| built_in);
+        let named = (built_in, function);
+        let known = self.functions.iter().position(|&known| known == named);
         let index = known.unwrap_or_else(|| {
-            self.functions.push(function);
+            self.functions.push(named);
             self.functions.len() - 1
         });
         FUNCTIONS_START + index as u64 * FUNCTION_STRIDE
@@ -373,12 +412,14 @@ impl<'b, 'f> Interpreter<'b, 'f> {
     /// `layout`, whose value goes to `result` of the frame below, with
     /// `end` where the calling frame's memory stops and its arguments the
     /// registers from `first_register` on.
-    #[expect(clippy::too_many_arguments, reason = "each is one fact of the call")]
     fn push_frame(
         &mut self,
         function: DefId,
-        body: &'b Body,
-        layout: Rc<Layout>,
+        Called {
+            body,
+            layout,
+            table,
+        }: Called<'b>,
         result: Option<Id<Instruction>>,
         end: u64,
         first_register: usize,
@@ -410,6 +451,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         self.frames.push(Frame {
             function,
             body,
+            table,
             layout,
             start,
             slots,
@@ -503,11 +545,11 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         result: Option<&Place>,
         arguments: &[Operand],
     ) -> Result<(), Halt> {
-        let copy = match callee {
-            Callee::Function(copy) => copy,
+        let (table, copy) = match callee {
+            Callee::Function(copy) => (self.frame().table, copy),
             Callee::Pointer(pointer) => self.function_at(pointer, signature, id)?,
         };
-        let Some((body, layout)) = self.called(copy) else {
+        let Some(called) = self.called(table, copy) else {
             if !self.memory.is_constant() {
                 return self.call_outside(id, copy, signature, arguments);
             }
@@ -533,8 +575,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         let definition = copy.definition;
         self.push_frame(
             definition,
-            body,
-            layout,
+            called,
             Some(id),
             end,
             first_register,
@@ -542,16 +583,17 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         )
     }
 
-    /// The function at the address `pointer` gives, called with the
-    /// signature `signature` of the running body: an error for an address
-    /// that is no function's, or one the call does not fit, which only a
-    /// raw pointer's write over a table can make.
+    /// The function at the address `pointer` gives, with the table of the
+    /// body that named it, called with the signature `signature` of the
+    /// running body: an error for an address that is no function's, or one
+    /// the call does not fit, which only a raw pointer's write over a table
+    /// can make.
     fn function_at(
         &mut self,
         pointer: Operand,
         signature: u32,
         id: Id<Instruction>,
-    ) -> Result<DeclarationCopy, Halt> {
+    ) -> Result<(ModuleId, DeclarationCopy), Halt> {
         let address = self.operand(pointer) as u64;
         let index = (address.checked_sub(FUNCTIONS_START))
             .filter(|offset| offset % FUNCTION_STRIDE == 0)
@@ -559,9 +601,11 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         let function = index.and_then(|index| self.functions.get(index).copied());
         let running = self.frame().body;
         let expected = &running.signatures[signature as usize];
-        let fits = |(body, _): (&Body, Rc<Layout>)| fits(expected, &body.signature);
+        let fits = |called: Called| fits(expected, &called.body.signature);
         match function {
-            Some(function) if self.called(function).is_some_and(fits) => Ok(function),
+            Some((table, function)) if self.called(table, function).is_some_and(fits) => {
+                Ok((table, function))
+            }
             _ => Err(self.fail(INVALID_ACCESS, self.span_of(id))),
         }
     }

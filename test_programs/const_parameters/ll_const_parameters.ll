@@ -52,28 +52,32 @@ bb0:
   ret void
 }
 
-define i64 @"ll_const_parameters:main.Twice<3>"() {
+$"ll_const_parameters:main.Twice<3>" = comdat any
+define linkonce_odr i64 @"ll_const_parameters:main.Twice<3>"() comdat {
 entry:
   br label %bb0
 bb0:
   ret i64 6
 }
 
-define i64 @"ll_const_parameters:main.Twice<2>"() {
+$"ll_const_parameters:main.Twice<2>" = comdat any
+define linkonce_odr i64 @"ll_const_parameters:main.Twice<2>"() comdat {
 entry:
   br label %bb0
 bb0:
   ret i64 4
 }
 
-define i64 @"ll_const_parameters:main.Size<i64>"() {
+$"ll_const_parameters:main.Size<i64>" = comdat any
+define linkonce_odr i64 @"ll_const_parameters:main.Size<i64>"() comdat {
 entry:
   br label %bb0
 bb0:
   ret i64 8
 }
 
-define i64 @"ll_const_parameters:main.Size<i32>"() {
+$"ll_const_parameters:main.Size<i32>" = comdat any
+define linkonce_odr i64 @"ll_const_parameters:main.Size<i32>"() comdat {
 entry:
   br label %bb0
 bb0:

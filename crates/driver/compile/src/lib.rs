@@ -117,14 +117,14 @@ pub enum Output<'c> {
     Constant {
         definition: DefId,
         constant: Option<&'c Constant>,
-        types: &'c Types, // the program's types so far, which `constant` names
+        types: &'c Types, // its module's types so far, which `constant` names
     },
     /// The facts of `module` no function was handed on with
     /// (`Checker::other_facts`); none unless the compile records facts.
     Facts {
         module: ModuleId,
         facts: &'c [thir::Fact],
-        types: &'c Types, // the program's types so far, which the literals' types name
+        types: &'c Types, // its types so far, which the literals' types name
     },
 }
 
@@ -133,8 +133,8 @@ pub enum Output<'c> {
 /// after.
 pub struct CheckedFunction<'c> {
     pub function: DeclarationCopy,
-    /// The module whose compile built it: its own, or, for a copy, the one
-    /// that first called it.
+    /// The module whose compile built it, in its type table: its own, or,
+    /// for a copy, one whose bodies call it, each of which builds its own.
     pub module: ModuleId,
     pub thir: &'c thir::Body,
     /// Its facts (`Checker::function_facts`), whose locals `thir` declares,
@@ -144,8 +144,8 @@ pub struct CheckedFunction<'c> {
     /// for the own body of a function with `const` parameters, which an
     /// editor's compile checks for its facts and never builds.
     pub mir: Option<mir::Body>,
-    pub types: &'c Types, // the program's types so far, which the bodies name
-    pub debug_types: &'c DebugTypes, // the program's so far, which `mir` names
+    pub types: &'c Types, // `module`'s types so far, which the bodies name
+    pub debug_types: &'c DebugTypes, // `module`'s so far, which `mir` names
 }
 
 /// What a program did when `interpret` ran it.
@@ -177,7 +177,7 @@ pub fn interpret(
             if let Output::Function(checked) = output
                 && let Some(body) = checked.mir
             {
-                bodies.insert(checked.function, body);
+                bodies.insert((checked.module, checked.function), body);
             }
         },
     );
@@ -188,10 +188,17 @@ pub fn interpret(
         definition: main,
         arguments: ConstArguments::NONE,
     };
-    let outcome =
-        eval::interpreter::program::run(main, &bodies[&main_function], target, &|function| {
-            bodies.get(&function)
-        });
+    // A function given nothing is built in its own module's table; a copy
+    // in the table of the module whose body calls it (`CheckedFunction::module`).
+    let mir_of = |caller, function: DeclarationCopy| {
+        let table = match function.arguments {
+            ConstArguments::NONE => function.definition.module,
+            _ => caller,
+        };
+        bodies.get(&(table, function)).map(|body| (body, table))
+    };
+    let main_body = &bodies[&(main.module, main_function)];
+    let outcome = eval::interpreter::program::run(main, main_body, target, &mir_of);
     let mut output = outcome.output;
     let exit_code = match outcome.ending {
         Ok(code) => code as u8,
@@ -282,6 +289,7 @@ pub fn run(
     let mut thir = thir::Body::default();
     for (index, module) in modules.iter().enumerate() {
         let id = ModuleId::from_index(index);
+        checker.use_table(id);
         // A `*T` only names `T`, so each module's structs are complete before
         // any body or constant, reused or not, goes through a pointer to one.
         let tree = &module.ast;
@@ -419,6 +427,7 @@ fn find_entry_point(checker: &mut Checker, entry: ModuleId) -> Result<(DefId, bo
     let Some((main, name, takes_nothing)) = main else {
         return Err(no_entry_point(Span::at(0)));
     };
+    checker.use_table(entry);
     let signature = checker.function_type(main, name);
     let exit_code = match &checker.types[signature] {
         Type::Function { result, .. } if takes_nothing => match checker.types.real(*result) {
@@ -557,7 +566,6 @@ fn hash_type(checker: &Checker, ty: TypeId, hasher: &mut DefaultHasher) {
 fn interface(checker: &Checker, id: ModuleId, done: &[ModuleResults]) -> u64 {
     let modules = checker.modules;
     let checked = &checker.module_checks[id.index()];
-    let (declared_types, constants) = (&checked.declared_types, &checked.constants);
     let module = &modules[id.index()];
     let tree = &module.ast;
     let mut hasher = DefaultHasher::new();
@@ -591,9 +599,11 @@ fn interface(checker: &Checker, id: ModuleId, done: &[ModuleResults]) -> u64 {
             };
             summary.hash(&mut hasher);
         }
-        // A declaration's result is in one table; the other slots are
-        // `NotStarted`.
-        if let State::Done(ty) = declared_types[index] {
+        let definition = DefId {
+            module: id,
+            index: index as u32,
+        };
+        if let Some(ty) = checker.checked_type(definition) {
             hash_type(checker, ty, &mut hasher);
             // `hash_type` stops at the name, so a struct's fields and an
             // interface's methods are hashed here.
@@ -623,7 +633,7 @@ fn interface(checker: &Checker, id: ModuleId, done: &[ModuleResults]) -> u64 {
                 _ => {}
             }
         }
-        if let State::Done(Some(Constant { ty, value })) = &constants[index] {
+        if let Some(Constant { ty, value }) = checker.checked_constant(definition) {
             hash_type(checker, *ty, &mut hasher);
             value.hash(&mut hasher);
         }

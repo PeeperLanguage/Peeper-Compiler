@@ -35,7 +35,7 @@ impl Checker<'_> {
     /// built only to run at compile time, `evaluate_call`): checks it
     /// (`check_body`), lowers it to MIR and runs the path checks. `None` when
     /// it has no body or its signature had an error; else its MIR, `None`
-    /// when it had an error, naming the program's debug types
+    /// when it had an error, naming the debug types of the table in use
     /// (`debug_types`). What it finds is reported by its first build only:
     /// a later one (the compile's, after a run at compile time, or the other
     /// way round) finds the same and drops it.
@@ -226,10 +226,9 @@ impl Checker<'_> {
             }
             if !matches!(self.internals.built_bodies.get(&next), Some(Built::Kept(_))) {
                 if self
-                    .internals
                     .declarations_being_checked
                     .iter()
-                    .any(|checking| checking.copy() == next)
+                    .any(|checking| checking.is(self.table, next))
                 {
                     continue;
                 }
@@ -276,17 +275,20 @@ impl Checker<'_> {
         .map(|(argument, &ty)| (argument, shape(ty)))
         .collect();
         let result = shape(*result);
-        let mir_of = |copy: DeclarationCopy| match self.internals.built_bodies.get(&copy) {
-            Some(Built::Kept(mir)) => mir.as_deref(),
+        // Every body the run may reach is built above in the table in use.
+        let table = self.table;
+        let mir_of = |_, copy: DeclarationCopy| match self.internals.built_bodies.get(&copy) {
+            Some(Built::Kept(mir)) => mir.as_deref().map(|body| (body, table)),
             None | Some(Built::Reported) => None,
         };
         // Where the run stopped (`None`: at this call), and why.
         let (place, message) = 'failed: {
-            let (callee, place) = match mir_of(function) {
-                Some(body) => {
+            let (callee, place) = match mir_of(table, function) {
+                Some((body, _)) => {
                     match eval::interpreter::run_function(
                         function.definition,
                         body,
+                        table,
                         &shaped_arguments,
                         result,
                         self.target,
@@ -308,8 +310,8 @@ impl Checker<'_> {
                 None => (function, None),
             };
             // Another copy of a function being checked is no cycle.
-            if let Some(start) = (self.internals.declarations_being_checked.iter())
-                .position(|checking| checking.copy() == callee)
+            if let Some(start) = (self.declarations_being_checked.iter())
+                .position(|checking| checking.is(self.table, callee))
             {
                 self.report_cycle(start, span);
                 return None;

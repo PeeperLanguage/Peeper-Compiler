@@ -1,6 +1,6 @@
 //! Lowering a function's THIR into the MIR of core concepts
 //! (`model::mir`, docs/feature-free-mir.md): the only phase after
-//! checking that reads the program's types. Every language feature is
+//! checking that reads the checker's types. Every language feature is
 //! written here as bytes, offsets, loads, stores and calls; nothing after
 //! it names one.
 
@@ -26,10 +26,10 @@ use model::thir;
 use rustc_hash::FxHashMap;
 use source::Span;
 
-/// The debug types made so far for the program's bodies, and the language
-/// type each was made for, so each is made once.
+/// The debug types made so far for the bodies of one type table, and the
+/// language type each was made for, so each is made once.
 #[derive(Default)]
-pub struct ProgramDebugTypes {
+pub struct TableDebugTypes {
     pub table: mir::DebugTypes,
     of_type: FxHashMap<semantic_types::TypeId, mir::DebugTypeId>,
 }
@@ -37,14 +37,14 @@ pub struct ProgramDebugTypes {
 /// The MIR of the checked body `body` of a function of the type
 /// `function`, for `target`. `None` when checking it reported an error
 /// (`has_errors`) or left it incomplete. `modules` names types for a
-/// debugger (`debug_types`, shared by the program's bodies).
+/// debugger (`debug_types`, shared by the bodies of `types`).
 pub fn lower(
     body: &thir::Body,
     function: semantic_types::TypeId,
     types: &semantic_types::Types,
     target: &'static machine::Machine,
     modules: &[program::Module],
-    debug_types: &mut ProgramDebugTypes,
+    debug_types: &mut TableDebugTypes,
 ) -> Option<mir::Body> {
     if body.has_errors {
         return None;
@@ -171,7 +171,7 @@ struct Lowering<'t> {
     types: &'t semantic_types::Types,
     target: &'static machine::Machine,
     modules: &'t [program::Module],
-    debug_types: &'t mut ProgramDebugTypes,
+    debug_types: &'t mut TableDebugTypes,
     mir: mir::Body,
     block: Id<mir::Block>,            // the block being filled
     instructions: Vec<NonZeroU32>,    // that block's instructions so far

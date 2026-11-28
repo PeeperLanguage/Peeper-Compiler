@@ -21,7 +21,6 @@ use tree::ast;
 
 use crate::COPY_DEPTH_LIMIT;
 use crate::Checker;
-use crate::Checking;
 use crate::Copied;
 use crate::State;
 use crate::structs;
@@ -41,18 +40,13 @@ impl Checker<'_> {
             model::program::entry(self.modules, copy.definition).kind,
             entries::EntryKind::Function(_)
         );
-        let check = if has_body {
-            Checker::check_function
+        let (own, check): (_, fn(&mut Self, DefId) -> semantic_types::TypeId) = if has_body {
+            let own = self.function_type(copy.definition, used_at);
+            (own, Checker::check_function)
         } else {
-            Checker::check_type_declaration
+            let own = self.declared_type(copy.definition, used_at);
+            (own, Checker::check_type_declaration)
         };
-        let own = self.check_once(
-            copy.definition,
-            used_at,
-            |module| &mut module.declared_types,
-            semantic_types::TypeId::INVALID,
-            check,
-        );
         if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
             return own;
         }
@@ -60,15 +54,14 @@ impl Checker<'_> {
             // No type yet: asked for again inside its own check, as a
             // `where` or a field can.
             return ty.unwrap_or_else(|| {
-                let mut checking = self.internals.declarations_being_checked.iter();
-                let start = (checking.position(|checking| checking.copy() == copy))
+                let mut checking = self.declarations_being_checked.iter();
+                let start = (checking.position(|checking| checking.is(self.table, copy)))
                     .expect("a copy without a type is being checked");
                 self.report_cycle(start, used_at);
                 semantic_types::TypeId::INVALID
             });
         }
         let made_inside = self
-            .internals
             .declarations_being_checked
             .last()
             .expect("a use is being checked")
@@ -104,12 +97,7 @@ impl Checker<'_> {
         );
         let module = copy.definition.module.index();
         let reported = self.module_checks[module].diagnostics.len();
-        let checking = Checking {
-            definition: copy.definition,
-            arguments: copy.arguments,
-            used_at,
-            records_facts: true,
-        };
+        let checking = self.checking(copy.definition, copy.arguments, used_at, true);
         // A type's copies are checked inside each other's fields.
         let ty = source::grow_stack(|| {
             self.checking_in(checking, |checker| check(checker, copy.definition))
@@ -296,7 +284,6 @@ impl Checker<'_> {
         ty: semantic_types::TypeId,
     ) {
         let checking = self
-            .internals
             .declarations_being_checked
             .last()
             .expect("a declaration is being checked");
