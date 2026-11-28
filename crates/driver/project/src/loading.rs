@@ -6,12 +6,15 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
+use std::time::SystemTime;
 
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
 use diagnostics::suggest::nearest_name;
 use model::ModuleId;
 use model::entries;
+use model::program::FileStamp;
 use model::program::Import;
 use model::program::ImportKind;
 use model::program::Module;
@@ -35,6 +38,7 @@ pub(crate) struct Loaded {
     pub(crate) imports: Vec<(ImportKind, String)>, // with the imported module's path
     pub(crate) imports_complete: bool,         // every written import names a module it brings in
     pub(crate) diagnostics: Vec<Diagnostic>,
+    pub(crate) stamp: Option<FileStamp>,
 }
 
 pub(crate) struct Job {
@@ -43,11 +47,17 @@ pub(crate) struct Job {
     pub(crate) standalone: bool, // a file in no package, checked on its own: it cannot import
 }
 
+/// How old a file's change time must be before its stamp is trusted: a
+/// filesystem may keep the time to the second only, so a write within the
+/// same second could leave it as it was.
+const SETTLED: Duration = Duration::from_secs(2);
+
 /// Reads, parses and resolves the imports of one module, taking
 /// its text from `open_files` when it is open there. A file whose text is
 /// that of its tree in `unchanged` (by file) takes that tree, its entries
-/// and its names, and is not parsed again. A file that cannot be read, or is not
-/// UTF-8, gets an empty tree and one error.
+/// and its names, and is not parsed again; one whose stamp is the same is
+/// not read either. A file that cannot be read, or is not UTF-8, gets an
+/// empty tree and one error.
 pub(crate) fn load_module(
     packages: &HashMap<String, PathBuf>,
     open_files: &HashMap<PathBuf, impl AsRef<str>>,
@@ -56,34 +66,48 @@ pub(crate) fn load_module(
     with_prelude: bool,
 ) -> Loaded {
     let path = path_text(&job.file);
-    let text = match open_files.get(&job.file) {
-        // Copied: every worker shares the map, and a source file owns its text.
-        Some(text) => Ok(text.as_ref().as_bytes().to_vec()),
-        None => std::fs::read(&job.file),
+    let kept = unchanged.get(path.as_str()).copied();
+    let open = open_files.get(&job.file);
+    // Taken before the read, so a write after it gives the next load
+    // another stamp.
+    let stamp = if open.is_none() {
+        stamp_of(&job.file)
+    } else {
+        None
     };
-    let text = match text {
+    let text = match open {
+        // Copied: every worker shares the map, and a source file owns its text.
+        Some(text) => Some(Ok(text.as_ref().as_bytes().to_vec())),
+        None if stamp.is_some() && kept.is_some_and(|module| module.stamp == stamp) => None,
+        None => Some(std::fs::read(&job.file)),
+    };
+    let text = text.map(|text| match text {
         Ok(bytes) if bytes.len() > source::MAX_FILE_BYTES => {
             Err(std::io::Error::other("a source file holds at most 4 GiB"))
         }
         text => text,
+    });
+    let keep = |module: &Module| {
+        let (ast, entries) = (module.ast.clone(), module.entries.clone());
+        (ast, entries, module.names.clone(), Vec::new())
     };
     // A tree that is not parsed has no declarations, so no entries.
-    let (ast, entries, names, diagnostics) = match text.map(String::from_utf8) {
-        Ok(Ok(text))
-            if let Some(&module) = unchanged.get(path.as_str())
+    let (ast, entries, names, diagnostics) = match text.map(|text| text.map(String::from_utf8)) {
+        None => keep(kept.expect("a file is not read only when its tree is kept")),
+        Some(Ok(Ok(text)))
+            if let Some(module) = kept
                 && module.ast.file.text == text =>
         {
-            let (ast, entries) = (module.ast.clone(), module.entries.clone());
-            (ast, entries, module.names.clone(), Vec::new())
+            keep(module)
         }
-        Ok(Ok(text)) => {
+        Some(Ok(Ok(text))) => {
             let (tree, mut errors) = parser::parse(&Arc::new(SourceFile::new(path, text)));
             let entries = crate::entries::module_entries(&tree);
             let (names, name_errors) = names::module_names(&tree, &entries);
             errors.extend(name_errors);
             (Arc::new(tree), entries.into(), Arc::new(names), errors)
         }
-        Ok(Err(error)) => {
+        Some(Ok(Err(error))) => {
             // The text up to the bad byte is kept as is, so the error points at it.
             let at = error.utf8_error().valid_up_to();
             let text = String::from_utf8_lossy(error.as_bytes()).into_owned();
@@ -96,7 +120,7 @@ pub(crate) fn load_module(
             let tree = Arc::new(Tree::new(file));
             (tree, Arc::default(), Arc::default(), vec![error])
         }
-        Err(error) => {
+        Some(Err(error)) => {
             let message = format!("read module: {path}: {error}");
             let file = Arc::new(SourceFile::new(path, ""));
             let error = Diagnostic::new(diagnostics::MODULE_NOT_FOUND, message);
@@ -112,6 +136,7 @@ pub(crate) fn load_module(
         imports: Vec::new(),
         imports_complete: true,
         diagnostics,
+        stamp,
     };
     loaded.resolve_imports(packages, open_files, job.standalone, with_prelude);
     loaded
@@ -130,6 +155,7 @@ impl Loaded {
             imports: imports.collect(),
             entries: self.entries,
             names: self.names,
+            stamp: self.stamp,
         }
     }
 
@@ -232,6 +258,18 @@ impl Loaded {
         }
     }
 }
+/// The stamp of `file` on disk, or `None` while its change time is less
+/// than `SETTLED` old.
+fn stamp_of(file: &Path) -> Option<FileStamp> {
+    let metadata = std::fs::metadata(file).ok()?;
+    let modified = metadata.modified().ok()?;
+    let age = SystemTime::now().duration_since(modified).ok()?;
+    (age >= SETTLED).then_some(FileStamp {
+        modified,
+        size: metadata.len(),
+    })
+}
+
 /// The import path of the module nearest to the missing `imported_file`,
 /// imported as `path` from the module `importer`: a module in the same
 /// folder, on disk or open in an editor, other than `importer`, which would

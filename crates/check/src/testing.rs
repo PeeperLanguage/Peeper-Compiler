@@ -34,6 +34,7 @@ pub(crate) fn module(
     model::program::Module {
         path: path.to_string(),
         names: Arc::new(names),
+        stamp: None,
         entries: entries.into(),
         ast: Arc::new(ast),
         imports,

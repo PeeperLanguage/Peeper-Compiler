@@ -31,6 +31,7 @@ fn module(path: &str, text: &str, imports: Vec<Import>) -> model::program::Modul
     model::program::Module {
         path: path.to_string(),
         names: Arc::new(names),
+        stamp: None,
         entries: entries.into(),
         ast: Arc::new(ast),
         imports,

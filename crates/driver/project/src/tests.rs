@@ -724,6 +724,40 @@ fn keeps_the_trees_of_unchanged_files() {
     assert_eq!(module_named(&second, "myapp:c").ast.file.text, "fn C() { }");
 }
 
+/// A file whose stamp is the same is not read again, so a write that keeps
+/// its size and change time goes unseen; while that time is recent, a write
+/// within the same tick of the clock could keep it, so the file is read.
+#[test]
+fn a_file_with_the_same_stamp_is_not_read_again() {
+    let main = "import \"myapp:a\";\nimport \"myapp:b\";\nfn main() {}";
+    let project = write(
+        "stamp",
+        &[
+            ("src/main.peep", main),
+            ("src/a.peep", "fn A() {}"),
+            ("src/b.peep", "fn B() {}"),
+        ],
+    );
+    let now = std::time::SystemTime::now();
+    let old = now - std::time::Duration::from_secs(60);
+    let recent = now - std::time::Duration::from_millis(500);
+    let rewrite = |name: &str, text: &str, modified| {
+        let file = project.root.join(name);
+        std::fs::write(&file, text).unwrap();
+        let file = std::fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(modified).unwrap();
+    };
+    rewrite("src/a.peep", "fn A() {}", old);
+    rewrite("src/b.peep", "fn B() {}", recent);
+    let none = HashMap::<PathBuf, String>::new();
+    let first = load(&project, &none, None);
+    rewrite("src/a.peep", "fn X() {}", old);
+    rewrite("src/b.peep", "fn Y() {}", recent);
+    let second = load(&project, &none, Some(&first));
+    assert_eq!(module_named(&second, "myapp:a").ast.file.text, "fn A() {}");
+    assert_eq!(module_named(&second, "myapp:b").ast.file.text, "fn Y() {}");
+}
+
 /// A file that gave a diagnostic is parsed again, so it gives it again, even
 /// one whose tree has every token.
 #[test]

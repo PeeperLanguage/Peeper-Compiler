@@ -139,13 +139,16 @@ phases follow the same rule: a phase returns its diagnostics with its result.
 
 ### LSP and incremental reuse
 
-Each compile loads the whole program again: `project::load` reads and parses
-every file, taking an open file's text from the editor, and keeps no syntax
-tree from the compile before. What a compile reuses is the check: a module whose
+Each compile loads the whole program again, taking an open file's text from
+the editor, but `project::load` keeps what it can of the load before. A file
+whose text is the same keeps its syntax tree, entries and names. A file on
+disk whose size and change time (`FileStamp`) are the same is not read at
+all; a stamp is kept only once the change time is two seconds old, since a
+filesystem may keep the time to the second only, and a write within the same
+tick would leave it as it was. A compile then reuses the check: a module whose
 text, and what its check read of other modules, are unchanged keeps its
-diagnostics and is not checked again (`compile::run`; "Reuse between compiles and the language server"
-in [`ir-design.md`](ir-design.md)). Keeping an unchanged module's syntax tree as
-well is not built.
+diagnostics and is not checked again (`Checker::reuse`; "Reuse between
+compiles and the language server" in [`ir-design.md`](ir-design.md)).
 
 ## Later phases (contract only)
 

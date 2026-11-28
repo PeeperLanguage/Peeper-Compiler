@@ -34,6 +34,7 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
     let modules = [model::program::Module {
         path: "app:main".to_string(),
         names: Arc::new(names),
+        stamp: None,
         entries: entries.into(),
         ast: Arc::new(ast),
         imports: Vec::new(),

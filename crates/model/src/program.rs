@@ -5,6 +5,7 @@
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use diagnostics::Diagnostic;
 use source::SourceFile;
@@ -43,6 +44,16 @@ pub struct Module {
     /// Its declarations by name: `project`'s `module_names` of `ast`,
     /// shared with the next load with it.
     pub names: Arc<Names>,
+    /// Its file on disk as it was before it was read, while the next load
+    /// can tell a later write apart; `None` for an editor's text.
+    pub stamp: Option<FileStamp>,
+}
+
+/// A file on disk, as the next load sees it unchanged without reading it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    pub modified: SystemTime,
+    pub size: u64,
 }
 
 /// What other modules and later phases read of the declaration
