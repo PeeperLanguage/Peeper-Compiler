@@ -70,15 +70,11 @@ fn messages(program: &Program) -> Vec<String> {
 }
 
 fn imports(program: &Program, module: &Module) -> Vec<String> {
-    let alias = |import: &Import| {
-        let name = import.name(module, &program.modules);
-        name.map_or("", |(name, _)| name)
-    };
     let path = |import: &Import| &program.modules[import.module.index()].path;
     module
         .imports
         .iter()
-        .map(|i| format!("{}={}", alias(i), path(i)))
+        .map(|i| format!("{}={}", i.name().unwrap_or(""), path(i)))
         .collect()
 }
 

@@ -324,8 +324,7 @@ pub fn run(
             && cached.file.text == module.ast.file.text
             && others_unchanged(&cached)
         {
-            // Its scope's errors come from the same text, so are the same;
-            // what asking for its declarations found again is dropped.
+            // What asking for its declarations found again is dropped.
             checker.module_checks[index].loan_summaries = cached.loan_summaries.clone();
             results[index] = ModuleResults {
                 file: module.ast.file.clone(),
@@ -565,10 +564,7 @@ fn interface(checker: &Checker, id: ModuleId, done: &[ModuleResults]) -> u64 {
     for import in &module.imports {
         modules[import.module.index()].path.hash(&mut hasher);
         done[import.module.index()].interface.hash(&mut hasher);
-        import
-            .name(module, modules)
-            .map(|(name, _)| name)
-            .hash(&mut hasher);
+        import.name().hash(&mut hasher);
     }
     for (index, declaration) in tree.declarations().enumerate() {
         let decl = &tree.decls[declaration];

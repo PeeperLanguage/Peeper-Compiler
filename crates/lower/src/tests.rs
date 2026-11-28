@@ -28,9 +28,13 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
     let file = Arc::new(SourceFile::new("main.peep", text));
     let (ast, parse) = parser::parse(&file);
     assert!(parse.is_empty(), "{parse:?}");
+    let entries = project::entries::module_entries(&ast);
+    let (names, name_errors) = project::names::module_names(&ast, &entries);
+    assert!(name_errors.is_empty(), "{name_errors:?}");
     let modules = [model::program::Module {
         path: "app:main".to_string(),
-        entries: project::entries::module_entries(&ast).into(),
+        names: Arc::new(names),
+        entries: entries.into(),
         ast: Arc::new(ast),
         imports: Vec::new(),
     }];

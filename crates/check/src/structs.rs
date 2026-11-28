@@ -6,7 +6,6 @@
 //! (`expression/places.rs`).
 
 use crate::builder;
-use crate::scope;
 use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
@@ -55,7 +54,7 @@ pub(crate) fn declare_struct_type(
         let mut before = tree.children.lists.items(fields).take(index).map(name_of);
         if let Some(first) = before.find(|first| first.text(&tree.file) == text) {
             let diagnostic =
-                scope::report_redeclared(&tree.file, text, "struct", name.span, first.span);
+                Diagnostic::redeclared(&tree.file, text, "struct", name.span, first.span);
             checker.report(diagnostic);
         }
         // A struct held by value is checked here: one that holds

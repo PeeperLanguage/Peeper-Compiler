@@ -160,6 +160,23 @@ impl Diagnostic {
         }
     }
 
+    /// `name` declared again at `again` in the same `place` (a module, a
+    /// type or a block) of `file`, where it was first declared at `first`.
+    pub fn redeclared(
+        file: &Arc<SourceFile>,
+        name: &str,
+        place: &str,
+        again: Span,
+        first: Span,
+    ) -> Diagnostic {
+        Diagnostic::new(
+            ALREADY_DECLARED,
+            format!("`{name}` is already declared in this {place}"),
+        )
+        .label(file, again, "declared again here")
+        .label(file, first, "first declared here")
+    }
+
     /// The message, then the primary place's text and each note on a line of
     /// its own, for a reader with no source drawn beside them.
     pub fn full_message(&self) -> String {

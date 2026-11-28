@@ -227,8 +227,8 @@ fn library_call(
     // The prelude's own, not a function the program names the same; the
     // prelude itself is checked with no other.
     let checker = &mut *builder.checker;
-    let prelude = checker.prelude().unwrap_or(checker.scope());
-    let declared = match prelude.get(Owner::Module, name) {
+    let prelude = checker.prelude().unwrap_or(checker.current_module());
+    let declared = match checker.name_in(prelude, Owner::Module, name) {
         Some(thir::Symbol::Function(definition)) => {
             Some((definition, checker.function_type(definition, span)))
         }

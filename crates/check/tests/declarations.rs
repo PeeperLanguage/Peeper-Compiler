@@ -5,8 +5,6 @@
 use std::sync::Arc;
 
 use check::Checker;
-use check::scope::Owner;
-use check::scope::collect;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
@@ -18,7 +16,6 @@ use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
 use model::thir::Body;
-use model::thir::Symbol;
 use source::SourceFile;
 use tree::ast;
 
@@ -28,9 +25,13 @@ fn module(path: &str, text: &str, imports: Vec<Import>) -> model::program::Modul
     let file = Arc::new(SourceFile::new("main.peep", text));
     let (ast, parse) = parser::parse(&file);
     assert!(parse.is_empty(), "{parse:?}");
+    let entries = project::entries::module_entries(&ast);
+    let (names, name_errors) = project::names::module_names(&ast, &entries);
+    assert!(name_errors.is_empty(), "{name_errors:?}");
     model::program::Module {
         path: path.to_string(),
-        entries: project::entries::module_entries(&ast).into(),
+        names: Arc::new(names),
+        entries: entries.into(),
         ast: Arc::new(ast),
         imports,
     }
@@ -50,7 +51,10 @@ fn with_checker<T>(
 ) -> (T, Types, Vec<Reported>) {
     let (utils_id, main_id) = (ModuleId::from_index(0), ModuleId::from_index(1));
     let imports = vec![Import {
-        kind: ImportKind::Declared(0),
+        kind: ImportKind::Declared {
+            index: 0,
+            name: "utils".into(),
+        },
         module: utils_id,
     }];
     let text = format!("{text}\nimport \"app:utils\";\n");
@@ -112,14 +116,6 @@ fn declared_types(text: &str) -> (Vec<String>, Vec<Reported>) {
         other => format!("{other:?}"),
     };
     (found.into_iter().map(text_of).collect(), reported)
-}
-
-/// The declaration `index` of the module at place `module`.
-fn definition(module: usize, index: u32) -> DefId {
-    DefId {
-        module: ModuleId::from_index(module),
-        index,
-    }
 }
 
 // Declarations.
@@ -199,106 +195,6 @@ fn a_malformed_extern_is_reported() {
         ),
     ]);
     assert_eq!(found_reported, expected);
-}
-
-// A module's names (`check::scope`).
-
-#[test]
-fn declarations_and_imports() {
-    let text = "import \"app:utils\";\nfn main() { const K: i32 = 1; later(); }\nfn later() {}\nconst Limit: i32 = 4;\nstruct Point { x: i32 }\nfn Point::length(&self) -> i32 { return 0; }\nfn Point::origin() -> Point { return .{ x = 0 }; }\n";
-    let (utils, global) = (ModuleId::from_index(0), ModuleId::from_index(1));
-    let imports = vec![
-        Import {
-            kind: ImportKind::Declared(0),
-            module: utils,
-        },
-        Import {
-            kind: ImportKind::Prelude,
-            module: global,
-        },
-    ];
-    let modules = [
-        module("app:utils", "", Vec::new()),
-        module("core:global", "fn global() {}", Vec::new()),
-        module("app:main", text, imports),
-    ];
-    let mut diagnostics = Vec::new();
-    let scope = collect(ModuleId::from_index(2), &modules, &mut diagnostics);
-    assert!(diagnostics.is_empty());
-    // A declaration's place counts top-level declarations only: `main`'s
-    // body `const` does not move `later`.
-    assert_eq!(
-        scope.get(Owner::Module, "main"),
-        Some(Symbol::Function(definition(2, 0)))
-    );
-    assert_eq!(
-        scope.get(Owner::Module, "later"),
-        Some(Symbol::Function(definition(2, 1)))
-    );
-    assert_eq!(
-        scope.get(Owner::Module, "Limit"),
-        Some(Symbol::Constant(definition(2, 2)))
-    );
-    assert_eq!(
-        scope.get(Owner::Module, "Point"),
-        Some(Symbol::Type(definition(2, 3)))
-    );
-    assert_eq!(
-        scope.get(Owner::Module, "utils"),
-        Some(Symbol::Module(utils))
-    );
-    assert_eq!(
-        scope.get(Owner::Module, "length"),
-        None,
-        "a method is not a module name"
-    );
-    let point = Owner::Type(definition(2, 3));
-    assert_eq!(
-        scope.get(point, "origin"),
-        Some(Symbol::Function(definition(2, 5)))
-    );
-    assert_eq!(
-        scope.get(Owner::Module, "origin"),
-        None,
-        "a type's function is not a module name"
-    );
-    assert_eq!(
-        scope.get(Owner::Module, "global"),
-        None,
-        "the prelude is not copied in"
-    );
-    assert_eq!(scope.parent, Some(global), "the prelude's scope comes next");
-}
-
-#[test]
-fn a_type_function_needs_a_struct_of_its_module() {
-    // The owner may be declared below; anything but a struct of this
-    // module is refused, and a function declared twice in a type is
-    // reported; the module's own `a` is another name.
-    let text = "fn Point::a() {}\nstruct Point { x: i32 }\nfn Point::a() {}\nconst Limit: i32 = 1;\nfn Limit::b() {}\nfn Missing::c() {}\ntype Other = Point;\nfn Other::d() {}\nfn i32::e() {}\nfn a() {}\n";
-    let modules = [module("app:main", text, Vec::new())];
-    let mut diagnostics = Vec::new();
-    let scope = collect(ModuleId::from_index(0), &modules, &mut diagnostics);
-    let point = Owner::Type(definition(0, 1));
-    assert_eq!(
-        scope.get(point, "a"),
-        Some(Symbol::Function(definition(0, 0)))
-    );
-    assert_eq!(
-        scope.get(Owner::Module, "a"),
-        Some(Symbol::Function(definition(0, 9)))
-    );
-    let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
-    assert_eq!(
-        messages,
-        [
-            "`a` is already declared in this type",
-            "`Limit` is not a type declared in this module",
-            "`Missing` is not a type declared in this module",
-            "`Other` is not a type declared in this module",
-            "`i32` is not a type declared in this module",
-        ]
-    );
 }
 
 // Function bodies.

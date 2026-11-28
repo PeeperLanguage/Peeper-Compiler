@@ -562,7 +562,7 @@ impl Checker<'_> {
                 ast::Type::Struct { .. } => return crate::structs::resolve_struct_type(self, span),
                 // `self`'s type: the owner of the function being checked, which
                 // has one (`check_function`). An owner that is not a struct
-                // was reported by `scope::collect`.
+                // was reported by `project`'s `module_names`.
                 ast::Type::Owner => {
                     let checking = self
                         .internals
@@ -587,9 +587,7 @@ impl Checker<'_> {
                             unreachable!("only a type's function and an interface name `self`")
                         }
                     };
-                    let Some(owner) =
-                        (self.scope()).owner_named(self.modules, owner.text(&tree.file))
-                    else {
+                    let Some(owner) = self.owner_named(owner.text(&tree.file)) else {
                         return TypeId::INVALID;
                     };
                     if owner_parameters == 0 {

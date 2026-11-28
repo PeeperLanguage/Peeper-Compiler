@@ -341,9 +341,9 @@ impl builder::ThirBuilder<'_, '_> {
     /// interface, or of what the interface reference views, which the call
     /// gives as `self`, the callee, and its type. An interface's own
     /// function (`fn Shape::name`) is found before its methods; a name
-    /// cannot be both (`scope::collect`). `None` when reported; `Some(None)`
-    /// for a value of an open type (`Types::is_open`), whose function each
-    /// copy finds.
+    /// cannot be both (`project`'s `module_names`). `None` when reported;
+    /// `Some(None)` for a value of an open type (`Types::is_open`), whose
+    /// function each copy finds.
     fn method(
         &mut self,
         value: Id<ast::Expr>,
@@ -360,8 +360,8 @@ impl builder::ThirBuilder<'_, '_> {
         if let Some(interface) = interface
             && let Some(definition) = self.checker.types[interface].definition()
             && let text = name.text(&self.checker.module().ast.file)
-            && (self.checker.module_checks[definition.module.index()].scope)
-                .get(Owner::Type(definition), text)
+            && (self.checker)
+                .name_in(definition.module, Owner::Type(definition), text)
                 .is_none()
         {
             return self.interface_method(value, interface, name).map(Some);
@@ -419,8 +419,8 @@ impl builder::ThirBuilder<'_, '_> {
         let Some(slot) = names().position(|method| method == text) else {
             // Another module's private ones cannot be called from here.
             let elsewhere = definition.module != self.checker.current_module();
-            let functions = (self.checker.module_checks[definition.module.index()].scope)
-                .symbols(Owner::Type(definition))
+            let functions = (self.checker)
+                .names_in(definition.module, Owner::Type(definition))
                 .map(|(function, _)| function)
                 .filter(|function| !elsewhere || model::program::is_exported(function));
             let meant = scope::nearest(text, names(), functions);

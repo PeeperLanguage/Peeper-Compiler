@@ -17,7 +17,6 @@ use tree::ast;
 
 use crate::Checker;
 use crate::generics;
-use crate::scope;
 
 /// What a function's declaration may hold, from who gives its code: its
 /// body, C, the compiler or each type that implements its interface. Each
@@ -91,7 +90,7 @@ impl Checker<'_> {
         // The type the function belongs to; `fn Box<T>::name` names each of
         // its parameters.
         if let Some(written) = owner
-            && let Some(owner) = (self.scope()).owner_named(self.modules, written.text(&tree.file))
+            && let Some(owner) = self.owner_named(written.text(&tree.file))
         {
             let symbol = thir::Symbol::Type(owner);
             self.record(written.span, thir::FactKind::Name(symbol));
@@ -246,9 +245,7 @@ impl Checker<'_> {
             let mut earlier = type_names[..place].iter();
             if let Some(&first) = earlier.find(|&&first| tree.file.slice(first) == name) {
                 let file = &tree.file;
-                self.report(scope::report_redeclared(
-                    file, name, "function", again, first,
-                ));
+                self.report(Diagnostic::redeclared(file, name, "function", again, first));
                 return semantic_types::TypeId::INVALID;
             }
         }

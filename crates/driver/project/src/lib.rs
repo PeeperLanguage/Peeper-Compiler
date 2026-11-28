@@ -5,6 +5,7 @@
 pub mod entries;
 mod loading;
 pub mod manifest;
+pub mod names;
 mod order;
 mod packages;
 

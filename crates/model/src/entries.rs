@@ -6,6 +6,7 @@
 //! `declaration`).
 //! Entries hold places in the module's file (`ast.file`), not text.
 
+use rustc_hash::FxHashMap;
 use source::Span;
 use tree::ast::Ident;
 
@@ -81,6 +82,19 @@ pub enum Runs {
     Body,
     /// Nothing: a function with neither, reported where declared.
     Nothing,
+}
+
+/// The declarations of a module by name, each by its place: what its
+/// top-level names and its types' functions (`fn Point::name`) stand for.
+/// A name declared twice keeps its first place. Its imports are not here:
+/// which of them resolve can change while the text does not, and this is
+/// kept with the tree. Made by `project`'s `module_names`.
+#[derive(Default)]
+pub struct Names {
+    /// Each top-level name but a type's function.
+    pub declarations: FxHashMap<Box<str>, u32>,
+    /// Each type's functions, by the type's place, then their names.
+    pub functions: FxHashMap<u32, FxHashMap<Box<str>, u32>>,
 }
 
 /// The name of the attribute that makes a function a C function.

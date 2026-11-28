@@ -1,0 +1,9 @@
+import "negative_import_name_declared_again:tools";
+
+// A declaration may not take a name an import brings in; the import keeps
+// it, so `tools::Shown` still names the module's function.
+fn tools() {} //~ error[T0003]: `tools` is already declared in this module
+
+fn main() {
+    tools::Shown();
+}

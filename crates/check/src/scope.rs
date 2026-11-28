@@ -1,23 +1,19 @@
-//! A module's scope: the names its top-level declarations and imports bring
-//! in, the functions of its types (`fn Point::name`) among them. It is
-//! collected from the declarations alone, before any body is checked, so a
-//! body can use a name declared below it or in another module. Names of the
-//! prelude (`core:global`) are not copied in; a lookup that misses here goes
-//! on to the prelude's exported names.
+//! A module's scope: the names its imports and top-level declarations bring
+//! in, the functions of its types (`fn Point::name`) among them. The
+//! declarations' names are the module's own table, made when it is loaded
+//! (`project`'s `module_names`), so a body can use a name declared below it
+//! or in another module. Its imports come first. Names of the prelude
+//! (`core:global`) are not copied in; a lookup that misses goes on to the
+//! prelude's exported names.
 
-use std::sync::Arc;
-
-use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
 use model::DefId;
 use model::ModuleId;
 use model::entries;
 use model::program::ImportKind;
 use model::thir::Symbol;
-use rustc_hash::FxHashMap;
-use source::SourceFile;
-use source::Span;
-use tree::ast;
+
+use crate::Checker;
 
 /// Whose name a scope entry is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -38,45 +34,57 @@ impl Owner {
     }
 }
 
-/// A place that holds declarations, and where each name is written. A module
-/// has one for its top-level declarations, imports and type functions. A name
-/// it does not hold is looked up next among its parent's exported names.
-pub struct Scope<'p> {
-    /// The module whose scope comes next: the prelude (`core:global`), for
-    /// every module but the prelude.
-    pub parent: Option<ModuleId>,
-    /// Each name, keyed by its owner and its text. The text is the
-    /// program's own, so a lookup builds no string. Fx hashing: every name a
-    /// body uses that is not a local is looked up here, and the default hash
-    /// costs about 1% of a compile.
-    names: FxHashMap<(Owner, &'p str), (Symbol, Span)>,
-}
-
-impl<'p> Scope<'p> {
-    pub(crate) fn new(parent: Option<ModuleId>) -> Scope<'p> {
-        Scope {
-            parent,
-            names: FxHashMap::default(),
+impl<'p> Checker<'p> {
+    /// What `name` of `owner` stands for in `module` alone: an import, then
+    /// a declaration, of the module's own names; a function of a type.
+    pub(crate) fn name_in(&self, module: ModuleId, owner: Owner, name: &str) -> Option<Symbol> {
+        let names = &self.modules[module.index()].names;
+        match owner {
+            Owner::Module => (self.imports_of(module))
+                .find(|&(imported, _)| imported == name)
+                .map(|(_, symbol)| symbol)
+                .or_else(|| {
+                    let &index = names.declarations.get(name)?;
+                    Some(self.declared_symbol(module, index))
+                }),
+            Owner::Type(owner) => {
+                let &index = names.functions.get(&owner.index)?.get(name)?;
+                Some(Symbol::Function(DefId { module, index }))
+            }
         }
     }
 
-    /// What `name` of `owner` stands for in this scope alone.
-    pub fn get(&self, owner: Owner, name: &str) -> Option<Symbol> {
-        self.names.get(&(owner, name)).map(|&(symbol, _)| symbol)
+    /// Every name of `owner` in `module` with what it stands for, in no
+    /// order.
+    pub(crate) fn names_in(
+        &self,
+        module: ModuleId,
+        owner: Owner,
+    ) -> Box<dyn Iterator<Item = (&'p str, Symbol)> + '_> {
+        let names = &self.modules[module.index()].names;
+        match owner {
+            Owner::Module => {
+                let declared = (names.declarations.iter())
+                    .map(move |(name, &index)| (&**name, self.declared_symbol(module, index)));
+                Box::new(self.imports_of(module).chain(declared))
+            }
+            Owner::Type(owner) => {
+                let functions = names.functions.get(&owner.index).into_iter().flatten();
+                Box::new(functions.map(move |(name, &index)| {
+                    (&**name, Symbol::Function(DefId { module, index }))
+                }))
+            }
+        }
     }
 
-    /// The type this module declares as `name`, which can have functions
-    /// (`fn Point::name`, `Entry::is_type`); `None` for any other name. A type
-    /// here is always this module's: imports bring in modules, and the
-    /// prelude is not copied in.
-    pub(crate) fn owner_named(
-        &self,
-        modules: &[model::program::Module],
-        name: &str,
-    ) -> Option<DefId> {
-        match self.get(Owner::Module, name) {
+    /// The type the module being checked declares as `name`, which can have
+    /// functions (`fn Point::name`, `Entry::is_type`); `None` for any other
+    /// name. A type here is always this module's: imports bring in modules,
+    /// and the prelude is not copied in.
+    pub(crate) fn owner_named(&self, name: &str) -> Option<DefId> {
+        match self.name_in(self.current_module(), Owner::Module, name) {
             Some(Symbol::Type(definition))
-                if model::program::entry(modules, definition).is_type() =>
+                if model::program::entry(self.modules, definition).is_type() =>
             {
                 Some(definition)
             }
@@ -84,27 +92,34 @@ impl<'p> Scope<'p> {
         }
     }
 
-    /// Every name of `owner` with what it stands for, in no order.
-    pub(crate) fn symbols(&self, owner: Owner) -> impl Iterator<Item = (&'p str, Symbol)> {
-        (self.names.iter())
-            .filter(move |((of, _), _)| *of == owner)
-            .map(|(&(_, name), &(symbol, _))| (name, symbol))
+    /// The prelude (`core:global`) of the module being checked; `None` while
+    /// checking the prelude itself.
+    pub(crate) fn prelude(&self) -> Option<ModuleId> {
+        let imports = &self.module().imports;
+        let prelude = imports
+            .iter()
+            .find(|import| import.kind == ImportKind::Prelude);
+        prelude.map(|import| import.module)
     }
 
-    /// Brings `name` of `owner` in as `symbol`, written at `span`. A name
-    /// already in keeps its first meaning, and gives where that was written.
-    pub(crate) fn declare(
-        &mut self,
-        owner: Owner,
-        name: &'p str,
-        symbol: Symbol,
-        span: Span,
-    ) -> Result<(), Span> {
-        if let Some(&(_, first)) = self.names.get(&(owner, name)) {
-            Err(first)
-        } else {
-            self.names.insert((owner, name), (symbol, span));
-            Ok(())
+    /// The names `module`'s written imports bring in, with the modules.
+    fn imports_of(&self, module: ModuleId) -> impl Iterator<Item = (&'p str, Symbol)> + use<'p> {
+        let modules = self.modules;
+        let importer = &modules[module.index()];
+        (importer.imports.iter())
+            .filter_map(|import| Some((import.name()?, Symbol::Module(import.module))))
+    }
+
+    /// What the declaration at `index` of `module` stands for by its name.
+    fn declared_symbol(&self, module: ModuleId, index: u32) -> Symbol {
+        let definition = DefId { module, index };
+        match model::program::entry(self.modules, definition).kind {
+            entries::EntryKind::Function(_) => Symbol::Function(definition),
+            entries::EntryKind::Constant => Symbol::Constant(definition),
+            entries::EntryKind::Struct { .. }
+            | entries::EntryKind::Interface { .. }
+            | entries::EntryKind::Enum
+            | entries::EntryKind::Alias => Symbol::Type(definition),
         }
     }
 }
@@ -125,228 +140,61 @@ pub(crate) fn nearest<'d, 'f: 'd>(
     nearest_name(name, candidates).map(str::to_string)
 }
 
-/// Reports `name` declared again at `again` in the same `place` (a module or
-/// a block) of `file`, where it was first declared at `first`.
-pub(crate) fn report_redeclared(
-    file: &Arc<SourceFile>,
-    name: &str,
-    place: &str,
-    again: Span,
-    first: Span,
-) -> Diagnostic {
-    Diagnostic::new(
-        diagnostics::ALREADY_DECLARED,
-        format!("`{name}` is already declared in this {place}"),
-    )
-    .label(file, again, "declared again here")
-    .label(file, first, "first declared here")
-}
-
-/// The scope of the module `id` of `modules`. A name declared twice keeps
-/// its first meaning and is reported. A type's functions come after the
-/// top-level names, since a type may be declared below its functions; the
-/// type must be one this module declares, so it has the same functions
-/// everywhere.
-pub fn collect<'p>(
-    id: ModuleId,
-    modules: &'p [model::program::Module],
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Scope<'p> {
-    let module = &modules[id.index()];
-    let file = &module.ast.file;
-    let prelude = module
-        .imports
-        .iter()
-        .find(|import| import.kind == ImportKind::Prelude);
-    let mut scope = Scope::new(prelude.map(|import| import.module));
-    // The error for a name declared twice.
-    let declare = |scope: &mut Scope<'p>, owner, name: &'p str, symbol, span| {
-        if name.is_empty() {
-            return None; // missing after a syntax error
-        }
-        let first = scope.declare(owner, name, symbol, span).err()?;
-        Some(report_redeclared(file, name, owner.noun(), span, first))
-    };
-    // The loader already reported aliases used twice and kept the first.
-    for import in &module.imports {
-        if let Some((name, span)) = import.name(module, modules) {
-            diagnostics.extend(declare(
-                &mut scope,
-                Owner::Module,
-                name,
-                Symbol::Module(import.module),
-                span,
-            ));
-        }
-    }
-    let tree = &module.ast;
-    let definition = |index: usize| DefId {
-        module: id,
-        index: index as u32,
-    };
-    for (index, declaration) in tree.declarations().enumerate() {
-        let (name, symbol) = match tree.decls[declaration] {
-            ast::Decl::Function(function) if function.owner.is_none() => {
-                (function.name, Symbol::Function(definition(index)))
-            }
-            ast::Decl::Function(_) => continue, // a type's function, below
-            ast::Decl::Const { name, .. } => (name, Symbol::Constant(definition(index))),
-            ast::Decl::Type(declaration) | ast::Decl::Alias(declaration) => {
-                (declaration.name, Symbol::Type(definition(index)))
-            }
-        };
-        diagnostics.extend(declare(
-            &mut scope,
-            Owner::Module,
-            name.text(file),
-            symbol,
-            name.span,
-        ));
-    }
-    for (index, declaration) in tree.declarations().enumerate() {
-        let ast::Decl::Function(ast::Function {
-            owner: Some(owner),
-            name,
-            ..
-        }) = tree.decls[declaration]
-        else {
-            continue;
-        };
-        let Some(owner_type) = scope.owner_named(modules, owner.text(file)) else {
-            let message = format!(
-                "`{}` is not a type declared in this module",
-                owner.text(file)
-            );
-            diagnostics.push(
-                Diagnostic::new(diagnostics::INVALID_DECLARATION, message)
-                    .label(file, owner.span, "")
-                    .note("a type's functions are declared in the module of the type"),
-            );
-            continue;
-        };
-        // A struct's fields and an interface's methods are its names too:
-        // `p.x` and a call through an interface must each mean one thing.
-        let text = name.text(file);
-        let members = match &model::program::entry(modules, owner_type).kind {
-            entries::EntryKind::Struct { fields } => &fields[..],
-            entries::EntryKind::Interface { methods } => &methods[..],
-            _ => &[],
-        };
-        let own = members.iter().find(|member| member.text(file) == text);
-        if let Some(first) = own {
-            let diagnostic = report_redeclared(file, text, "type", name.span, first.span);
-            diagnostics.push(diagnostic);
-            continue;
-        }
-        let symbol = Symbol::Function(definition(index));
-        diagnostics.extend(declare(
-            &mut scope,
-            Owner::Type(owner_type),
-            name.text(file),
-            symbol,
-            name.span,
-        ));
-    }
-    scope
-}
-
 #[cfg(test)]
 mod tests {
     use model::DefId;
     use model::ModuleId;
+    use model::machine::Machine;
     use model::program::Import;
     use model::program::ImportKind;
-
-    use super::Owner;
-    use super::collect;
-    use crate::testing::module;
     use model::thir::Symbol;
 
-    /// The declaration `index` of the module at place `module`.
-    fn definition(module: usize, index: u32) -> DefId {
-        DefId {
-            module: ModuleId::from_index(module),
-            index,
-        }
-    }
+    use super::Owner;
+    use crate::Checker;
+    use crate::testing::module;
 
     #[test]
-    fn a_name_declared_twice_keeps_its_first_meaning() {
-        let text = "import \"app:utils\";\nfn utils() {}\nconst A: i32 = 1;\nfn A() {}\n";
+    fn imports_come_first_and_the_prelude_is_not_copied_in() {
         let utils = ModuleId::from_index(0);
-        let imports = vec![Import {
-            kind: ImportKind::Declared(0),
-            module: utils,
-        }];
+        let global = ModuleId::from_index(1);
+        let main = ModuleId::from_index(2);
+        let imports = vec![
+            Import {
+                kind: ImportKind::Declared {
+                    index: 0,
+                    name: "utils".into(),
+                },
+                module: utils,
+            },
+            Import {
+                kind: ImportKind::Prelude,
+                module: global,
+            },
+        ];
         let modules = [
             module("app:utils", "", Vec::new()),
-            module("app:main", text, imports),
+            module("core:global", "fn global() {}", Vec::new()),
+            // `utils` is declared too, which loading reports: the import
+            // keeps the name.
+            module(
+                "app:main",
+                "import \"app:utils\";\nfn utils() {}\nfn later() {}\n",
+                imports,
+            ),
         ];
-        let mut diagnostics = Vec::new();
-        let scope = collect(ModuleId::from_index(1), &modules, &mut diagnostics);
-        assert_eq!(
-            scope.get(Owner::Module, "A"),
-            Some(Symbol::Constant(definition(1, 1)))
-        );
-        assert_eq!(
-            scope.get(Owner::Module, "utils"),
-            Some(Symbol::Module(utils))
-        );
-        let messages: Vec<_> = diagnostics
-            .iter()
-            .map(|d| (d.code.id, d.message.as_str(), d.labels.len()))
+        let checker = Checker::new(&modules, Machine::named("x86_64-linux").unwrap(), false);
+        let name = |name| checker.name_in(main, Owner::Module, name);
+        assert_eq!(name("utils"), Some(Symbol::Module(utils)));
+        let later = DefId {
+            module: main,
+            index: 1,
+        };
+        assert_eq!(name("later"), Some(Symbol::Function(later)));
+        assert_eq!(name("global"), None, "the prelude is not copied in");
+        let mut names: Vec<&str> = (checker.names_in(main, Owner::Module))
+            .map(|(name, _)| name)
             .collect();
-        assert_eq!(
-            messages,
-            [
-                ("T0003", "`utils` is already declared in this module", 2),
-                ("T0003", "`A` is already declared in this module", 2),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_function_may_not_take_a_field_name() {
-        let text = "struct Point { x: i32, y: i32 }\n\
-            struct Box<T> { value: T }\n\
-            fn Point::x() {}\n\
-            fn Point::y(&self) {}\n\
-            fn Box::value(&self) {}\n\
-            fn Point::sum(&self) {}\n";
-        let modules = [module("app:main", text, Vec::new())];
-        let mut diagnostics = Vec::new();
-        let scope = collect(ModuleId::from_index(0), &modules, &mut diagnostics);
-        let point = Owner::Type(definition(0, 0));
-        assert_eq!(scope.get(point, "x"), None);
-        assert_eq!(scope.get(point, "y"), None);
-        assert_eq!(scope.get(Owner::Type(definition(0, 1)), "value"), None);
-        assert_eq!(
-            scope.get(point, "sum"),
-            Some(Symbol::Function(definition(0, 5)))
-        );
-        // Each error points at the function, then at the field.
-        let file = &modules[0].ast.file;
-        let found: Vec<_> = diagnostics
-            .iter()
-            .map(|d| {
-                let lines = d
-                    .labels
-                    .iter()
-                    .map(|label| file.line(label.span.start as usize));
-                (d.code.id, d.message.as_str(), lines.collect::<Vec<_>>())
-            })
-            .collect();
-        assert_eq!(
-            found,
-            [
-                ("T0003", "`x` is already declared in this type", vec![3, 1]),
-                ("T0003", "`y` is already declared in this type", vec![4, 1]),
-                (
-                    "T0003",
-                    "`value` is already declared in this type",
-                    vec![5, 2]
-                ),
-            ]
-        );
+        names.sort_unstable();
+        assert_eq!(names, ["later", "utils", "utils"]);
     }
 }

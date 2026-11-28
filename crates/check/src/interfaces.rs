@@ -5,7 +5,7 @@
 //! wherever they are checked.
 
 use crate::functions;
-use crate::scope;
+use diagnostics::Diagnostic;
 use model::DefId;
 use model::semantic_types;
 use model::thir;
@@ -59,7 +59,7 @@ pub(crate) fn declare_interface_type(
             .iter()
             .find(|first| first.name.text(&tree.file) == text)
         {
-            let diagnostic = scope::report_redeclared(
+            let diagnostic = Diagnostic::redeclared(
                 &tree.file,
                 text,
                 "interface",

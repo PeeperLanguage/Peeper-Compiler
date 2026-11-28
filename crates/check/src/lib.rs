@@ -93,7 +93,6 @@ use model::thir::Symbol;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 use scope::Owner;
-use scope::Scope;
 use source::Span;
 use tree::ast;
 
@@ -104,7 +103,7 @@ use tree::ast;
 pub struct Checker<'p> {
     pub modules: &'p [model::program::Module], // in the program's order
     /// What checking each module found so far, by `ModuleId`.
-    pub module_checks: Vec<ModuleChecks<'p>>,
+    pub module_checks: Vec<ModuleChecks>,
     pub types: Types, // the program's types, built-in and declared
     /// The debug type of each type the program's lowered bodies name so far
     /// (`lower::lower`); only a backend reads them.
@@ -215,11 +214,7 @@ impl Checking {
 /// table of declarations holds a slot for each top-level declaration, by
 /// its place; a slot whose declaration's kind it does not hold stays
 /// `NotStarted`.
-pub struct ModuleChecks<'p> {
-    /// The names the module declares and imports, collected before anything
-    /// is asked for: a body can use a name declared below it or in another
-    /// module.
-    scope: Scope<'p>,
+pub struct ModuleChecks {
     /// Each type declaration, alias and function: the type it declares
     /// (`check_type_declaration`), or the function's type (`check_function`).
     pub declared_types: Vec<State<TypeId>>,
@@ -250,8 +245,7 @@ pub enum State<T> {
 }
 
 impl<'p> Checker<'p> {
-    /// Nothing checked yet of `modules` but their scopes, whose errors are
-    /// each module's first diagnostics, for `target`.
+    /// Nothing checked yet of `modules`, for `target`.
     /// Facts are recorded when `record_facts`, as for an editor.
     pub fn new(
         modules: &'p [model::program::Module],
@@ -260,17 +254,13 @@ impl<'p> Checker<'p> {
     ) -> Checker<'p> {
         let module_checks = (0..modules.len())
             .map(|index| {
-                let mut diagnostics = Vec::new();
-                let id = ModuleId::from_index(index);
-                let scope = scope::collect(id, modules, &mut diagnostics);
                 let declarations = modules[index].entries.len();
                 ModuleChecks {
-                    scope,
                     declared_types: vec![State::NotStarted; declarations],
                     constants: vec![State::NotStarted; declarations],
                     ran_modules: Vec::new(),
                     facts: FxHashMap::default(),
-                    diagnostics,
+                    diagnostics: Vec::new(),
                     loan_summaries: vec![State::NotStarted; declarations],
                 }
             })
@@ -374,7 +364,7 @@ impl<'p> Checker<'p> {
         &mut self,
         definition: DefId,
         used_at: Span,
-        table: for<'m> fn(&'m mut ModuleChecks<'p>) -> &'m mut Vec<State<T>>,
+        table: for<'m> fn(&'m mut ModuleChecks) -> &'m mut Vec<State<T>>,
         on_cycle: T,
         check: fn(&mut Self, DefId) -> T,
     ) -> T {
@@ -599,11 +589,6 @@ impl<'p> Checker<'p> {
         &self.modules[self.current_module().index()]
     }
 
-    /// The names the module being checked declares and imports.
-    pub(crate) fn scope(&self) -> &Scope<'p> {
-        &self.module_checks[self.current_module().index()].scope
-    }
-
     /// Adds `diagnostic` to what the module being checked reported.
     pub(crate) fn report(&mut self, diagnostic: Diagnostic) {
         let module = self.current_module().index();
@@ -713,11 +698,10 @@ impl<'p> Checker<'p> {
             return Some(Symbol::Builtin(builtin));
         }
         let in_prelude = || {
-            self.prelude()?
-                .get(Owner::Module, name)
+            self.name_in(self.prelude()?, Owner::Module, name)
                 .filter(|&symbol| self.prelude_shares(name, symbol))
         };
-        self.scope().get(Owner::Module, name).or_else(in_prelude)
+        (self.name_in(self.current_module(), Owner::Module, name)).or_else(in_prelude)
     }
 
     /// What the path written as the type expression `path` stands for:
@@ -817,9 +801,8 @@ impl<'p> Checker<'p> {
         let file = &self.module().ast.file;
         let name = file.slice(span);
         let elsewhere = module != self.current_module();
-        let members = &self.module_checks[module.index()].scope;
-        let Some(found) = members.get(owner, name) else {
-            let declared = members.symbols(owner).map(|(declared, _)| declared);
+        let Some(found) = self.name_in(module, owner, name) else {
+            let declared = self.names_in(module, owner).map(|(declared, _)| declared);
             let meant = scope::nearest(
                 name,
                 std::iter::empty(),
@@ -863,12 +846,10 @@ impl<'p> Checker<'p> {
     /// The names the module uses unqualified, with what each stands for: its
     /// scope's, then the prelude's exported ones.
     pub(crate) fn visible_symbols(&self) -> impl Iterator<Item = (&str, Symbol)> {
-        let prelude = self
-            .prelude()
-            .into_iter()
-            .flat_map(|scope| scope.symbols(Owner::Module));
+        let prelude =
+            (self.prelude().into_iter()).flat_map(|prelude| self.names_in(prelude, Owner::Module));
         let exported = prelude.filter(|&(name, symbol)| self.prelude_shares(name, symbol));
-        self.scope().symbols(Owner::Module).chain(exported)
+        (self.names_in(self.current_module(), Owner::Module)).chain(exported)
     }
 
     /// Whether every module sees the prelude's `name`, which stands for
@@ -878,11 +859,6 @@ impl<'p> Checker<'p> {
         let builtin = |definition| model::program::entry(self.modules, definition).is_builtin();
         model::program::is_exported(name)
             || matches!(symbol, Symbol::Function(definition) if builtin(definition))
-    }
-
-    /// The prelude's scope; `None` while checking the prelude itself.
-    pub(crate) fn prelude(&self) -> Option<&Scope<'p>> {
-        Some(&self.module_checks[self.scope().parent?.index()].scope)
     }
 
     /// Reports the error `message` about the name at `span`, which names

@@ -28,9 +28,13 @@ pub(crate) fn module(
     let file = Arc::new(SourceFile::new("main.peep", text));
     let (ast, parse) = parser::parse(&file);
     assert!(parse.is_empty(), "{parse:?}");
+    let entries = project::entries::module_entries(&ast);
+    let (names, name_errors) = project::names::module_names(&ast, &entries);
+    assert!(name_errors.is_empty(), "{name_errors:?}");
     model::program::Module {
         path: path.to_string(),
-        entries: project::entries::module_entries(&ast).into(),
+        names: Arc::new(names),
+        entries: entries.into(),
         ast: Arc::new(ast),
         imports,
     }
@@ -51,7 +55,10 @@ pub(crate) fn with_checker<T>(
 ) -> (T, Types, Vec<Reported>) {
     let (utils_id, main_id) = (ModuleId::from_index(0), ModuleId::from_index(1));
     let imports = vec![model::program::Import {
-        kind: ImportKind::Declared(0),
+        kind: ImportKind::Declared {
+            index: 0,
+            name: "utils".into(),
+        },
         module: utils_id,
     }];
     let text = format!("{text}\nimport \"app:utils\";\n");

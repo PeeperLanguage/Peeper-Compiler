@@ -32,7 +32,6 @@ use crate::Checker;
 use crate::Checking;
 use crate::builder::Declared;
 use crate::builder::ThirBuilder;
-use crate::scope::report_redeclared;
 
 impl Checker<'_> {
     /// Puts in `body` the THIR of the body of the function `copy`,
@@ -357,7 +356,7 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
             && position >= self.block_start
         {
             let first = self.body.declared_at(self.names[position].local);
-            let diagnostic = report_redeclared(
+            let diagnostic = Diagnostic::redeclared(
                 &self.checker.module().ast.file,
                 text,
                 place,

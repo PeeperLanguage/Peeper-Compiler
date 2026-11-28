@@ -52,10 +52,7 @@ impl Checker<'_> {
             .expect("an interface declaration has methods");
         let mut found = Vec::with_capacity(signatures.len());
         for (name, &signature) in declared.zip(&signatures) {
-            let function = match self.module_checks[owner.module.index()]
-                .scope
-                .get(Owner::Type(owner), name)
-            {
+            let function = match self.name_in(owner.module, Owner::Type(owner), name) {
                 Some(thir::Symbol::Function(function)) => Some(function),
                 _ => None,
             };

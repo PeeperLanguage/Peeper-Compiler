@@ -21,7 +21,7 @@ struct Sorter<'a> {
     visits: HashMap<&'a str, Visit>,
     /// The modules being visited, outermost first, each with the import that
     /// reached it: none for the first.
-    stack: Vec<(&'a str, Option<ImportKind>)>,
+    stack: Vec<(&'a str, Option<&'a ImportKind>)>,
     order: Vec<String>,
     cycles: Vec<Diagnostic>,
 }
@@ -44,7 +44,7 @@ pub(crate) fn sort_modules(modules: &HashMap<String, Loaded>) -> (Vec<String>, V
 }
 impl<'a> Sorter<'a> {
     /// Visits the module `path`, reached by the import `reached_by`.
-    fn visit(&mut self, path: &'a str, reached_by: Option<ImportKind>) {
+    fn visit(&mut self, path: &'a str, reached_by: Option<&'a ImportKind>) {
         self.visits.insert(path, Visit::Started);
         self.stack.push((path, reached_by));
         let module = &self.modules[path];
@@ -57,12 +57,12 @@ impl<'a> Sorter<'a> {
         // A long chain of imports is a deep recursion here.
         for (kind, imported) in imports {
             match self.visits.get(imported.as_str()) {
-                None => source::grow_stack(|| self.visit(imported, Some(*kind))),
+                None => source::grow_stack(|| self.visit(imported, Some(kind))),
                 Some(Visit::Started) => {
                     let start = (self.stack.iter())
                         .position(|&(visiting, _)| visiting == imported)
                         .expect("a started module is on the stack");
-                    self.report_cycle(start, *kind);
+                    self.report_cycle(start, kind);
                 }
                 Some(Visit::Finished) => {}
             }
@@ -75,7 +75,7 @@ impl<'a> Sorter<'a> {
     /// Reports the cycle that the module visited last closes with its import
     /// `closing` of `stack[start]`: one place for each written import of the
     /// cycle, and a note for the prelude's implicit one.
-    fn report_cycle(&mut self, start: usize, closing: ImportKind) {
+    fn report_cycle(&mut self, start: usize, closing: &ImportKind) {
         let mut diagnostic = Diagnostic::new(
             diagnostics::CYCLIC_IMPORT,
             "modules import each other in a cycle",

@@ -17,6 +17,7 @@ use crate::constant::Value;
 use crate::entries::Entry;
 use crate::entries::EntryKind;
 use crate::entries::FunctionEntry;
+use crate::entries::Names;
 use crate::entries::Runs;
 use crate::semantic_types::CheckedConstant;
 use crate::semantic_types::ConstArgument;
@@ -39,6 +40,9 @@ pub struct Module {
     /// declaration, by its place (`entry`): `entries::module_entries` of
     /// `ast`, shared with the next load with it.
     pub entries: Arc<[Entry]>,
+    /// Its declarations by name: `project`'s `module_names` of `ast`,
+    /// shared with the next load with it.
+    pub names: Arc<Names>,
 }
 
 /// What other modules and later phases read of the declaration
@@ -212,43 +216,36 @@ pub struct Import {
 }
 
 /// Where an import comes from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImportKind {
-    /// The importer's `ast.imports[i]`, written in its file.
-    Declared(u32),
+    /// The importer's `ast.imports[index]`, written in its file, which
+    /// brings in `name`: its alias, else the last segment of the imported
+    /// module's path. Kept here so another module's names are found
+    /// without its tree.
+    Declared { index: u32, name: Box<str> },
     /// The implicit import of `core:global`.
     Prelude,
 }
 
 impl ImportKind {
     /// The import as written in `importer`; `None` for the prelude's.
-    pub fn declaration(self, importer: &Tree) -> Option<&ast::Import> {
-        match self {
-            ImportKind::Declared(index) => Some(&importer.imports[index as usize]),
+    pub fn declaration<'a>(&self, importer: &'a Tree) -> Option<&'a ast::Import> {
+        match *self {
+            ImportKind::Declared { index, .. } => Some(&importer.imports[index as usize]),
             ImportKind::Prelude => None,
         }
     }
 }
 
 impl Import {
-    /// The name the import brings into `importer`, and where it is written:
-    /// its alias, else the last segment of the imported module's path (in
-    /// `modules`), at the import. `None` for the prelude, whose names are
-    /// looked up, not brought in.
-    pub fn name<'a>(&self, importer: &'a Module, modules: &'a [Module]) -> Option<(&'a str, Span)> {
-        let declaration = self.kind.declaration(&importer.ast)?;
-        let name = match declaration.alias {
-            Some(alias) => alias.text(&importer.ast.file),
-            None => default_alias(&modules[self.module.index()].path),
-        };
-        Some((name, declaration.span))
+    /// The name the import brings in; `None` for the prelude, whose names
+    /// are looked up, not brought in.
+    pub fn name(&self) -> Option<&str> {
+        match &self.kind {
+            ImportKind::Declared { name, .. } => Some(name),
+            ImportKind::Prelude => None,
+        }
     }
-}
-
-/// The name an import without `as` gets: the last segment of the imported
-/// module's path, such as "file" for "myapp:utils/file".
-pub fn default_alias(path: &str) -> &str {
-    &path[path.rfind(['/', ':']).map_or(0, |i| i + 1)..]
 }
 
 /// Every module reachable from an entry file.
