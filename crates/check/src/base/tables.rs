@@ -16,15 +16,15 @@ use model::thir::Symbol;
 use source::Span;
 
 use crate::Checker;
-use crate::CheckerInternals;
 use crate::State;
+use crate::TableWork;
 
 /// One module's type table: its types, and what checking keeps by their
 /// numbers.
 struct Table {
     types: semantic_types::Types,
     debug_types: TableDebugTypes,
-    internals: CheckerInternals,
+    table_work: TableWork,
 }
 
 /// A module's type table while another's is in use, and what the check of
@@ -49,7 +49,7 @@ impl OwnTable {
             parked: parked.map(|types| Table {
                 types,
                 debug_types: TableDebugTypes::default(),
-                internals: CheckerInternals::default(),
+                table_work: TableWork::default(),
             }),
             declared_types: vec![State::NotStarted; declarations],
             constants: vec![State::NotStarted; declarations],
@@ -167,15 +167,15 @@ impl Checker<'_> {
             let result = result.clone();
             return result.brought_in(self, definition.module, used_at);
         }
-        let mut checking = self.declarations_being_checked.iter();
-        if let Some(start) = checking.position(|checking| checking.definition == definition) {
+        let mut frames = self.stack.iter();
+        if let Some(start) = frames.position(|frame| frame.definition == definition) {
             self.report_cycle(start, used_at);
             return on_cycle;
         }
         let asker = self.table;
         self.use_table(definition.module);
         let arguments = self.own_arguments(definition);
-        let checking = self.checking(definition, arguments, used_at, true);
+        let frame = self.frame(definition, arguments, used_at, true);
         // A type parameter's name where it is declared means what its uses
         // do (`resolve_global`).
         let parameters = model::program::entry(self.modules, definition)
@@ -192,7 +192,7 @@ impl Checker<'_> {
         // A long chain of declarations, each asking for the next, is a deep
         // recursion here.
         let result = source::grow_stack(|| {
-            self.checking_in(checking, |checker| {
+            self.in_frame(frame, |checker| {
                 for (declared, ty) in type_parameters {
                     let symbol = Symbol::TypeArgument { ty, declared };
                     checker.record(declared, FactKind::Name(symbol));
@@ -218,7 +218,7 @@ impl Checker<'_> {
         let parked = Table {
             types: std::mem::replace(&mut self.types, next.types),
             debug_types: std::mem::replace(&mut self.debug_types, next.debug_types),
-            internals: std::mem::replace(&mut self.internals, next.internals),
+            table_work: std::mem::replace(&mut self.table_work, next.table_work),
         };
         self.module_checks[self.table.index()].own_table.parked = Some(parked);
         self.table = module;
@@ -251,7 +251,7 @@ impl Checker<'_> {
         if from == self.table || self.types.is_fixed(ty) {
             return ty;
         }
-        if let Some(&brought) = self.internals.brought.get(&(from, ty)) {
+        if let Some(&brought) = self.table_work.brought.get(&(from, ty)) {
             return brought;
         }
         let source = self.parked_types(from);
@@ -293,7 +293,7 @@ impl Checker<'_> {
                     definition,
                     arguments,
                 });
-                self.internals.brought.insert((from, ty), named);
+                self.table_work.brought.insert((from, ty), named);
                 // The same struct may come from two tables, as `Node` from
                 // its module's and in a type another module brought in.
                 if !matches!(self.types[named], semantic_types::Type::Named { .. }) {
@@ -319,7 +319,7 @@ impl Checker<'_> {
                     arguments: ConstArguments::NONE,
                 });
                 // Its methods take a reference to it.
-                self.internals.brought.insert((from, ty), named);
+                self.table_work.brought.insert((from, ty), named);
                 if !matches!(self.types[named], semantic_types::Type::Named { .. }) {
                     return named;
                 }
@@ -413,7 +413,7 @@ impl Checker<'_> {
             | semantic_types::Type::CString
             | semantic_types::Type::Str) => self.types.intern(partless),
         };
-        self.internals.brought.insert((from, ty), brought);
+        self.table_work.brought.insert((from, ty), brought);
         brought
     }
 

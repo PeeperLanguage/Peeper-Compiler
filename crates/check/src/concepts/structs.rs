@@ -287,11 +287,11 @@ pub(crate) fn field_types_given<'c>(
         definition,
         arguments,
     };
-    if checker.internals.open_struct_fields.contains_key(&given) {
-        return &checker.internals.open_struct_fields[&given];
+    if checker.table_work.open_struct_fields.contains_key(&given) {
+        return &checker.table_work.open_struct_fields[&given];
     }
-    let checking = checker.checking(definition, arguments, span, false);
-    let fields = checker.checking_in(checking, |checker| {
+    let frame = checker.frame(definition, arguments, span, false);
+    let fields = checker.in_frame(frame, |checker| {
         let tree = &checker.module().ast;
         let &ast::Decl::Type(written) = checker.declaration(definition) else {
             unreachable!("only a struct declaration is given type arguments");
@@ -304,7 +304,7 @@ pub(crate) fn field_types_given<'c>(
             .collect()
     });
     checker
-        .internals
+        .table_work
         .open_struct_fields
         .entry(given)
         .or_insert(fields)

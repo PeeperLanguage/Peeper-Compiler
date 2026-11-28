@@ -25,7 +25,7 @@ use crate::State;
 use crate::concepts::structs;
 
 /// A copy of a declaration with type or `const` parameters
-/// (`CheckerInternals::copies`).
+/// (`TableWork::copies`).
 pub(crate) struct Copied {
     /// A function copy's function type, or a type copy's type; `None`
     /// while it is checked. One with an error is removed (`copy_type`).
@@ -79,30 +79,26 @@ impl Checker<'_> {
         if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
             return own;
         }
-        if let Some(&Copied { ty, .. }) = self.internals.copies.get(&copy) {
+        if let Some(&Copied { ty, .. }) = self.table_work.copies.get(&copy) {
             // No type yet: asked for again inside its own check, as a
             // `where` or a field can.
             return ty.unwrap_or_else(|| {
-                let mut checking = self.declarations_being_checked.iter();
-                let start = (checking.position(|checking| checking.is(self.table, copy)))
+                let mut frames = self.stack.iter();
+                let start = (frames.position(|frame| frame.is(self.table, copy)))
                     .expect("a copy without a type is being checked");
                 self.report_cycle(start, used_at);
                 semantic_types::TypeId::INVALID
             });
         }
-        let made_inside = self
-            .declarations_being_checked
-            .last()
-            .expect("a use is being checked")
-            .copy();
-        let (depth, root, reported_in) = match self.internals.copies.get(&made_inside) {
+        let made_inside = self.stack.last().expect("a use is being checked").copy();
+        let (depth, root, reported_in) = match self.table_work.copies.get(&made_inside) {
             Some(inside) => (inside.depth + 1, inside.root, inside.reported_in),
             None => (1, copy, self.current_module()),
         };
         if depth > COPY_DEPTH_LIMIT {
             // Reported once for each root: the declaration that made the
             // copy has the error.
-            if !self.internals.roots_too_deep.insert(root) {
+            if !self.table_work.roots_too_deep.insert(root) {
                 return semantic_types::TypeId::INVALID;
             }
             let name = model::program::declared_path(self.modules, copy.definition);
@@ -112,7 +108,7 @@ impl Checker<'_> {
             );
             return self.error(diagnostics::CIRCULAR_DEPENDENCY, message, used_at);
         }
-        self.internals.copies.insert(
+        self.table_work.copies.insert(
             copy,
             Copied {
                 ty: None,
@@ -126,22 +122,21 @@ impl Checker<'_> {
         );
         let module = copy.definition.module.index();
         let reported = self.module_checks[module].diagnostics.len();
-        let checking = self.checking(copy.definition, copy.arguments, used_at, true);
+        let frame = self.frame(copy.definition, copy.arguments, used_at, true);
         // A type's copies are checked inside each other's fields.
-        let ty = source::grow_stack(|| {
-            self.checking_in(checking, |checker| check(checker, copy.definition))
-        });
+        let ty =
+            source::grow_stack(|| self.in_frame(frame, |checker| check(checker, copy.definition)));
         let user = self.current_module();
         self.report_from_copy(copy, reported, user);
         if ty == semantic_types::TypeId::INVALID {
             // Not kept: another use that asks for it is told why as well.
-            self.internals.copies.remove(&copy);
+            self.table_work.copies.remove(&copy);
             return ty;
         }
-        let copied = (self.internals.copies.get_mut(&copy)).expect("the copy was just made");
+        let copied = (self.table_work.copies.get_mut(&copy)).expect("the copy was just made");
         copied.ty = Some(ty);
         if has_body {
-            self.internals.copies_to_build.push(copy);
+            self.table_work.copies_to_build.push(copy);
         }
         ty
     }
@@ -178,7 +173,7 @@ impl Checker<'_> {
     /// (`build_function`), the newest first; building one may make more.
     /// One grown from a root whose copies nested too deep is skipped.
     pub fn next_copy(&mut self) -> Option<DeclarationCopy> {
-        while let Some(copy) = self.internals.copies_to_build.pop() {
+        while let Some(copy) = self.table_work.copies_to_build.pop() {
             if !self.grew_too_deep(copy) {
                 return Some(copy);
             }
@@ -189,8 +184,8 @@ impl Checker<'_> {
     /// Whether `copy` grew from a root whose copies nested too deep
     /// (`COPY_DEPTH_LIMIT`), reported: its body is not built.
     pub(crate) fn grew_too_deep(&self, copy: DeclarationCopy) -> bool {
-        (self.internals.copies.get(&copy))
-            .is_some_and(|copied| self.internals.roots_too_deep.contains(&copied.root))
+        (self.table_work.copies.get(&copy))
+            .is_some_and(|copied| self.table_work.roots_too_deep.contains(&copied.root))
     }
 
     /// What the declaration `definition` is checked with outside any copy
@@ -284,7 +279,7 @@ impl Checker<'_> {
         let found: Vec<Diagnostic> = found.drain(reported..).collect();
         let Copied {
             used_in, used_at, ..
-        } = self.internals.copies[&copy];
+        } = self.table_work.copies[&copy];
         let name = model::program::copy_name(modules, &self.types, copy);
         let file = &modules[used_in.index()].ast.file;
         let into = &mut self.module_checks[into.index()].diagnostics;
@@ -318,14 +313,11 @@ impl Checker<'_> {
         copy: DeclarationCopy,
         ty: semantic_types::TypeId,
     ) {
-        let checking = self
-            .declarations_being_checked
-            .last()
-            .expect("a declaration is being checked");
-        if checking.arguments != ConstArguments::NONE {
+        let frame = self.stack.last().expect("a declaration is being checked");
+        if frame.arguments != ConstArguments::NONE {
             return;
         }
-        let definition = checking.definition;
+        let definition = frame.definition;
         let names_it = |kind| matches!(kind, thir::FactKind::Name(thir::Symbol::Function(named)) if named == copy.definition);
         let facts = &mut self.module_checks[definition.module.index()].facts;
         let Some(facts) = facts.get_mut(&definition) else {

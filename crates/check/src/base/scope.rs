@@ -133,25 +133,22 @@ impl<'p> Checker<'p> {
 
     /// What `name` stands for at the top level: a type parameter of the
     /// function or struct being checked, `<T>` or `const T: type`, the type
-    /// it is given (`Checking::arguments`; a `const` value is a local of the
+    /// it is given (`Frame::arguments`; a `const` value is a local of the
     /// body); else a built-in type, which no declaration
     /// hides; else a name in the module's scope; else an exported name of
     /// the prelude.
     pub(crate) fn resolve_global(&mut self, name: &str) -> Option<Symbol> {
-        let checking = self
-            .declarations_being_checked
-            .last()
-            .expect("a declaration is being checked");
-        if checking.arguments != ConstArguments::NONE {
+        let frame = self.stack.last().expect("a declaration is being checked");
+        if frame.arguments != ConstArguments::NONE {
             let file = &self.module().ast.file;
-            let found = (model::program::entry(self.modules, checking.definition)
+            let found = (model::program::entry(self.modules, frame.definition)
                 .copy_parameters
                 .iter())
             .copied()
             .enumerate()
             .find(|(_, parameter)| parameter.is_some_and(|written| file.slice(written) == name));
             if let Some((place, Some(declared))) = found
-                && let ConstArgument::Type(ty) = self.types.arguments(checking.arguments)[place]
+                && let ConstArgument::Type(ty) = self.types.arguments(frame.arguments)[place]
             {
                 return Some(Symbol::TypeArgument { ty, declared });
             }

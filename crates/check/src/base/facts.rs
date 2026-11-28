@@ -16,18 +16,14 @@ use crate::Checker;
 impl Checker<'_> {
     /// Records the fact `kind` about the text at `span` in the module being
     /// checked, when facts are recorded (`new`), unless its declaration's
-    /// are not (`Checking::records_facts`) or it is a copy (`in_copy`),
+    /// are not (`Frame::records_facts`) or it is a copy (`in_copy`),
     /// whose facts are of what it is given only.
     pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
-        let Some(checking) = self
-            .declarations_being_checked
-            .last()
-            .filter(|_| self.records_editor_facts)
-        else {
+        let Some(frame) = self.stack.last().filter(|_| self.for_editor) else {
             return;
         };
-        if checking.records_facts && !self.in_copy() {
-            let definition = checking.definition;
+        if frame.records_facts && !self.in_copy() {
+            let definition = frame.definition;
             let facts = &mut self.module_checks[definition.module.index()].facts;
             facts
                 .entry(definition)
@@ -62,7 +58,7 @@ impl Checker<'_> {
         rest.sort_unstable_by_key(|(definition, _)| definition.index);
         let checked = &self.modules[module.index()];
         let aliases = (checked.imports.iter())
-            .filter(|_| self.records_editor_facts)
+            .filter(|_| self.for_editor)
             .filter_map(|import| {
                 let alias = import.kind.declaration(&checked.ast)?.alias?;
                 let kind = FactKind::Name(Symbol::Module(import.module));

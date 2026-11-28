@@ -1,7 +1,7 @@
-//! The declarations being checked, innermost last
-//! (`Checker::declarations_being_checked`): the module being checked, whose
-//! tree alone may be read, whether a copy is being checked, and the cycle a
-//! declaration closes by asking for one still being checked.
+//! The declarations being checked, innermost last (`Checker::stack`): the
+//! module being checked, whose tree alone may be read, whether a copy is
+//! being checked, and the cycle a declaration closes by asking for one
+//! still being checked.
 
 use std::sync::Arc;
 
@@ -15,9 +15,9 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::Checking;
+use crate::Frame;
 
-impl Checking {
+impl Frame {
     /// Whether it is `copy` of `table`, whose arguments' numbers are that
     /// table's.
     pub(crate) fn is(&self, table: ModuleId, copy: DeclarationCopy) -> bool {
@@ -34,16 +34,16 @@ impl Checking {
 }
 
 impl<'p> Checker<'p> {
-    /// The frame of `definition` being checked in the table in use, given
-    /// `arguments` (`Checking`), asked for at `used_at`.
-    pub(crate) fn checking(
+    /// A frame for checking `definition` given `arguments` in the table in
+    /// use, asked for at `used_at`.
+    pub(crate) fn frame(
         &self,
         definition: DefId,
         arguments: ConstArguments,
         used_at: Span,
         records_facts: bool,
-    ) -> Checking {
-        Checking {
+    ) -> Frame {
+        Frame {
             definition,
             table: self.table,
             arguments,
@@ -52,44 +52,35 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// What `check` finds with `checking` the innermost declaration being
-    /// checked (`Checker::declarations_being_checked`).
-    pub(crate) fn checking_in<T>(
-        &mut self,
-        checking: Checking,
-        check: impl FnOnce(&mut Self) -> T,
-    ) -> T {
-        self.declarations_being_checked.push(checking);
+    /// What `check` finds with `frame` on top of the stack.
+    pub(crate) fn in_frame<T>(&mut self, frame: Frame, check: impl FnOnce(&mut Self) -> T) -> T {
+        self.stack.push(frame);
         let result = check(self);
-        self.declarations_being_checked.pop();
+        self.stack.pop();
         result
     }
 
     /// Whether the declaration being checked is a copy (`copy_type`). A
     /// declaration's own check (`own_arguments`) is none.
     pub(crate) fn in_copy(&self) -> bool {
-        let checking = self
-            .declarations_being_checked
-            .last()
-            .expect("a declaration is being checked");
-        self.internals.copies.contains_key(&checking.copy())
+        let frame = self.stack.last().expect("a declaration is being checked");
+        self.table_work.copies.contains_key(&frame.copy())
     }
 
     /// Whether the declaration being checked is a generic declaration's own
     /// check (`own_arguments`): neither a copy nor a declaration without
     /// type or `const` parameters.
     pub(crate) fn in_own_check(&self) -> bool {
-        let checking =
-            (self.declarations_being_checked.last()).expect("a declaration is being checked");
-        checking.arguments != ConstArguments::NONE && !self.in_copy()
+        let frame = (self.stack.last()).expect("a declaration is being checked");
+        frame.arguments != ConstArguments::NONE && !self.in_copy()
     }
 
     /// Reports the cycle that the declaration checked last closes by asking,
-    /// at `closing`, for `checking[start]`: one place for each step, where a
+    /// at `closing`, for `stack[start]`: one place for each step, where a
     /// declaration names the next.
     pub(crate) fn report_cycle(&mut self, start: usize, closing: Span) {
         let modules = self.modules;
-        let cycle = &self.declarations_being_checked[start..];
+        let cycle = &self.stack[start..];
         let first = cycle[0].definition;
         let (first_name, first_file) = model::program::declared_name(modules, first);
         let kind = |definition| &model::program::entry(modules, definition).kind;
@@ -152,17 +143,17 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The module being checked: the innermost declaration's (`checking`).
+    /// The module being checked: the innermost declaration's.
     pub(crate) fn current_module(&self) -> ModuleId {
-        let checking = self.declarations_being_checked.last();
-        checking
+        let frame = self.stack.last();
+        frame
             .expect("a declaration is being checked")
             .definition
             .module
     }
 
     /// The declaration `definition` as written. A module's tree is read
-    /// only by work running in that module's context (`checking_in`): what
+    /// only by work running in that module's context (`in_frame`): what
     /// others read of a declaration is its entry (`model::program::entry`).
     pub(crate) fn declaration(&self, definition: DefId) -> &'p ast::Decl {
         assert_eq!(

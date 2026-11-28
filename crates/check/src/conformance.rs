@@ -27,7 +27,7 @@ impl Checker<'_> {
         interface: semantic_types::TypeId,
         span: Span,
     ) -> Option<semantic_types::ImplementationId> {
-        if let Some(&found) = self.internals.known_implementations.get(&(ty, interface)) {
+        if let Some(&found) = self.table_work.known_implementations.get(&(ty, interface)) {
             return Some(found);
         }
         let modules = self.modules;
@@ -101,7 +101,7 @@ impl Checker<'_> {
             return None;
         }
         let id = self.types.add_implementation(found.into());
-        self.internals
+        self.table_work
             .known_implementations
             .insert((ty, interface), id);
         Some(id)

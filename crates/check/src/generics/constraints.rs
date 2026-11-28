@@ -26,9 +26,8 @@ impl Checker<'_> {
         signature: ast::Signature,
         parameters: &[semantic_types::TypeId],
     ) -> bool {
-        let checking =
-            (self.declarations_being_checked.last()).expect("a declaration is being checked");
-        let (arguments, copy) = (checking.arguments, checking.copy());
+        let frame = (self.stack.last()).expect("a declaration is being checked");
+        let (arguments, copy) = (frame.arguments, frame.copy());
         let known = !self.in_own_check();
         let module = copy.definition.module.index();
         let tree = &self.module().ast;
@@ -58,7 +57,7 @@ impl Checker<'_> {
             }
         }
         let used =
-            (self.internals.copies.get(&copy)).map(|copied| (copied.used_in, copied.used_at));
+            (self.table_work.copies.get(&copy)).map(|copied| (copied.used_in, copied.used_at));
         let made = used.map_or(String::new(), |_| {
             let name = model::program::copy_name(self.modules, &self.types, copy);
             format!(" for `{name}`")

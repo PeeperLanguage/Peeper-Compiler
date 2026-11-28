@@ -49,9 +49,9 @@ impl Checker<'_> {
         let module = copy.definition.module.index();
         let ty = self.copy_type(copy, used_at);
         // Decided now: a run at compile time inside this build builds it too.
-        let first = !self.internals.built_bodies.contains_key(&copy);
+        let first = !self.table_work.built_bodies.contains_key(&copy);
         if first {
-            self.internals.built_bodies.insert(copy, Built::Reported);
+            self.table_work.built_bodies.insert(copy, Built::Reported);
         }
         let reported = self.module_checks[module].diagnostics.len();
         let checked = self.check_body(copy, used_at, thir, records_facts);
@@ -78,7 +78,7 @@ impl Checker<'_> {
     /// was made (`Copied::reported_in`), a function's where they are.
     fn report_from_body(&mut self, copy: DeclarationCopy, reported: usize) {
         if copy.arguments != ConstArguments::NONE {
-            let into = self.internals.copies[&copy].reported_in;
+            let into = self.table_work.copies[&copy].reported_in;
             self.report_from_copy(copy, reported, into);
         }
     }
@@ -130,7 +130,10 @@ impl Checker<'_> {
         self.module_checks[module].diagnostics.extend(found);
         match summary {
             Some(summary) => self.record_loan_summary(copy, Some(summary)),
-            None => self.internals.waiting_loan_checks.push((copy, mir.clone())),
+            None => self
+                .table_work
+                .waiting_loan_checks
+                .push((copy, mir.clone())),
         }
     }
 
@@ -143,7 +146,7 @@ impl Checker<'_> {
             let module = &self.module_checks[definition.module.index()];
             Some(&module.loan_summaries[definition.index as usize])
         } else {
-            (self.internals.copies.get(&callee)).map(|copied| &copied.loan_summary)
+            (self.table_work.copies.get(&callee)).map(|copied| &copied.loan_summary)
         };
         match summary {
             Some(State::Done(Some(summary))) => CalleeLoans::Summary(summary),
@@ -168,7 +171,7 @@ impl Checker<'_> {
             let module = &mut self.module_checks[definition.module.index()];
             &mut module.loan_summaries[definition.index as usize]
         } else {
-            match self.internals.copies.get_mut(&copy) {
+            match self.table_work.copies.get_mut(&copy) {
                 Some(copied) => &mut copied.loan_summary,
                 None => return, // removed with its error
             }
@@ -180,7 +183,7 @@ impl Checker<'_> {
     /// (`check_loans`), keeps each one's summary for the calls of it, and
     /// reports what each found: a copy's where it was made.
     pub fn finish_loan_checks(&mut self) {
-        let waiting = std::mem::take(&mut self.internals.waiting_loan_checks);
+        let waiting = std::mem::take(&mut self.table_work.waiting_loan_checks);
         let modules = self.modules;
         let found = flow::loans::report_waiting_loan_errors(
             &waiting,
@@ -224,21 +227,20 @@ impl Checker<'_> {
             if !reached.insert(next) {
                 continue;
             }
-            if !matches!(self.internals.built_bodies.get(&next), Some(Built::Kept(_))) {
-                if self
-                    .declarations_being_checked
-                    .iter()
-                    .any(|checking| checking.is(self.table, next))
-                {
+            if !matches!(
+                self.table_work.built_bodies.get(&next),
+                Some(Built::Kept(_))
+            ) {
+                if self.stack.iter().any(|frame| frame.is(self.table, next)) {
                     continue;
                 }
                 let mut thir = thir::Body::default();
                 let body = self.build_function(next, span, &mut thir, false).flatten();
-                self.internals
+                self.table_work
                     .built_bodies
                     .insert(next, Built::Kept(body.map(Box::new)));
             }
-            let Some(Built::Kept(Some(body))) = self.internals.built_bodies.get(&next) else {
+            let Some(Built::Kept(Some(body))) = self.table_work.built_bodies.get(&next) else {
                 continue;
             };
             pending.extend(body.named_functions());
@@ -277,7 +279,7 @@ impl Checker<'_> {
         let result = shape(*result);
         // Every body the run may reach is built above in the table in use.
         let table = self.table;
-        let mir_of = |_, copy: DeclarationCopy| match self.internals.built_bodies.get(&copy) {
+        let mir_of = |_, copy: DeclarationCopy| match self.table_work.built_bodies.get(&copy) {
             Some(Built::Kept(mir)) => mir.as_deref().map(|body| (body, table)),
             None | Some(Built::Reported) => None,
         };
@@ -310,8 +312,7 @@ impl Checker<'_> {
                 None => (function, None),
             };
             // Another copy of a function being checked is no cycle.
-            if let Some(start) = (self.declarations_being_checked.iter())
-                .position(|checking| checking.is(self.table, callee))
+            if let Some(start) = (self.stack.iter()).position(|frame| frame.is(self.table, callee))
             {
                 self.report_cycle(start, span);
                 return None;

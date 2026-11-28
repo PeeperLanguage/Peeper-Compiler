@@ -33,132 +33,86 @@ use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 use source::Span;
 
-/// Checks a program's declarations. Each module-scope declaration (`DefId`)
-/// is checked once, the first time anything asks for it, and its result is
-/// kept in the table of its category: types, functions or constants. A body's
-/// own names (`Symbol::Local`) are checked in place with the body.
+/// Checks a program's declarations. Each module-scope declaration is
+/// checked once, the first time anything asks for it. `modules` and
+/// `module_checks` are indexed by `ModuleId`. `types`, `debug_types` and
+/// `table_work` are those of `table`'s type table; every other module's
+/// table is parked (`base::tables::OwnTable`).
 pub struct Checker<'p> {
-    pub modules: &'p [model::program::Module], // in the program's order
-    /// What checking each module found so far, by `ModuleId`.
+    pub modules: &'p [model::program::Module],
     pub module_checks: Vec<ModuleChecks>,
-    /// The types of the table in use, `table`'s (`tables`): built-in and
-    /// declared, its own and those it brought in.
     pub types: Types,
-    /// The debug type of each type of the table in use that its lowered
-    /// bodies name so far (`lower::lower`); only a backend reads them.
     pub debug_types: TableDebugTypes,
-    /// The machine the program is for: the width of `isize` and `usize` is
-    /// its `pointer_bits`, and a value may take its `largest_object` bytes.
     pub target: &'static Machine,
-    /// What the table in use keeps by its types' numbers.
-    internals: CheckerInternals,
-    /// The module whose table is in use: `types`, `debug_types` and
-    /// `internals` are its; every other module's is parked with what its
-    /// checks found (`base::tables::OwnTable`).
+    table_work: TableWork,
     table: ModuleId,
-    /// Whether the facts found are recorded (`ModuleChecks::facts`), as for
-    /// an editor.
-    records_editor_facts: bool,
-    /// The declarations being checked, outermost first: the innermost's
-    /// module is the module being checked (`current_module`), and its table
-    /// is the one in use. One asked for again while it is here depends on
-    /// itself.
-    declarations_being_checked: Vec<Checking>,
+    for_editor: bool,
+    /// Outermost first; the innermost's table is in use. A declaration
+    /// asked for again while on it depends on itself.
+    stack: Vec<Frame>,
 }
 
-/// What checking keeps by the numbers of one type table on its way, which
-/// no declaration of the program states (`Table`).
+/// What checking keeps by the type numbers of one table.
 #[derive(Default)]
-struct CheckerInternals {
-    /// Each type and interface pair found to implement (`implementation`),
-    /// so its methods are looked up once.
+struct TableWork {
     known_implementations: FxHashMap<(TypeId, TypeId), ImplementationId>,
-    /// Each type of another table brought into this one, by that table's
-    /// module and its number there (`bring_in`).
+    /// Keyed by the type's own module and its number there.
     brought: FxHashMap<(ModuleId, TypeId), TypeId>,
-    /// How far the body of each function, or each copy of one, is built
-    /// (`build_function`).
     built_bodies: FxHashMap<DeclarationCopy, bodies::Built>,
-    /// Each copy of a function or type with type or `const` parameters
-    /// made so far (`copy_type`).
     copies: FxHashMap<DeclarationCopy, generics::copies::Copied>,
-    /// The copies made whose bodies the compile has not built yet, in the
-    /// order made; it takes them (`next_copy`).
+    /// Not built yet, in the order made.
     copies_to_build: Vec<DeclarationCopy>,
-    /// The field types of each struct given an open type, which has no copy
-    /// to hold them, read once (`field_types_given`).
+    /// A struct given an open type has no copy to hold its field types.
     open_struct_fields: FxHashMap<DeclarationCopy, Box<[TypeId]>>,
-    /// The roots (`Copied::root`) whose copies nested too deep
-    /// (`COPY_DEPTH_LIMIT`): no copy grown from one is built any more, as a
-    /// function that makes two copies inside each would make twice as many
-    /// at each depth. Copies grown from other roots still are.
+    /// No copy grown from these is built any more: each nesting level
+    /// could double the copies.
     roots_too_deep: FxHashSet<DeclarationCopy>,
-    /// Bodies of the module being compiled whose loan check waits for a
-    /// body they call, until its end (`check_loans`).
+    /// Bodies whose loan check waits for a body they call.
     waiting_loan_checks: Vec<(DeclarationCopy, mir::Body)>,
 }
 
-/// A declaration being checked (`Checker::declarations_being_checked`).
-struct Checking {
+/// A declaration being checked.
+struct Frame {
     definition: DefId,
-    /// The module whose table it is checked in: its own, or for a copy or a
-    /// body built to run at compile time, the one it is made for.
+    /// Its own module, or for a copy or a compile-time body, the module
+    /// it is made for.
     table: ModuleId,
-    /// What its type and `const` parameters are given, when it is a
-    /// function or a struct that has them: a copy's, or each type
-    /// parameter itself in its own check (`own_arguments`); else
-    /// `ConstArguments::NONE`.
+    /// A copy's arguments; in a generic declaration's own check, its type
+    /// parameters themselves; else `ConstArguments::NONE`.
     arguments: ConstArguments,
-    /// Where its asker wrote its name (its own name, when checked for its
-    /// own sake).
     used_at: Span,
-    /// Whether its facts are recorded (`Checker::record`). Not those of a
-    /// function's body built only to run at compile time
-    /// (`evaluate_call`): the compile builds the body again and records them
-    /// with the THIR that explains its locals; nor a `const` value
-    /// parameter's type read again for a call (`const_value_type`), whose
-    /// facts are the signature's. A declaration it checks is checked once,
-    /// in an entry of its own, which records its facts.
+    /// False for a body built only to run at compile time, and for a
+    /// `const` parameter's type read again for a call.
     records_facts: bool,
 }
 
-/// What checking one module found so far (`Checker::module_checks`). A
-/// list of declarations holds a slot for each top-level declaration, by its
-/// place.
+/// What checking one module found so far.
 pub struct ModuleChecks {
-    /// Its type table, and the types and constants its declarations' checks
-    /// found in it.
     own_table: base::tables::OwnTable,
-    /// The modules whose functions its constants may run at compile time
-    /// (`evaluate_call`), so a constant's value depends on their bodies,
-    /// which no interface holds.
+    /// The modules whose functions its constants run at compile time,
+    /// whose bodies no interface holds.
     pub ran_modules: Vec<ModuleId>,
-    /// The facts found in it (`Checker::record`), by the declaration being
-    /// checked.
     facts: FxHashMap<DefId, Vec<Fact>>,
-    /// What checking it reported, in order.
     pub diagnostics: Vec<Diagnostic>,
-    /// Each function's loan summary, what its body does with what its
-    /// callers lend (`check_loans`): `Done(None)` when none will come, as
-    /// it has no body, or its signature or body had an error first. A
-    /// compile that reuses the module puts them back.
+    /// By declaration place; `Done(None)` when no summary will come (no
+    /// body, or an error first). A compile that reuses the module puts
+    /// them back.
     pub loan_summaries: Vec<State<Option<LoanSummary>>>,
 }
 
 /// Where the check of one declaration is.
 #[derive(Clone, Debug)]
 pub enum State<T> {
-    NotStarted, // or being checked: then it is in `Checker::declarations_being_checked`
+    NotStarted, // or being checked: then it is in `Checker::stack`
     Done(T),
 }
 
 impl<'p> Checker<'p> {
     /// Nothing checked yet of `modules`, for `target`.
-    /// Facts are recorded when `record_facts`, as for an editor.
     pub fn new(
         modules: &'p [model::program::Module],
         target: &'static Machine,
-        record_facts: bool,
+        for_editor: bool,
     ) -> Checker<'p> {
         // The first module's table is in use; every other is parked. A copy
         // of a fresh one is cheaper than interning the fixed types again.
@@ -182,10 +136,10 @@ impl<'p> Checker<'p> {
             types: fresh,
             debug_types: TableDebugTypes::default(),
             target,
-            internals: CheckerInternals::default(),
+            table_work: TableWork::default(),
             table: ModuleId::from_index(0),
-            records_editor_facts: record_facts,
-            declarations_being_checked: Vec::new(),
+            for_editor,
+            stack: Vec::new(),
         }
     }
 }

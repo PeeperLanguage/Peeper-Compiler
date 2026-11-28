@@ -276,10 +276,9 @@ impl Checker<'_> {
                 }
                 // A call gives the value's type its parameters before the
                 // value's own (`copy_called`): a type it names comes first.
-                let checking = (self.declarations_being_checked.last())
-                    .expect("a declaration is being checked");
+                let frame = (self.stack.last()).expect("a declaration is being checked");
                 let count = model::program::copy_parameters(tree, signature).count();
-                let named = self.types.parameters_named(ty, checking.definition, count);
+                let named = self.types.parameters_named(ty, frame.definition, count);
                 if named[copy_place - 1..].contains(&true) {
                     let message = "a `const` value's type names only the type parameters before it";
                     return self.error(diagnostics::INVALID_DECLARATION, message, span);
