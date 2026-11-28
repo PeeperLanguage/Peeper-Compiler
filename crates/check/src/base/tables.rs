@@ -181,6 +181,7 @@ impl Checker<'_> {
             return on_cycle;
         }
         let asker = self.table;
+        let reported = self.module_checks[module].diagnostics.len();
         self.use_table(definition.module);
         let arguments = self.own_arguments(definition);
         let frame = self.frame(definition, arguments, used_at, true);
@@ -210,8 +211,13 @@ impl Checker<'_> {
             })
         });
         self.use_table(asker);
-        let own = &mut self.module_checks[module].own_table;
-        results(own)[index] = State::Done(result.clone());
+        let checks = &mut self.module_checks[module];
+        // A reused module's diagnostics are those of the check it was
+        // reused from, which found these too.
+        if checks.reused {
+            checks.diagnostics.truncate(reported);
+        }
+        results(&mut checks.own_table)[index] = State::Done(result.clone());
         result.brought_in(self, definition.module, used_at)
     }
 
@@ -233,31 +239,30 @@ impl Checker<'_> {
         self.table = module;
     }
 
-    /// Gives `module` the table `kept` of a compile that checked it, with
-    /// what its check found there, so that nothing of it is checked again.
-    /// Its module, and every module before it, has the place it had then.
-    pub fn reuse_table(&mut self, module: ModuleId, kept: crate::KeptTable) {
+    /// Puts the table `module` was just given (`Checker::reuse`) in use
+    /// when its own is: the first module's is from the start, still empty.
+    pub(crate) fn reuse_table(&mut self, module: ModuleId) {
         let own = &mut self.module_checks[module.index()].own_table;
-        *own = kept.0;
-        // The first module's table is in use from the start, still empty.
-        if module == self.table {
-            let kept = own.parked.take().expect("a kept table is parked");
+        if module == self.table
+            && let Some(kept) = own.parked.take()
+        {
             self.types = kept.types;
         }
     }
 
-    /// Every module's table, in the program's order, with what its check
-    /// found there, to give a compile that reuses the module
-    /// (`reuse_table`).
-    pub fn into_tables(mut self) -> Vec<crate::KeptTable> {
+    /// What checking each module found, in the program's order, to give a
+    /// compile that may reuse it (`Checker::reuse`): its table keeps only
+    /// its types, and facts no compile asked for are dropped.
+    pub fn into_module_checks(mut self) -> Vec<crate::ModuleChecks> {
         let in_use = Table::holding(self.types);
         self.module_checks[self.table.index()].own_table.parked = Some(in_use);
-        let tables = self.module_checks.into_iter().map(|checks| {
-            let mut own = checks.own_table;
-            own.parked = own.parked.map(|table| Table::holding(table.types));
-            crate::KeptTable(own)
+        let kept = self.module_checks.into_iter().map(|mut checks| {
+            let own = &mut checks.own_table;
+            own.parked = own.parked.take().map(|table| Table::holding(table.types));
+            checks.facts.clear();
+            checks
         });
-        tables.collect()
+        kept.collect()
     }
 
     /// The types of `module`'s table, which is not in use.

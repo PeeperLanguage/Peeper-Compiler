@@ -15,6 +15,8 @@ mod statement;
 #[cfg(test)]
 mod testing;
 
+use std::sync::Arc;
+
 use diagnostics::Diagnostic;
 use flow::loans::LoanSummary;
 use functions::bodies;
@@ -31,6 +33,7 @@ use model::semantic_types::Types;
 use model::thir::Fact;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
+use source::SourceFile;
 use source::Span;
 
 /// Checks a program's declarations. Each module-scope declaration is
@@ -41,6 +44,8 @@ use source::Span;
 pub struct Checker<'p> {
     pub modules: &'p [model::program::Module],
     pub module_checks: Vec<ModuleChecks>,
+    /// Each module by its file's path.
+    places: FxHashMap<&'p str, ModuleId>,
     pub types: Types,
     pub debug_types: TableDebugTypes,
     pub target: &'static Machine,
@@ -86,30 +91,33 @@ struct Frame {
     records_facts: bool,
 }
 
-/// One module's type table and what its check found there, kept between
-/// compiles (`Checker::into_tables`, `Checker::reuse_table`); only the
-/// checker reads it.
-pub struct KeptTable(base::tables::OwnTable);
-
-/// What checking one module found so far.
+/// What checking one module found, kept between compiles: a compile that
+/// reuses the module takes it whole (`Checker::reuse`).
 pub struct ModuleChecks {
+    /// Its path names the module in the next compile.
+    pub file: Arc<SourceFile>,
+    /// Taken from a compile before, not checked in this one.
+    pub reused: bool,
     own_table: base::tables::OwnTable,
-    /// The modules whose functions its constants run at compile time,
-    /// whose bodies no interface holds.
-    pub ran_modules: Vec<ModuleId>,
+    /// The files of the modules whose functions its constants run at
+    /// compile time, whose bodies no summary holds.
+    ran_modules: Vec<String>,
     facts: FxHashMap<DefId, Vec<Fact>>,
-    reads: base::summary::Reads,
+    /// What its check read of each module before it, by that module's
+    /// path: each key with the fingerprint it had, `None` when it named
+    /// nothing.
+    reads: FxHashMap<String, FxHashMap<SummaryKey, Option<u64>>>,
+    summary: FxHashMap<SummaryKey, u64>,
     pub diagnostics: Vec<Diagnostic>,
     /// By declaration place; `Done(None)` when no summary will come (no
-    /// body, or an error first). A compile that reuses the module puts
-    /// them back.
-    pub loan_summaries: Vec<State<Option<LoanSummary>>>,
+    /// body, or an error first).
+    loan_summaries: Vec<State<Option<LoanSummary>>>,
 }
 
 /// What a module's check can read of another module, named so that it
-/// outlives a compile (`Checker::summary`, `Checker::reads`).
+/// outlives a compile (`Checker::summary`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum SummaryKey {
+enum SummaryKey {
     /// A declaration, by its path: `Point`, `Point::Sum`.
     Declaration(Box<str>),
     /// What a name stands for, or that nothing does: `utils`, `Point::Sum`.
@@ -120,7 +128,7 @@ pub enum SummaryKey {
 
 /// Where the check of one declaration is.
 #[derive(Clone, Debug)]
-pub enum State<T> {
+pub(crate) enum State<T> {
     NotStarted, // or being checked: then it is in `Checker::stack`
     Done(T),
 }
@@ -134,23 +142,30 @@ impl<'p> Checker<'p> {
     ) -> Checker<'p> {
         // The first module's table is in use; every other is made when first
         // used (`use_table`), unless a compile that reuses the module gives
-        // it the one it kept (`reuse_table`).
+        // it the one it kept (`reuse`).
         let module_checks = (0..modules.len())
             .map(|index| {
                 let declarations = modules[index].entries.len();
                 ModuleChecks {
+                    file: modules[index].ast.file.clone(),
+                    reused: false,
                     own_table: base::tables::OwnTable::new(declarations),
                     ran_modules: Vec::new(),
                     facts: FxHashMap::default(),
-                    reads: base::summary::Reads::default(),
+                    reads: FxHashMap::default(),
+                    summary: FxHashMap::default(),
                     diagnostics: Vec::new(),
                     loan_summaries: vec![State::NotStarted; declarations],
                 }
             })
             .collect();
+        let places = (modules.iter().enumerate())
+            .map(|(index, module)| (module.ast.file.path.as_str(), ModuleId::from_index(index)))
+            .collect();
         Checker {
             modules,
             module_checks,
+            places,
             types: Types::new(target.pointer_bits),
             debug_types: TableDebugTypes::default(),
             target,

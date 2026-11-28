@@ -4,12 +4,12 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use super::CheckedFunction;
-use super::ModuleResults;
 use super::Options;
 use super::Output;
 use super::Results;
 use super::reported;
 use super::run;
+use check::ModuleChecks;
 use diagnostics::Diagnostic;
 use model::machine::Machine;
 use model::thir;
@@ -1437,6 +1437,30 @@ fn a_kept_table_is_dropped_when_modules_move() {
     );
 }
 
+/// A reused module whose table is not kept has its declarations checked
+/// again as other modules ask for them; what that finds again is not
+/// reported a second time.
+#[test]
+fn a_reused_module_without_its_table_reports_nothing_again() {
+    let point = ("app:point", "struct Point { x: Missing }");
+    let main = (
+        "app:main",
+        "import \"app:point\";\nfn main(point: point::Point) {}",
+    );
+    let (first, _) = recompile(&[point, main], Results::default());
+    let added = ("app:added", "struct Other { y: bool }");
+    let importing = (
+        "app:main",
+        "import \"app:added\";\nimport \"app:point\";\nfn main(point: point::Point) {}",
+    );
+    let program = [added, point, importing];
+    let (second, _) = recompile(&program, first);
+    let reused: Vec<&str> = second.reused().map(|file| file.path.as_str()).collect();
+    assert_eq!(reused, ["/peeper-build-test/src/point.peep"]);
+    let (fresh, _) = recompile(&program, Results::default());
+    assert_eq!(messages(&second), messages(&fresh));
+}
+
 /// Whether every module sees a lowercase prelude function reads its
 /// `#[builtin]`, so marking it checks again a module that missed it.
 #[test]
@@ -1480,7 +1504,7 @@ fn copies_report_once_to_the_calling_module() {
         Options::default(),
         &mut |_| {},
     );
-    let found = |module: &ModuleResults| -> Vec<(String, Vec<String>)> {
+    let found = |module: &ModuleChecks| -> Vec<(String, Vec<String>)> {
         let labels = |diagnostic: &Diagnostic| {
             let label = |label: &diagnostics::Label| {
                 format!("{} {}", label.file.slice(label.span), label.message)
@@ -1536,7 +1560,7 @@ fn a_false_constraint_is_reported_at_each_call() {
         Options::default(),
         &mut |_| {},
     );
-    let found = |module: &ModuleResults| -> Vec<(String, Vec<String>)> {
+    let found = |module: &ModuleChecks| -> Vec<(String, Vec<String>)> {
         let label = |label: &diagnostics::Label| {
             let module = label.file.path.rsplit('/').next().unwrap_or_default();
             format!(

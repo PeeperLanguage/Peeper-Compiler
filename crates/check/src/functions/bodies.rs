@@ -248,8 +248,9 @@ impl Checker<'_> {
         let module = self.current_module().index();
         let ran = &mut self.module_checks[module].ran_modules;
         for copy in reached {
-            if !ran.contains(&copy.definition.module) {
-                ran.push(copy.definition.module);
+            let path = &self.modules[copy.definition.module.index()].ast.file.path;
+            if !ran.contains(path) {
+                ran.push(path.clone());
             }
         }
         let ty = self.copy_type(function, span);

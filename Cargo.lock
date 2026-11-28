@@ -104,7 +104,6 @@ dependencies = [
  "check",
  "diagnostics",
  "eval",
- "flow",
  "lower",
  "model",
  "parser",

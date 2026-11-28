@@ -1,17 +1,18 @@
 //! What a module's check reads of other modules, and what other modules can
-//! read of it, each by a key that outlives a compile (`SummaryKey`). A
-//! compile reuses a module whose reads all find the fingerprints they found
-//! before (docs/compile-at-scale.md 6.3).
+//! read of it, each by a key that outlives a compile (`SummaryKey`), and the
+//! rule by which a compile reuses a module's check: its reads all find the
+//! fingerprints they found before (docs/compile-at-scale.md 6.3).
 //!
 //! A read is recorded for the table in use: a copy of another module's
 //! generic, or a body run at compile time, is checked in the table of the
 //! module that uses it, so what it reads is that module's read.
 
-use std::collections::HashMap;
 use std::hash::DefaultHasher;
 use std::hash::Hash;
 use std::hash::Hasher;
+use std::sync::Arc;
 
+use diagnostics::Diagnostic;
 use model::DefId;
 use model::ModuleId;
 use model::entries;
@@ -19,67 +20,129 @@ use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Symbol;
 use rustc_hash::FxHashMap;
-use rustc_hash::FxHashSet;
 
 use crate::Checker;
+use crate::ModuleChecks;
 use crate::State;
 use crate::SummaryKey;
 use crate::base::scope;
 use crate::base::scope::Owner;
-
-/// What one module's check read of other modules.
-#[derive(Default)]
-pub(crate) struct Reads {
-    declarations: FxHashSet<DefId>,
-    /// Each name looked up, found or not.
-    names: FxHashMap<(ModuleId, Owner), FxHashSet<Box<str>>>,
-    /// Each list of names read whole, as "did you mean" does.
-    lists: FxHashSet<(ModuleId, Owner)>,
-}
+use crate::base::tables::OwnTable;
 
 impl Checker<'_> {
     /// Records that the table in use read the declaration `definition`.
     pub(crate) fn read_declaration(&mut self, definition: DefId) {
         if definition.module != self.table {
-            let reads = &mut self.module_checks[self.table.index()].reads;
-            reads.declarations.insert(definition);
+            let path = model::program::declared_path(self.modules, definition);
+            self.read(definition.module, SummaryKey::Declaration(path.into()));
         }
     }
 
-    /// Records that the table in use looked up `name` of `owner` in `module`.
+    /// Records that the table in use looked up `name` of `owner` in
+    /// `module`, found or not.
     pub(crate) fn read_name(&mut self, module: ModuleId, owner: Owner, name: &str) {
-        if module == self.table {
-            return;
-        }
-        let reads = &mut self.module_checks[self.table.index()].reads;
-        let names = reads.names.entry((module, owner)).or_default();
-        if !names.contains(name) {
-            names.insert(name.into());
+        if module != self.table {
+            self.read(module, SummaryKey::Name(self.owned(owner, name)));
         }
     }
 
-    /// Records that the table in use read every name of `owner` in `module`.
+    /// Records that the table in use read every name of `owner` in
+    /// `module`, as "did you mean" does.
     pub(crate) fn read_names(&mut self, module: ModuleId, owner: Owner) {
         if module != self.table {
-            let reads = &mut self.module_checks[self.table.index()].reads;
-            reads.lists.insert((module, owner));
+            self.read(module, SummaryKey::Names(self.owned(owner, "")));
         }
     }
 
-    /// What the check of `module` read of other modules, each with the
-    /// module it read.
-    pub fn reads(&self, module: ModuleId) -> Vec<(ModuleId, SummaryKey)> {
-        let reads = &self.module_checks[module.index()].reads;
-        let declarations = (reads.declarations.iter()).map(|&definition| {
-            let path = model::program::declared_path(self.modules, definition);
-            (definition.module, SummaryKey::Declaration(path.into()))
+    /// Records that the table in use read `key` of `module`, with the
+    /// fingerprint `module`'s summary gives it now: a module reads only
+    /// modules before it, whose summaries are done.
+    fn read(&mut self, module: ModuleId, key: SummaryKey) {
+        let (earlier, rest) = self.module_checks.split_at_mut(self.table.index());
+        let read = (earlier.get(module.index())).expect("a module reads only modules before it");
+        let reads = &mut rest[0].reads;
+        let path = &read.file.path;
+        if !reads.contains_key(path) {
+            reads.insert(path.clone(), FxHashMap::default());
+        }
+        let keys = reads.get_mut(path).expect("inserted above");
+        keys.entry(key)
+            .or_insert_with_key(|key| read.summary.get(key).copied());
+    }
+
+    /// Takes `previous`, the check of `module` in a compile before, in place
+    /// of this compile's, when it still holds: the module's text is the
+    /// same, each of its reads finds the fingerprint it found, and the
+    /// modules whose bodies its constants ran and whose files its
+    /// diagnostics point into are reused. Its type table comes too when
+    /// `table_kept`: while it and every module before it have the places
+    /// they had then, by which the table names modules and declarations.
+    /// Gives whether it did. Asked once each module before it is done.
+    pub fn reuse(
+        &mut self,
+        module: ModuleId,
+        mut previous: ModuleChecks,
+        table_kept: bool,
+    ) -> bool {
+        let index = module.index();
+        let file = &self.modules[index].ast.file;
+        // A file the loader kept is the same one, read again.
+        if !Arc::ptr_eq(&previous.file, file) && previous.file.text != file.text {
+            return false;
+        }
+        let place = |path: &str| (self.places.get(path)).filter(|place| place.index() < index);
+        // A reused module's summary is the one its readers found.
+        let reads_unchanged = previous.reads.iter().all(|(path, read)| {
+            place(path).is_some_and(|place| {
+                let checks = &self.module_checks[place.index()];
+                checks.reused
+                    || (read.iter())
+                        .all(|(key, fingerprint)| checks.summary.get(key) == fingerprint.as_ref())
+            })
         });
-        let names = reads.names.iter().flat_map(|(&(read, owner), names)| {
-            (names.iter()).map(move |name| (read, SummaryKey::Name(self.owned(owner, name))))
+        // A constant's value depends on the bodies it ran, and a diagnostic
+        // on the text of each file it points into.
+        let reused = |path: &String| {
+            *path == file.path
+                || place(path).is_some_and(|place| self.module_checks[place.index()].reused)
+        };
+        let pointed = previous.diagnostics.iter().flat_map(|diagnostic| {
+            let fixes = diagnostic.notes.iter().flat_map(|note| note.fixes());
+            let labels = diagnostic.labels.iter().map(|label| &label.file);
+            labels.chain(fixes.map(|fix| &fix.file))
         });
-        let lists = (reads.lists.iter())
-            .map(|&(read, owner)| (read, SummaryKey::Names(self.owned(owner, ""))));
-        declarations.chain(names).chain(lists).collect()
+        let others_reused = (previous.ran_modules.iter())
+            .chain(pointed.map(|file| &file.path))
+            .all(reused);
+        if !reads_unchanged || !others_reused {
+            return false;
+        }
+        previous.file = file.clone();
+        previous.reused = true;
+        if !table_kept {
+            previous.own_table = OwnTable::new(self.modules[index].entries.len());
+        }
+        self.module_checks[index] = previous;
+        self.reuse_table(module);
+        true
+    }
+
+    /// Finishes the check of `module`, its bodies checked: what other
+    /// modules can read of it (`summary`). What it found again that a
+    /// module before it reported is dropped: a copy of another module's
+    /// function finds what that function's own body reported there.
+    pub fn finish_module(&mut self, module: ModuleId) {
+        let summary = self.summary(module);
+        let (earlier, rest) = self.module_checks.split_at_mut(module.index());
+        let checks = &mut rest[0];
+        checks.summary = summary;
+        let reported = |diagnostic: &Diagnostic| {
+            let mut earlier = earlier.iter().flat_map(|module| &module.diagnostics);
+            earlier.any(|earlier| earlier.reports_same(diagnostic))
+        };
+        checks
+            .diagnostics
+            .retain(|diagnostic| !reported(diagnostic));
     }
 
     /// What other modules can read of `module`, each with a fingerprint
@@ -87,9 +150,9 @@ impl Checker<'_> {
     /// are checked, while its table is in use. A name declared again keeps
     /// its first meaning, as a lookup finds it; a name of a declaration
     /// changes with it.
-    pub fn summary(&self, module: ModuleId) -> HashMap<SummaryKey, u64> {
+    fn summary(&self, module: ModuleId) -> FxHashMap<SummaryKey, u64> {
         let modules = self.modules;
-        let mut summary = HashMap::new();
+        let mut summary = FxHashMap::default();
         for index in 0..modules[module.index()].entries.len() {
             let definition = DefId {
                 module,

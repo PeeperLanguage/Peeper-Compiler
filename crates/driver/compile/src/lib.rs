@@ -3,26 +3,19 @@
 //! function. What each declaration's check finds is kept in `check::Checker`,
 //! so a declaration is checked the first time anything needs it.
 //!
-//! A compile can reuse what the previous one found: a module whose text is
-//! unchanged, and whose check's reads of other modules find what they found
-//! before (`Checker::reads`, `Checker::summary`), keeps its diagnostics, and
-//! its bodies are not checked again. Each module's source file, summary,
-//! reads, diagnostics and loan summaries are kept between compiles, and its
-//! type table with what its check found there while the modules up to it
-//! keep their places; THIR and MIR are rebuilt.
+//! A compile can reuse what the previous one found: each module's check
+//! (`check::ModuleChecks`) is kept, and the next compile takes it in place
+//! of checking the module again while it still holds (`Checker::reuse`).
+//! THIR and MIR are rebuilt.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use check::Checker;
-use check::KeptTable;
-use check::State;
-use check::SummaryKey;
+use check::ModuleChecks;
 use diagnostics::Diagnostic;
 use eval::interpreter::Failure;
 use eval::interpreter::program::Stream;
 use eval::interpreter::program::Written;
-use flow::loans::LoanSummary;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
@@ -44,7 +37,7 @@ use tree::ast;
 /// What a compile found, kept for the next compile of the same program.
 #[derive(Default)]
 pub struct Results {
-    modules: Vec<ModuleResults>, // in the program's order
+    modules: Vec<ModuleChecks>, // in the program's order
     /// The program's `main` and whether it gives the exit code, found by
     /// `run` for an entry module with no error in the program.
     entry_point: Option<(DefId, bool)>,
@@ -68,46 +61,6 @@ impl Results {
     pub fn reused(&self) -> impl Iterator<Item = &SourceFile> {
         let reused = self.modules.iter().filter(|module| module.reused);
         reused.map(|module| &*module.file)
-    }
-}
-
-/// What a compile found in one module, kept for the next compile.
-struct ModuleResults {
-    file: Arc<SourceFile>, // its path tells the module's entry in the next compile
-    summary: HashMap<SummaryKey, u64>,
-    /// What its check read of each module before it, by that module's path:
-    /// the fingerprint each key had, `None` when it named nothing.
-    reads: HashMap<String, Vec<(SummaryKey, Option<u64>)>>,
-    /// From building its scope, then checking it. Kept per module, not for
-    /// the whole program, so the next compile can keep an unchanged module's
-    /// and check only the others. Loading's errors are one list for the
-    /// whole program (`model::program::Program`), since every load is done anew.
-    diagnostics: Vec<Diagnostic>,
-    reused: bool, // kept from the previous compile, not checked
-    /// The files of the modules whose functions its constants ran at compile
-    /// time (`Checker::ran_modules`): it is reused only if they are.
-    ran_modules: Vec<String>,
-    /// Its functions' loan summaries (`ModuleChecks::loan_summaries`): a
-    /// reused module's bodies are not checked, and its callers need them.
-    loan_summaries: Vec<State<Option<LoanSummary>>>,
-    /// Holds the program's places of modules (`ModuleId`) and of their
-    /// declarations (`DefId`), of the modules up to it.
-    table: Option<KeptTable>,
-}
-
-impl ModuleResults {
-    /// Nothing found yet in the module read from `file`.
-    fn new(file: Arc<SourceFile>) -> ModuleResults {
-        ModuleResults {
-            file,
-            summary: HashMap::new(),
-            reads: HashMap::new(),
-            diagnostics: Vec::new(),
-            reused: false,
-            ran_modules: Vec::new(),
-            loan_summaries: Vec::new(),
-            table: None,
-        }
     }
 }
 
@@ -283,153 +236,72 @@ pub fn run(
     }
     let modules = program.modules.as_slice();
     let mut checker = Checker::new(modules, target, options.record_facts);
-    let mut results: Vec<ModuleResults> = modules
-        .iter()
-        .map(|module| ModuleResults::new(module.ast.file.clone()))
-        .collect();
-    // A kept table is good while its module and every module before it
-    // keep their places.
-    let kept_places = (previous.modules.iter().zip(modules))
+    // A kept type table is good while its module and every module before it
+    // keep their places; the rest are found by path.
+    let mut kept_in_place = previous.modules;
+    let kept_places = (kept_in_place.iter().zip(modules))
         .take_while(|(cached, module)| cached.file.path == module.ast.file.path)
         .count();
-    let mut previous: HashMap<String, ModuleResults> = previous
-        .modules
-        .into_iter()
+    let mut moved: HashMap<String, ModuleChecks> = (kept_in_place.drain(kept_places..))
         .map(|cached| (cached.file.path.clone(), cached))
         .collect();
-    let place_of: HashMap<&str, usize> = (modules.iter().enumerate())
-        .map(|(index, module)| (module.ast.file.path.as_str(), index))
-        .collect();
+    let mut kept_in_place = kept_in_place.into_iter();
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
     for (index, module) in modules.iter().enumerate() {
         let id = ModuleId::from_index(index);
-        // A module reads only modules before it, which are done. A reused
-        // one's summary is the one the reads found: a module is reused only
-        // while its reads find the summaries of the modules before it.
-        let reads_unchanged = |cached: &ModuleResults| {
-            cached.reads.iter().all(|(path, read)| {
-                let done = place_of.get(path.as_str()).filter(|&&place| place < index);
-                done.is_some_and(|&place| {
-                    let summary = &results[place].summary;
-                    results[place].reused
-                        || (read.iter())
-                            .all(|(key, fingerprint)| summary.get(key) == fingerprint.as_ref())
-                })
-            })
+        let table_kept = index < kept_places;
+        let cached = if table_kept {
+            kept_in_place.next()
+        } else {
+            moved.remove(&module.ast.file.path)
         };
-        let cached = previous.remove(&module.ast.file.path);
-        // A constant's value depends on the bodies it ran, and a diagnostic
-        // on the text of each file it points into, whose modules come before
-        // (each was imported, by it or by one of those).
-        let others_unchanged = |cached: &ModuleResults| {
-            let reused = |path: &String| {
-                *path == module.ast.file.path
-                    || results
-                        .iter()
-                        .any(|done| done.file.path == *path && done.reused)
-            };
-            let pointed = cached.diagnostics.iter().flat_map(|diagnostic| {
-                let fixes = diagnostic.notes.iter().flat_map(|note| note.fixes());
-                let labels = diagnostic.labels.iter().map(|label| &label.file);
-                labels.chain(fixes.map(|fix| &fix.file))
-            });
-            let pointed = pointed.map(|file| &file.path);
-            cached.ran_modules.iter().chain(pointed).all(reused)
-        };
-        let mut reused = cached.filter(|cached| {
-            cached.file.text == module.ast.file.text
-                && reads_unchanged(cached)
-                && others_unchanged(cached)
-        });
-        if let Some(table) = reused
-            .as_mut()
-            .filter(|_| index < kept_places)
-            .and_then(|cached| cached.table.take())
-        {
-            checker.reuse_table(id, table);
-        }
-        checker.use_table(id);
-        // A `*T` only names `T`, so each module's structs are complete before
-        // any body or constant, reused or not, goes through a pointer to one.
-        let tree = &module.ast;
-        for (position, declaration) in tree.declarations().enumerate() {
-            if let ast::Decl::Type(written) | ast::Decl::Alias(written) = tree.decls[declaration] {
-                let definition = DefId {
-                    module: id,
-                    index: position as u32,
-                };
-                checker.declared_type(definition, written.name.span);
+        let reused = cached.is_some_and(|cached| checker.reuse(id, cached, table_kept));
+        // A kept table holds what each type declaration declares.
+        if !(reused && table_kept) {
+            checker.use_table(id);
+            // A `*T` only names `T`, so each module's structs are complete
+            // before any body or constant, reused or not, goes through a
+            // pointer to one.
+            let tree = &module.ast;
+            for (position, declaration) in tree.declarations().enumerate() {
+                if let ast::Decl::Type(written) | ast::Decl::Alias(written) =
+                    tree.decls[declaration]
+                {
+                    let definition = DefId {
+                        module: id,
+                        index: position as u32,
+                    };
+                    checker.declared_type(definition, written.name.span);
+                }
             }
         }
-        if let Some(mut cached) = reused {
-            let checks = &mut checker.module_checks[index];
-            checks.loan_summaries = std::mem::take(&mut cached.loan_summaries);
-            results[index] = ModuleResults {
-                file: module.ast.file.clone(),
-                reused: true,
-                ..cached
-            };
-            continue;
-        }
-        compile_module(
-            &mut checker,
-            id,
-            &mut thir,
-            options.record_facts,
-            use_output,
-        );
-        let mut reads: HashMap<String, Vec<(SummaryKey, Option<u64>)>> = HashMap::new();
-        for (read, key) in checker.reads(id) {
-            assert!(
-                read.index() < index,
-                "a module reads only modules before it"
+        if !reused {
+            compile_module(
+                &mut checker,
+                id,
+                &mut thir,
+                options.record_facts,
+                use_output,
             );
-            let earlier = &results[read.index()];
-            let fingerprint = earlier.summary.get(&key).copied();
-            (reads.entry(earlier.file.path.clone()).or_default()).push((key, fingerprint));
+            checker.finish_module(id);
         }
-        let found = &mut results[index];
-        found.summary = checker.summary(id);
-        found.reads = reads;
-        let checked = &mut checker.module_checks[index];
-        found.diagnostics = std::mem::take(&mut checked.diagnostics);
-        // A copy of another module's function finds again what that
-        // function's own body reported there.
-        let (earlier, found) = results.split_at_mut(index);
-        let found = &mut found[0];
-        let reported = |diagnostic: &Diagnostic| {
-            let mut earlier = earlier.iter().flat_map(|module| &module.diagnostics);
-            earlier.any(|earlier| earlier.reports_same(diagnostic))
-        };
-        found.diagnostics.retain(|diagnostic| !reported(diagnostic));
-        let ran = checked.ran_modules.iter();
-        found.ran_modules = ran
-            .map(|ran| modules[ran.index()].ast.file.path.clone())
-            .collect();
     }
     let mut entry_point = None;
     // A syntax error is the loader's, so the loader's errors count too.
     if let Some(entry) = program.entry.filter(|_| options.require_main)
         && !program.diagnostics.iter().any(Diagnostic::is_error)
-        && !results
-            .iter()
-            .flat_map(|found| &found.diagnostics)
+        && !(checker.module_checks.iter())
+            .flat_map(|checks| &checks.diagnostics)
             .any(Diagnostic::is_error)
     {
         match find_entry_point(&mut checker, entry) {
             Ok(found) => entry_point = Some(found),
-            Err(error) => results[entry.index()].diagnostics.push(error),
+            Err(error) => checker.module_checks[entry.index()].diagnostics.push(error),
         }
     }
-    for (found, checks) in results.iter_mut().zip(&mut checker.module_checks) {
-        found.loan_summaries = std::mem::take(&mut checks.loan_summaries);
-    }
-    for (found, table) in results.iter_mut().zip(checker.into_tables()) {
-        found.table = Some(table);
-    }
     Results {
-        modules: results,
+        modules: checker.into_module_checks(),
         entry_point,
     }
 }

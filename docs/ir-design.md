@@ -336,16 +336,20 @@ checks only modules that looked up its name; adding one before them moves
 the rest, and checks the modules that read those. Bodies are not part of a summary, so a module whose
 constants ran functions at compile time also remembers those functions'
 modules, and is reused only if each of them was
-(`Checker::ran_modules`): such a constant's value, and an error pointing into
-the function's file, depend on the function's body.
+(`ModuleChecks::ran_modules`): such a constant's value, and an error pointing
+into the function's file, depend on the function's body.
 
-The source, the summary, the reads, the diagnostics and the loan summaries
-are kept between compiles, and each module's type table with what its check
-found there (`check::KeptTable`). A reused module takes its table back, so
-nothing of it is checked again, while it and every module before it keep
-their places in the program's order: the table names modules and
-declarations by their places, and a declaration that moved has changed the
-fingerprint of every read of it. THIR and MIR are rebuilt. Spans stay
+What checking a module found is one value, kept between compiles
+(`check::ModuleChecks`): its source, summary, reads, diagnostics, loan
+summaries, and its type table with what its check found there. The checker
+decides reuse (`Checker::reuse`) and takes the kept value whole; the driver
+only orders the modules. A reused module keeps its table, so nothing of it
+is checked again, while it and every module before it keep their places in
+the program's order: the table names modules and declarations by their
+places, and a declaration that moved has changed the fingerprint of every
+read of it. Without its table, its declarations are checked again as others
+ask for them, and what that finds is not reported again. THIR and MIR are
+rebuilt. Spans stay
 absolute: a module is redone whole. A diagnostic
 may point into another module's file (where a type is declared, the function
 a constant ran), so a module is also reused only if each module its
