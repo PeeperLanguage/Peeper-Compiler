@@ -605,7 +605,8 @@ impl Checker<'_> {
                 // was reported by `project`'s `module_names`.
                 ast::Type::Owner => {
                     let frame = self.stack.last().expect("a declaration is being checked");
-                    let declaration = self.declaration(frame.definition);
+                    let (definition, given) = (frame.definition, frame.arguments);
+                    let declaration = self.declaration(definition);
                     let (owner, owner_parameters) = match declaration {
                         ast::Decl::Function(ast::Function {
                             owner: Some(owner),
@@ -615,7 +616,7 @@ impl Checker<'_> {
                         // An interface's method: `self` is the interface.
                         ast::Decl::Type(_) => {
                             return self.types.intern(Type::Named {
-                                definition: frame.definition,
+                                definition,
                                 arguments: ConstArguments::NONE,
                             });
                         }
@@ -632,7 +633,7 @@ impl Checker<'_> {
                     // `Box<T>` in `fn Box<T>::name`: its arguments are
                     // what the copy is given for the owner's parameters,
                     // which come first (`copy_parameters`).
-                    let given = self.types.arguments(frame.arguments)[..owner_parameters].to_vec();
+                    let given = self.types.arguments(given)[..owner_parameters].to_vec();
                     let arguments = self.types.const_arguments(&given);
                     return self.types.intern(Type::Named {
                         definition: owner,

@@ -6,13 +6,19 @@
 //! `declaration`).
 //! Entries hold places in the module's file (`ast.file`), not text.
 
+use std::hash::Hash;
+use std::hash::Hasher;
+
 use rustc_hash::FxHashMap;
+use source::SourceFile;
 use source::Span;
 use tree::ast::Ident;
 
 /// What other modules and later phases read of one declaration.
 pub struct Entry {
     pub name: Ident,
+    /// All of its text, which another module's copy of it is made from.
+    pub declaration: Span,
     /// What a copy of it is made for, in order (`program::copy_parameters`
     /// for a function, a type's `<T>`): where each that stands for a type
     /// is named, `None` for a `const` value.
@@ -53,7 +59,7 @@ pub struct FunctionEntry {
 }
 
 /// What a call gives one parameter of a function.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ParameterKind {
     /// A value, of the type the function's own type gives it.
     Value,
@@ -143,5 +149,37 @@ impl Entry {
     /// Whether it is a `#[builtin]` function.
     pub fn is_builtin(&self) -> bool {
         matches!(&self.kind, EntryKind::Function(function) if function.runs == Runs::Builtin)
+    }
+
+    /// Feeds what it holds to `hasher` by its text in `file`, not by its
+    /// places, which an edit before it moves.
+    pub fn hash_text<H: Hasher>(&self, file: &SourceFile, hasher: &mut H) {
+        let text = |names: &[Ident], hasher: &mut H| {
+            for name in names {
+                name.text(file).hash(hasher);
+            }
+        };
+        self.name.text(file).hash(hasher);
+        let parameters = self.copy_parameters.iter();
+        parameters
+            .map(|place| place.map(|span| file.slice(span)))
+            .for_each(|name| name.hash(hasher));
+        std::mem::discriminant(&self.kind).hash(hasher);
+        match &self.kind {
+            EntryKind::Function(function) => {
+                function.owner.map(|owner| owner.text(file)).hash(hasher);
+                std::mem::discriminant(&function.runs).hash(hasher);
+                if let Runs::C { symbol } = &function.runs {
+                    symbol.as_ref().ok().hash(hasher);
+                }
+                function.takes_self.hash(hasher);
+                function.parameters.hash(hasher);
+                function.owner_parameters.hash(hasher);
+                function.type_parameters.hash(hasher);
+            }
+            EntryKind::Struct { fields } => text(fields, hasher),
+            EntryKind::Interface { methods } => text(methods, hasher),
+            EntryKind::Enum | EntryKind::Alias | EntryKind::Constant => {}
+        }
     }
 }

@@ -6,4 +6,5 @@ pub(crate) mod locals;
 pub(crate) mod reporting;
 pub(crate) mod scope;
 pub(crate) mod stack;
+pub(crate) mod summary;
 pub(crate) mod tables;

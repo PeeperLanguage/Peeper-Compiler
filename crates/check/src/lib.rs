@@ -93,11 +93,27 @@ pub struct ModuleChecks {
     /// whose bodies no interface holds.
     pub ran_modules: Vec<ModuleId>,
     facts: FxHashMap<DefId, Vec<Fact>>,
+    reads: base::summary::Reads,
     pub diagnostics: Vec<Diagnostic>,
     /// By declaration place; `Done(None)` when no summary will come (no
     /// body, or an error first). A compile that reuses the module puts
     /// them back.
     pub loan_summaries: Vec<State<Option<LoanSummary>>>,
+}
+
+/// What a module's check can read of another module, named so that it
+/// outlives a compile (`Checker::summary`, `Checker::reads`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SummaryKey {
+    /// A declaration, by its path: `Point`, `Point::Sum`.
+    Declaration(Box<str>),
+    /// What a name stands for, or that nothing does: `utils`, `Point::Sum`.
+    Name(Box<str>),
+    /// Every name of the module (``) or of a type's functions (`Point::`).
+    Names(Box<str>),
+    /// The order of the module's declarations, by which an editor's facts
+    /// name them.
+    Order,
 }
 
 /// Where the check of one declaration is.
@@ -125,6 +141,7 @@ impl<'p> Checker<'p> {
                     own_table: base::tables::OwnTable::new(declarations, parked),
                     ran_modules: Vec::new(),
                     facts: FxHashMap::default(),
+                    reads: base::summary::Reads::default(),
                     diagnostics: Vec::new(),
                     loan_summaries: vec![State::NotStarted; declarations],
                 }

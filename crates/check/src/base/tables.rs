@@ -161,6 +161,7 @@ impl Checker<'_> {
         on_cycle: T,
         check: fn(&mut Self, DefId) -> T,
     ) -> T {
+        self.read_declaration(definition);
         let (module, index) = (definition.module.index(), definition.index as usize);
         let own = &mut self.module_checks[module].own_table;
         if let State::Done(result) = &results(own)[index] {
@@ -253,6 +254,9 @@ impl Checker<'_> {
         }
         if let Some(&brought) = self.table_work.brought.get(&(from, ty)) {
             return brought;
+        }
+        if let Some(definition) = self.parked_types(from).written(ty).definition() {
+            self.read_declaration(definition);
         }
         let source = self.parked_types(from);
         let is_copy =
@@ -347,6 +351,7 @@ impl Checker<'_> {
                 })
             }
             semantic_types::Type::Alias { definition, real } => {
+                self.read_declaration(definition);
                 let real = self.bring_in(from, real, used_at);
                 self.types
                     .intern(semantic_types::Type::Alias { definition, real })
@@ -394,6 +399,7 @@ impl Checker<'_> {
                     else {
                         return self.bring_in(from, target, used_at);
                     };
+                    self.read_declaration(definition);
                     let arguments = self.bring_in_arguments(from, arguments, used_at);
                     self.types.intern(semantic_types::Type::Named {
                         definition,

@@ -321,20 +321,23 @@ Owner's choice (2026-10-17): reuse per module, as Go's and Zig's caches do, not
 per declaration. `compile::run` takes the previous compile's `Results` and
 gives new ones; the command line passes `Results::default()`, so a cold
 compile pays nothing extra. A module is not checked again when its text is
-unchanged and the interface of each module it imports (the prelude included)
-is unchanged: it keeps its diagnostics. A module's interface is a hash of what
-other modules see: its imports with their interfaces, and each declaration's
-kind, name, and type or constant value. A type is hashed by structure down to
-named types, which it hashes by module and name; a struct's fields are in the
-interface of its own module, and the import hashes carry a change in them to
-every module that could see it, through however many others. Editing a
-signature therefore checks every module downstream, used or not. Bodies are
-not part of it, so a module whose constants ran functions at compile time also remembers those
-functions' modules, and is reused only if each of them was
+unchanged and each thing its check read of another module (the prelude
+included) is unchanged: it keeps its diagnostics. The checker records what it
+reads where it reads it (`check/src/base/summary.rs`): a declaration it asks
+for or brings in through a type, a name it looks up, found or not, and a list
+of names "did you mean" reads. Each is kept by a key that outlives a compile
+(`SummaryKey`: a declaration by its path, `Point::Sum`) with the fingerprint
+its module's summary gave it. A declaration's fingerprint hashes its entry,
+its checked type, value or members, and a function's loan summary; another
+declaration it names is hashed by module and name, so a change in it reaches
+only the modules that read it. Adding a function checks only modules that
+looked up its name. Bodies are not part of a summary, so a module whose
+constants ran functions at compile time also remembers those functions'
+modules, and is reused only if each of them was
 (`Checker::ran_modules`): such a constant's value, and an error pointing into
 the function's file, depend on the function's body.
 
-Only the source, the interface hash and the diagnostics are kept between
+Only the source, the summary, the reads and the diagnostics are kept between
 compiles. Ids, types, THIR and MIR are rebuilt, since their numbering shifts
 with every edit. Spans stay absolute: a module is redone whole. A diagnostic
 may point into another module's file (where a type is declared, the function

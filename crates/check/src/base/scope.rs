@@ -18,6 +18,7 @@ use model::semantic_types::ConstArgument;
 use model::semantic_types::TypeId;
 use model::thir::FactKind;
 use model::thir::Symbol;
+use rustc_hash::FxHashMap;
 use source::Span;
 use tree::ast;
 
@@ -43,53 +44,29 @@ impl Owner {
 }
 
 impl<'p> Checker<'p> {
-    /// What `name` of `owner` stands for in `module` alone: an import, then
-    /// a declaration, of the module's own names; a function of a type.
-    pub(crate) fn name_in(&self, module: ModuleId, owner: Owner, name: &str) -> Option<Symbol> {
-        let names = &self.modules[module.index()].names;
-        match owner {
-            Owner::Module => (self.imports_of(module))
-                .find(|&(imported, _)| imported == name)
-                .map(|(_, symbol)| symbol)
-                .or_else(|| {
-                    let &index = names.declarations.get(name)?;
-                    Some(self.declared_symbol(module, index))
-                }),
-            Owner::Type(owner) => {
-                let &index = names.functions.get(&owner.index)?.get(name)?;
-                Some(Symbol::Function(DefId { module, index }))
-            }
-        }
+    /// What `name` of `owner` stands for in `module` alone (`name_of`),
+    /// read for the table in use (`read_name`).
+    pub(crate) fn name_in(&mut self, module: ModuleId, owner: Owner, name: &str) -> Option<Symbol> {
+        self.read_name(module, owner, name);
+        name_of(self.modules, module, owner, name)
     }
 
-    /// Every name of `owner` in `module` with what it stands for, in no
-    /// order.
+    /// Every name of `owner` in `module` with what it stands for (`names_of`),
+    /// read for the table in use (`read_names`).
     pub(crate) fn names_in(
-        &self,
+        &mut self,
         module: ModuleId,
         owner: Owner,
-    ) -> Box<dyn Iterator<Item = (&'p str, Symbol)> + '_> {
-        let names = &self.modules[module.index()].names;
-        match owner {
-            Owner::Module => {
-                let declared = (names.declarations.iter())
-                    .map(move |(name, &index)| (&**name, self.declared_symbol(module, index)));
-                Box::new(self.imports_of(module).chain(declared))
-            }
-            Owner::Type(owner) => {
-                let functions = names.functions.get(&owner.index).into_iter().flatten();
-                Box::new(functions.map(move |(name, &index)| {
-                    (&**name, Symbol::Function(DefId { module, index }))
-                }))
-            }
-        }
+    ) -> impl Iterator<Item = (&'p str, Symbol)> + use<'p> {
+        self.read_names(module, owner);
+        names_of(self.modules, module, owner)
     }
 
     /// The type the module being checked declares as `name`, which can have
     /// functions (`fn Point::name`, `Entry::is_type`); `None` for any other
     /// name. A type here is always this module's: imports bring in modules,
     /// and the prelude is not copied in.
-    pub(crate) fn owner_named(&self, name: &str) -> Option<DefId> {
+    pub(crate) fn owner_named(&mut self, name: &str) -> Option<DefId> {
         match self.name_in(self.current_module(), Owner::Module, name) {
             Some(Symbol::Type(definition))
                 if model::program::entry(self.modules, definition).is_type() =>
@@ -108,27 +85,6 @@ impl<'p> Checker<'p> {
             .iter()
             .find(|import| import.kind == ImportKind::Prelude);
         prelude.map(|import| import.module)
-    }
-
-    /// The names `module`'s written imports bring in, with the modules.
-    fn imports_of(&self, module: ModuleId) -> impl Iterator<Item = (&'p str, Symbol)> + use<'p> {
-        let modules = self.modules;
-        let importer = &modules[module.index()];
-        (importer.imports.iter())
-            .filter_map(|import| Some((import.name()?, Symbol::Module(import.module))))
-    }
-
-    /// What the declaration at `index` of `module` stands for by its name.
-    fn declared_symbol(&self, module: ModuleId, index: u32) -> Symbol {
-        let definition = DefId { module, index };
-        match model::program::entry(self.modules, definition).kind {
-            entries::EntryKind::Function(_) => Symbol::Function(definition),
-            entries::EntryKind::Constant => Symbol::Constant(definition),
-            entries::EntryKind::Struct { .. }
-            | entries::EntryKind::Interface { .. }
-            | entries::EntryKind::Enum
-            | entries::EntryKind::Alias => Symbol::Type(definition),
-        }
     }
 
     /// What `name` stands for at the top level: a type parameter of the
@@ -156,11 +112,12 @@ impl<'p> Checker<'p> {
         if let Some(builtin) = self.types.builtin(name) {
             return Some(Symbol::Builtin(builtin));
         }
-        let in_prelude = || {
-            self.name_in(self.prelude()?, Owner::Module, name)
-                .filter(|&symbol| self.prelude_shares(name, symbol))
-        };
-        (self.name_in(self.current_module(), Owner::Module, name)).or_else(in_prelude)
+        if let Some(symbol) = self.name_in(self.current_module(), Owner::Module, name) {
+            return Some(symbol);
+        }
+        let prelude = self.prelude()?;
+        (self.name_in(prelude, Owner::Module, name))
+            .filter(|&symbol| prelude_shares(self.modules, name, symbol))
     }
 
     /// What the path written as the type expression `path` stands for:
@@ -304,21 +261,92 @@ impl<'p> Checker<'p> {
 
     /// The names the module uses unqualified, with what each stands for: its
     /// scope's, then the prelude's exported ones.
-    pub(crate) fn visible_symbols(&self) -> impl Iterator<Item = (&str, Symbol)> {
-        let prelude =
-            (self.prelude().into_iter()).flat_map(|prelude| self.names_in(prelude, Owner::Module));
-        let exported = prelude.filter(|&(name, symbol)| self.prelude_shares(name, symbol));
+    pub(crate) fn visible_symbols(&mut self) -> impl Iterator<Item = (&'p str, Symbol)> + 'p {
+        let modules = self.modules;
+        let prelude = self
+            .prelude()
+            .map(|prelude| self.names_in(prelude, Owner::Module));
+        let exported = (prelude.into_iter().flatten())
+            .filter(move |&(name, symbol)| prelude_shares(modules, name, symbol));
         (self.names_in(self.current_module(), Owner::Module)).chain(exported)
     }
+}
 
-    /// Whether every module sees the prelude's `name`, which stands for
-    /// `symbol`: it is exported, or a `#[builtin]` function, which is part
-    /// of the language.
-    fn prelude_shares(&self, name: &str, symbol: Symbol) -> bool {
-        let builtin = |definition| model::program::entry(self.modules, definition).is_builtin();
-        model::program::is_exported(name)
-            || matches!(symbol, Symbol::Function(definition) if builtin(definition))
+/// The declarations `owner` holds in `module` of `modules` by name, each by
+/// its place: the module's own, or the type's functions.
+fn declared_names(
+    modules: &[model::program::Module],
+    module: ModuleId,
+    owner: Owner,
+) -> Option<&FxHashMap<Box<str>, u32>> {
+    let names = &modules[module.index()].names;
+    match owner {
+        Owner::Module => Some(&names.declarations),
+        Owner::Type(owner) => names.functions.get(&owner.index),
     }
+}
+
+/// What `name` of `owner` stands for in `module` of `modules` alone: an
+/// import, then a declaration, of the module's own names; a function of a
+/// type.
+fn name_of(
+    modules: &[model::program::Module],
+    module: ModuleId,
+    owner: Owner,
+    name: &str,
+) -> Option<Symbol> {
+    let mut imports = imports_of(modules, module, owner);
+    if let Some((_, symbol)) = imports.find(|&(imported, _)| imported == name) {
+        return Some(symbol);
+    }
+    let &index = declared_names(modules, module, owner)?.get(name)?;
+    Some(declared_symbol(modules, DefId { module, index }))
+}
+
+/// Every name of `owner` in `module` of `modules` with what it stands for,
+/// imports first, in no order otherwise; a name declared again, or an
+/// import's, comes once for each.
+pub(crate) fn names_of(
+    modules: &[model::program::Module],
+    module: ModuleId,
+    owner: Owner,
+) -> impl Iterator<Item = (&str, Symbol)> {
+    let declared = (declared_names(modules, module, owner).into_iter().flatten())
+        .map(move |(name, &index)| (&**name, declared_symbol(modules, DefId { module, index })));
+    imports_of(modules, module, owner).chain(declared)
+}
+
+/// The names `module`'s written imports bring in among the names of
+/// `owner`, with the modules: none among a type's functions.
+fn imports_of(
+    modules: &[model::program::Module],
+    module: ModuleId,
+    owner: Owner,
+) -> impl Iterator<Item = (&str, Symbol)> {
+    let imports = (owner == Owner::Module).then(|| modules[module.index()].imports.iter());
+    (imports.into_iter().flatten())
+        .filter_map(|import| Some((import.name()?, Symbol::Module(import.module))))
+}
+
+/// What the declaration `definition` of `modules` stands for by its name.
+fn declared_symbol(modules: &[model::program::Module], definition: DefId) -> Symbol {
+    match model::program::entry(modules, definition).kind {
+        entries::EntryKind::Function(_) => Symbol::Function(definition),
+        entries::EntryKind::Constant => Symbol::Constant(definition),
+        entries::EntryKind::Struct { .. }
+        | entries::EntryKind::Interface { .. }
+        | entries::EntryKind::Enum
+        | entries::EntryKind::Alias => Symbol::Type(definition),
+    }
+}
+
+/// Whether every module sees the prelude's `name`, which stands for
+/// `symbol`: it is exported, or a `#[builtin]` function, which is part of
+/// the language.
+fn prelude_shares(modules: &[model::program::Module], name: &str, symbol: Symbol) -> bool {
+    let builtin = |definition| model::program::entry(modules, definition).is_builtin();
+    model::program::is_exported(name)
+        || matches!(symbol, Symbol::Function(definition) if builtin(definition))
 }
 
 /// The name nearest to `name` (`nearest_name`): one of `first`, else one of
@@ -341,13 +369,13 @@ pub(crate) fn nearest<'d, 'f: 'd>(
 mod tests {
     use model::DefId;
     use model::ModuleId;
-    use model::machine::Machine;
     use model::program::Import;
     use model::program::ImportKind;
     use model::thir::Symbol;
 
     use super::Owner;
-    use crate::Checker;
+    use super::name_of;
+    use super::names_of;
     use crate::testing::module;
 
     #[test]
@@ -379,8 +407,7 @@ mod tests {
                 imports,
             ),
         ];
-        let checker = Checker::new(&modules, Machine::named("x86_64-linux").unwrap(), false);
-        let name = |name| checker.name_in(main, Owner::Module, name);
+        let name = |name| name_of(&modules, main, Owner::Module, name);
         assert_eq!(name("utils"), Some(Symbol::Module(utils)));
         let later = DefId {
             module: main,
@@ -388,7 +415,7 @@ mod tests {
         };
         assert_eq!(name("later"), Some(Symbol::Function(later)));
         assert_eq!(name("global"), None, "the prelude is not copied in");
-        let mut names: Vec<&str> = (checker.names_in(main, Owner::Module))
+        let mut names: Vec<&str> = (names_of(&modules, main, Owner::Module))
             .map(|(name, _)| name)
             .collect();
         names.sort_unstable();

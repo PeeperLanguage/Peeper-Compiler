@@ -3,20 +3,19 @@
 //! function. What each declaration's check finds is kept in `check::Checker`,
 //! so a declaration is checked the first time anything needs it.
 //!
-//! A compile can reuse what the previous one found: a module whose text and
-//! imported interfaces are unchanged keeps its diagnostics, and its bodies are
-//! not checked again. Only each module's source file, interface hash,
-//! diagnostics and loan summaries are kept between compiles; ids, types, THIR
-//! and MIR are rebuilt, since their numbering shifts.
+//! A compile can reuse what the previous one found: a module whose text is
+//! unchanged, and whose check's reads of other modules find what they found
+//! before (`Checker::reads`, `Checker::summary`), keeps its diagnostics, and
+//! its bodies are not checked again. Only each module's source file,
+//! summary, reads, diagnostics and loan summaries are kept between compiles;
+//! ids, types, THIR and MIR are rebuilt, since their numbering shifts.
 
 use std::collections::HashMap;
-use std::hash::DefaultHasher;
-use std::hash::Hash;
-use std::hash::Hasher;
 use std::sync::Arc;
 
 use check::Checker;
 use check::State;
+use check::SummaryKey;
 use diagnostics::Diagnostic;
 use eval::interpreter::Failure;
 use eval::interpreter::program::Stream;
@@ -73,14 +72,16 @@ impl Results {
 /// What a compile found in one module, kept for the next compile.
 struct ModuleResults {
     file: Arc<SourceFile>, // its path tells the module's entry in the next compile
-    interface: u64,        // a hash of what other modules see; set when the module is done
+    summary: HashMap<SummaryKey, u64>,
+    /// What its check read of each module before it, by that module's path:
+    /// the fingerprint each key had, `None` when it named nothing.
+    reads: HashMap<String, Vec<(SummaryKey, Option<u64>)>>,
     /// From building its scope, then checking it. Kept per module, not for
     /// the whole program, so the next compile can keep an unchanged module's
     /// and check only the others. Loading's errors are one list for the
     /// whole program (`model::program::Program`), since every load is done anew.
     diagnostics: Vec<Diagnostic>,
-    reused: bool,  // kept from the previous compile, not checked
-    changed: bool, // its interface differs from the previous compile's; set when it is done
+    reused: bool, // kept from the previous compile, not checked
     /// The files of the modules whose functions its constants ran at compile
     /// time (`Checker::ran_modules`): it is reused only if they are.
     ran_modules: Vec<String>,
@@ -94,10 +95,10 @@ impl ModuleResults {
     fn new(file: Arc<SourceFile>) -> ModuleResults {
         ModuleResults {
             file,
-            interface: 0,
+            summary: HashMap::new(),
+            reads: HashMap::new(),
             diagnostics: Vec::new(),
             reused: false,
-            changed: true,
             ran_modules: Vec::new(),
             loan_summaries: Vec::new(),
         }
@@ -250,8 +251,8 @@ pub struct Options {
 
 /// Checks every declaration of `program`, lowers each function to MIR and
 /// gives what it found. A module of `previous` (a compile of the same program
-/// for the same `target`, or `Results::default()`) whose text and
-/// whose imports' interfaces are unchanged keeps its diagnostics, and its
+/// for the same `target`, or `Results::default()`) whose text is unchanged
+/// and whose reads find what they found keeps its diagnostics, and its
 /// bodies are not checked again. What it checks goes to `use_output` in
 /// declaration order, module by module: each function with a body as soon as
 /// it is built, with its own facts when `options.record_facts`, then
@@ -285,6 +286,9 @@ pub fn run(
         .into_iter()
         .map(|cached| (cached.file.path.clone(), cached))
         .collect();
+    let place_of: HashMap<&str, usize> = (modules.iter().enumerate())
+        .map(|(index, module)| (module.ast.file.path.as_str(), index))
+        .collect();
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
     for (index, module) in modules.iter().enumerate() {
@@ -302,13 +306,21 @@ pub fn run(
                 checker.declared_type(definition, written.name.span);
             }
         }
-        // An import comes before its importer, so it is decided already.
-        let imports_unchanged = module
-            .imports
-            .iter()
-            .all(|import| !results[import.module.index()].changed);
+        // A module reads only modules before it, which are done. A reused
+        // one's summary is the one the reads found: a module is reused only
+        // while its reads find the summaries of the modules before it.
+        let reads_unchanged = |cached: &ModuleResults| {
+            cached.reads.iter().all(|(path, read)| {
+                let done = place_of.get(path.as_str()).filter(|&&place| place < index);
+                done.is_some_and(|&place| {
+                    let summary = &results[place].summary;
+                    results[place].reused
+                        || (read.iter())
+                            .all(|(key, fingerprint)| summary.get(key) == fingerprint.as_ref())
+                })
+            })
+        };
         let cached = previous.remove(&module.ast.file.path);
-        let previous_interface = cached.as_ref().map(|cached| cached.interface);
         // A constant's value depends on the bodies it ran, and a diagnostic
         // on the text of each file it points into, whose modules come before
         // (each was imported, by it or by one of those).
@@ -328,8 +340,8 @@ pub fn run(
             cached.ran_modules.iter().chain(pointed).all(reused)
         };
         if let Some(cached) = cached
-            && imports_unchanged
             && cached.file.text == module.ast.file.text
+            && reads_unchanged(&cached)
             && others_unchanged(&cached)
         {
             // What asking for its declarations found again is dropped.
@@ -337,7 +349,6 @@ pub fn run(
             results[index] = ModuleResults {
                 file: module.ast.file.clone(),
                 reused: true,
-                changed: false,
                 ..cached
             };
             continue;
@@ -349,10 +360,19 @@ pub fn run(
             options.record_facts,
             use_output,
         );
-        let interface = interface(&checker, id, &results);
+        let mut reads: HashMap<String, Vec<(SummaryKey, Option<u64>)>> = HashMap::new();
+        for (read, key) in checker.reads(id) {
+            assert!(
+                read.index() < index,
+                "a module reads only modules before it"
+            );
+            let earlier = &results[read.index()];
+            let fingerprint = earlier.summary.get(&key).copied();
+            (reads.entry(earlier.file.path.clone()).or_default()).push((key, fingerprint));
+        }
         let found = &mut results[index];
-        found.interface = interface;
-        found.changed = previous_interface != Some(interface);
+        found.summary = checker.summary(id);
+        found.reads = reads;
         let checked = &mut checker.module_checks[index];
         found.diagnostics = std::mem::take(&mut checked.diagnostics);
         // A copy of another module's function finds again what that
@@ -543,102 +563,6 @@ fn build_function(
         types: &checker.types,
         debug_types: &checker.debug_types.table,
     }));
-}
-
-/// Feeds `ty` to `hasher` by what it is (`Types::hash`): a declared type
-/// by its module's path and its name. What it holds is in the interface of
-/// the module declaring it (`interface`).
-fn hash_type(checker: &Checker, ty: TypeId, hasher: &mut DefaultHasher) {
-    let modules = checker.modules;
-    checker.types.hash(ty, hasher, |definition, hasher| {
-        modules[definition.module.index()].path.hash(hasher);
-        let (name, file) = model::program::declared_name(modules, definition);
-        name.text(file).hash(hasher);
-    });
-}
-
-/// A hash of what other modules see of `module`, once its declarations are
-/// checked: its imports, with their interfaces (`done`, by module) so a
-/// change reaches every module that can see it through a type, and each
-/// declaration's kind, name, and type, value or struct fields. Its bodies are
-/// not part of it, but a function's loan summary, which its callers' checks
-/// read, is.
-fn interface(checker: &Checker, id: ModuleId, done: &[ModuleResults]) -> u64 {
-    let modules = checker.modules;
-    let checked = &checker.module_checks[id.index()];
-    let module = &modules[id.index()];
-    let tree = &module.ast;
-    let mut hasher = DefaultHasher::new();
-    for import in &module.imports {
-        modules[import.module.index()].path.hash(&mut hasher);
-        done[import.module.index()].interface.hash(&mut hasher);
-        import.name().hash(&mut hasher);
-    }
-    for (index, declaration) in tree.declarations().enumerate() {
-        let decl = &tree.decls[declaration];
-        std::mem::discriminant(decl).hash(&mut hasher);
-        decl.name().text(&tree.file).hash(&mut hasher);
-        // Another module's use builds a copy of a generic function or type
-        // from its text, so the text is what that module sees.
-        if !module.entries[index].copy_parameters.is_empty() {
-            tree.file
-                .slice(tree.decls.span(declaration))
-                .hash(&mut hasher);
-        }
-        if let ast::Decl::Function(function) = decl {
-            function
-                .owner
-                .map(|owner| owner.text(&tree.file))
-                .hash(&mut hasher);
-            // Without a summary, as when the body has an error, callers lend
-            // what the signature names; once it has one they may lend less,
-            // so they are checked again.
-            let summary = match &checked.loan_summaries[index] {
-                State::Done(summary) => summary.as_ref(),
-                State::NotStarted => None,
-            };
-            summary.hash(&mut hasher);
-        }
-        let definition = DefId {
-            module: id,
-            index: index as u32,
-        };
-        if let Some(ty) = checker.checked_type(definition) {
-            hash_type(checker, ty, &mut hasher);
-            // `hash_type` stops at the name, so a struct's fields and an
-            // interface's methods are hashed here.
-            match (decl, &checker.types[ty]) {
-                (ast::Decl::Type(_), ty) if let Some(members) = ty.members() => {
-                    for (name, &field) in
-                        model::program::field_names(modules, members.definition).zip(members.fields)
-                    {
-                        name.hash(&mut hasher);
-                        hash_type(checker, field, &mut hasher);
-                    }
-                }
-                (
-                    ast::Decl::Type(_),
-                    Type::Interface {
-                        definition,
-                        methods,
-                    },
-                ) => {
-                    let declared = model::program::method_names(modules, *definition)
-                        .expect("an interface is declared with its methods");
-                    for (name, &signature) in declared.zip(methods) {
-                        name.hash(&mut hasher);
-                        hash_type(checker, signature, &mut hasher);
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some(Constant { ty, value }) = checker.checked_constant(definition) {
-            hash_type(checker, *ty, &mut hasher);
-            value.hash(&mut hasher);
-        }
-    }
-    hasher.finish()
 }
 
 #[cfg(test)]

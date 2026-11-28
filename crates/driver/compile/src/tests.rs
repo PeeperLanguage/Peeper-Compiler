@@ -888,9 +888,14 @@ fn a_function_moved_to_another_type_checks_its_importers() {
         format!("struct Point {{ x: i32 }}\nstruct Line {{ x: i32 }}\nfn {owner}::Make() {{}}")
     };
     let (point, line) = (utils("Point"), utils("Line"));
-    let (first, _) = recompile(&[("app:utils", &point), OTHER, MAIN], Results::default());
-    let (_, checked) = recompile(&[("app:utils", &line), OTHER, MAIN], first);
+    let main = (
+        "app:main",
+        "import \"app:utils\";\nfn main() { utils::Point::Make(); }",
+    );
+    let (first, _) = recompile(&[("app:utils", &point), main], Results::default());
+    let (second, checked) = recompile(&[("app:utils", &line), main], first);
     assert_eq!(checked, ["app:utils", "app:main"]);
+    assert_eq!(messages(&second), ["unknown name `Make` in type `Point`"]);
 }
 
 #[test]
@@ -901,10 +906,14 @@ fn a_struct_field_edit_checks_its_importers() {
         utils("struct Point { x: i64 }"),
         utils("struct Point { y: i64 }"),
     );
-    let (first, _) = recompile(&[("app:utils", &start), OTHER, MAIN], Results::default());
-    let (second, checked) = recompile(&[("app:utils", &retyped), OTHER, MAIN], first);
+    let main = (
+        "app:main",
+        "import \"app:utils\";\nfn main(point: utils::Point) {}",
+    );
+    let (first, _) = recompile(&[("app:utils", &start), main], Results::default());
+    let (second, checked) = recompile(&[("app:utils", &retyped), main], first);
     assert_eq!(checked, ["app:utils", "app:main"], "a field's type");
-    let (_, checked) = recompile(&[("app:utils", &renamed), OTHER, MAIN], second);
+    let (_, checked) = recompile(&[("app:utils", &renamed), main], second);
     assert_eq!(checked, ["app:utils", "app:main"], "a field's name");
 }
 
@@ -964,6 +973,128 @@ fn a_struct_field_edit_reaches_importers_through_a_pointer() {
     let (third, checked) = recompile(&[PRINTING, ("app:utils", &renamed), other, main], second);
     assert_eq!(checked, ["app:utils", "app:other", "app:main"]);
     assert_eq!(messages(&third), ["`Item` has no field `x`"]);
+}
+
+/// `main` reads the struct `maker::Make()` gives, which `point` declares and
+/// `main` never names, and its field and method. An edit of `point` that
+/// changes none of what a module read reuses that module; one that does
+/// checks it again, finding what a fresh compile finds.
+#[test]
+fn an_importer_is_checked_again_only_for_what_it_read() {
+    let point = |fields: &str, made: &str, get: &str, extra: &str| {
+        format!(
+            "struct Point {{ {fields} }}
+            fn New() -> Point {{ return Point.{{ {made} }}; }}
+            {get}
+            {extra}"
+        )
+    };
+    let get = "fn Point::Get(&self) -> i32 { return self.y; }";
+    let start = point("x: i32, y: i32", "x = 1, y = 2", get, "");
+    let added = point("x: i32, y: i32", "x = 1, y = 2", get, "fn Unused() {}");
+    let retyped = point("x: i64, y: i32", "x = 1, y = 2", get, "");
+    let deleted = point("y: i32", "y = 2", get, "");
+    let static_get = "fn Point::Get(p: &Point) -> i32 { return p.y; }";
+    let made_static = point("x: i32, y: i32", "x = 1, y = 2", static_get, "");
+    let maker = (
+        "app:maker",
+        "import \"app:point\";\nfn Make() -> point::Point { return point::New(); }",
+    );
+    let main = (
+        "app:main",
+        "import \"app:maker\";\nfn main() { let p = maker::Make(); let x = p.x; let got = p.Get(); }",
+    );
+    let edits = [
+        (&added, vec!["app:point"]),
+        (&retyped, vec!["app:point", "app:maker", "app:main"]),
+        (&deleted, vec!["app:point", "app:maker", "app:main"]),
+        (&made_static, vec!["app:point", "app:main"]),
+    ];
+    for (edited, expected) in edits {
+        let (first, _) = recompile(&[("app:point", &start), maker, main], Results::default());
+        let program = [("app:point", edited.as_str()), maker, main];
+        let (second, checked) = recompile(&program, first);
+        assert_eq!(checked, expected, "{edited}");
+        let (fresh, _) = recompile(&program, Results::default());
+        assert_eq!(messages(&second), messages(&fresh), "{edited}");
+    }
+}
+
+/// An editor's facts name another module's declarations by their places, so
+/// a module whose facts name one is checked again when a declaration is
+/// added before it, though nothing it read changed; a body edit keeps the
+/// places, and a compile for no editor keeps the module either way.
+#[test]
+fn an_editor_checks_again_what_names_a_moved_declaration() {
+    let main = (
+        "app:main",
+        "import \"app:utils\";\nfn main(point: utils::Point) {}",
+    );
+    let start = ("app:utils", "struct Point { x: i32 }\nfn Other() {}");
+    let body = (
+        "app:utils",
+        "struct Point { x: i32 }\nfn Other() { let a = 1; }",
+    );
+    let added = (
+        "app:utils",
+        "fn Added() {}\nstruct Point { x: i32 }\nfn Other() {}",
+    );
+    let compile = |modules: &[(&str, &str)], previous: Results, record_facts: bool| {
+        let loaded = load(modules);
+        let results = run(
+            &loaded,
+            x86_64(),
+            previous,
+            Options {
+                record_facts,
+                ..Options::default()
+            },
+            &mut |_| {},
+        );
+        let reused = results.reused().map(|file| file.path.clone());
+        let reused = reused.collect::<Vec<String>>();
+        (results, reused)
+    };
+    let main_path = "/peeper-build-test/src/main.peep".to_owned();
+    for (edited, record_facts, main_reused) in [
+        (added, true, false),
+        (body, true, true),
+        (added, false, true),
+    ] {
+        let (first, _) = compile(&[start, main], Results::default(), record_facts);
+        let (_, reused) = compile(&[edited, main], first, record_facts);
+        assert_eq!(
+            reused.contains(&main_path),
+            main_reused,
+            "{edited:?} {record_facts}"
+        );
+    }
+}
+
+/// A name another module looks up and misses, and the list of names its
+/// "did you mean" reads, are what it read too: a name added checks it again.
+#[test]
+fn a_name_added_checks_the_modules_that_missed_it() {
+    let shown = |results: &Results| {
+        let shown = results
+            .diagnostics()
+            .map(diagnostics::Diagnostic::full_message);
+        shown.collect::<Vec<String>>()
+    };
+    let main = (
+        "app:main",
+        "import \"app:utils\";\nfn main() { utils::Later(); utils::Zzzzzzzz(); }",
+    );
+    let start = ("app:utils", "fn Other() {}");
+    let added = (
+        "app:utils",
+        "fn Other() {}\nfn Later() {}\nfn Zzzzzzzy() {}",
+    );
+    let (first, _) = recompile(&[start, main], Results::default());
+    let (second, checked) = recompile(&[added, main], first);
+    assert_eq!(checked, ["app:utils", "app:main"]);
+    let (fresh, _) = recompile(&[added, main], Results::default());
+    assert_eq!(shown(&second), shown(&fresh));
 }
 
 #[test]
@@ -1030,7 +1161,10 @@ fn a_body_edit_checks_constants_that_reach_it_through_others() {
 /// `[2][length]i32` and `[2]range[i32]` would then share.
 #[test]
 fn an_array_length_does_not_read_as_a_type() {
-    let main = ("app:main", "import \"app:utils\";\nfn main() { }");
+    let main = (
+        "app:main",
+        "import \"app:utils\";\nfn main() { }\nfn Use(a: [2]range[i32]) { utils::Take(a); }",
+    );
     let range = ("app:utils", "fn Take(a: [2]range[i32]) { }");
     for length in 0..32 {
         let lengths = format!("fn Take(a: [2][{length}]i32) {{ }}");
@@ -1238,21 +1372,40 @@ fn a_label_in_another_file_follows_its_edit() {
 
 #[test]
 fn a_prelude_edit_checks_what_it_changes() {
-    let prelude = ("core:global", "const stdout: i32 = 1;\nfn Helper() {}");
-    let main = ("app:main", "fn main() { let out = stdout; }");
+    let prelude = ("core:global", "const Stdout: i32 = 1;\nfn Helper() {}");
+    let main = ("app:main", "fn main() { let out = Stdout; }");
     let (first, _) = recompile(&[prelude, main], Results::default());
     let body = (
         "core:global",
-        "const stdout: i32 = 1;\nfn Helper() { let a = 1; }",
+        "const Stdout: i32 = 1;\nfn Helper() { let a = 1; }",
     );
     let (second, checked) = recompile(&[body, main], first);
     assert_eq!(checked, ["core:global"]);
     let value = (
         "core:global",
-        "const stdout: i32 = 2;\nfn Helper() { let a = 1; }",
+        "const Stdout: i32 = 2;\nfn Helper() { let a = 1; }",
     );
-    let (_, checked) = recompile(&[value, main], second);
+    let (third, checked) = recompile(&[value, main], second);
     assert_eq!(checked, ["core:global", "app:main"]);
+    assert!(messages(&third).is_empty(), "{:?}", messages(&third));
+}
+
+/// Whether every module sees a lowercase prelude function reads its
+/// `#[builtin]`, so marking it checks again a module that missed it.
+#[test]
+fn a_prelude_function_made_builtin_checks_its_callers() {
+    let plain = ("core:global", "fn size_of(const T: type) -> usize;");
+    let main = ("app:main", "fn main() { let size = size_of(i32); }");
+    let (first, _) = recompile(&[plain, main], Results::default());
+    let builtin = (
+        "core:global",
+        "#[builtin]\nfn size_of(const T: type) -> usize;",
+    );
+    let (second, checked) = recompile(&[builtin, main], first);
+    // A prelude without bodies puts out no function of its own.
+    assert_eq!(checked, ["app:main"]);
+    let (fresh, _) = recompile(&[builtin, main], Results::default());
+    assert_eq!(messages(&second), messages(&fresh));
 }
 
 /// What a copy's check finds goes to the module that called for it, with

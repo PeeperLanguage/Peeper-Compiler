@@ -142,8 +142,8 @@ phases follow the same rule: a phase returns its diagnostics with its result.
 Each compile loads the whole program again: `project::load` reads and parses
 every file, taking an open file's text from the editor, and keeps no syntax
 tree from the compile before. What a compile reuses is the check: a module whose
-text and imported interfaces are unchanged keeps its diagnostics and is not
-checked again (`compile::run`; "Reuse between compiles and the language server"
+text, and what its check read of other modules, are unchanged keeps its
+diagnostics and is not checked again (`compile::run`; "Reuse between compiles and the language server"
 in [`ir-design.md`](ir-design.md)). Keeping an unchanged module's syntax tree as
 well is not built.
 

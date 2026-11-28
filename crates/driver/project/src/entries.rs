@@ -35,6 +35,7 @@ pub fn module_entries(tree: &Tree) -> Vec<entries::Entry> {
         };
         entries::Entry {
             name: declared.name(),
+            declaration: tree.decls.span(declaration),
             copy_parameters,
             kind,
         }
