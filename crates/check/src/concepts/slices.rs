@@ -4,7 +4,7 @@
 //! nothing of this file. Which values can be sliced, the dispatch decides
 //! (`expression/places.rs`).
 
-use crate::builder;
+use crate::base::builder;
 use arena::Id;
 use model::constant::Value;
 use model::semantic_types;

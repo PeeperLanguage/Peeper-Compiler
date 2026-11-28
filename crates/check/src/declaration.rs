@@ -26,8 +26,8 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::builder::ThirBuilder;
-use crate::scope;
+use crate::base::builder::ThirBuilder;
+use crate::base::scope;
 
 /// The most references and slices a struct or an array holds, however deep.
 // shortcut: the loan check keeps each one apart, so a struct that holds the
@@ -118,12 +118,12 @@ impl Checker<'_> {
     )]
     fn declare_written_type(&mut self, definition: DefId, written: ast::TypeDecl) -> TypeId {
         match self.module().ast.types[written.ty] {
-            ast::Type::Enum { .. } => crate::enums::declare_enum_type(self, written),
+            ast::Type::Enum { .. } => crate::concepts::enums::declare_enum_type(self, written),
             ast::Type::Interface { .. } => {
-                crate::interfaces::declare_interface_type(self, definition)
+                crate::concepts::interfaces::declare_interface_type(self, definition)
             }
             ast::Type::Struct { fields } => {
-                crate::structs::declare_struct_type(self, fields, definition, written)
+                crate::concepts::structs::declare_struct_type(self, fields, definition, written)
             }
             ast::Type::Name
             | ast::Type::Path(_)
@@ -582,19 +582,25 @@ impl Checker<'_> {
             let span = tree.types.span(ty);
             let what = match tree.types[ty] {
                 ast::Type::Array { length, element } => {
-                    return crate::arrays::resolve_array_type(self, length, element, span);
+                    return crate::concepts::arrays::resolve_array_type(
+                        self, length, element, span,
+                    );
                 }
-                ast::Type::Enum { .. } => return crate::enums::resolve_enum_type(self, span),
+                ast::Type::Enum { .. } => {
+                    return crate::concepts::enums::resolve_enum_type(self, span);
+                }
                 ast::Type::Interface { .. } => {
-                    return crate::interfaces::resolve_interface_type(self, span);
+                    return crate::concepts::interfaces::resolve_interface_type(self, span);
                 }
                 ast::Type::Optional(_) => {
-                    return crate::optionals::resolve_optional_type(self, span);
+                    return crate::concepts::optionals::resolve_optional_type(self, span);
                 }
                 ast::Type::Pointer { target } => {
-                    return crate::raw_pointers::resolve_pointer_type(self, target, span);
+                    return crate::concepts::raw_pointers::resolve_pointer_type(self, target, span);
                 }
-                ast::Type::Struct { .. } => return crate::structs::resolve_struct_type(self, span),
+                ast::Type::Struct { .. } => {
+                    return crate::concepts::structs::resolve_struct_type(self, span);
+                }
                 // `self`'s type: the owner of the function being checked, which
                 // has one (`check_function`). An owner that is not a struct
                 // was reported by `project`'s `module_names`.

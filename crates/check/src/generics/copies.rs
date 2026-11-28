@@ -22,7 +22,7 @@ use tree::ast;
 
 use crate::Checker;
 use crate::State;
-use crate::structs;
+use crate::concepts::structs;
 
 /// A copy of a declaration with type or `const` parameters
 /// (`CheckerInternals::copies`).
@@ -254,7 +254,13 @@ impl Checker<'_> {
         let message = if count == 0 {
             format!("`{name}` takes no type arguments")
         } else {
-            crate::reporting::argument_count_message(name, "type argument", count, false, given)
+            crate::base::reporting::argument_count_message(
+                name,
+                "type argument",
+                count,
+                false,
+                given,
+            )
         };
         self.error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
     }

@@ -20,7 +20,7 @@ use source::Span;
 use tree::ast;
 use tree::ast::Ident;
 
-use crate::builder::ThirBuilder;
+use crate::base::builder::ThirBuilder;
 
 impl ThirBuilder<'_, '_> {
     /// `close_block` for a loop's `body`, in which `break` and `continue`

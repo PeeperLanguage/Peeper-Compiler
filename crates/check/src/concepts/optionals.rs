@@ -2,7 +2,7 @@
 //! optional values exist.
 
 use crate::Checker;
-use crate::builder;
+use crate::base::builder;
 use model::semantic_types;
 use model::thir;
 use source::Span;

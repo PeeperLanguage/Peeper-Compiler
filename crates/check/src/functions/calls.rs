@@ -15,9 +15,9 @@ use model::thir;
 use source::Span;
 use tree::ast;
 
-use crate::builder;
-use crate::scope;
-use crate::scope::Owner;
+use crate::base::builder;
+use crate::base::scope;
+use crate::base::scope::Owner;
 
 impl builder::ThirBuilder<'_, '_> {
     /// `callee(arguments)`, written at `span`; a pipe gives its value as the
@@ -201,7 +201,7 @@ impl builder::ThirBuilder<'_, '_> {
             arguments.len() == all
         };
         if !arity_matches {
-            let message = crate::reporting::argument_count_message(
+            let message = crate::base::reporting::argument_count_message(
                 text,
                 "argument",
                 all,

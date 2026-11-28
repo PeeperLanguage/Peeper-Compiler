@@ -11,7 +11,7 @@ use model::thir;
 use source::Span;
 
 use crate::Checker;
-use crate::scope::Owner;
+use crate::base::scope::Owner;
 
 impl Checker<'_> {
     /// The functions of the type `ty` that are the methods of the interface

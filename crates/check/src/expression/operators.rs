@@ -16,7 +16,7 @@ use tree::ast;
 use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
 
-use crate::builder::ThirBuilder;
+use crate::base::builder::ThirBuilder;
 use crate::expression::unsuffixed_literal;
 
 impl ThirBuilder<'_, '_> {

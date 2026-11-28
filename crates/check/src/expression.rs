@@ -23,7 +23,7 @@ use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
 
-use crate::builder::ThirBuilder;
+use crate::base::builder::ThirBuilder;
 
 /// The value of a constant as an expression: each copy's, when only its
 /// type is known.
@@ -252,27 +252,29 @@ impl ThirBuilder<'_, '_> {
             let span = tree.exprs.span(expression);
             match tree.exprs[expression] {
                 ast::Expr::ArrayLiteral { ty, entries } => {
-                    crate::arrays::check_array_literal(self, ty, entries, span)
+                    crate::concepts::arrays::check_array_literal(self, ty, entries, span)
                 }
-                ast::Expr::CaseTest { .. } => crate::enums::check_case_test(self, span),
-                ast::Expr::Char { .. } => crate::chars::check_char_literal(self, span),
-                ast::Expr::OrElse { .. } => crate::optionals::check_or_else(self, span),
+                ast::Expr::CaseTest { .. } => crate::concepts::enums::check_case_test(self, span),
+                ast::Expr::Char { .. } => crate::concepts::chars::check_char_literal(self, span),
+                ast::Expr::OrElse { .. } => crate::concepts::optionals::check_or_else(self, span),
                 ast::Expr::Pipe { value, target } => {
-                    crate::pipes::check_pipe(self, value, target, span)
+                    crate::concepts::pipes::check_pipe(self, value, target, span)
                 }
                 ast::Expr::Print { newline, values } => {
-                    crate::printing::check_print(self, newline, values, span)
+                    crate::concepts::printing::check_print(self, newline, values, span)
                 }
                 ast::Expr::Range(written) => {
-                    crate::ranges::check_range(self, written, span, expected)
+                    crate::concepts::ranges::check_range(self, written, span, expected)
                 }
                 ast::Expr::RawAddress(place) => {
-                    crate::raw_pointers::check_raw_address(self, place, span)
+                    crate::concepts::raw_pointers::check_raw_address(self, place, span)
                 }
                 ast::Expr::StructLiteral { ty, fields } => {
-                    crate::structs::check_struct_literal(self, ty, fields, span, expected)
+                    crate::concepts::structs::check_struct_literal(self, ty, fields, span, expected)
                 }
-                ast::Expr::VariantLiteral { .. } => crate::enums::check_variant_literal(self, span),
+                ast::Expr::VariantLiteral { .. } => {
+                    crate::concepts::enums::check_variant_literal(self, span)
+                }
                 ast::Expr::Name => {
                     let symbol = self.resolve(span);
                     self.check_symbol_value(symbol, span)

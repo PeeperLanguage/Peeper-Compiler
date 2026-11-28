@@ -15,24 +15,12 @@
 //! stack segment when little stack is left, so no nesting depth overflows the
 //! stack.
 
+mod concepts;
 mod declaration;
 mod expression;
 mod pattern;
 mod statement;
 mod types;
-
-// One file per concept, each with its parse rows (`rows`); the checker has
-// a file of the same name for each.
-mod arrays;
-mod chars;
-mod enums;
-mod interfaces;
-mod optionals;
-mod pipes;
-mod printing;
-mod ranges;
-mod raw_pointers;
-mod structs;
 
 #[cfg(test)]
 mod dump;
@@ -150,16 +138,16 @@ static RULES: Rules = {
     expression::expression_rows(&mut rules);
     statement::statement_rows(&mut rules);
     declaration::declaration_rows(&mut rules);
-    arrays::rows(&mut rules);
-    chars::rows(&mut rules);
-    enums::rows(&mut rules);
-    interfaces::rows(&mut rules);
-    optionals::rows(&mut rules);
-    pipes::rows(&mut rules);
-    printing::rows(&mut rules);
-    ranges::rows(&mut rules);
-    raw_pointers::rows(&mut rules);
-    structs::rows(&mut rules);
+    concepts::arrays::rows(&mut rules);
+    concepts::chars::rows(&mut rules);
+    concepts::enums::rows(&mut rules);
+    concepts::interfaces::rows(&mut rules);
+    concepts::optionals::rows(&mut rules);
+    concepts::pipes::rows(&mut rules);
+    concepts::printing::rows(&mut rules);
+    concepts::ranges::rows(&mut rules);
+    concepts::raw_pointers::rows(&mut rules);
+    concepts::structs::rows(&mut rules);
     rules
 };
 

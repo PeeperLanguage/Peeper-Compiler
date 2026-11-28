@@ -8,7 +8,7 @@
 //! (`expression/places.rs`).
 
 use crate::Checker;
-use crate::builder;
+use crate::base::builder;
 use arena::Id;
 use arena::List;
 use diagnostics::suggest::nearest_name;

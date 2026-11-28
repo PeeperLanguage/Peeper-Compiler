@@ -2,35 +2,15 @@
 //! the value of each constant, built into THIR in one walk per body
 //! (docs/ir-design.md). It starts with each module's scope.
 
-mod builder;
+mod base;
+mod concepts;
 mod conformance;
 mod declaration;
 mod expression;
 pub mod fold;
 mod functions;
 pub mod generics;
-mod locals;
-pub mod scope;
 mod statement;
-
-// One file per concept, named as the parser's file that reads it.
-mod arrays;
-mod chars;
-mod enums;
-mod interfaces;
-mod optionals;
-mod pipes;
-mod printing;
-mod ranges;
-mod raw_pointers;
-mod slices;
-mod structs;
-mod tables;
-
-// The checker's own parts.
-mod checking;
-mod facts;
-mod reporting;
 
 #[cfg(test)]
 mod testing;
@@ -74,7 +54,7 @@ pub struct Checker<'p> {
     internals: CheckerInternals,
     /// The module whose table is in use: `types`, `debug_types` and
     /// `internals` are its; every other module's is parked with what its
-    /// checks found (`tables::OwnTable`).
+    /// checks found (`base::tables::OwnTable`).
     table: ModuleId,
     /// Whether the facts found are recorded (`ModuleChecks::facts`), as for
     /// an editor.
@@ -148,7 +128,7 @@ struct Checking {
 pub struct ModuleChecks {
     /// Its type table, and the types and constants its declarations' checks
     /// found in it.
-    own_table: tables::OwnTable,
+    own_table: base::tables::OwnTable,
     /// The modules whose functions its constants may run at compile time
     /// (`evaluate_call`), so a constant's value depends on their bodies,
     /// which no interface holds.
@@ -188,7 +168,7 @@ impl<'p> Checker<'p> {
                 let declarations = modules[index].entries.len();
                 let parked = (index > 0).then(|| fresh.clone());
                 ModuleChecks {
-                    own_table: tables::OwnTable::new(declarations, parked),
+                    own_table: base::tables::OwnTable::new(declarations, parked),
                     ran_modules: Vec::new(),
                     facts: FxHashMap::default(),
                     diagnostics: Vec::new(),

@@ -12,7 +12,7 @@ use model::thir;
 use tree::ast;
 
 use crate::Checker;
-use crate::builder;
+use crate::base::builder;
 
 impl Checker<'_> {
     /// Whether the constraints of `signature`, after `where`, hold for what

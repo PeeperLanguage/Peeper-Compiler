@@ -4,7 +4,7 @@ use model::semantic_types;
 use model::thir;
 use source::Span;
 
-use crate::builder;
+use crate::base::builder;
 
 impl builder::ThirBuilder<'_, '_> {
     /// The name or path written at `span`, which stands for `symbol`, as a

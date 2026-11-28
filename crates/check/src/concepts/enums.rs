@@ -2,7 +2,7 @@
 //! declaration, variant literals, `is` tests and `match`. Each is refused
 //! until enums are checked.
 
-use crate::builder;
+use crate::base::builder;
 use model::semantic_types;
 use model::thir;
 use source::Span;

@@ -29,8 +29,8 @@ use tree::ast;
 use tree::ast::Ident;
 
 use crate::Checker;
-use crate::builder::Declared;
-use crate::builder::ThirBuilder;
+use crate::base::builder::Declared;
+use crate::base::builder::ThirBuilder;
 
 impl Checker<'_> {
     /// Puts in `body` the THIR of the body of the function `copy`,
@@ -440,7 +440,7 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                 }
                 ast::Stmt::Return(value) => Stmt::Return(self.check_return_value(span, value)),
                 ast::Stmt::Panic(message) => self.check_panic(message)?,
-                ast::Stmt::Match { .. } => crate::enums::check_match(self, span)?,
+                ast::Stmt::Match { .. } => crate::concepts::enums::check_match(self, span)?,
                 ast::Stmt::Expression(value) => Stmt::Expression(self.add_expr(value, None)),
                 ast::Stmt::Assign { target, value } => self.assign(target, value)?,
                 ast::Stmt::If {

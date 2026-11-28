@@ -9,13 +9,13 @@ use model::thir;
 use source::Span;
 use tree::ast;
 
-use crate::builder;
+use crate::base::builder;
 use crate::functions;
 
 impl builder::ThirBuilder<'_, '_> {
     /// `let mut name: ty = value;`. The variable is declared after its value is
     /// checked, so the value cannot use it.
-    pub(super) fn check_let_statement(
+    pub(crate) fn check_let_statement(
         &mut self,
         mutable: bool,
         name: ast::Ident,

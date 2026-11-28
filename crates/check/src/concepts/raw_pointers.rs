@@ -3,7 +3,7 @@
 //! pointer's operations (`==`, `rawptr + usize`), `.*` through it and `none`
 //! read that checked type wherever they are checked.
 
-use crate::builder;
+use crate::base::builder;
 use arena::Id;
 use model::semantic_types;
 use model::thir;

@@ -18,7 +18,7 @@ use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
 
-use crate::builder::ThirBuilder;
+use crate::base::builder::ThirBuilder;
 use crate::expression::unsuffixed_literal;
 
 /// How many values the entries of an array literal give, or one spread

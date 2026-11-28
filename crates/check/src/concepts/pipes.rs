@@ -1,6 +1,6 @@
 //! Pipes: `value |> f(arguments)` is checked as the call `f(value, arguments)`.
 
-use crate::builder;
+use crate::base::builder;
 use arena::Id;
 use model::thir;
 use source::Span;

@@ -18,7 +18,7 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::builder;
+use crate::base::builder;
 
 impl Checker<'_> {
     /// The value type the argument `argument` is read as where a parameter
@@ -190,7 +190,7 @@ impl builder::ThirBuilder<'_, '_> {
                 }
             } else {
                 let (count, given) = (own.len(), written_types.len());
-                let message = crate::reporting::argument_count_message(
+                let message = crate::base::reporting::argument_count_message(
                     &function,
                     "type argument",
                     count,

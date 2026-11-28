@@ -10,7 +10,7 @@ use model::thir::ExprKind;
 use model::thir::Variable;
 use source::Span;
 
-use crate::builder::ThirBuilder;
+use crate::base::builder::ThirBuilder;
 
 impl ThirBuilder<'_, '_> {
     /// A `&place` or `&mut place` reference to the checked place `place`.

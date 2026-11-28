@@ -13,7 +13,7 @@ use model::thir::Variable;
 use source::Span;
 use tree::ast;
 
-use crate::builder::ThirBuilder;
+use crate::base::builder::ThirBuilder;
 
 impl ThirBuilder<'_, '_> {
     /// The value of `return value;`, checked against the function's result.

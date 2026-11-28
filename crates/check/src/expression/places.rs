@@ -18,10 +18,10 @@ use tree::ast;
 use tree::ast::Ident;
 use tree::ast::WrittenRange;
 
-use crate::arrays;
-use crate::builder::ThirBuilder;
-use crate::slices;
-use crate::structs;
+use crate::base::builder::ThirBuilder;
+use crate::concepts::arrays;
+use crate::concepts::slices;
+use crate::concepts::structs;
 
 impl ThirBuilder<'_, '_> {
     /// `value.field`: a field of a struct, or of the struct a reference or
