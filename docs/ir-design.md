@@ -327,19 +327,26 @@ reads where it reads it (`check/src/base/summary.rs`): a declaration it asks
 for or brings in through a type, a name it looks up, found or not, and a list
 of names "did you mean" reads. Each is kept by a key that outlives a compile
 (`SummaryKey`: a declaration by its path, `Point::Sum`) with the fingerprint
-its module's summary gave it. A declaration's fingerprint hashes its entry,
-its checked type, value or members, and a function's loan summary; another
-declaration it names is hashed by module and name, so a change in it reaches
-only the modules that read it. Adding a function checks only modules that
-looked up its name. Bodies are not part of a summary, so a module whose
+its module's summary gave it. A declaration's fingerprint hashes its place,
+its entry, its checked type, value or members, and a function's loan
+summary; another declaration it names is hashed by module and name, so a
+change in it reaches only the modules that read it. A name's fingerprint is
+that of the declaration it stands for. Adding a function after the others
+checks only modules that looked up its name; adding one before them moves
+the rest, and checks the modules that read those. Bodies are not part of a summary, so a module whose
 constants ran functions at compile time also remembers those functions'
 modules, and is reused only if each of them was
 (`Checker::ran_modules`): such a constant's value, and an error pointing into
 the function's file, depend on the function's body.
 
-Only the source, the summary, the reads and the diagnostics are kept between
-compiles. Ids, types, THIR and MIR are rebuilt, since their numbering shifts
-with every edit. Spans stay absolute: a module is redone whole. A diagnostic
+The source, the summary, the reads, the diagnostics and the loan summaries
+are kept between compiles, and each module's type table with what its check
+found there (`check::KeptTable`). A reused module takes its table back, so
+nothing of it is checked again, while it and every module before it keep
+their places in the program's order: the table names modules and
+declarations by their places, and a declaration that moved has changed the
+fingerprint of every read of it. THIR and MIR are rebuilt. Spans stay
+absolute: a module is redone whole. A diagnostic
 may point into another module's file (where a type is declared, the function
 a constant ran), so a module is also reused only if each module its
 diagnostics point into is.

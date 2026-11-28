@@ -86,6 +86,11 @@ struct Frame {
     records_facts: bool,
 }
 
+/// One module's type table and what its check found there, kept between
+/// compiles (`Checker::into_tables`, `Checker::reuse_table`); only the
+/// checker reads it.
+pub struct KeptTable(base::tables::OwnTable);
+
 /// What checking one module found so far.
 pub struct ModuleChecks {
     own_table: base::tables::OwnTable,
@@ -111,9 +116,6 @@ pub enum SummaryKey {
     Name(Box<str>),
     /// Every name of the module (``) or of a type's functions (`Point::`).
     Names(Box<str>),
-    /// The order of the module's declarations, by which an editor's facts
-    /// name them.
-    Order,
 }
 
 /// Where the check of one declaration is.
@@ -130,15 +132,14 @@ impl<'p> Checker<'p> {
         target: &'static Machine,
         for_editor: bool,
     ) -> Checker<'p> {
-        // The first module's table is in use; every other is parked. A copy
-        // of a fresh one is cheaper than interning the fixed types again.
-        let fresh = Types::new(target.pointer_bits);
+        // The first module's table is in use; every other is made when first
+        // used (`use_table`), unless a compile that reuses the module gives
+        // it the one it kept (`reuse_table`).
         let module_checks = (0..modules.len())
             .map(|index| {
                 let declarations = modules[index].entries.len();
-                let parked = (index > 0).then(|| fresh.clone());
                 ModuleChecks {
-                    own_table: base::tables::OwnTable::new(declarations, parked),
+                    own_table: base::tables::OwnTable::new(declarations),
                     ran_modules: Vec::new(),
                     facts: FxHashMap::default(),
                     reads: base::summary::Reads::default(),
@@ -150,7 +151,7 @@ impl<'p> Checker<'p> {
         Checker {
             modules,
             module_checks,
-            types: fresh,
+            types: Types::new(target.pointer_bits),
             debug_types: TableDebugTypes::default(),
             target,
             table_work: TableWork::default(),

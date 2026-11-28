@@ -32,7 +32,7 @@ struct Table {
 /// A list holds a slot for each top-level declaration, by its place; a slot
 /// whose declaration's kind it does not hold stays `NotStarted`.
 pub(crate) struct OwnTable {
-    parked: Option<Table>, // `None` while it is in use (`Checker::table`)
+    parked: Option<Table>, // `None` while it is in use, and before its first use
     /// Each type declaration, alias and function: the type it declares
     /// (`check_type_declaration`), or the function's type (`check_function`).
     declared_types: Vec<State<semantic_types::TypeId>>,
@@ -42,17 +42,24 @@ pub(crate) struct OwnTable {
 }
 
 impl OwnTable {
-    /// Nothing found yet of a module of `declarations` declarations, whose
-    /// table holds `parked` types, or is in use.
-    pub(crate) fn new(declarations: usize, parked: Option<semantic_types::Types>) -> OwnTable {
+    /// Nothing found yet of a module of `declarations` declarations.
+    pub(crate) fn new(declarations: usize) -> OwnTable {
         OwnTable {
-            parked: parked.map(|types| Table {
-                types,
-                debug_types: TableDebugTypes::default(),
-                table_work: TableWork::default(),
-            }),
+            parked: None,
             declared_types: vec![State::NotStarted; declarations],
             constants: vec![State::NotStarted; declarations],
+        }
+    }
+}
+
+impl Table {
+    /// `types`, with nothing yet kept by their numbers: a new table, or one
+    /// kept between compiles, which keep only its types.
+    fn holding(types: semantic_types::Types) -> Table {
+        Table {
+            types,
+            debug_types: TableDebugTypes::default(),
+            table_work: TableWork::default(),
         }
     }
 }
@@ -208,14 +215,15 @@ impl Checker<'_> {
         result.brought_in(self, definition.module, used_at)
     }
 
-    /// Puts `module`'s table in use, and parks the one in use with its
-    /// module.
+    /// Puts `module`'s table in use, made now if it has none, and parks the
+    /// one in use with its module.
     pub fn use_table(&mut self, module: ModuleId) {
         if module == self.table {
             return;
         }
+        let pointer_bits = self.target.pointer_bits;
         let next = (self.module_checks[module.index()].own_table.parked.take())
-            .expect("a table not in use is parked");
+            .unwrap_or_else(|| Table::holding(semantic_types::Types::new(pointer_bits)));
         let parked = Table {
             types: std::mem::replace(&mut self.types, next.types),
             debug_types: std::mem::replace(&mut self.debug_types, next.debug_types),
@@ -223,6 +231,33 @@ impl Checker<'_> {
         };
         self.module_checks[self.table.index()].own_table.parked = Some(parked);
         self.table = module;
+    }
+
+    /// Gives `module` the table `kept` of a compile that checked it, with
+    /// what its check found there, so that nothing of it is checked again.
+    /// Its module, and every module before it, has the place it had then.
+    pub fn reuse_table(&mut self, module: ModuleId, kept: crate::KeptTable) {
+        let own = &mut self.module_checks[module.index()].own_table;
+        *own = kept.0;
+        // The first module's table is in use from the start, still empty.
+        if module == self.table {
+            let kept = own.parked.take().expect("a kept table is parked");
+            self.types = kept.types;
+        }
+    }
+
+    /// Every module's table, in the program's order, with what its check
+    /// found there, to give a compile that reuses the module
+    /// (`reuse_table`).
+    pub fn into_tables(mut self) -> Vec<crate::KeptTable> {
+        let in_use = Table::holding(self.types);
+        self.module_checks[self.table.index()].own_table.parked = Some(in_use);
+        let tables = self.module_checks.into_iter().map(|checks| {
+            let mut own = checks.own_table;
+            own.parked = own.parked.map(|table| Table::holding(table.types));
+            crate::KeptTable(own)
+        });
+        tables.collect()
     }
 
     /// The types of `module`'s table, which is not in use.

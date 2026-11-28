@@ -1020,12 +1020,12 @@ fn an_importer_is_checked_again_only_for_what_it_read() {
     }
 }
 
-/// An editor's facts name another module's declarations by their places, so
-/// a module whose facts name one is checked again when a declaration is
-/// added before it, though nothing it read changed; a body edit keeps the
-/// places, and a compile for no editor keeps the module either way.
+/// A module keeps another module's declarations by their places (a `DefId`
+/// in its type table, an editor's facts), so it is checked again when a
+/// declaration it read moves, though nothing else of it changed; a body
+/// edit or a declaration added after it keeps the places.
 #[test]
-fn an_editor_checks_again_what_names_a_moved_declaration() {
+fn a_module_is_checked_again_when_a_declaration_it_read_moves() {
     let main = (
         "app:main",
         "import \"app:utils\";\nfn main(point: utils::Point) {}",
@@ -1035,39 +1035,22 @@ fn an_editor_checks_again_what_names_a_moved_declaration() {
         "app:utils",
         "struct Point { x: i32 }\nfn Other() { let a = 1; }",
     );
-    let added = (
+    let before = (
         "app:utils",
         "fn Added() {}\nstruct Point { x: i32 }\nfn Other() {}",
     );
-    let compile = |modules: &[(&str, &str)], previous: Results, record_facts: bool| {
-        let loaded = load(modules);
-        let results = run(
-            &loaded,
-            x86_64(),
-            previous,
-            Options {
-                record_facts,
-                ..Options::default()
-            },
-            &mut |_| {},
-        );
-        let reused = results.reused().map(|file| file.path.clone());
-        let reused = reused.collect::<Vec<String>>();
-        (results, reused)
-    };
-    let main_path = "/peeper-build-test/src/main.peep".to_owned();
-    for (edited, record_facts, main_reused) in [
-        (added, true, false),
-        (body, true, true),
-        (added, false, true),
+    let after = (
+        "app:utils",
+        "struct Point { x: i32 }\nfn Other() {}\nfn Added() {}",
+    );
+    for (edited, expected) in [
+        (before, vec!["app:utils", "app:main"]),
+        (body, vec!["app:utils"]),
+        (after, vec!["app:utils"]),
     ] {
-        let (first, _) = compile(&[start, main], Results::default(), record_facts);
-        let (_, reused) = compile(&[edited, main], first, record_facts);
-        assert_eq!(
-            reused.contains(&main_path),
-            main_reused,
-            "{edited:?} {record_facts}"
-        );
+        let (first, _) = recompile(&[start, main], Results::default());
+        let (_, checked) = recompile(&[edited, main], first);
+        assert_eq!(checked, expected, "{edited:?}");
     }
 }
 
@@ -1388,6 +1371,70 @@ fn a_prelude_edit_checks_what_it_changes() {
     let (third, checked) = recompile(&[value, main], second);
     assert_eq!(checked, ["core:global", "app:main"]);
     assert!(messages(&third).is_empty(), "{:?}", messages(&third));
+}
+
+/// A reused module's kept table names declarations by their places, so one
+/// that moved is not read through it: `maker` is checked again, and
+/// `user`, checked again for its own edit, finds `Point`, not what took
+/// `Point`'s place.
+#[test]
+fn a_kept_table_names_no_declaration_that_moved() {
+    let point = ("app:point", "struct Point { x: i32 }");
+    let maker = (
+        "app:maker",
+        "import \"app:point\";\nfn Make() -> point::Point { return point::Point.{ x = 1 }; }",
+    );
+    let user = |text: &'static str| ("app:user", text);
+    let main = ("app:main", "import \"app:user\";\nfn main() {}");
+    let using = "import \"app:maker\";\nfn Use() { let wrong: i32 = maker::Make(); }";
+    let (first, _) = recompile(&[point, maker, user(using), main], Results::default());
+    let moved = (
+        "app:point",
+        "struct Other { y: bool }\nstruct Point { x: i32 }",
+    );
+    let edited = "import \"app:maker\";\nfn Use() { let wrong: i32 = maker::Make();  }";
+    let program = [moved, maker, user(edited), main];
+    let (second, checked) = recompile(&program, first);
+    assert_eq!(checked, ["app:maker", "app:user"]);
+    let (fresh, _) = recompile(&program, Results::default());
+    assert_eq!(messages(&second), messages(&fresh));
+    assert!(
+        messages(&second)[0].contains("Point"),
+        "{:?}",
+        messages(&second)
+    );
+}
+
+/// A kept table names modules by their places in the program's order, so
+/// once an import puts a new module before them, no module keeps its table:
+/// `maker` is reused, and `main` finds `Point` in what it made.
+#[test]
+fn a_kept_table_is_dropped_when_modules_move() {
+    let point = ("app:point", "struct Point { x: i32 }");
+    let maker = (
+        "app:maker",
+        "import \"app:point\";\nfn Make() -> point::Point { return point::Point.{ x = 1 }; }",
+    );
+    let main = (
+        "app:main",
+        "import \"app:maker\";\nfn main() { let wrong: i32 = maker::Make(); }",
+    );
+    let (first, _) = recompile(&[point, maker, main], Results::default());
+    let added = ("app:added", "struct Other { y: bool }");
+    let importing = (
+        "app:main",
+        "import \"app:added\";\nimport \"app:maker\";\nfn main() { let wrong: i32 = maker::Make(); }",
+    );
+    let program = [added, point, maker, importing];
+    let (second, checked) = recompile(&program, first);
+    assert_eq!(checked, ["app:main"]);
+    let (fresh, _) = recompile(&program, Results::default());
+    assert_eq!(messages(&second), messages(&fresh));
+    assert!(
+        messages(&second)[0].contains("Point"),
+        "{:?}",
+        messages(&second)
+    );
 }
 
 /// Whether every module sees a lowercase prelude function reads its

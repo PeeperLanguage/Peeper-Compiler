@@ -86,9 +86,9 @@ pub enum CachedKind {
     Local { declared: Span },
     /// The declaration at `position` among the top-level declarations of the
     /// module read from `file`. A module whose facts name it is reused only
-    /// while that module keeps its declarations' order (`SummaryKey::Order`),
-    /// so the position stays right; an arena index would not, as a body's
-    /// `const` shifts it.
+    /// while the declaration keeps its place (`Checker::summary`), so the
+    /// position stays right; an arena index would not, as a body's `const`
+    /// shifts it.
     /// `copy`: at a call that made a copy of a function with type or
     /// `const` parameters, that copy's signature (`copy_signature`).
     Declaration {

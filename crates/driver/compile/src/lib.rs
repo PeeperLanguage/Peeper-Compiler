@@ -6,14 +6,16 @@
 //! A compile can reuse what the previous one found: a module whose text is
 //! unchanged, and whose check's reads of other modules find what they found
 //! before (`Checker::reads`, `Checker::summary`), keeps its diagnostics, and
-//! its bodies are not checked again. Only each module's source file,
-//! summary, reads, diagnostics and loan summaries are kept between compiles;
-//! ids, types, THIR and MIR are rebuilt, since their numbering shifts.
+//! its bodies are not checked again. Each module's source file, summary,
+//! reads, diagnostics and loan summaries are kept between compiles, and its
+//! type table with what its check found there while the modules up to it
+//! keep their places; THIR and MIR are rebuilt.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use check::Checker;
+use check::KeptTable;
 use check::State;
 use check::SummaryKey;
 use diagnostics::Diagnostic;
@@ -88,6 +90,9 @@ struct ModuleResults {
     /// Its functions' loan summaries (`ModuleChecks::loan_summaries`): a
     /// reused module's bodies are not checked, and its callers need them.
     loan_summaries: Vec<State<Option<LoanSummary>>>,
+    /// Holds the program's places of modules (`ModuleId`) and of their
+    /// declarations (`DefId`), of the modules up to it.
+    table: Option<KeptTable>,
 }
 
 impl ModuleResults {
@@ -101,6 +106,7 @@ impl ModuleResults {
             reused: false,
             ran_modules: Vec::new(),
             loan_summaries: Vec::new(),
+            table: None,
         }
     }
 }
@@ -281,6 +287,11 @@ pub fn run(
         .iter()
         .map(|module| ModuleResults::new(module.ast.file.clone()))
         .collect();
+    // A kept table is good while its module and every module before it
+    // keep their places.
+    let kept_places = (previous.modules.iter().zip(modules))
+        .take_while(|(cached, module)| cached.file.path == module.ast.file.path)
+        .count();
     let mut previous: HashMap<String, ModuleResults> = previous
         .modules
         .into_iter()
@@ -293,19 +304,6 @@ pub fn run(
     let mut thir = thir::Body::default();
     for (index, module) in modules.iter().enumerate() {
         let id = ModuleId::from_index(index);
-        checker.use_table(id);
-        // A `*T` only names `T`, so each module's structs are complete before
-        // any body or constant, reused or not, goes through a pointer to one.
-        let tree = &module.ast;
-        for (position, declaration) in tree.declarations().enumerate() {
-            if let ast::Decl::Type(written) | ast::Decl::Alias(written) = tree.decls[declaration] {
-                let definition = DefId {
-                    module: id,
-                    index: position as u32,
-                };
-                checker.declared_type(definition, written.name.span);
-            }
-        }
         // A module reads only modules before it, which are done. A reused
         // one's summary is the one the reads found: a module is reused only
         // while its reads find the summaries of the modules before it.
@@ -339,13 +337,34 @@ pub fn run(
             let pointed = pointed.map(|file| &file.path);
             cached.ran_modules.iter().chain(pointed).all(reused)
         };
-        if let Some(cached) = cached
-            && cached.file.text == module.ast.file.text
-            && reads_unchanged(&cached)
-            && others_unchanged(&cached)
+        let mut reused = cached.filter(|cached| {
+            cached.file.text == module.ast.file.text
+                && reads_unchanged(cached)
+                && others_unchanged(cached)
+        });
+        if let Some(table) = reused
+            .as_mut()
+            .filter(|_| index < kept_places)
+            .and_then(|cached| cached.table.take())
         {
-            // What asking for its declarations found again is dropped.
-            checker.module_checks[index].loan_summaries = cached.loan_summaries.clone();
+            checker.reuse_table(id, table);
+        }
+        checker.use_table(id);
+        // A `*T` only names `T`, so each module's structs are complete before
+        // any body or constant, reused or not, goes through a pointer to one.
+        let tree = &module.ast;
+        for (position, declaration) in tree.declarations().enumerate() {
+            if let ast::Decl::Type(written) | ast::Decl::Alias(written) = tree.decls[declaration] {
+                let definition = DefId {
+                    module: id,
+                    index: position as u32,
+                };
+                checker.declared_type(definition, written.name.span);
+            }
+        }
+        if let Some(mut cached) = reused {
+            let checks = &mut checker.module_checks[index];
+            checks.loan_summaries = std::mem::take(&mut cached.loan_summaries);
             results[index] = ModuleResults {
                 file: module.ast.file.clone(),
                 reused: true,
@@ -388,7 +407,6 @@ pub fn run(
         found.ran_modules = ran
             .map(|ran| modules[ran.index()].ast.file.path.clone())
             .collect();
-        found.loan_summaries = checked.loan_summaries.clone();
     }
     let mut entry_point = None;
     // A syntax error is the loader's, so the loader's errors count too.
@@ -403,6 +421,12 @@ pub fn run(
             Ok(found) => entry_point = Some(found),
             Err(error) => results[entry.index()].diagnostics.push(error),
         }
+    }
+    for (found, checks) in results.iter_mut().zip(&mut checker.module_checks) {
+        found.loan_summaries = std::mem::take(&mut checks.loan_summaries);
+    }
+    for (found, table) in results.iter_mut().zip(checker.into_tables()) {
+        found.table = Some(table);
     }
     Results {
         modules: results,

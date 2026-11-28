@@ -67,9 +67,7 @@ impl Checker<'_> {
     }
 
     /// What the check of `module` read of other modules, each with the
-    /// module it read. For an editor, the order of each module it read
-    /// anything of too: its facts name that module's declarations by their
-    /// places (`editor`'s `CachedKind::Declaration`).
+    /// module it read.
     pub fn reads(&self, module: ModuleId) -> Vec<(ModuleId, SummaryKey)> {
         let reads = &self.module_checks[module.index()].reads;
         let declarations = (reads.declarations.iter()).map(|&definition| {
@@ -81,13 +79,7 @@ impl Checker<'_> {
         });
         let lists = (reads.lists.iter())
             .map(|&(read, owner)| (read, SummaryKey::Names(self.owned(owner, ""))));
-        let mut found: Vec<(ModuleId, SummaryKey)> =
-            declarations.chain(names).chain(lists).collect();
-        if self.for_editor {
-            let read: FxHashSet<ModuleId> = found.iter().map(|&(read, _)| read).collect();
-            found.extend(read.into_iter().map(|read| (read, SummaryKey::Order)));
-        }
-        found
+        declarations.chain(names).chain(lists).collect()
     }
 
     /// What other modules can read of `module`, each with a fingerprint
@@ -98,18 +90,15 @@ impl Checker<'_> {
     pub fn summary(&self, module: ModuleId) -> HashMap<SummaryKey, u64> {
         let modules = self.modules;
         let mut summary = HashMap::new();
-        let mut order = DefaultHasher::new();
         for index in 0..modules[module.index()].entries.len() {
             let definition = DefId {
                 module,
                 index: index as u32,
             };
             let path = model::program::declared_path(modules, definition);
-            path.hash(&mut order);
             (summary.entry(SummaryKey::Declaration(path.into())))
                 .or_insert_with(|| self.fingerprint(definition));
         }
-        summary.insert(SummaryKey::Order, order.finish());
         let names = &modules[module.index()].names;
         let types = (names.functions.keys()).map(|&index| Owner::Type(DefId { module, index }));
         for owner in std::iter::once(Owner::Module).chain(types) {
@@ -154,8 +143,10 @@ impl Checker<'_> {
     }
 
     /// A hash of what another module can read of the declaration
-    /// `definition`, of the module whose table is in use: its entry, its
-    /// checked type, value or members, and a function's loan summary.
+    /// `definition`, of the module whose table is in use: its place, its
+    /// entry, its checked type, value or members, and a function's loan
+    /// summary. A reader keeps declarations by their places (a `DefId` in
+    /// its table, an editor's facts), so a declaration that moves changes.
     /// Another declaration it names is fed by its path, not by what it
     /// holds, which its own fingerprint covers.
     fn fingerprint(&self, definition: DefId) -> u64 {
@@ -163,6 +154,7 @@ impl Checker<'_> {
         let entry = &module.entries[definition.index as usize];
         let file = &module.ast.file;
         let mut hasher = DefaultHasher::new();
+        definition.index.hash(&mut hasher);
         entry.hash_text(file, &mut hasher);
         // Another module's use builds a copy of a generic function or type
         // from its text.
