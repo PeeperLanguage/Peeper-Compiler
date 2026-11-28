@@ -570,18 +570,18 @@ fn interface(checker: &Checker, id: ModuleId, done: &[ModuleResults]) -> u64 {
         let decl = &tree.decls[declaration];
         std::mem::discriminant(decl).hash(&mut hasher);
         decl.name().text(&tree.file).hash(&mut hasher);
+        // Another module's use builds a copy of a generic function or type
+        // from its text, so the text is what that module sees.
+        if !module.entries[index].copy_parameters.is_empty() {
+            tree.file
+                .slice(tree.decls.span(declaration))
+                .hash(&mut hasher);
+        }
         if let ast::Decl::Function(function) = decl {
             function
                 .owner
                 .map(|owner| owner.text(&tree.file))
                 .hash(&mut hasher);
-            // Another module's call builds a copy of its body, so the body
-            // is what that module sees.
-            if check::generics::first_copy_parameter(tree, function.signature).is_some() {
-                tree.file
-                    .slice(tree.decls.span(declaration))
-                    .hash(&mut hasher);
-            }
             // Without a summary, as when the body has an error, callers lend
             // what the signature names; once it has one they may lend less,
             // so they are checked again.

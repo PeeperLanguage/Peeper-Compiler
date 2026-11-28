@@ -1,0 +1,66 @@
+// A generic type, a generic function, an interface and a self-pointing
+// struct, used from the other modules of this program.
+struct Box<T> { value: T }
+
+struct Node { next: *Node, value: i32 }
+
+// A copy whose field points to a struct that points back to the copy.
+struct Pair<T> { value: T, holder: *Holder }
+
+struct Holder { pair: *Pair<i32>, tag: i32 }
+
+type IntPair = Pair<i32>;
+
+// Makes the copy in this module's table too.
+fn MakePair(value: i32) -> IntPair {
+    return .{ value = value, holder = none };
+}
+
+iface Shown {
+    fn Show(&self) -> i32,
+}
+
+type Count = i64;
+
+// Another module cannot write a type's arguments after its path.
+type Ints = Box<i32>;
+
+const Width: usize = 3;
+
+type Row = [3]i32;
+
+fn Box<T>::Get(&self) -> &T in self {
+    return &self.value;
+}
+
+fn Box<T>::Show(&self) -> i32 {
+    return 7;
+}
+
+fn Node::Show(&self) -> i32 {
+    return self.value;
+}
+
+fn Wrap<T>(value: T) -> Box<T> {
+    return .{ value = value };
+}
+
+fn Nested<T>(value: T) -> Box<Box<T>> {
+    return Wrap(Wrap(value));
+}
+
+fn Times(const N: i32, value: i32) -> i32 {
+    return N * value;
+}
+
+fn Print(shown: &Shown) {
+    println("shown:", shown.Show());
+}
+
+fn Double(n: i32) -> i32 {
+    return n * 2;
+}
+
+fn Next(node: &Node) -> i32 {
+    return node.next.*.value;
+}
