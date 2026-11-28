@@ -8,11 +8,14 @@ publish.workspace = true
 
 [dependencies]
 arena.workspace = true
-compile.workspace = true
+check.workspace = true
 lexer.workspace = true
 model.workspace = true
 source.workspace = true
 tree.workspace = true
+
+[dev-dependencies]
+project.workspace = true
 
 [lints]
 workspace = true

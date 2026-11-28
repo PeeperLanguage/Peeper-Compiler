@@ -4,11 +4,11 @@
 use std::fmt::Write;
 
 use arena::Id;
+use model::DeclarationCopy;
+use model::semantic_types;
 use source::SourceFile;
 use source::Span;
 use tree::ast;
-
-use crate::facts;
 
 /// What hover writes in place of what it leaves out, as a function's body.
 const HIDDEN: &str = "/* ... */";
@@ -24,7 +24,7 @@ pub(crate) fn declaration_hover(
     tree: &ast::Tree,
     declaration: Id<ast::Decl>,
     module: &str,
-    constant: Option<&facts::ConstantText>,
+    constant: Option<&ConstantText>,
     copy: Option<&str>,
     from_elsewhere: bool,
 ) -> String {
@@ -48,7 +48,7 @@ pub(crate) fn declaration_hover(
                 value: Some(value),
                 ..
             },
-            Some(facts::ConstantText { ty, value: checked }),
+            Some(ConstantText { ty, value: checked }),
         ) => {
             let mut facts = written(span.start).to_string(); // the attributes
             if !facts.is_empty() {
@@ -157,4 +157,117 @@ pub(crate) fn hover_text(
 /// Markdown.
 pub(crate) fn doc_hover(word: &str, doc: &str) -> String {
     format!("```peeper\n{word}\n```\n\n---\n\n{doc}\n")
+}
+
+/// The signature of `copy`, a function of `modules` whose function type is
+/// `ty` of `types`, as its declaration writes it, but each parameter with
+/// the type the copy takes, a `const` one with what it is given, and no
+/// type parameters.
+pub(crate) fn copy_signature(
+    modules: &[model::program::Module],
+    copy: DeclarationCopy,
+    ty: semantic_types::TypeId,
+    types: &semantic_types::Types,
+) -> String {
+    let tree = &modules[copy.definition.module.index()].ast;
+    let ast::Decl::Function(function) = model::program::declaration(modules, copy.definition)
+    else {
+        unreachable!("a copy is of a function")
+    };
+    let semantic_types::Type::Function {
+        parameters, result, ..
+    } = &types[ty]
+    else {
+        unreachable!("a copy has a function type")
+    };
+    let text = |ty: semantic_types::TypeId| model::program::type_text(modules, types, ty);
+    // The types its type parameters, its type's (`fn Box<T>::name`) and
+    // its own (`<T>`), are given come first (`copy_parameters`).
+    let type_parameters = function.signature.type_parameter_count();
+    let mut given = types.arguments(copy.arguments)[type_parameters..].iter();
+    let mut taken = parameters.iter();
+    let mut signature = String::from("fn ");
+    if let Some(owner) = function.owner {
+        _ = write!(signature, "{}::", owner.text(&tree.file));
+    }
+    signature.push_str(function.name.text(&tree.file));
+    signature.push('(');
+    for (place, parameter) in tree
+        .children
+        .lists
+        .items(function.signature.parameters)
+        .enumerate()
+    {
+        if place > 0 {
+            signature.push_str(", ");
+        }
+        let written = tree.file.slice(tree.children.params.span(parameter));
+        let parameter = tree.children.params[parameter];
+        let name = parameter.name.map_or("_", |name| name.text(&tree.file));
+        if parameter.constant {
+            match given
+                .next()
+                .expect("a copy is given each `const` parameter")
+            {
+                semantic_types::ConstArgument::Type(ty) => {
+                    _ = write!(signature, "const {name}: type = {}", text(*ty));
+                }
+                // Of the type this copy gives it: `i32`, not the `T` written.
+                semantic_types::ConstArgument::Value(semantic_types::CheckedConstant::Known(
+                    constant,
+                )) => {
+                    let value = semantic_types::value_text(&constant.value, &types[constant.ty]);
+                    _ = write!(signature, "const {name}: {} = {value}", text(constant.ty));
+                }
+                // As `Types::argument_text` writes it: each copy gives it.
+                semantic_types::ConstArgument::Value(semantic_types::CheckedConstant::PerCopy(
+                    ty,
+                )) => {
+                    _ = write!(signature, "const {name}: {} = _", text(*ty));
+                }
+            }
+            continue;
+        }
+        let ty = *taken.next().expect("a copy's type has each parameter");
+        match (&tree.types[parameter.ty], &types[ty]) {
+            _ if tree.is_self(parameter) => signature.push_str(written),
+            (ast::Type::Variadic { .. }, semantic_types::Type::Slice { mutable, element }) => {
+                let mutable = if *mutable { "mut " } else { "" };
+                _ = write!(signature, "{name}: ...{mutable}{}", text(*element));
+            }
+            _ => {
+                let mutable = if parameter.mutable { "mut " } else { "" };
+                _ = write!(signature, "{mutable}{name}: {}", text(ty));
+            }
+        }
+    }
+    signature.push(')');
+    if *result != semantic_types::TypeId::VOID {
+        _ = write!(signature, " -> {}", text(*result));
+    }
+    let mut separator = " in ";
+    for origin in tree.children.lists.items(function.signature.origins) {
+        signature.push_str(separator);
+        signature.push_str(tree.file.slice(tree.children.names.span(origin)));
+        separator = ", ";
+    }
+    signature
+}
+/// A constant's checked type and value, as hover shows them.
+pub(crate) struct ConstantText {
+    pub(crate) ty: String,
+    pub(crate) value: String,
+}
+impl ConstantText {
+    /// `constant`, of `modules`, whose type is in `types`.
+    pub(crate) fn new(
+        modules: &[model::program::Module],
+        constant: &semantic_types::Constant,
+        types: &semantic_types::Types,
+    ) -> ConstantText {
+        ConstantText {
+            ty: model::program::type_text(modules, types, constant.ty),
+            value: semantic_types::value_text(&constant.value, &types[constant.ty]).to_string(),
+        }
+    }
 }

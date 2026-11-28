@@ -34,7 +34,6 @@ use crate::convert::position;
 use crate::host;
 use crate::serve_connection;
 use crate::server::Server;
-use editor::facts;
 
 /// The request params of the place of `uri`'s `text` at the `nth` `needle`:
 /// at the character it underlines with U+0332, else at its start.
@@ -347,6 +346,44 @@ fn a_save_checks_at_once() {
     );
     assert!(server.pending.is_empty());
 }
+/// Hover and go to definition read the editor's text, though a change
+/// waits to be checked: the first hover over a name the change added shows
+/// its type.
+#[test]
+fn hover_reads_text_not_checked_yet() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-unchecked-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("main.peep");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let uri = Url::from_file_path(&file).unwrap();
+    let (connection, _client) = Connection::memory();
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": "fn main() {}\n" } });
+    let open = Notification::new("textDocument/didOpen".to_string(), open);
+    server.apply_notification(open).unwrap();
+    let text = "fn main() {\n    let count: i64 = 2;\n}\n";
+    let change = json!({
+        "textDocument": { "uri": uri, "version": 2 },
+        "contentChanges": [{ "text": text }],
+    });
+    let change = Notification::new("textDocument/didChange".to_string(), change);
+    server.apply_notification(change).unwrap();
+    assert!(!server.pending.is_empty(), "the change was checked");
+    let ask = |method: &str| {
+        let params = place(&uri, text, "count", 0);
+        let request = Request::new(RequestId::from(1), method.to_string(), params);
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        result.unwrap()
+    };
+    let hover = ask("textDocument/hover");
+    let shown = hover["contents"]["value"].as_str().unwrap();
+    assert!(shown.starts_with("```peeper\ncount: i64\n```"), "{shown}");
+    assert_eq!(ask("textDocument/definition")["range"]["start"]["line"], 1);
+    _ = std::fs::remove_dir_all(&folder);
+}
+
 /// Go to definition and hover over a name answer where it is declared and
 /// its type, from the open text; hover over a keyword or an operator,
 /// it alone and what it does; elsewhere they answer null.
@@ -685,13 +722,6 @@ const NAME: &str = \"Ada\";
         declared(&server, "total", 1),
         ("main.peep".to_string(), json!(2))
     );
-    // What is known of a variable is kept once, with its declaration:
-    // `count`, `total`, `sum`, `wide`, `wrong`, `ratio`, `broken`.
-    let facts = &server.checked[&folder].found.facts[&main_file];
-    let variables = facts
-        .iter()
-        .filter(|fact| matches!(fact.kind, facts::CachedKind::Variable { .. }));
-    assert_eq!(variables.count(), 7);
     assert_eq!(
         hover(&server, "utils", 1),
         json!("```peeper\nimport \"app:utils\"\n```\n")
@@ -999,12 +1029,6 @@ fn main() {
             hover(&server, utils, "COUNT", 1),
             shown("const COUNT: usize", 16)
         );
-        // Each name once: the copies of `Pick` add none.
-        let facts = &server.checked[&folder].found.facts[&utils_file];
-        let declarations = facts
-            .iter()
-            .filter(|fact| matches!(fact.kind, facts::CachedKind::Declaration { .. }));
-        assert_eq!(declarations.count(), 10); // `Caller` calls two, `Fits` asks two, `Calls` one
     }
     // What a body with no type for its `T` reports is not shown.
     assert_eq!(server.checked[&folder].results.diagnostics().count(), 0);
@@ -1358,8 +1382,8 @@ fn kinds_without_hover(tree: &ast::Tree) -> HashMap<Span, &'static str> {
 }
 
 /// Each test program is checked as an editor opens it, file by file, and
-/// hovered at each of its names, with no panic: only the editor's compile
-/// records facts, so nothing else checks what it does with them. In a program
+/// hovered at each of its names, with no panic: only hover and definition
+/// record facts, so nothing else checks what it does with them. In a program
 /// without errors each name has a hover, but for `KINDS_WITHOUT_HOVER`.
 #[test]
 fn checks_and_hovers_every_test_program() {
@@ -1396,8 +1420,8 @@ fn checks_and_hovers_every_test_program() {
                 let (tokens, _) = lexer::scan(file);
                 for token in tokens.iter().filter(|token| token.kind == TokenKind::Ident) {
                     let (line, column) = file.utf16_position(token.span.start as usize);
-                    let modules = [(&checked.found, module)];
-                    let hover = editor::hover(&modules, line, column, host().pointer_bits);
+                    let programs = [checked.program.as_ref().unwrap()];
+                    let hover = editor::hover(&programs, &path, line, column, host());
                     if hover.is_some() || program.has_errors() {
                         continue;
                     }

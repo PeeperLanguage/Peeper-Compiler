@@ -51,7 +51,9 @@ pub struct Checker<'p> {
     pub target: &'static Machine,
     table_work: TableWork,
     table: ModuleId,
-    for_editor: bool,
+    /// What each declaration's check found about its text, by
+    /// declaration; `None` unless the checker is an editor's (`new`).
+    facts: Option<FxHashMap<DefId, Vec<Fact>>>,
     /// Outermost first; the innermost's table is in use. A declaration
     /// asked for again while on it depends on itself.
     stack: Vec<Frame>,
@@ -102,7 +104,6 @@ pub struct ModuleChecks {
     /// The files of the modules whose functions its constants run at
     /// compile time, whose bodies no summary holds.
     ran_modules: Vec<String>,
-    facts: FxHashMap<DefId, Vec<Fact>>,
     /// What its check read of each module before it, by that module's
     /// path: each key with the fingerprint it had, `None` when it named
     /// nothing.
@@ -151,7 +152,6 @@ impl<'p> Checker<'p> {
                     reused: false,
                     own_table: base::tables::OwnTable::new(declarations),
                     ran_modules: Vec::new(),
-                    facts: FxHashMap::default(),
                     reads: FxHashMap::default(),
                     summary: FxHashMap::default(),
                     diagnostics: Vec::new(),
@@ -171,7 +171,7 @@ impl<'p> Checker<'p> {
             target,
             table_work: TableWork::default(),
             table: ModuleId::from_index(0),
-            for_editor,
+            facts: for_editor.then(FxHashMap::default),
             stack: Vec::new(),
         }
     }

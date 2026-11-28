@@ -197,9 +197,10 @@ name = "editor"
 version = "0.3.1"
 dependencies = [
  "arena",
- "compile",
+ "check",
  "lexer",
  "model",
+ "project",
  "source",
  "tree",
 ]

@@ -23,7 +23,6 @@ use model::ModuleId;
 use model::machine::Machine;
 use model::mir;
 use model::mir::DebugTypes;
-use model::semantic_types::Constant;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
@@ -64,45 +63,16 @@ impl Results {
     }
 }
 
-/// What a compile hands on as it goes (`run`), each piece used once and
-/// dropped after.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "each is moved once to `use_output`, never kept in a list"
-)]
-pub enum Output<'c> {
-    Function(CheckedFunction<'c>),
-    /// A module constant `definition`, of a module checked, with its type and
-    /// value; `None` when it had an error.
-    Constant {
-        definition: DefId,
-        constant: Option<&'c Constant>,
-        types: &'c Types, // its module's types so far, which `constant` names
-    },
-    /// The facts of `module` no function was handed on with
-    /// (`Checker::other_facts`); none unless the compile records facts.
-    Facts {
-        module: ModuleId,
-        facts: &'c [thir::Fact],
-        types: &'c Types, // its types so far, which the literals' types name
-    },
-}
-
 /// A function with a body, or a copy of one with `const T: type`
-/// parameters, as a compile hands it on: built, used once, and dropped
-/// after.
+/// parameters, as a compile hands it on (`run`): built, used once, and
+/// dropped after.
 pub struct CheckedFunction<'c> {
     pub function: DeclarationCopy,
     /// The module whose compile built it, in its type table: its own, or,
     /// for a copy, one whose bodies call it, each of which builds its own.
     pub module: ModuleId,
     pub thir: &'c thir::Body,
-    /// Its facts (`Checker::function_facts`), whose locals `thir` declares,
-    /// when the compile records facts (as for an editor); otherwise none.
-    pub facts: &'c [thir::Fact],
-    /// Its path-checked MIR, `None` when checking it found an error, and
-    /// for the own body of a function with `const` parameters, which an
-    /// editor's compile checks for its facts and never builds.
+    /// Its path-checked MIR, `None` when checking it found an error.
     pub mir: Option<mir::Body>,
     pub types: &'c Types, // `module`'s types so far, which the bodies name
     pub debug_types: &'c DebugTypes, // `module`'s so far, which `mir` names
@@ -129,14 +99,9 @@ pub fn interpret(
         program,
         target,
         Results::default(),
-        Options {
-            require_main: true,
-            ..Options::default()
-        },
-        &mut |output| {
-            if let Output::Function(checked) = output
-                && let Some(body) = checked.mir
-            {
+        Options { require_main: true },
+        &mut |checked| {
+            if let Some(body) = checked.mir {
                 bodies.insert((checked.module, checked.function), body);
             }
         },
@@ -203,22 +168,16 @@ pub struct Options {
     /// a `main` it can start at (`Results::entry_point`): it is to be built
     /// or run.
     pub require_main: bool,
-    /// What checking finds about the text (`thir::Fact`) is recorded and
-    /// handed on, for an editor (`Output::Facts`).
-    pub record_facts: bool,
 }
 
 /// Checks every declaration of `program`, lowers each function to MIR and
 /// gives what it found. A module of `previous` (a compile of the same program
 /// for the same `target`, or `Results::default()`) whose text is unchanged
 /// and whose reads find what they found keeps its diagnostics, and its
-/// bodies are not checked again. What it checks goes to `use_output` in
-/// declaration order, module by module: each function with a body as soon as
-/// it is built, with its own facts when `options.record_facts`, then
-/// dropped except its MIR, which is `use_output`'s: nothing here holds every
-/// function's bodies at once. Each module constant goes once checked, with
-/// its type and value, and last the module's remaining facts, none unless
-/// `options.record_facts`. Integers as wide as a pointer (`isize`, `usize`) have
+/// bodies are not checked again. Each function with a body goes to
+/// `use_output` in declaration order, module by module, as soon as it is
+/// built, then dropped except its MIR, which is `use_output`'s: nothing here
+/// holds every function's bodies at once. Integers as wide as a pointer (`isize`, `usize`) have
 /// `target`'s `pointer_bits` bits. A program with a missing module or an
 /// import cycle (`Program::checkable`) is not checked: its errors would
 /// follow from those, so it finds nothing. `use_output` is a `dyn`, so that this and
@@ -229,13 +188,13 @@ pub fn run(
     target: &'static Machine,
     previous: Results,
     options: Options,
-    use_output: &mut dyn FnMut(Output),
+    use_output: &mut dyn FnMut(CheckedFunction),
 ) -> Results {
     if !program.checkable {
         return Results::default();
     }
     let modules = program.modules.as_slice();
-    let mut checker = Checker::new(modules, target, options.record_facts);
+    let mut checker = Checker::new(modules, target, false);
     // A kept type table is good while its module and every module before it
     // keep their places; the rest are found by path.
     let mut kept_in_place = previous.modules;
@@ -277,13 +236,7 @@ pub fn run(
             }
         }
         if !reused {
-            compile_module(
-                &mut checker,
-                id,
-                &mut thir,
-                options.record_facts,
-                use_output,
-            );
+            compile_module(&mut checker, id, &mut thir, use_output);
             checker.finish_module(id);
         }
     }
@@ -359,14 +312,12 @@ fn find_entry_point(checker: &mut Checker, entry: ModuleId) -> Result<(DefId, bo
 }
 
 /// Checks each function and constant of `module` where it is declared, used
-/// or not, and gives each, with its MIR and its own facts for a
-/// function, then the module's remaining facts, to `use_output`.
+/// or not, and gives each, with its MIR for a function, to `use_output`.
 fn compile_module(
     checker: &mut Checker,
     module: ModuleId,
     thir: &mut thir::Body,
-    record_facts: bool,
-    use_output: &mut dyn FnMut(Output),
+    use_output: &mut dyn FnMut(CheckedFunction),
 ) {
     let tree = &checker.modules[module.index()].ast;
     for (index, declaration) in tree.declarations().enumerate() {
@@ -379,7 +330,7 @@ fn compile_module(
             // each type parameter standing for itself (`Type::Parameter`),
             // where what each copy decides reports nothing: what the body has
             // wrong whatever its types are is reported here, once, though no
-            // call copies it, and an editor asks about its text.
+            // call copies it.
             ast::Decl::Function(function)
                 if check::generics::first_copy_parameter(tree, function.signature).is_some() =>
             {
@@ -389,18 +340,7 @@ fn compile_module(
                     definition,
                     arguments: ConstArguments::NONE,
                 };
-                if checker.check_body(function, name, thir, true) && record_facts {
-                    let facts = checker.function_facts(function);
-                    use_output(Output::Function(CheckedFunction {
-                        function,
-                        module,
-                        thir,
-                        facts: &facts,
-                        mir: None,
-                        types: &checker.types,
-                        debug_types: &checker.debug_types.table,
-                    }));
-                }
+                checker.check_body(function, name, thir, true);
             }
             ast::Decl::Function(_) => {
                 let function = DeclarationCopy {
@@ -409,14 +349,7 @@ fn compile_module(
                 };
                 build_function(checker, module, function, thir, use_output);
             }
-            ast::Decl::Const { name, .. } => {
-                let constant = checker.constant(definition, name.span);
-                use_output(Output::Constant {
-                    definition,
-                    constant: constant.as_ref(),
-                    types: &checker.types,
-                });
-            }
+            ast::Decl::Const { name, .. } => _ = checker.constant(definition, name.span),
             ast::Decl::Type(_) | ast::Decl::Alias(_) => {} // checked by `run`
         }
     }
@@ -425,23 +358,17 @@ fn compile_module(
         build_function(checker, module, copy, thir, use_output);
     }
     checker.finish_loan_checks();
-    let facts = checker.other_facts(module);
-    use_output(Output::Facts {
-        module,
-        facts: &facts,
-        types: &checker.types,
-    });
 }
 
 /// Builds `function`, in the compile of `module`, and gives it with its MIR
-/// and its facts to `use_output`; nothing when it has no body
-/// or its signature has an error.
+/// to `use_output`; nothing when it has no body or its signature has an
+/// error.
 fn build_function(
     checker: &mut Checker,
     module: ModuleId,
     function: DeclarationCopy,
     thir: &mut thir::Body,
-    use_output: &mut dyn FnMut(Output),
+    use_output: &mut dyn FnMut(CheckedFunction),
 ) {
     let span = model::program::declared_name(checker.modules, function.definition)
         .0
@@ -449,16 +376,14 @@ fn build_function(
     let Some(mir) = checker.build_function(function, span, thir, true) else {
         return;
     };
-    let facts = checker.function_facts(function);
-    use_output(Output::Function(CheckedFunction {
+    use_output(CheckedFunction {
         function,
         module,
         thir,
-        facts: &facts,
         mir,
         types: &checker.types,
         debug_types: &checker.debug_types.table,
-    }));
+    });
 }
 
 #[cfg(test)]

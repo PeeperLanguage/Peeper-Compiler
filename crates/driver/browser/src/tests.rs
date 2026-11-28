@@ -294,7 +294,7 @@ fn a_program_with_a_syntax_hole_does_not_start() {
     let codes = |found: &mut dyn Iterator<Item = &Diagnostic>| -> Vec<&'static str> {
         found.map(|diagnostic| diagnostic.code.id).collect()
     };
-    // Checked, so an editor has its facts, but only the syntax error is
+    // Checked, so an editor can ask about it, but only the syntax error is
     // reported until the hole is filled.
     assert!(program.checkable);
     assert!(codes(&mut results.diagnostics()).contains(&"T0001"));

@@ -1,18 +1,15 @@
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 
 use super::CheckedFunction;
 use super::Options;
-use super::Output;
 use super::Results;
 use super::reported;
 use super::run;
 use check::ModuleChecks;
 use diagnostics::Diagnostic;
 use model::machine::Machine;
-use model::thir;
 use source::Span;
 use tree::ast;
 
@@ -501,10 +498,7 @@ fn the_entry_module_needs_a_main_to_start() {
             &program,
             x86_64(),
             Results::default(),
-            Options {
-                require_main: true,
-                ..Options::default()
-            },
+            Options { require_main: true },
             &mut |_| {},
         );
         let codes: Vec<&str> = found.diagnostics().map(|d| d.code.id).collect();
@@ -538,10 +532,7 @@ fn a_loading_error_leaves_no_entry_point() {
         &program,
         x86_64(),
         Results::default(),
-        Options {
-            require_main: true,
-            ..Options::default()
-        },
+        Options { require_main: true },
         &mut |_| {},
     );
     assert_eq!(found.diagnostics().count(), 0, "the checker found nothing");
@@ -566,11 +557,7 @@ fn a_function_whose_path_checks_fail_gives_no_mir() {
         x86_64(),
         Results::default(),
         Options::default(),
-        &mut |output| {
-            if let Output::Function(checked) = output {
-                lowered.push(checked.mir.is_some());
-            }
-        },
+        &mut |checked| lowered.push(checked.mir.is_some()),
     );
     assert_eq!(messages(&results).len(), 1, "{:?}", messages(&results));
     lowered.sort();
@@ -772,11 +759,7 @@ fn an_invalid_declaration_lowers_nothing_using_it() {
         x86_64(),
         Results::default(),
         Options::default(),
-        &mut |output| {
-            if let Output::Function(CheckedFunction { mir: Some(_), .. }) = output {
-                lowered += 1;
-            }
-        },
+        &mut |checked| lowered += usize::from(checked.mir.is_some()),
     );
     let extern_shape = "write `#[extern(\"name\")]` once, with the C function's name";
     assert_eq!(messages(&found), ["unknown type `Missing`", extern_shape]);
@@ -794,10 +777,7 @@ fn recompile(modules: &[(&str, &str)], previous: Results) -> (Results, Vec<Strin
         x86_64(),
         previous,
         Options::default(),
-        &mut |output| {
-            let Output::Function(CheckedFunction { module, .. }) = output else {
-                return;
-            };
+        &mut |CheckedFunction { module, .. }| {
             let path = &loaded.modules[module.index()].path;
             if !checked.contains(path) {
                 checked.push(path.clone());
@@ -1219,63 +1199,6 @@ fn a_reused_module_keeps_its_loan_summaries() {
     assert_eq!(messages(&second), [STORE_CHANGED]);
 }
 
-/// A function run at compile time and then compiled records its facts
-/// once, each with the declaration it is found in, so a function's locals
-/// go with its body; a declaration first checked while another is
-/// (`inner`'s signature, in `twice`'s body) keeps its own.
-#[test]
-fn a_function_run_at_compile_time_records_its_facts_once() {
-    let program = load(&[(
-        "app:main",
-        "const BIG = twice(2);
-            fn twice(n: i32) -> i32 { let doubled = inner(n) * 2; return doubled; }
-            fn inner(n: i32) -> i32 { return n; }",
-    )]);
-    let tree = &program.modules[0].ast;
-    let mut found: Vec<(&str, &str)> = Vec::new();
-    run(
-        &program,
-        x86_64(),
-        Results::default(),
-        Options {
-            record_facts: true,
-            ..Options::default()
-        },
-        &mut |output| {
-            let (owner, facts) = match output {
-                Output::Function(CheckedFunction {
-                    function, facts, ..
-                }) => {
-                    let declaration = &tree.decls[tree.declaration(function.definition.index)];
-                    (declaration.name().text(&tree.file), facts)
-                }
-                Output::Facts { facts, .. } => ("module", facts),
-                Output::Constant { .. } => return,
-            };
-            found.extend(facts.iter().map(|fact| (tree.file.slice(fact.span), owner)));
-        },
-    );
-    // Each function gets its signature and body; `BIG`'s value, which no
-    // function is handed on with, comes last.
-    let expected = [
-        ("i32", "twice"),
-        ("n", "twice"),
-        ("i32", "twice"),
-        ("inner", "twice"),
-        ("n", "twice"),
-        ("2", "twice"),
-        ("doubled", "twice"),
-        ("doubled", "twice"),
-        ("i32", "inner"),
-        ("n", "inner"),
-        ("i32", "inner"),
-        ("n", "inner"),
-        ("twice", "module"),
-        ("2", "module"),
-    ];
-    assert_eq!(found, expected);
-}
-
 /// An array's length must fit the target's `usize`, which its `len` is:
 /// 2^32 does on a 64-bit target, not on a 32-bit one, where 2^32 - 1
 /// still does.
@@ -1611,124 +1534,35 @@ fn a_type_parameter_body_edit_checks_its_importers() {
     assert_eq!(checked, ["app:main"]);
 }
 
-/// Every fact the compile of `program` records, in the order it hands
-/// them on.
-fn recorded_facts(program: &model::program::Program) -> Vec<thir::Fact> {
-    let mut recorded = Vec::new();
-    run(
-        program,
-        x86_64(),
-        Results::default(),
-        Options {
-            record_facts: true,
-            ..Options::default()
-        },
-        &mut |output| match output {
-            Output::Function(CheckedFunction { facts, .. }) | Output::Facts { facts, .. } => {
-                recorded.extend(facts.iter().copied());
-            }
-            Output::Constant { .. } => {}
-        },
-    );
-    recorded
-}
-
-/// A function with `const` parameters records the facts of its own
-/// signature once, though each call reads a value parameter's type again;
-/// a copy records none.
-#[test]
-fn a_function_with_const_parameters_records_its_signature_once() {
-    let program = load(&[(
-        "app:main",
-        "fn main() { let x = Pick(i32, 2, 3); let y = Pick(i32, 4, 5); }
-            fn Pick(const T: type, const n: i64, x: T) -> T { return x; }",
-    )]);
-    let tree = &program.modules[0].ast;
-    let found: Vec<&str> = (recorded_facts(&program).iter())
-        .map(|fact| tree.file.slice(fact.span))
-        .collect();
-    // Its signature, checked at the first call, goes with its own body:
-    // `T` where it is declared, then each parameter's type before its name,
-    // and the result's; then the body.
-    let main = ["Pick", "i32", "2", "3", "x", "Pick", "i32", "4", "5", "y"];
-    let pick = ["T", "i64", "T", "x", "T", "n", "x"];
-    assert_eq!(found, [&main[..], &pick[..]].concat());
-}
-
-/// A function's `where` check declares its parameters again, in a body of
-/// its own, and records only the names after `where`: each place of the
-/// text has one fact.
-#[test]
-fn a_where_check_records_no_parameter_again() {
-    let program = load(&[(
-        "app:main",
-        "fn main() { let a = 1; let r = Keep(2, &a); }
-            fn Positive(const N: usize) -> bool { return N > 0; }
-            fn Keep(const N: usize, kept: &i32) -> &i32 in kept
-            where
-                N: Positive
-            { return kept; }",
-    )]);
-    let tree = &program.modules[0].ast;
-    let mut places = HashSet::new();
-    for fact in recorded_facts(&program) {
-        let place = fact.span.start;
-        assert!(
-            places.insert(place),
-            "two facts at {:?}",
-            tree.file.slice(fact.span)
-        );
-    }
-}
-
 /// The own body of a function with `const` parameters, which no call
 /// copies, is checked with no type for its `T`: it reports what is wrong
 /// whatever `T` is, here an unknown name, nothing of what has `T`'s type,
 /// and nothing of a copy only that body would make, here one whose error
-/// is in the copy alone. An editor's compile reports what a build does.
+/// is in the copy alone. It is not built: only `main` is.
 #[test]
 fn an_own_body_reports_what_no_type_changes_and_makes_no_copy() {
     let utils = "fn Half(const T: type) -> T { return 1.5; }
 fn Unused(const T: type, given: T) -> i32 { return Half(i32) + missing + given; }";
     let main = "import \"app:utils\";\nfn main() {}";
     let program = load(&[("app:utils", utils), ("app:main", main)]);
-    let messages = |found: &Results| -> Vec<String> {
-        let diagnostics = found.diagnostics();
-        diagnostics
-            .map(|diagnostic| diagnostic.message.clone())
-            .collect()
-    };
-    let build = run(
-        &program,
-        x86_64(),
-        Results::default(),
-        Options::default(),
-        &mut |_| {},
-    );
-    assert_eq!(messages(&build), ["unknown name `missing`"]);
     let mut built = Vec::new();
     let found = run(
         &program,
         x86_64(),
         Results::default(),
-        Options {
-            record_facts: true,
-            ..Options::default()
-        },
-        &mut |output| {
-            if let Output::Function(CheckedFunction { function, mir, .. }) = output {
-                let name = model::program::declared_path(&program.modules, function.definition);
-                built.push((name, mir.is_some()));
-            }
+        Options::default(),
+        &mut |CheckedFunction { function, .. }| {
+            built.push(model::program::declared_path(
+                &program.modules,
+                function.definition,
+            ));
         },
     );
-    assert_eq!(messages(&found), messages(&build));
-    // The own bodies, with no MIR, then `main`.
-    let expected = [("Half", false), ("Unused", false), ("main", true)];
-    assert_eq!(
-        built,
-        expected.map(|(name, has_mir)| (name.to_string(), has_mir))
-    );
+    let messages: Vec<&str> = (found.diagnostics())
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect();
+    assert_eq!(messages, ["unknown name `missing`"]);
+    assert_eq!(built, ["main"]);
 }
 
 /// Each element of an array keeps its own loans: a constant index reads,

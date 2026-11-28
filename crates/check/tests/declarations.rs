@@ -248,3 +248,45 @@ fn temporaries_cannot_be_written_or_addressed() {
     ]);
     assert_eq!(found, expected);
 }
+
+/// A type another module's signature names before the type is checked is
+/// brought in as a name only, and in whole once checked: `main`'s body,
+/// checked first, passes a struct to `utils::Show`, whose `&Shape` is not
+/// checked until the conversion asks for its methods.
+#[test]
+fn a_type_named_before_its_check_is_brought_in_whole() {
+    let utils = "fn Show(shape: &Shape) {}\niface Shape { fn Area(&self) -> i32 }";
+    let main = "struct Square { side: i32 }
+fn Square::Area(&self) -> i32 { return self.side; }
+fn main() { let square = Square.{ side = 2 }; utils::Show(&square); }
+import \"app:utils\";";
+    let imports = vec![Import {
+        kind: ImportKind::Declared {
+            index: 0,
+            name: "utils".into(),
+        },
+        module: ModuleId::from_index(0),
+    }];
+    let modules = [
+        module("app:utils", utils, Vec::new()),
+        module("app:main", main, imports),
+    ];
+    let mut checker = Checker::new(&modules, Machine::named("x86_64-linux").unwrap(), false);
+    let main = ModuleId::from_index(1);
+    checker.use_table(main);
+    let function = DeclarationCopy {
+        definition: DefId {
+            module: main,
+            index: 2,
+        },
+        arguments: ConstArguments::NONE,
+    };
+    let tree = &modules[1].ast;
+    let name = tree.decls[tree.declaration(2)].name().span;
+    assert!(checker.check_body(function, name, &mut Body::default(), false));
+    let reported: Vec<&str> = (checker.module_checks.iter())
+        .flat_map(|module| &module.diagnostics)
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect();
+    assert!(reported.is_empty(), "{reported:?}");
+}

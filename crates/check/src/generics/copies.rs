@@ -319,8 +319,8 @@ impl Checker<'_> {
         }
         let definition = frame.definition;
         let names_it = |kind| matches!(kind, thir::FactKind::Name(thir::Symbol::Function(named)) if named == copy.definition);
-        let facts = &mut self.module_checks[definition.module.index()].facts;
-        let Some(facts) = facts.get_mut(&definition) else {
+        let facts = self.facts.as_mut();
+        let Some(facts) = facts.and_then(|facts| facts.get_mut(&definition)) else {
             return; // none are recorded
         };
         let mut facts = facts.iter_mut().rev();

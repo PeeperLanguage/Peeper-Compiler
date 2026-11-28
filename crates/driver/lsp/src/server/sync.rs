@@ -24,6 +24,7 @@ use crate::DEBOUNCE;
 use crate::OpenFile;
 use crate::convert::lsp_diagnostics;
 use crate::convert::workspace_edit;
+use crate::host;
 use crate::server::Server;
 use crate::server::file_path;
 impl Server<'_> {
@@ -111,10 +112,10 @@ impl Server<'_> {
     /// The projects to check after `file` changed: its own (`project_of`),
     /// and each one whose program last checked holds it, as every program
     /// holds a bundled library's module; once each, with its key.
-    fn projects_holding(&self, file: &Path) -> Vec<(PathBuf, project::Project)> {
+    pub(super) fn projects_holding(&self, file: &Path) -> Vec<(PathBuf, project::Project)> {
         let holding = (self.checked.iter())
             .filter(|(_, checked)| {
-                let program = checked.found.program.as_ref();
+                let program = checked.program.as_ref();
                 program.is_some_and(|program| program.module_of(file).is_some())
             })
             .map(|(key, _)| key.as_path());
@@ -155,19 +156,25 @@ impl Server<'_> {
         project: project::Project,
         file: &Path,
     ) -> Result<(), BoxError> {
-        let previous = (self.checked.get(&key)).and_then(|checked| checked.found.program.as_ref());
+        let previous = (self.checked.get(&key)).and_then(|checked| checked.program.as_ref());
         let program = project::load(&project, &self.open_files, previous);
         let mut checked = self.checked.remove(&key).unwrap_or_default();
         // A program that cannot be checked keeps the last compile for the next.
         if program.checkable {
-            checked.recompile(&program);
+            let previous = std::mem::take(&mut checked.results);
+            // shortcut: the editor checks for the host, so a `usize` constant
+            // that fits it but not a `-target i686-linux` build is reported
+            // only by that build; check for a project's target when a project
+            // can name one.
+            let options = compile::Options::default();
+            checked.results = compile::run(&program, host(), previous, options, &mut |_| {});
         }
         let all = compile::reported(&program, &checked.results).collect();
         let (published, fix_all) = self.publish(all, &checked.published, file, &project.root)?;
         checked.published = published;
         checked.fix_all = fix_all;
         if program.checkable {
-            checked.found.program = Some(program);
+            checked.program = Some(program);
         }
         self.checked.insert(key, checked);
         Ok(())

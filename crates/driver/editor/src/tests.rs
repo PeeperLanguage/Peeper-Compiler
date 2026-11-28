@@ -1,0 +1,124 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::path::PathBuf;
+
+use model::ModuleId;
+use model::machine::Machine;
+
+use super::Found;
+
+/// The file of the module `app:main` in `load`'s program.
+const MAIN: &str = "/peeper-editor-test/src/main.peep";
+
+/// The program whose module `app:main` is written as `text`, loaded from
+/// the editor's text alone.
+fn load(text: &str) -> model::program::Program {
+    let folder = PathBuf::from("/peeper-editor-test/src");
+    let project = project::Project {
+        packages: HashMap::from([("app".to_string(), folder.clone())]),
+        entry: Some(PathBuf::from(MAIN)),
+        root: PathBuf::from("/peeper-editor-test"),
+        name: "app".to_string(),
+    };
+    let open_files = HashMap::from([(PathBuf::from(MAIN), text.to_string())]);
+    let program = project::load(&project, &open_files, None);
+    assert!(program.checkable);
+    program
+}
+
+/// Each declaration of the module `app:main`, written as `text`, by name,
+/// with the text of each fact its check for hover records, in order.
+fn facts_by_declaration(text: &str) -> Vec<(String, Vec<String>)> {
+    let program = load(text);
+    let index = (program.modules.iter()).position(|module| module.path == "app:main");
+    let module = ModuleId::from_index(index.unwrap());
+    let tree = &program.modules[module.index()].ast;
+    let target = Machine::named("x86_64-linux").unwrap();
+    let checks = tree.declarations().map(|declaration| {
+        let offset = tree.decls.span(declaration).start;
+        let found = Found::check(&program, module, offset, target);
+        let facts = found.facts.iter();
+        let facts = facts.map(|fact| tree.file.slice(fact.span).to_string());
+        let name = tree.decls[declaration].name().text(&tree.file);
+        (name.to_string(), facts.collect())
+    });
+    checks.collect()
+}
+
+/// A function's check gives the facts of its signature and body, though
+/// it calls another, whose signature keeps its own; a constant's starts
+/// with its own, though its value runs a function.
+#[test]
+fn a_declaration_gives_its_own_facts() {
+    let checks = facts_by_declaration(
+        "const BIG = twice(2);
+            fn twice(n: i32) -> i32 { let doubled = inner(n) * 2; return doubled; }
+            fn inner(n: i32) -> i32 { return n; }",
+    );
+    let [(_, big), (_, twice), (_, inner)] = checks.as_slice() else {
+        panic!("three declarations: {checks:?}")
+    };
+    assert_eq!(big[..2], ["twice", "2"]);
+    let twice_facts = ["i32", "n", "i32", "inner", "n", "2", "doubled", "doubled"];
+    assert_eq!(twice, &twice_facts);
+    assert_eq!(inner, &["i32", "n", "i32", "n"]);
+}
+
+/// A function with `const` parameters gives the facts of its own signature
+/// once, though each call reads a value parameter's type again; a call
+/// gives none of the copy it makes.
+#[test]
+fn a_function_with_const_parameters_gives_its_signature_once() {
+    let checks = facts_by_declaration(
+        "fn main() { let x = Pick(i32, 2, 3); let y = Pick(i32, 4, 5); }
+            fn Pick(const T: type, const n: i64, x: T) -> T { return x; }",
+    );
+    let main = ["Pick", "i32", "2", "3", "x", "Pick", "i32", "4", "5", "y"];
+    // `T` where it is declared, then each parameter's type before its name,
+    // and the result's; then the body.
+    let pick = ["T", "i64", "T", "x", "T", "n", "x"];
+    let expected = [("main", &main[..]), ("Pick", &pick[..])];
+    let expected = expected.map(|(name, facts)| {
+        let facts = facts.iter().map(|fact| fact.to_string());
+        (name.to_string(), facts.collect::<Vec<_>>())
+    });
+    assert_eq!(checks, expected);
+}
+
+/// A function's `where` check declares its parameters again, in a body of
+/// its own, and records only the names after `where`: each place of the
+/// text has one fact.
+#[test]
+fn a_where_check_records_no_parameter_again() {
+    let text = "fn main() { let a = 1; let r = Keep(2, &a); }
+            fn Positive(const N: usize) -> bool { return N > 0; }
+            fn Keep(const N: usize, kept: &i32) -> &i32 in kept
+            where
+                N: Positive
+            { return kept; }";
+    let checks = facts_by_declaration(text);
+    // `N` at `const N` and after `where`, `kept` as a parameter, after `in`
+    // and returned.
+    let keep = [
+        "usize", "i32", "kept", "i32", "Positive", "N", "N", "kept", "kept",
+    ];
+    assert_eq!(
+        checks[2],
+        ("Keep".to_string(), keep.map(str::to_string).to_vec())
+    );
+}
+
+/// A parameter named in the `where` of a signature with an error has no
+/// checked body to be declared in: hover there finds nothing, without a
+/// panic, and the name after it still answers.
+#[test]
+fn a_where_of_a_signature_with_an_error_has_no_local() {
+    let text = "fn Value(value: i32)\nwhere\n    value: Positive\n{}\nfn Positive(const n: i32) -> bool { return n > 0; }";
+    let program = load(text);
+    let target = Machine::named("x86_64-linux").unwrap();
+    // `value` after `where`, on line 3.
+    let hover = super::hover(&[&program], Path::new(MAIN), 3, 6, target);
+    assert_eq!(hover, None);
+    let positive = super::hover(&[&program], Path::new(MAIN), 3, 13, target);
+    assert!(positive.is_some_and(|hover| hover.contains("fn Positive")));
+}

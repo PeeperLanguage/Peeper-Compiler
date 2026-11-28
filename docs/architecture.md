@@ -173,7 +173,7 @@ this rule (#165 came from breaking it).
 | `project` | import resolution from a package map, workers, graph, cycles; `project::manifest` reads `peeper.toml` in one folder (the project name), and `project_in` makes the project from it for the command line and the browser alike | new; ideas from old loader/resolver |
 | `peeper` | the command line: `check`, `fix`, `build`, `run`, `init`, `lsp` | new |
 | `browser` | what a web page runs, built for `wasm32-wasip1`: a project's files in as JSON (its `peeper.toml` and `src`), diagnostics out, for a run what the program printed and its exit code, with no backend, and for a place in a file what hover shows and where the name there is declared | new |
-| `editor` | what an editor asks of a check, answered once for the language server and the web page: the facts a compile records about each module's text (`editor::facts`), and from them hover and go to definition at a line and column; each driver turns the answer into its own format | split out of `lsp` |
+| `editor` | what an editor asks of a check, answered once for the language server and the web page: hover and go to definition at a line and column, each from a check of the declaration there that records what each of its names stands for; each driver turns the answer into its own format | split out of `lsp` |
 
 Every item brought back from the old code passes three questions first: is it
 needed now, is it the simplest form, does something else already do it.

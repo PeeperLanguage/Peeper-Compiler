@@ -1,6 +1,6 @@
 //! What an editor is told about the text: each name's meaning and each
-//! expression's type (`thir::Fact`), recorded while checking when the
-//! compile asks for them.
+//! expression's type (`thir::Fact`), recorded while an editor's checker
+//! (`Checker::new`) checks.
 
 use model::ConstArguments;
 use model::DeclarationCopy;
@@ -19,12 +19,14 @@ impl Checker<'_> {
     /// are not (`Frame::records_facts`) or it is a copy (`in_copy`),
     /// whose facts are of what it is given only.
     pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
-        let Some(frame) = self.stack.last().filter(|_| self.for_editor) else {
+        let Some(frame) = self.stack.last().filter(|_| self.facts.is_some()) else {
             return;
         };
-        if frame.records_facts && !self.in_copy() {
-            let definition = frame.definition;
-            let facts = &mut self.module_checks[definition.module.index()].facts;
+        let definition = frame.definition;
+        if frame.records_facts
+            && !self.in_copy()
+            && let Some(facts) = &mut self.facts
+        {
             facts
                 .entry(definition)
                 .or_default()
@@ -37,10 +39,9 @@ impl Checker<'_> {
     /// (`constraints_hold`); none for a copy, which records none and whose
     /// body is not the one they name.
     pub fn function_facts(&mut self, function: DeclarationCopy) -> Vec<Fact> {
-        let definition = function.definition;
-        let facts = &mut self.module_checks[definition.module.index()].facts;
+        let facts = self.facts.as_mut();
         (function.arguments == ConstArguments::NONE)
-            .then(|| facts.remove(&definition))
+            .then(|| facts?.remove(&function.definition))
             .flatten()
             .unwrap_or_default()
     }
@@ -51,14 +52,13 @@ impl Checker<'_> {
     /// so no name among them stands for a local; then each import's alias,
     /// naming the module the loader found for it.
     pub fn other_facts(&mut self, module: ModuleId) -> Vec<Fact> {
-        let mut rest: Vec<(DefId, Vec<Fact>)> =
-            std::mem::take(&mut self.module_checks[module.index()].facts)
-                .into_iter()
-                .collect();
+        let mut rest: Vec<(DefId, Vec<Fact>)> = (self.facts.as_mut())
+            .map(|facts| (facts.extract_if(|definition, _| definition.module == module)).collect())
+            .unwrap_or_default();
         rest.sort_unstable_by_key(|(definition, _)| definition.index);
         let checked = &self.modules[module.index()];
         let aliases = (checked.imports.iter())
-            .filter(|_| self.for_editor)
+            .filter(|_| self.facts.is_some())
             .filter_map(|import| {
                 let alias = import.kind.declaration(&checked.ast)?.alias?;
                 let kind = FactKind::Name(Symbol::Module(import.module));

@@ -50,24 +50,40 @@ impl Server<'_> {
         let Some(file) = file_path(&place.text_document.uri) else {
             return Response::new_ok(id, None::<()>);
         };
-        let modules: Vec<_> = (self.modules_of(&file))
-            .map(|(checked, module)| (&checked.found, module))
-            .collect();
+        // A change no check has seen yet: each program holding the file is
+        // loaded again with the open files, keeping what it can of its last
+        // check. Else the last checks hold the editor's text.
+        let loaded: Vec<model::program::Program>;
+        let programs: Vec<&model::program::Program> = if self.pending.is_empty() {
+            (self.modules_of(&file))
+                .filter_map(|(checked, _)| checked.program.as_ref())
+                .collect()
+        } else {
+            loaded = (self.projects_holding(&file).into_iter())
+                .map(|(key, project)| {
+                    let checked = self.checked.get(&key);
+                    let previous = checked.and_then(|checked| checked.program.as_ref());
+                    project::load(&project, &self.open_files, previous)
+                })
+                .collect();
+            loaded.iter().collect()
+        };
         // LSP counts lines and columns from 0.
         let (line, column) = (
             place.position.line as usize + 1,
             place.position.character as usize + 1,
         );
         if method == "textDocument/definition" {
-            let location =
-                editor::definition(&modules, line, column).and_then(|(file, declared)| {
+            let location = editor::definition(&programs, &file, line, column, host()).and_then(
+                |(file, declared)| {
                     let uri = Url::from_file_path(&file.path).ok()?;
                     let range = range(file, declared);
                     serde_json::to_value(Location { uri, range }).ok()
-                });
+                },
+            );
             return Response::new_ok(id, location);
         }
-        let hover = editor::hover(&modules, line, column, host().pointer_bits);
+        let hover = editor::hover(&programs, &file, line, column, host());
         let hover = hover.and_then(|value| {
             let contents = HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
@@ -92,7 +108,7 @@ impl Server<'_> {
         let mut programs: Vec<(&PathBuf, &Checked)> = self.checked.iter().collect();
         programs.sort_unstable_by_key(|&(entry, _)| entry);
         programs.into_iter().filter_map(move |(_, checked)| {
-            let module = checked.found.program.as_ref()?.module_of(file)?;
+            let module = checked.program.as_ref()?.module_of(file)?;
             let current = open.is_none_or(|open| open.text == module.ast.file.text);
             current.then_some((checked, module))
         })

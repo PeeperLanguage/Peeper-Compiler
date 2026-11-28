@@ -195,28 +195,9 @@ fn at_place(files: HashMap<String, String>, file: &str, line: usize, column: usi
     let page_files: Vec<String> = files.keys().cloned().collect();
     let program = load(&project, files);
     let target = Machine::named(TARGET).expect("the target is a machine");
-    let mut found = editor::Found::default();
-    compile::run(
-        &program,
-        target,
-        compile::Results::default(),
-        compile::Options {
-            record_facts: true,
-            ..compile::Options::default()
-        },
-        &mut |output| {
-            let (file, facts) = editor::facts::output_facts(&program, output);
-            found.facts.entry(file).or_default().extend(facts);
-        },
-    );
-    found.program = Some(program);
-    let program = found.program.as_ref().expect("the program was just kept");
-    let Some(module) = program.module_of(Path::new(file)) else {
-        return nothing;
-    };
-    let modules = [(&found, module)];
-    let hover = editor::hover(&modules, line, column, target.pointer_bits);
-    let definition = editor::definition(&modules, line, column)
+    let (programs, file) = ([&program], Path::new(file));
+    let hover = editor::hover(&programs, file, line, column, target);
+    let definition = editor::definition(&programs, file, line, column, target)
         .filter(|(file, _)| page_files.contains(&file.path))
         .map(|(file, declared)| {
             json!({

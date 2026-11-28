@@ -59,30 +59,23 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
                 target,
                 compile::Results::default(),
                 compile::Options::default(),
-                &mut |output| {
-                    if let compile::Output::Function(checked) = output {
-                        queue.add(
-                            checked.module,
-                            checked.function,
-                            checked.mir.unwrap(),
-                            |copy| {
-                                model::program::copy_symbol(&program.modules, checked.types, copy)
-                            },
-                            || {
-                                let definition = checked.function.definition;
-                                let (name, _) =
-                                    model::program::declared_name(&program.modules, definition);
-                                let modules = &program.modules;
-                                let shown = model::program::copy_name(
-                                    modules,
-                                    checked.types,
-                                    checked.function,
-                                );
-                                (shown, name.span)
-                            },
-                            checked.debug_types,
-                        );
-                    }
+                &mut |checked| {
+                    queue.add(
+                        checked.module,
+                        checked.function,
+                        checked.mir.unwrap(),
+                        |copy| model::program::copy_symbol(&program.modules, checked.types, copy),
+                        || {
+                            let definition = checked.function.definition;
+                            let (name, _) =
+                                model::program::declared_name(&program.modules, definition);
+                            let modules = &program.modules;
+                            let shown =
+                                model::program::copy_name(modules, checked.types, checked.function);
+                            (shown, name.span)
+                        },
+                        checked.debug_types,
+                    );
                 },
             )
         },

@@ -252,14 +252,13 @@ impl Checker<'_> {
 
     /// What checking each module found, in the program's order, to give a
     /// compile that may reuse it (`Checker::reuse`): its table keeps only
-    /// its types, and facts no compile asked for are dropped.
+    /// its types.
     pub fn into_module_checks(mut self) -> Vec<crate::ModuleChecks> {
         let in_use = Table::holding(self.types);
         self.module_checks[self.table.index()].own_table.parked = Some(in_use);
         let kept = self.module_checks.into_iter().map(|mut checks| {
             let own = &mut checks.own_table;
             own.parked = own.parked.take().map(|table| Table::holding(table.types));
-            checks.facts.clear();
             checks
         });
         kept.collect()
@@ -315,16 +314,19 @@ impl Checker<'_> {
                 self.copy_type(copy, used_at)
             }
             // A declared name, not yet a struct here either: a copy made
-            // only where it is needed, or a type whose check had an error.
+            // only where it is needed, a type not checked yet, or one whose
+            // check had an error. Not kept in `brought`: once checked, in
+            // place, it is brought in whole, giving the same id its full
+            // type.
             semantic_types::Type::Named {
                 definition,
                 arguments,
             } => {
                 let arguments = self.bring_in_arguments(from, arguments, used_at);
-                self.types.intern(semantic_types::Type::Named {
+                return self.types.intern(semantic_types::Type::Named {
                     definition,
                     arguments,
-                })
+                });
             }
             semantic_types::Type::Struct {
                 definition,

@@ -33,14 +33,8 @@ pub fn write_program<'p>(
                 program,
                 target,
                 compile::Results::default(),
-                compile::Options {
-                    require_main,
-                    ..compile::Options::default()
-                },
-                &mut |output| {
-                    let compile::Output::Function(checked) = output else {
-                        return; // constants and names are for editors
-                    };
+                compile::Options { require_main },
+                &mut |checked| {
                     let compile::CheckedFunction {
                         function,
                         module,
