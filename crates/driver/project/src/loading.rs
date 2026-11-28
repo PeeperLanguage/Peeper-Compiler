@@ -41,10 +41,49 @@ pub(crate) struct Loaded {
     pub(crate) stamp: Option<FileStamp>,
 }
 
-pub(crate) struct Job {
+pub(crate) struct Job<'m> {
     pub(crate) path: String,
     pub(crate) file: PathBuf,
     pub(crate) standalone: bool, // a file in no package, checked on its own: it cannot import
+    /// Taken before the file is read, so a write after it gives the next
+    /// load another stamp; `None` for an editor's text.
+    stamp: Option<FileStamp>,
+    /// The module the load before read from the file, whose tree is taken
+    /// while the text is the same.
+    kept: Option<&'m Module>,
+}
+
+impl<'m> Job<'m> {
+    /// The job of loading `file`, with the module of `unchanged` (by file)
+    /// read from it before.
+    pub(crate) fn new(
+        path: String,
+        file: PathBuf,
+        standalone: bool,
+        open_files: &HashMap<PathBuf, impl AsRef<str>>,
+        unchanged: &HashMap<&str, &'m Module>,
+    ) -> Job<'m> {
+        let stamp = if open_files.contains_key(&file) {
+            None
+        } else {
+            stamp_of(&file)
+        };
+        let kept = unchanged.get(path_text(&file).as_str()).copied();
+        Job {
+            path,
+            file,
+            standalone,
+            stamp,
+            kept,
+        }
+    }
+
+    /// The kept module, when the file is as it was when that module was
+    /// read: the same stamp.
+    pub(crate) fn same_on_disk(&self) -> Option<&'m Module> {
+        let same = |module: &&Module| self.stamp.is_some() && module.stamp == self.stamp;
+        self.kept.filter(same)
+    }
 }
 
 /// How old a file's change time must be before its stamp is trusted: a
@@ -54,31 +93,23 @@ const SETTLED: Duration = Duration::from_secs(2);
 
 /// Reads, parses and resolves the imports of one module, taking
 /// its text from `open_files` when it is open there. A file whose text is
-/// that of its tree in `unchanged` (by file) takes that tree, its entries
-/// and its names, and is not parsed again; one whose stamp is the same is
-/// not read either. A file that cannot be read, or is not UTF-8, gets an
+/// that of the job's kept module takes its tree, its entries and its
+/// names, and is not parsed again; one whose stamp is the same is not read
+/// either. A file that cannot be read, or is not UTF-8, gets an
 /// empty tree and one error.
 pub(crate) fn load_module(
     packages: &HashMap<String, PathBuf>,
     open_files: &HashMap<PathBuf, impl AsRef<str>>,
-    unchanged: &HashMap<&str, &Module>,
     job: Job,
     with_prelude: bool,
 ) -> Loaded {
     let path = path_text(&job.file);
-    let kept = unchanged.get(path.as_str()).copied();
-    let open = open_files.get(&job.file);
-    // Taken before the read, so a write after it gives the next load
-    // another stamp.
-    let stamp = if open.is_none() {
-        stamp_of(&job.file)
-    } else {
-        None
-    };
-    let text = match open {
+    let kept = job.kept;
+    let same_on_disk = job.same_on_disk();
+    let text = match open_files.get(&job.file) {
         // Copied: every worker shares the map, and a source file owns its text.
         Some(text) => Some(Ok(text.as_ref().as_bytes().to_vec())),
-        None if stamp.is_some() && kept.is_some_and(|module| module.stamp == stamp) => None,
+        None if same_on_disk.is_some() => None,
         None => Some(std::fs::read(&job.file)),
     };
     let text = text.map(|text| match text {
@@ -93,7 +124,7 @@ pub(crate) fn load_module(
     };
     // A tree that is not parsed has no declarations, so no entries.
     let (ast, entries, names, diagnostics) = match text.map(|text| text.map(String::from_utf8)) {
-        None => keep(kept.expect("a file is not read only when its tree is kept")),
+        None => keep(same_on_disk.expect("a file is not read only when it is as it was")),
         Some(Ok(Ok(text)))
             if let Some(module) = kept
                 && module.ast.file.text == text =>
@@ -136,7 +167,7 @@ pub(crate) fn load_module(
         imports: Vec::new(),
         imports_complete: true,
         diagnostics,
-        stamp,
+        stamp: job.stamp,
     };
     loaded.resolve_imports(packages, open_files, job.standalone, with_prelude);
     loaded

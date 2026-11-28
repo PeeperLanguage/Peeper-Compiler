@@ -319,7 +319,7 @@ pub fn load(
     let jobs = Mutex::new(jobs);
     let (send_module, done) = mpsc::channel();
     std::thread::scope(|scope| {
-        for _ in 0..workers {
+        let start_worker = || {
             let send_module = send_module.clone();
             let jobs = &jobs;
             scope.spawn(move || {
@@ -333,22 +333,23 @@ pub fn load(
                     // A panic goes to the main thread, which would
                     // otherwise wait for this module forever.
                     let loaded = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                        load_module(&project.packages, open_files, unchanged, job, with_prelude)
+                        load_module(&project.packages, open_files, job, with_prelude)
                     }));
                     _ = send_module.send(loaded);
                 }
             });
-        }
+        };
+        // One worker starts for each job given out, up to `workers`, so a
+        // load that reads few files starts few threads.
+        let mut started = 0;
 
         let mut seen = HashSet::new();
+        // The jobs found and not yet given out.
+        let mut found = Vec::new();
         for file in starts {
             let (path, in_package) = import_path_of(&project.packages, &file);
             if seen.insert(path.clone()) {
-                _ = send_job.send(Job {
-                    path,
-                    file,
-                    standalone: !in_package,
-                });
+                found.push(Job::new(path, file, !in_package, open_files, unchanged));
             }
         }
         // A module of the project that an editor has open is checked even
@@ -356,19 +357,31 @@ pub fn load(
         for file in open_files.keys().filter(|file| is_source_file(file)) {
             let (path, in_package) = import_path_of(&project.packages, file);
             if in_package && seen.insert(path.clone()) {
-                _ = send_job.send(Job {
-                    path,
-                    file: file.clone(),
-                    standalone: false,
-                });
+                found.push(Job::new(path, file.clone(), false, open_files, unchanged));
             }
         }
+        // The jobs done on this thread: with no workers, every one; else a
+        // module whose file is as it was, which is not read, so loading it
+        // costs less than handing it to a worker and back.
+        let mut here = Vec::new();
         // Each path enters `seen` once, and `modules` when it is loaded.
-        while modules.len() < seen.len() {
-            let loaded = if workers == 0 {
-                let job = jobs.lock().expect("no worker holds the lock").try_recv();
-                let job = job.expect("each pending module has a job");
-                load_module(&project.packages, open_files, unchanged, job, with_prelude)
+        loop {
+            for job in found.drain(..) {
+                if workers == 0 || job.same_on_disk().is_some() {
+                    here.push(job);
+                } else {
+                    _ = send_job.send(job);
+                    if started < workers {
+                        started += 1;
+                        start_worker();
+                    }
+                }
+            }
+            if modules.len() == seen.len() {
+                break;
+            }
+            let loaded = if let Some(job) = here.pop() {
+                load_module(&project.packages, open_files, job, with_prelude)
             } else {
                 // This thread holds `send_module`, so a receive always ends.
                 let loaded = done.recv().expect("this thread holds a sender");
@@ -379,11 +392,7 @@ pub fn load(
                 if seen.insert(path.clone()) {
                     let file =
                         file_of(&project.packages, path).expect("an import's package is known");
-                    _ = send_job.send(Job {
-                        path: path.clone(),
-                        file,
-                        standalone: false,
-                    });
+                    found.push(Job::new(path.clone(), file, false, open_files, unchanged));
                 }
             }
             modules.insert(loaded.path.clone(), loaded);
