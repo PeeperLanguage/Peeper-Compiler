@@ -146,7 +146,9 @@ fn main(input: bool, parameter: bool, parameter: i64) {
     let file = Path::new(MAIN);
     let source = &program.module_of(file).unwrap().ast.file;
     let (line, column) = source.utf16_position(text.find("item, parameter").unwrap());
-    let names = super::completion(&[&program], file, line, column, target).unwrap();
+    let names = super::completion(&[&program], file, line, column, target, false)
+        .unwrap()
+        .items;
     for (name, kind, detail) in [
         ("item", super::NameKind::Constant, Some("const item: i32")),
         (
@@ -176,7 +178,9 @@ fn main() { println(Written); }";
     let file = Path::new(MAIN);
     let source = &program.module_of(file).unwrap().ast.file;
     let (line, column) = source.utf16_position(text.rfind("Written").unwrap());
-    let names = super::completion(&[&program], file, line, column, target).unwrap();
+    let names = super::completion(&[&program], file, line, column, target, false)
+        .unwrap()
+        .items;
     for (name, expected) in [
         ("Unknown", "const Unknown"),
         ("Written", "const Written: u8"),
@@ -208,7 +212,9 @@ fn main() { let value = b::Shared::Answer; }";
     assert!(hover.contains(expected), "{hover}");
     let (declared, _) = super::definition(&[&program], file, line, column, target).unwrap();
     assert!(declared.path.ends_with("/leaf.peep"), "{}", declared.path);
-    let names = super::completion(&[&program], file, line, column, target).unwrap();
+    let names = super::completion(&[&program], file, line, column, target, false)
+        .unwrap()
+        .items;
     let item = names.iter().find(|item| item.name == "Shared").unwrap();
     assert_eq!(item.declared.as_deref(), Some(expected));
 }

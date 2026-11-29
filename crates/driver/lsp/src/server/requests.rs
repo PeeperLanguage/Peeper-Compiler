@@ -1,6 +1,7 @@
 //! Answering the editor's requests: hover, go to definition, completion
 //! and code actions.
 
+use std::fmt::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -14,12 +15,16 @@ use lsp_types::CodeActionOrCommand;
 use lsp_types::CodeActionParams;
 use lsp_types::CompletionItem;
 use lsp_types::CompletionItemKind;
+use lsp_types::CompletionTextEdit;
 use lsp_types::Hover;
 use lsp_types::HoverContents;
+use lsp_types::InsertTextFormat;
 use lsp_types::Location;
 use lsp_types::MarkupContent;
 use lsp_types::MarkupKind;
+use lsp_types::Position;
 use lsp_types::TextDocumentPositionParams;
+use lsp_types::TextEdit;
 use lsp_types::Url;
 
 use crate::checked::Checked;
@@ -91,7 +96,8 @@ impl Server<'_> {
         }
         if method == "textDocument/completion" {
             let items =
-                editor::completion(&programs, &file, line, column, host()).map(completion_items);
+                editor::completion(&programs, &file, line, column, host(), self.snippet_support)
+                    .map(|result| completion_items(result, place.position));
             return Response::new_ok(id, items);
         }
         let hover = editor::hover(&programs, &file, line, column, host());
@@ -169,9 +175,12 @@ impl Server<'_> {
     }
 }
 
-/// Encodes rich labels without changing what accepting a suggestion inserts.
-fn completion_items(items: Vec<editor::Completion<'_>>) -> Vec<CompletionItem> {
-    items
+/// Keeps the editor's order in `sort_text` and replaces the whole word when
+/// inserting a snippet or when default insertion would leave a suffix.
+fn completion_items(result: editor::Completions<'_>, cursor: Position) -> Vec<CompletionItem> {
+    let range = range(result.file, result.word);
+    result
+        .items
         .into_iter()
         .enumerate()
         .map(|(index, name)| {
@@ -187,13 +196,32 @@ fn completion_items(items: Vec<editor::Completion<'_>>) -> Vec<CompletionItem> {
                 editor::NameKind::Module => CompletionItemKind::MODULE,
                 editor::NameKind::TypeParameter => CompletionItemKind::TYPE_PARAMETER,
             };
-            CompletionItem {
+            let mut item = CompletionItem {
                 label: name.name.to_string(),
                 kind: Some(kind),
                 detail: name.declared,
                 sort_text: Some(format!("{index:05}")),
                 ..CompletionItem::default()
-            }
+            };
+            let new_text = if let Some(arguments) = name.arguments {
+                item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                let mut snippet = String::from(name.name);
+                snippet.push('(');
+                // Identifier tokens cannot contain snippet metacharacters.
+                for (index, argument) in arguments.into_iter().enumerate() {
+                    if index != 0 {
+                        snippet.push_str(", ");
+                    }
+                    write!(snippet, "${{{}:{argument}}}", index + 1).unwrap();
+                }
+                snippet.push_str(")$0");
+                Some(snippet)
+            } else {
+                (cursor < range.end).then(|| item.label.clone())
+            };
+            item.text_edit =
+                new_text.map(|new_text| CompletionTextEdit::Edit(TextEdit { range, new_text }));
+            item
         })
         .collect()
 }

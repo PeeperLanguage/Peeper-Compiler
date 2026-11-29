@@ -3,15 +3,20 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use arena::Arena;
+use arena::Id;
 use model::DefId;
 use model::entries;
 use model::semantic_types;
 use model::thir;
 use source::SourceFile;
 use source::Span;
+use token::Token;
 use token::TokenKind;
+use tree::ast;
 
 use crate::Completion;
+use crate::Completions;
 use crate::Found;
 use crate::Member;
 use crate::NameKind;
@@ -23,14 +28,15 @@ impl<'p> Found<'p> {
     /// (`Checker::path_names`), else its declaration's locals in scope, the
     /// nearest first, then the names it sees (`Checker::global_names`).
     /// None in a comment, in a literal or between declarations.
-    pub(crate) fn completion(&mut self) -> Option<Vec<Completion<'p>>> {
+    pub(crate) fn completion(&mut self, include_arguments: bool) -> Option<Completions<'p>> {
         let definition = self.declaration?;
         let tree = &self.module().ast;
         let file = &tree.file;
         let offset = self.offset;
         // Only the declaration's text is scanned, as it starts with a token
         // and holds the place: a long file is not scanned for each request.
-        let declared = tree.decls.span(tree.declaration(definition.index));
+        let declaration = tree.declaration(definition.index);
+        let declared = tree.decls.span(declaration);
         let part = Arc::new(SourceFile::new(file.path.as_str(), file.slice(declared)));
         let (mut tokens, _) = lexer::scan(&part);
         tokens.retain(|token| token.kind != TokenKind::Eof);
@@ -48,22 +54,51 @@ impl<'p> Found<'p> {
         };
         let ended = tokens.partition_point(|token| token.span.end <= offset);
         let last = ended.checked_sub(1).map(|index| tokens[index]);
-        // Where the word written at the place starts.
-        let start = match (last, tokens.get(ended)) {
-            (_, Some(holding)) if holding.span.start < offset => {
-                is_word(holding.kind).then_some(holding.span.start)?
+        let word = match (last, tokens.get(ended)) {
+            (_, Some(holding)) if holding.span.start <= offset && is_word(holding.kind) => {
+                holding.span
             }
-            (Some(last), _) if last.span.end == offset && is_word(last.kind) => last.span.start,
+            (_, Some(holding)) if holding.span.start < offset => return None,
+            (Some(last), _) if last.span.end == offset && is_word(last.kind) => last.span,
             (Some(last), _) if last.span.end == offset && is_literal(last.kind) => return None,
             _ => {
                 let from = last.map_or(declared.start, |last| last.span.end);
                 if lexer::in_comment(&file.text, from as usize, offset as usize) {
                     return None;
                 }
-                offset
+                Span {
+                    start: offset,
+                    end: offset,
+                }
             }
         };
-        let before = tokens[..tokens.partition_point(|token| token.span.end <= start)].last();
+        let before = tokens[..tokens.partition_point(|token| token.span.end <= word.start)]
+            .last()
+            .copied();
+        let implicit = if include_arguments {
+            let after = tokens.partition_point(|token| token.span.start < word.end);
+            let next = tokens[after..]
+                .iter()
+                .find(|token| token.kind != TokenKind::DocComment);
+            let has_suffix = next.is_some_and(|token| {
+                matches!(token.kind, TokenKind::LeftParen | TokenKind::ColonColon)
+            });
+            let expression = match tree.decls[declaration] {
+                ast::Decl::Function(function) => function.body.is_some_and(|body| {
+                    let span = tree.blocks.span(body);
+                    span.start < offset && offset < span.end
+                }),
+                ast::Decl::Const {
+                    value: Some(value), ..
+                } => tree.exprs.span(value).start <= offset,
+                _ => false,
+            };
+            (expression && !has_suffix)
+                .then(|| implicit_arguments(tree, declared, word, before))
+                .flatten()
+        } else {
+            None
+        };
         let named = |(name, symbol)| (name, Some(thir::FactKind::Name(symbol)));
         let names = match before.map(|token| (token.kind, token.span)) {
             Some((TokenKind::Dot, dot)) => {
@@ -114,15 +149,21 @@ impl<'p> Found<'p> {
         let items = names
             .into_iter()
             .filter(|&(name, _)| seen.insert(name))
-            .map(|(name, stands_for)| self.described(name, stands_for))
+            .map(|(name, stands_for)| self.described(name, stands_for, implicit))
             .collect();
-        Some(items)
+        Some(Completions { file, word, items })
     }
 
     /// The name `name` that completion offers, with what it is and how it
     /// is declared, from what it `stands_for`: `None` for `len`.
-    fn described(&self, name: &'p str, stands_for: Option<thir::FactKind>) -> Completion<'p> {
+    fn described(
+        &self,
+        name: &'p str,
+        stands_for: Option<thir::FactKind>,
+        implicit: Option<usize>,
+    ) -> Completion<'p> {
         let modules = self.modules;
+        let mut arguments = None;
         let (kind, declared) = match stands_for {
             None => (NameKind::Field, None),
             Some(thir::FactKind::Member { owner, place }) => {
@@ -133,6 +174,7 @@ impl<'p> Found<'p> {
                         (NameKind::Field, Some(crate::one_line(&tree.file, declared)))
                     }
                     Some(Member::Method(method)) => {
+                        arguments = implicit.and_then(|skip| argument_names(tree, method, skip));
                         let head = crate::head(tree, method);
                         (NameKind::Method, Some(crate::one_line(&tree.file, head)))
                     }
@@ -149,7 +191,13 @@ impl<'p> Found<'p> {
                     } else {
                         NameKind::Function
                     };
-                    (kind, Some(self.declared_head(function)))
+                    let tree = &modules[function.module.index()].ast;
+                    let declaration = tree.declaration(function.index);
+                    arguments = implicit.and_then(|skip| argument_names(tree, declaration, skip));
+                    (
+                        kind,
+                        Some(crate::one_line(&tree.file, crate::head(tree, declaration))),
+                    )
                 }
                 thir::Symbol::Type(definition) => {
                     let kind = match model::program::entry(modules, definition).kind {
@@ -196,6 +244,7 @@ impl<'p> Found<'p> {
             name,
             kind,
             declared,
+            arguments,
         }
     }
 
@@ -205,6 +254,116 @@ impl<'p> Found<'p> {
         let head = crate::head(tree, tree.declaration(definition.index));
         crate::one_line(&tree.file, head)
     }
+}
+
+/// How many arguments the source already supplies when completing a call:
+/// `self` after a dot, then the first written argument after `|>`. `None`
+/// where the parsed tree puts the name outside an expression or statement.
+fn implicit_arguments(
+    tree: &ast::Tree,
+    declared: Span,
+    word: Span,
+    before: Option<Token>,
+) -> Option<usize> {
+    let empty = word.start == word.end;
+    let kind = before.map(|token| token.kind);
+    // A missing name or expression is recorded at the previous token's end.
+    let name = if empty {
+        Span::at(before.map_or(word.end, |token| token.span.end) as usize)
+    } else {
+        word
+    };
+    let receiver = usize::from(kind == Some(TokenKind::Dot));
+    let matches_site = |id| {
+        let span = tree.exprs.span(id);
+        match tree.exprs[id] {
+            ast::Expr::Name => !empty && span == name,
+            ast::Expr::Selector { field, .. } => field.span == name,
+            ast::Expr::Path(_) => {
+                span.start <= name.start
+                    && span.end == name.end
+                    && (!empty || kind == Some(TokenKind::ColonColon))
+            }
+            ast::Expr::Invalid => empty && span == name,
+            _ => false,
+        }
+    };
+    let mut in_expression = false;
+    for id in declaration_nodes(&tree.exprs, declared) {
+        if let ast::Expr::Pipe { target, .. } = tree.exprs[id]
+            && matches_site(target)
+        {
+            return Some(receiver + 1);
+        }
+        in_expression |= matches_site(id);
+    }
+    if in_expression {
+        return Some(receiver);
+    }
+    let token = before.filter(|_| empty)?;
+    let starts_statement = match token.kind {
+        TokenKind::LeftBrace => declaration_nodes(&tree.blocks, declared)
+            .any(|block| tree.blocks.span(block).start == token.span.start),
+        TokenKind::Semicolon | TokenKind::RightBrace => declaration_nodes(&tree.stmts, declared)
+            .any(|stmt| tree.stmts.span(stmt).end == token.span.end),
+        _ => false,
+    };
+    starts_statement.then_some(0)
+}
+
+/// `Parser::module` reads one top-level declaration at a time. A node's
+/// end may go backward within a declaration (the short callee of `f::<T>()`),
+/// but never across its boundaries. Seek only at a declaration boundary.
+fn declaration_nodes<T>(arena: &Arena<T>, declared: Span) -> impl Iterator<Item = Id<T>> + '_ {
+    let (mut first, mut stop) = (0, arena.len());
+    while first < stop {
+        let middle = first + (stop - first) / 2;
+        if arena.span(Id::from_index(middle)).end <= declared.start {
+            first = middle + 1;
+        } else {
+            stop = middle;
+        }
+    }
+    (first..arena.len())
+        .map(Id::from_index)
+        .take_while(move |&id| arena.span(id).end <= declared.end)
+}
+
+/// The written parameters still needed at this call site. The variadic tail
+/// can be empty; an unnamed parameter still needs an argument.
+fn argument_names(
+    tree: &ast::Tree,
+    declaration: Id<ast::Decl>,
+    implicit: usize,
+) -> Option<Vec<&str>> {
+    let ast::Decl::Function(function) = tree.decls[declaration] else {
+        unreachable!("a callable completion names a function")
+    };
+    let parameters = function.signature.parameters;
+    if implicit > parameters.len()
+        || (parameters.is_empty() && !function.signature.type_parameters.is_empty())
+    {
+        // A generic with no parameters needs `::<...>` before `()`.
+        return None;
+    }
+    Some(
+        tree.children
+            .lists
+            .items(parameters)
+            .skip(implicit)
+            .filter_map(|id| {
+                let param = tree.children.params[id];
+                if matches!(tree.types[param.ty], ast::Type::Variadic { .. }) {
+                    return None;
+                }
+                let name = param
+                    .name
+                    .map(|name| name.text(&tree.file))
+                    .filter(|name| !name.is_empty());
+                Some(name.unwrap_or("argument"))
+            })
+            .collect(),
+    )
 }
 
 /// Whether a token of `kind` is a literal or a doc comment, inside which no

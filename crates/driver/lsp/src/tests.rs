@@ -1847,3 +1847,192 @@ fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot) {{
     assert_eq!(complete("", "/̲/ a comment"), None);
     _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn completes_callable_snippets_for_capable_clients() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-snippets-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("main.peep");
+    let text = "\
+struct Point { x: i32 }
+fn Point::more(&self, amount: i32) -> i32 { return self.x + amount; }
+fn Zero() -> i32 { return 0; }
+fn Add(left: i32, right: i32) -> i32 { return left + right; }
+fn Make<T>() -> T { return 0; }
+fn Keep<T>(value: T) -> T { return value; }
+fn Special(const N: usize, _: i32, rest: ...i32) -> i32 { return 0; }
+iface Scale { fn step(&self, factor: i32) -> i32 }
+fn main(scale: &Scale) {
+    let p = Point::{ x = 0 };
+    let a = Ze;
+    let b = Ad;
+    let c = p.mo;
+    let d = Point::mo;
+    let e = 1 |> Ad;
+    let f = Add(1, 2);
+    let g: Point = p;
+    let h = \"😀\"; let i = AddTail;
+    let j = scale.st;
+    let k = p.;
+    let l = Point::;
+    let m = ;
+    let n = Spec;
+    let o = Keep::<i32>(1);
+    let commented = Ad /// keep both arguments
+        (1, 2);
+    let generic = Ma;
+    let inferred = Ke;
+    let piped = 1 |> p.mo;
+    let nested = 1 |> Add(Ad);
+}
+fn after() { let done = Keep::<i32>(1); }
+";
+    std::fs::write(&file, text).unwrap();
+    let uri = Url::from_file_path(&file).unwrap();
+    let add_snippet = "Add(${1:left}, ${2:right})$0";
+    // Each edit's columns are UTF-16, including the word after the emoji.
+    let cases = [
+        ("Ze;̲", "Zero", Some(("Zero()$0", 12, 14)), None),
+        ("b = Ad;̲", "Add", Some((add_snippet, 12, 14)), None),
+        ("p.mo;̲", "more", Some(("more(${1:amount})$0", 14, 16)), None),
+        (
+            "Point::mo;̲",
+            "more",
+            Some(("more(${1:self}, ${2:amount})$0", 19, 21)),
+            None,
+        ),
+        ("|> Ad;̲", "Add", Some(("Add(${1:right})$0", 17, 19)), None),
+        ("Add(̲1, 2)", "Add", None, None),
+        ("Point ̲= p", "Point", None, None),
+        ("Point ̲= p", "Add", None, None),
+        ("b = Ad;̲", "p", None, None),
+        (
+            "scale.st;̲",
+            "step",
+            Some(("step(${1:factor})$0", 18, 20)),
+            None,
+        ),
+        (
+            "k = p.;̲",
+            "more",
+            Some(("more(${1:amount})$0", 14, 14)),
+            None,
+        ),
+        (
+            "l = Point::;̲",
+            "more",
+            Some(("more(${1:self}, ${2:amount})$0", 19, 19)),
+            None,
+        ),
+        ("m = ;̲", "Add", Some((add_snippet, 12, 12)), None),
+        (
+            "Spec;̲",
+            "Special",
+            Some(("Special(${1:N}, ${2:argument})$0", 12, 16)),
+            None,
+        ),
+        ("Keep:̲:<i32>", "Keep", None, None),
+        ("Ad ̲/// keep", "Add", None, None),
+        ("Ma;̲", "Make", None, None),
+        ("Ke;̲", "Keep", Some(("Keep(${1:value})$0", 19, 21)), None),
+        ("|> p.mo;̲", "more", Some(("more()$0", 23, 25)), None),
+        ("(Ad)̲;", "Add", Some((add_snippet, 26, 28)), None),
+        (
+            "AddT̲ail;",
+            "Add",
+            Some((add_snippet, 26, 33)),
+            Some((26, 33)),
+        ),
+        (
+            "A̲ddTail;",
+            "Add",
+            Some((add_snippet, 26, 33)),
+            Some((26, 33)),
+        ),
+    ];
+
+    for snippet_support in [true, false] {
+        let (server, client) = Connection::memory();
+        let thread = std::thread::spawn(move || {
+            serve_connection(server, Path::new("no-libraries")).unwrap();
+        });
+        let request = |method: &str, params| {
+            let id = RequestId::from(1);
+            let message = Request::new(id.clone(), method.to_string(), params);
+            client.sender.send(message.into()).unwrap();
+            loop {
+                match client
+                    .receiver
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                {
+                    Message::Response(response) => {
+                        assert_eq!(response.id, id);
+                        assert!(response.error.is_none(), "{response:?}");
+                        return response.result.unwrap();
+                    }
+                    Message::Notification(note)
+                        if note.method == "textDocument/publishDiagnostics" => {}
+                    other => panic!("unexpected message for {method}: {other:?}"),
+                }
+            }
+        };
+        let notify = |method: &str, params| {
+            let message = Notification::new(method.to_string(), params);
+            client.sender.send(message.into()).unwrap();
+        };
+        let capabilities = if snippet_support {
+            json!({ "textDocument": { "completion": { "completionItem": { "snippetSupport": true } } } })
+        } else {
+            json!({})
+        };
+        request("initialize", json!({ "capabilities": capabilities }));
+        notify("initialized", json!({}));
+        notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": text } }),
+        );
+
+        for (needle, label, snippet, plain_range) in cases {
+            let params = place(&uri, text, needle, 0);
+            let line = params["position"]["line"].as_u64().unwrap();
+            let result = request("textDocument/completion", params);
+            let (index, item) = result
+                .as_array()
+                .unwrap_or_else(|| panic!("no completions at {needle}: {result}"))
+                .iter()
+                .enumerate()
+                .find(|(_, item)| item["label"] == label)
+                .unwrap_or_else(|| panic!("no {label} at {needle}: {result}"));
+            let context = format!("{needle}, {label}, snippetSupport={snippet_support}");
+            assert_eq!(item["sortText"], format!("{index:05}"), "{context}");
+            if label == "Add" {
+                assert_eq!(item["kind"], 3, "{context}");
+                assert_eq!(
+                    item["detail"], "fn Add(left: i32, right: i32) -> i32",
+                    "{context}"
+                );
+            }
+
+            let snippet = snippet.filter(|_| snippet_support);
+            let format = snippet.map(|_| json!(2));
+            assert_eq!(item.get("insertTextFormat"), format.as_ref(), "{context}");
+            let expected = snippet.or_else(|| plain_range.map(|(start, end)| (label, start, end)));
+            let edit = expected.map(|(new_text, start, end)| {
+                json!({
+                    "range": {
+                        "start": { "line": line, "character": start },
+                        "end": { "line": line, "character": end },
+                    },
+                    "newText": new_text,
+                })
+            });
+            assert_eq!(item.get("textEdit"), edit.as_ref(), "{context}");
+        }
+
+        request("shutdown", serde_json::Value::Null);
+        notify("exit", serde_json::Value::Null);
+        thread.join().unwrap();
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}

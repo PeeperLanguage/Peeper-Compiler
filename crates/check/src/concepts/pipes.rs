@@ -29,6 +29,18 @@ pub(crate) fn check_pipe(
             tree.exprs.span(target),
         );
         builder.add_expr(value, None); // for its own errors
+        // A bound local gives completion its receiver type without checking
+        // the member, resolving a global, or evaluating a call.
+        if let ast::Expr::Selector {
+            value: receiver, ..
+        } = tree.exprs[target]
+            && matches!(tree.exprs[receiver], ast::Expr::Name)
+            && builder
+                .innermost
+                .contains_key(tree.file.slice(tree.exprs.span(receiver)))
+        {
+            builder.add_expr(receiver, None);
+        }
         return thir::Expr::INVALID;
     };
     let mut given = vec![value];
@@ -50,7 +62,16 @@ mod tests {
         assert!(reported.is_empty(), "{reported:?}");
         assert!(found[1].contains("(a.0, 2:i32)"), "{found:?}");
         let (_, reported) = testing::bodies(
-            "fn g(a: i32) -> i32 { return a; }\nfn f(a: bool) { a |> g(); 1 |> g(2); 1 |> g; 1 |> g().x; }",
+            "\
+fn g(a: i32) -> i32 { return a; }
+fn f(a: bool) {
+    a |> g();
+    1 |> g(2);
+    1 |> g;
+    1 |> g().x;
+    1 |> a.x;
+    1 |> missing.x;
+}",
         );
         let found: Vec<(&str, &str)> = (reported.iter())
             .map(|(_, message, text)| (message.as_str(), text.as_str()))
@@ -62,6 +83,8 @@ mod tests {
                 ("`g` takes 1 argument, but 2 were given", "1 |> g(2)"),
                 ("a pipe's target must be a call", "g"),
                 ("a pipe's target must be a call", "g().x"),
+                ("a pipe's target must be a call", "a.x"),
+                ("a pipe's target must be a call", "missing.x"),
             ]
         );
     }

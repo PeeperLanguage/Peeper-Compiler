@@ -79,6 +79,9 @@ fn serve_connection(connection: Connection, libraries: &Path) -> Result<(), BoxE
     let document_changes = editor.pointer("/capabilities/workspace/workspaceEdit/documentChanges");
     let versioned_edits = document_changes == Some(&serde_json::Value::Bool(true));
     let mut server = Server::new(&connection, libraries, versioned_edits);
+    server.snippet_support = editor
+        .pointer("/capabilities/textDocument/completion/completionItem/snippetSupport")
+        == Some(&serde_json::Value::Bool(true));
     loop {
         let message = match server.deadline {
             None => match connection.receiver.recv() {

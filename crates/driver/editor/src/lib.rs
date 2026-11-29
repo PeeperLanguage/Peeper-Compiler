@@ -80,6 +80,13 @@ pub fn definition<'p>(
         .map(|(file, declared, _)| (file, declared))
 }
 
+/// Suggestions at one source position and the text they replace.
+pub struct Completions<'p> {
+    pub file: &'p SourceFile,
+    pub word: Span,
+    pub items: Vec<Completion<'p>>,
+}
+
 /// A name completion offers, with what it is.
 pub struct Completion<'p> {
     pub name: &'p str,
@@ -88,6 +95,9 @@ pub struct Completion<'p> {
     /// `fn Add(a: i32) -> i32`, `mut total: i64`, `struct Spot`. `None`
     /// for a name no declaration declares, as `len` or `i32`.
     pub declared: Option<String>,
+    /// The arguments to insert for a call. An empty list inserts `()`;
+    /// `None` inserts only the name.
+    pub arguments: Option<Vec<&'p str>>,
 }
 
 /// What a name completion offers stands for, as an editor groups names.
@@ -117,10 +127,11 @@ pub fn completion<'p>(
     line: usize,
     column: usize,
     target: &'static Machine,
-) -> Option<Vec<Completion<'p>>> {
+    include_arguments: bool,
+) -> Option<Completions<'p>> {
     checks_at(programs, file, line, column, target)
         .next()?
-        .completion()
+        .completion(include_arguments)
 }
 
 /// What the check of the declaration at a place in one program found.
