@@ -489,6 +489,49 @@ impl Body {
         }
     }
 
+    /// The locals whose names the body can use at `offset` of its text:
+    /// each declared before it in a block that holds it, but a `let`'s
+    /// variable while its value holds it, as a value cannot use the
+    /// variable it sets. A constant's block is the innermost one holding its
+    /// name, the function's for a `const` parameter. A local hidden by
+    /// another comes too. In the order they are declared.
+    pub fn locals_at(&self, offset: u32) -> Vec<Local> {
+        let holds = |span: Span| span.start < offset && offset < span.end;
+        let in_value: Vec<Id<Variable>> = (self.stmts.ids())
+            .filter_map(|statement| match self.stmts[statement] {
+                Stmt::Let {
+                    variable,
+                    value: Some(value),
+                } => {
+                    let span = self.exprs.span(value);
+                    (span.start <= offset && offset <= span.end).then_some(variable)
+                }
+                _ => None,
+            })
+            .collect();
+        let variables = self.variables.ids().filter(|&variable| {
+            let Variable { scope, hidden, .. } = self.variables[variable];
+            !hidden
+                && holds(self.blocks.span(scope))
+                && self.variables.span(variable).end <= offset
+                && !in_value.contains(&variable)
+        });
+        let constants = self.constants.ids().filter(|&constant| {
+            let name = self.constants.span(constant);
+            let mut blocks = self.blocks.ids().map(|block| self.blocks.span(block));
+            let function = blocks.next();
+            let innermost =
+                blocks.filter(|block| block.start <= name.start && name.end <= block.end);
+            let scope = innermost.last().or(function);
+            scope.is_some_and(holds) && name.end <= offset
+        });
+        let mut locals: Vec<Local> = (variables.map(Local::Variable))
+            .chain(constants.map(Local::Constant))
+            .collect();
+        locals.sort_by_key(|&local| self.declared_at(local).start);
+        locals
+    }
+
     /// Where the body declares `local`: its name.
     pub fn declared_at(&self, local: Local) -> Span {
         match local {

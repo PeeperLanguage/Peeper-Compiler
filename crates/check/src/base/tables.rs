@@ -10,6 +10,7 @@ use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
+use model::entries;
 use model::semantic_types;
 use model::thir::FactKind;
 use model::thir::Symbol;
@@ -237,6 +238,24 @@ impl Checker<'_> {
         };
         self.module_checks[self.table.index()].own_table.parked = Some(parked);
         self.table = module;
+    }
+
+    /// Checks each type declaration and alias of `module`, whose table is in
+    /// use. A `*T` only names `T`, so a module's structs are complete before
+    /// any body or constant goes through a pointer to one; naming a type
+    /// checks nothing, so a value of a type not checked yet would have the
+    /// placeholder `Type::Named`.
+    pub fn declare_types(&mut self, module: ModuleId) {
+        let modules = self.modules;
+        for (index, entry) in modules[module.index()].entries.iter().enumerate() {
+            if entry.is_type() || matches!(entry.kind, entries::EntryKind::Alias) {
+                let definition = DefId {
+                    module,
+                    index: index as u32,
+                };
+                self.declared_type(definition, entry.name.span);
+            }
+        }
     }
 
     /// Puts the table `module` was just given (`Checker::reuse`) in use

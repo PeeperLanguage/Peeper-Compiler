@@ -1,11 +1,13 @@
 //! What an editor asks of a program, answered the same way for the language
-//! server and for the web page: what hover shows at a place, and where the
-//! name there is declared. Each answer checks the declaration at the place,
-//! recording what each of its names stands for, and reads that check; what
+//! server and for the web page: what hover shows at a place, where the name
+//! there is declared, and which names may be written there. Each answer
+//! checks the declaration at the place, recording what each of its names
+//! stands for, and reads that check; what
 //! else it needs, such as another module's constant, the checker works out
 //! when asked. Each driver gives the programs that hold the file asked about
 //! and turns the answer into its own format.
 
+mod completion;
 mod markdown;
 #[cfg(test)]
 mod tests;
@@ -39,7 +41,7 @@ pub fn hover(
     column: usize,
     target: &'static Machine,
 ) -> Option<String> {
-    let mut checks = checks_at(programs, file, line, column, target);
+    let mut checks: Vec<Found> = checks_at(programs, file, line, column, target).collect();
     // A keyword, an operator or a literal is a token, not a name: asked
     // first, so `/` in `a/2` is not read as the end of `a`.
     if let Some(hover) = checks.first()?.token_doc() {
@@ -65,7 +67,7 @@ pub fn definition<'p>(
     column: usize,
     target: &'static Machine,
 ) -> Option<(&'p Arc<SourceFile>, Span)> {
-    let mut checks = checks_at(programs, file, line, column, target);
+    let mut checks: Vec<Found> = checks_at(programs, file, line, column, target).collect();
     let (found, fact) = name_at(&mut checks)?;
     if let thir::FactKind::Name(thir::Symbol::Builtin(_)) = fact.kind {
         return None;
@@ -75,34 +77,50 @@ pub fn definition<'p>(
         .map(|(file, declared, _)| (file, declared))
 }
 
+/// The names that may be written at the 1-based `line` and UTF-16 `column`
+/// of `file` (`Found::completion`), from a check of the declaration there in
+/// the first of `programs` that holds the file, for `target`.
+pub fn completion<'p>(
+    programs: &[&'p Program],
+    file: &Path,
+    line: usize,
+    column: usize,
+    target: &'static Machine,
+) -> Option<Vec<&'p str>> {
+    checks_at(programs, file, line, column, target)
+        .next()?
+        .completion()
+}
+
 /// What the check of the declaration at a place in one program found.
 struct Found<'p> {
     modules: &'p [Module],
     module: ModuleId,
-    offset: u32, // the place, in the module's text
+    offset: u32,                // the place, in the module's text
+    declaration: Option<DefId>, // the one holding the place, checked
     checker: Checker<'p>,
     body: thir::Body, // the checked function's; empty for another declaration
     facts: Vec<thir::Fact>,
 }
 
 /// The check of the declaration at the 1-based `line` and UTF-16 `column`
-/// of `file` in each of `programs` that holds it, in that order.
-fn checks_at<'p>(
-    programs: &[&'p Program],
-    file: &Path,
+/// of `file` in each of `programs` that holds it, in that order, each made
+/// when asked for.
+fn checks_at<'a, 'p>(
+    programs: &'a [&'p Program],
+    file: &'a Path,
     line: usize,
     column: usize,
     target: &'static Machine,
-) -> Vec<Found<'p>> {
-    let checks = programs.iter().filter_map(|program| {
+) -> impl Iterator<Item = Found<'p>> + 'a {
+    programs.iter().filter_map(move |program| {
         let modules = program.modules.as_slice();
         let index = (modules.iter()).position(|module| Path::new(&module.ast.file.path) == file)?;
         let module = ModuleId::from_index(index);
         let file = &modules[index].ast.file;
         let offset = file.utf16_offset(line, column) as u32;
         Some(Found::check(program, module, offset, target))
-    });
-    checks.collect()
+    })
 }
 
 /// The name at the place each of `checks` was made for, and what it stands
@@ -141,18 +159,21 @@ impl<'p> Found<'p> {
         let tree = &modules[module.index()].ast;
         let mut checker = Checker::new(modules, target, true);
         checker.use_table(module);
+        if program.checkable {
+            checker.declare_types(module);
+        }
         let mut body = thir::Body::default();
         let declared = tree.declarations().enumerate().find(|&(_, declaration)| {
             let span = tree.decls.span(declaration);
             span.start <= offset && offset <= span.end
         });
-        let facts = match declared {
+        let declaration = declared.map(|(index, _)| DefId {
+            module,
+            index: index as u32,
+        });
+        let facts = match declared.zip(declaration) {
             _ if !program.checkable => Vec::new(),
-            Some((index, declaration)) => {
-                let definition = DefId {
-                    module,
-                    index: index as u32,
-                };
+            Some(((_, declaration), definition)) => {
                 let name = tree.decls[declaration].name().span;
                 match tree.decls[declaration] {
                     ast::Decl::Function(_) => {
@@ -185,6 +206,7 @@ impl<'p> Found<'p> {
             modules,
             module,
             offset,
+            declaration,
             checker,
             body,
             facts,

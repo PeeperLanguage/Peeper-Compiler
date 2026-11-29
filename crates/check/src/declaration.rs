@@ -472,7 +472,7 @@ impl Checker<'_> {
                 self.error(diagnostics::INVALID_TYPE, message, span)
             }
             None => {
-                let symbols = self.visible_symbols();
+                let symbols = self.visible_symbols(self.current_module());
                 let types = symbols.filter(|&(_, symbol)| matches!(symbol, Symbol::Type(_)));
                 let builtin = semantic_types::builtin::builtin_names();
                 let meant = scope::nearest(name, builtin, types.map(|(declared, _)| declared));

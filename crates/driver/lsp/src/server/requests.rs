@@ -1,5 +1,5 @@
-//! Answering the editor's requests: hover, go to definition and code
-//! actions.
+//! Answering the editor's requests: hover, go to definition, completion
+//! and code actions.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -12,6 +12,7 @@ use lsp_types::CodeAction;
 use lsp_types::CodeActionKind;
 use lsp_types::CodeActionOrCommand;
 use lsp_types::CodeActionParams;
+use lsp_types::CompletionItem;
 use lsp_types::Hover;
 use lsp_types::HoverContents;
 use lsp_types::Location;
@@ -28,15 +29,16 @@ use crate::server::file_path;
 
 impl Server<'_> {
     /// Answers go to definition with where the name at the given place is
-    /// declared, and hover with what it is, or what the keyword there does
-    /// (`editor::hover`); both answer null when neither is there. Other
-    /// requests are unknown.
+    /// declared, hover with what it is, or what the keyword there does
+    /// (`editor::hover`), and completion with the names that may be written
+    /// there (`editor::completion`); each answers null when none is there.
+    /// Other requests are unknown.
     pub(crate) fn answer_request(&self, request: Request) -> Response {
         let Request { id, method, params } = request;
         let place: TextDocumentPositionParams = match method.as_str() {
             "textDocument/codeAction" => return self.answer_code_actions(id, params),
-            // Both requests' parameters hold the place, and more to ignore.
-            "textDocument/definition" | "textDocument/hover" => {
+            // These requests' parameters hold the place, and more to ignore.
+            "textDocument/definition" | "textDocument/hover" | "textDocument/completion" => {
                 match serde_json::from_value(params) {
                     Ok(place) => place,
                     Err(error) => return invalid_params(id, &error),
@@ -82,6 +84,23 @@ impl Server<'_> {
                 },
             );
             return Response::new_ok(id, location);
+        }
+        if method == "textDocument/completion" {
+            let names = editor::completion(&programs, &file, line, column, host());
+            // The editor replaces the word at the place with the label, and
+            // sorts by `sort_text`: in the order given.
+            let items = names.map(|names| {
+                let items = names
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, name)| CompletionItem {
+                        label: name.to_string(),
+                        sort_text: Some(format!("{index:05}")),
+                        ..CompletionItem::default()
+                    });
+                items.collect::<Vec<_>>()
+            });
+            return Response::new_ok(id, items);
         }
         let hover = editor::hover(&programs, &file, line, column, host());
         let hover = hover.and_then(|value| {

@@ -77,10 +77,10 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The prelude (`core:global`) of the module being checked; `None` while
-    /// checking the prelude itself.
-    pub(crate) fn prelude(&self) -> Option<ModuleId> {
-        let imports = &self.module().imports;
+    /// The prelude (`core:global`) of `module`; `None` for the prelude
+    /// itself.
+    pub(crate) fn prelude(&self, module: ModuleId) -> Option<ModuleId> {
+        let imports = &self.modules[module.index()].imports;
         let prelude = imports
             .iter()
             .find(|import| import.kind == ImportKind::Prelude);
@@ -115,7 +115,7 @@ impl<'p> Checker<'p> {
         if let Some(symbol) = self.name_in(self.current_module(), Owner::Module, name) {
             return Some(symbol);
         }
-        let prelude = self.prelude()?;
+        let prelude = self.prelude(self.current_module())?;
         (self.name_in(prelude, Owner::Module, name))
             .filter(|&symbol| prelude_shares(self.modules, name, symbol))
     }
@@ -164,34 +164,63 @@ impl<'p> Checker<'p> {
         };
         let mut given_type = written_owner;
         for &member in rest {
-            let owner = match (symbol, given_type.take()) {
-                (_, Some(TypeId::INVALID)) => return None, // reported
-                (_, Some(ty)) => self.functions_of(self.types.real(ty)),
-                (Symbol::Type(definition), None) => {
-                    let named = self.named_type(definition, head_span);
-                    self.functions_of(self.types.real(named))
-                }
-                _ => None,
-            };
-            let (module, owner) = match (symbol, owner) {
-                (Symbol::Module(imported), _) => (imported, Owner::Module),
-                (_, Some(owner)) => (owner.module, Owner::Type(owner)),
-                (Symbol::Type(_) | Symbol::Builtin(_) | Symbol::TypeArgument { .. }, None) => {
-                    let message = format!("`{head}` has no functions");
-                    self.error(diagnostics::INVALID_OPERATION, message, head_span);
-                    return None;
-                }
-                _ => {
-                    let message = format!("`{head}` is not a module or a type");
-                    self.error(diagnostics::INVALID_OPERATION, message, head_span);
-                    return None;
-                }
+            if given_type == Some(TypeId::INVALID) {
+                return None; // reported
+            }
+            let Some((module, owner)) = self.names_after(symbol, given_type.take(), head_span)
+            else {
+                let message = match symbol {
+                    Symbol::Type(_) | Symbol::Builtin(_) | Symbol::TypeArgument { .. } => {
+                        format!("`{head}` has no functions")
+                    }
+                    _ => format!("`{head}` is not a module or a type"),
+                };
+                self.error(diagnostics::INVALID_OPERATION, message, head_span);
+                return None;
             };
             let member_span = tree.types.span(member);
             let found = self.member(module, owner, head, member_span)?;
             (symbol, head, head_span) = (found, tree.file.slice(member_span), member_span);
         }
         Some((symbol, written_owner))
+    }
+
+    /// Where the names written after `symbol::`, named at `head_span`, are:
+    /// an imported module's own names, or the functions of the type
+    /// `symbol` names, `given` when written with its arguments
+    /// (`Box::<i32>::`), which its declaration holds. `None` for any other
+    /// name, or a type without functions.
+    fn names_after(
+        &mut self,
+        symbol: Symbol,
+        given: Option<TypeId>,
+        head_span: Span,
+    ) -> Option<(ModuleId, Owner)> {
+        if let Symbol::Module(imported) = symbol {
+            return Some((imported, Owner::Module));
+        }
+        let ty = match (symbol, given) {
+            (_, Some(ty)) => ty,
+            (Symbol::Type(definition), None) => self.named_type(definition, head_span),
+            _ => return None,
+        };
+        let owner = self.functions_of(self.types.real(ty))?;
+        Some((owner.module, Owner::Type(owner)))
+    }
+
+    /// The names that may follow `symbol::`, named at `used_at` in
+    /// `module`, as `resolve_path` finds them (`names_after`): another
+    /// module's only when exported (`member`). None after a name that holds
+    /// none.
+    pub fn path_names(&mut self, symbol: Symbol, module: ModuleId, used_at: Span) -> Vec<&'p str> {
+        let Some((holder, owner)) = self.names_after(symbol, None, used_at) else {
+            return Vec::new();
+        };
+        let elsewhere = holder != module;
+        let names = self.names_in(holder, owner).map(|(name, _)| name);
+        names
+            .filter(|name| !elsewhere || model::program::is_exported(name))
+            .collect()
     }
 
     /// The declaration whose functions (`fn Point::name`) a value of the type
@@ -253,22 +282,41 @@ impl<'p> Checker<'p> {
         span: Span,
         locals: impl Iterator<Item = &'a str>,
     ) {
-        let globals = self.visible_symbols().map(|(declared, _)| declared);
+        let module = self.current_module();
+        let globals = self.visible_symbols(module).map(|(declared, _)| declared);
         let meant = nearest(name, locals, globals);
         let message = format!("unknown name `{name}`");
         self.report_unknown(diagnostics::UNDEFINED_NAME, span, message, meant);
     }
 
-    /// The names the module uses unqualified, with what each stands for: its
+    /// The names `module` uses unqualified, with what each stands for: its
     /// scope's, then the prelude's exported ones.
-    pub(crate) fn visible_symbols(&mut self) -> impl Iterator<Item = (&'p str, Symbol)> + 'p {
+    pub(crate) fn visible_symbols(
+        &mut self,
+        module: ModuleId,
+    ) -> impl Iterator<Item = (&'p str, Symbol)> + 'p {
         let modules = self.modules;
-        let prelude = self
-            .prelude()
-            .map(|prelude| self.names_in(prelude, Owner::Module));
+        let prelude = (self.prelude(module)).map(|prelude| self.names_in(prelude, Owner::Module));
         let exported = (prelude.into_iter().flatten())
             .filter(move |&(name, symbol)| prelude_shares(modules, name, symbol));
-        (self.names_in(self.current_module(), Owner::Module)).chain(exported)
+        (self.names_in(module, Owner::Module)).chain(exported)
+    }
+
+    /// The names `resolve_global` finds in the declaration `definition`, a
+    /// name maybe more than once: its type parameters, what its module sees
+    /// (`visible_symbols`), then the built-in types.
+    pub fn global_names(&mut self, definition: DefId) -> impl Iterator<Item = &'p str> + 'p {
+        let modules = self.modules;
+        let file = &modules[definition.module.index()].ast.file;
+        let entry = model::program::entry(modules, definition);
+        let parameters =
+            (entry.copy_parameters.iter().flatten()).map(move |&span| file.slice(span));
+        let visible = self.visible_symbols(definition.module);
+        let builtin =
+            model::semantic_types::builtin::builtin_names().map(|name| -> &'p str { name });
+        parameters
+            .chain(visible.map(|(name, _)| name))
+            .chain(builtin)
     }
 }
 

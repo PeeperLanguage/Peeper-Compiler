@@ -12,6 +12,7 @@ check.workspace = true
 lexer.workspace = true
 model.workspace = true
 source.workspace = true
+token.workspace = true
 tree.workspace = true
 
 [dev-dependencies]

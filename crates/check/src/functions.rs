@@ -163,7 +163,7 @@ impl Checker<'_> {
         let text = name.text(&tree.file);
         let message = match builtin::type_fact(text) {
             // A module with no prelude is one, as a test's is.
-            _ if self.prelude().is_some() => {
+            _ if self.prelude(self.current_module()).is_some() => {
                 "only the `core` library's prelude declares a `#[builtin]` function".to_owned()
             }
             None => format!("the compiler has no built-in function `{text}`"),

@@ -1488,3 +1488,123 @@ where
         "```peeper\nconst N: i32\n```\n\n---\n\n*in* `main` *· line 6*\n"
     );
 }
+
+/// Completion offers the names that may be written at a place in text not
+/// checked yet: in a body its locals in scope, the nearest first, then the
+/// module's names and the built-in types; after `module::` what the module
+/// exports; after `Type::` the type's functions; after `value.` the value's
+/// fields and methods. A local declared after the place, in a block closed
+/// before it, or set by the `let` whose value holds it is not offered. In a
+/// comment, a literal or between declarations it answers null.
+#[test]
+fn completes_names_by_place() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-completion-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(
+        folder.join("peeper.toml"),
+        "name = \"app\"\nbuild = \"program\"\n",
+    )
+    .unwrap();
+    let utils = "fn Add() -> i32 { return 1; }\nfn helper() -> i32 { return 2; }\nstruct Spot { x: i32 }\niface Thing {\n    fn go(&self) -> i32\n}\n";
+    std::fs::write(folder.join("src/utils.peep"), utils).unwrap();
+    let file = folder.join("src/main.peep");
+    let program = |typed: &str| {
+        format!(
+            "import \"app:utils\";
+iface Shape {{
+    fn area(&self) -> i32
+}}
+struct Point {{ x: i32, y: i32 }}
+fn Point::norm(&self) -> i32 {{
+    return self.x;
+}}
+fn Point::origin() -> Point {{
+    return Point.{{ x = 0, y = 0 }};
+}}
+// a comment
+fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot) {{
+    let total = 1;
+    const TOP = 1;
+    {{
+        let inner = 2;
+        const DEEP = 2;
+    }}
+    let p = Point::origin();
+    let s = \"text\";
+    {typed}
+    let later = 3;
+}}
+"
+        )
+    };
+    std::fs::write(&file, program("")).unwrap();
+    let uri = Url::from_file_path(&file).unwrap();
+    let (connection, _client) = Connection::memory();
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": program("") } });
+    server
+        .apply_notification(Notification::new("textDocument/didOpen".to_string(), open))
+        .unwrap();
+    let mut version = 1;
+    // The names offered at `needle` once `typed` is written in `main`;
+    // `None` when the answer is null.
+    let mut complete = |typed: &str, needle: &str| {
+        version += 1;
+        let text = program(typed);
+        let change = json!({
+            "textDocument": { "uri": uri, "version": version },
+            "contentChanges": [{ "text": text }],
+        });
+        let change = Notification::new("textDocument/didChange".to_string(), change);
+        server.apply_notification(change).unwrap();
+        let params = place(&uri, &text, needle, 0);
+        let request = Request::new(
+            RequestId::from(1),
+            "textDocument/completion".to_string(),
+            params,
+        );
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        let result = result.unwrap();
+        let items = result.as_array()?;
+        let labels = items
+            .iter()
+            .map(|item| item["label"].as_str().unwrap().to_string());
+        Some(labels.collect::<Vec<_>>())
+    };
+    let names = complete("let after = to;", "to;̲").unwrap();
+    let nearest = ["s", "p", "TOP", "total", "spot", "thing", "shape"];
+    assert_eq!(names[..7], nearest, "{names:?}");
+    for name in ["Point", "Shape", "main", "utils", "i32", "bool"] {
+        assert!(
+            names.iter().any(|offered| offered == name),
+            "{name}: {names:?}"
+        );
+    }
+    for name in ["inner", "DEEP", "after", "later", "norm", "x", "Add"] {
+        assert!(
+            !names.iter().any(|offered| offered == name),
+            "{name}: {names:?}"
+        );
+    }
+    // The place is before the `;` that ends `typed`; the names of a module
+    // or a type in any order.
+    let mut members = |typed: &str| {
+        let mut names = complete(typed, &format!("{typed}\u{332}")).unwrap();
+        names.sort();
+        names
+    };
+    assert_eq!(members("let a = utils::;"), ["Add", "Spot", "Thing"]);
+    assert_eq!(members("let a = Point::;"), ["norm", "origin"]);
+    assert_eq!(members("let a = p.;"), ["norm", "x", "y"]);
+    assert_eq!(members("let a = shape.;"), ["area"]);
+    assert_eq!(members("let a = s.;"), ["len"]);
+    assert_eq!(members("let a = spot.;"), ["x"]);
+    assert_eq!(members("let a = thing.;"), ["go"]);
+    // In a comment, in a string, and between declarations.
+    assert_eq!(complete("// a note", "a no̲te"), None);
+    assert_eq!(complete("", "te̲xt"), None);
+    assert_eq!(complete("", "/̲/ a comment"), None);
+    _ = std::fs::remove_dir_all(&folder);
+}

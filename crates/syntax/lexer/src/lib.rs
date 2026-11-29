@@ -43,6 +43,29 @@ pub fn highlights(file: &Arc<SourceFile>) -> Vec<(Span, Option<Highlight>)> {
         .collect()
 }
 
+/// Whether `at` in `text` is inside a comment, given that `from..at` lies
+/// between two tokens, which only spaces and comments fill: after a `//`
+/// on its line, or after a `/*` that does not close before `at`. A `///`
+/// doc comment is a token, so it is never between two.
+pub fn in_comment(text: &str, from: usize, at: usize) -> bool {
+    let mut gap = &text[from..at];
+    // The first comment that starts in the gap, then what follows it.
+    loop {
+        let line = gap.find("//");
+        let block = gap.find("/*");
+        let (start, closing) = match (line, block) {
+            (Some(line), Some(block)) if line < block => (line, "\n"),
+            (Some(line), None) => (line, "\n"),
+            (_, Some(block)) => (block, "*/"),
+            (None, None) => return false,
+        };
+        let Some(end) = gap[start + 2..].find(closing) else {
+            return true; // still open at `at`
+        };
+        gap = &gap[start + 2 + end + closing.len()..];
+    }
+}
+
 /// Returns the tokens of `file`, ending with an end-of-file token, and the
 /// lexical errors in it. An illegal character is reported and produces no
 /// token. A malformed or unclosed literal is reported and still produces its

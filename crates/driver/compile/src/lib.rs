@@ -219,21 +219,9 @@ pub fn run(
         // A kept table holds what each type declaration declares.
         if !(reused && table_kept) {
             checker.use_table(id);
-            // A `*T` only names `T`, so each module's structs are complete
-            // before any body or constant, reused or not, goes through a
-            // pointer to one.
-            let tree = &module.ast;
-            for (position, declaration) in tree.declarations().enumerate() {
-                if let ast::Decl::Type(written) | ast::Decl::Alias(written) =
-                    tree.decls[declaration]
-                {
-                    let definition = DefId {
-                        module: id,
-                        index: position as u32,
-                    };
-                    checker.declared_type(definition, written.name.span);
-                }
-            }
+            // Reused or not: a reused module's bodies are not checked, but
+            // others may go through a pointer to its structs.
+            checker.declare_types(id);
         }
         if !reused {
             compile_module(&mut checker, id, &mut thir, use_output);

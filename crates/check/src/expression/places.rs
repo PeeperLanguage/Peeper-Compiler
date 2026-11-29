@@ -8,9 +8,12 @@
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use model::ModuleId;
+use model::entries;
 use model::semantic_types::Integer;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
+use model::thir;
 use model::thir::Expr;
 use model::thir::ExprKind;
 use source::Span;
@@ -18,7 +21,9 @@ use tree::ast;
 use tree::ast::Ident;
 use tree::ast::WrittenRange;
 
+use crate::Checker;
 use crate::base::builder::ThirBuilder;
+use crate::base::scope::Owner;
 use crate::concepts::arrays;
 use crate::concepts::slices;
 use crate::concepts::structs;
@@ -247,5 +252,48 @@ impl ThirBuilder<'_, '_> {
             ty,
             kind: ExprKind::Dereference(reference),
         }
+    }
+}
+
+impl<'p> Checker<'p> {
+    /// The names that may follow `.` on a value of the type `ty`, of the
+    /// table in use, written in `module`: what `check_field` reads, `len`
+    /// of an array, a slice or `&str`, a struct's fields; then what a call
+    /// with a dot finds (`method`), the functions taking `self` of the type
+    /// the value is or points to, another module's only when exported, and
+    /// an interface's methods. None for any other type, an open one
+    /// included.
+    pub fn member_names(&mut self, ty: TypeId, module: ModuleId) -> Vec<&'p str> {
+        let viewed = self.types[ty].pointee().unwrap_or(ty);
+        if self.types[viewed].elements().is_some() || self.types[viewed].is_slice_shaped() {
+            return vec!["len"];
+        }
+        let Some(definition) = self.types[viewed].definition() else {
+            return Vec::new();
+        };
+        let modules = self.modules;
+        let mut names = Vec::new();
+        if let entries::EntryKind::Struct { .. } = model::program::entry(modules, definition).kind {
+            names.extend(model::program::field_names(modules, definition));
+        }
+        if let Some(owner) = self.functions_of(viewed) {
+            let elsewhere = owner.module != module;
+            let functions = self.names_in(owner.module, Owner::Type(owner));
+            names.extend(functions.filter_map(|(name, symbol)| {
+                let thir::Symbol::Function(function) = symbol else {
+                    return None;
+                };
+                let takes_self = model::program::entry(modules, function)
+                    .function()
+                    .takes_self;
+                (takes_self && (!elsewhere || model::program::is_exported(name))).then_some(name)
+            }));
+        }
+        names.extend(
+            model::program::method_names(modules, definition)
+                .into_iter()
+                .flatten(),
+        );
+        names
     }
 }
