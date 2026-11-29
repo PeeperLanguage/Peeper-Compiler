@@ -20,7 +20,7 @@ toolchain and release work.
 | Numbers | `i1` to `i8388608` and the same `u` widths, `usize`, `f32`, `f64`, `bool`; literal suffixes; constant folding. |
 | Casts | `value as T` between every number type and `bool`. |
 | Constants | `const` at the top level and in blocks, computed while compiling. |
-| Variables | `let`, `let mut`, a `let` with no value that is set later, block scopes. |
+| Variables | `let`, `let mut`, a `let` with no value that is set later, block scopes; `+=`, `-=`, `*=`, `/=`, `%=`. |
 | Conditions | `if` / `else if` / `else`, and `&&`, `\|\|`, `!`, with short-circuit evaluation. |
 | Loops | `for { }`, `for cond { }`, `for v in range/array/slice`, `break`, `continue`. |
 | Ranges | `a..b`, `a..=b`, `:step`, counting down; `range[T]` values that can be kept, passed and returned. |

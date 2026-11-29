@@ -393,9 +393,10 @@ pub enum Stmt {
     },
     /// an expression followed by `;`
     Expression(Id<Expr>),
-    /// `target = value;`
+    /// `target = value;` or `target op= value;`
     Assign {
         target: Id<Expr>,
+        op: Option<BinaryOp>,
         value: Id<Expr>,
     },
     /// `let .{ a, b as c } = value;`; the pattern is a `Pattern::Struct`

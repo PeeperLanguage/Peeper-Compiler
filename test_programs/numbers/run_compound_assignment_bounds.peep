@@ -1,0 +1,16 @@
+//@ run
+//@ exit-code: 101
+
+fn Value() -> i32 {
+    println("rhs");
+    return 1;
+}
+
+fn Update(values: &mut []i32, index: usize) {
+    values[index] += Value();
+}
+
+fn main() {
+    let mut values = [1]i32{10};
+    Update(&mut values[..], 1);
+}

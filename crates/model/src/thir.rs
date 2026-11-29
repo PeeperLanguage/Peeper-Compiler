@@ -305,10 +305,10 @@ pub enum Stmt {
         variable: Id<Variable>,
         value: Option<Id<Expr>>,
     },
-    /// `target = value`; the target is a place: a `Variable`, a
-    /// `Dereference`, or a `Field` or `Index` of a place.
+    /// Assignment to a place. With `op`, read the place after evaluating `value`.
     Assign {
         target: Id<Expr>,
+        op: Option<BinaryOp>,
         value: Id<Expr>,
     },
     Expression(Id<Expr>),
@@ -599,9 +599,13 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                     self.write_expr(value);
                 }
             }
-            Stmt::Assign { target, value } => {
+            Stmt::Assign { target, op, value } => {
                 self.write_expr(target);
-                self.out.push_str(" = ");
+                self.out.push(' ');
+                if let Some(op) = op {
+                    self.out.push_str(op.symbol());
+                }
+                self.out.push_str("= ");
                 self.write_expr(value);
             }
             Stmt::Expression(value) => match self.body.exprs[value].kind {

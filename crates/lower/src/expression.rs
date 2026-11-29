@@ -69,7 +69,11 @@ impl Lowering<'_> {
                     right,
                 } => self.lower_short_circuit(*op, *left, *right, span)?,
                 thir::ExprKind::Binary { op, left, right } => {
-                    self.lower_binary(*op, *left, *right, span)?
+                    let left_type = self.types.real(self.thir.exprs[*left].ty);
+                    let right_type = self.types.real(self.thir.exprs[*right].ty);
+                    let left = self.lower_expr(*left)?.register();
+                    let right = self.lower_expr(*right)?.register();
+                    Value::Register(self.binary(*op, left_type, right_type, left, right, span))
                 }
                 thir::ExprKind::Unary { op, value } => self.lower_unary(*op, *value, ty, span)?,
                 thir::ExprKind::Convert(value) => self.lower_convert(*value, ty, span)?,
@@ -543,20 +547,18 @@ impl Lowering<'_> {
         }
     }
 
-    fn lower_binary(
+    pub(super) fn binary(
         &mut self,
         op: operators::BinaryOp,
-        left: Id<thir::Expr>,
-        right: Id<thir::Expr>,
+        left_type: semantic_types::TypeId,
+        right_type: semantic_types::TypeId,
+        left_value: mir::Operand,
+        right_value: mir::Operand,
         span: Span,
-    ) -> Option<Value> {
-        let left_type = self.types.real(self.thir.exprs[left].ty);
-        let right_type = self.types.real(self.thir.exprs[right].ty);
-        let left_value = self.lower_expr(left)?.register();
-        let right_value = self.lower_expr(right)?.register();
+    ) -> mir::Operand {
         let right_constant = matches!(right_value, mir::Operand::Constant { .. });
         let number = &self.types[left_type];
-        let value = match *number {
+        match *number {
             semantic_types::Type::Integer(_) | semantic_types::Type::Float(_) => {
                 let Some(class) = self.class(left_type) else {
                     unreachable!("a number is a register")
@@ -671,8 +673,7 @@ impl Lowering<'_> {
                 _ => unreachable!("the checker allows no other pointer operator"),
             },
             _ => unreachable!("the checker allows operators on numbers, `bool`s and pointers"),
-        };
-        Some(Value::Register(value))
+        }
     }
 
     /// The count of a shift of a value of the type `shifted`, `count` of
