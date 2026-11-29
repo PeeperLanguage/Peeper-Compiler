@@ -98,9 +98,9 @@ impl Module<'_> {
                 None => write!(out, "{ty} %result"),
             })
         });
-        // A Mach-O file has no comdats: its linker keeps one weak copy.
         let is_copy = copy.arguments != ConstArguments::NONE;
-        let comdat = is_copy && writer.module.target.os != machine::Os::Macos;
+        // COFF needs a COMDAT so the linker can keep one copy.
+        let comdat = is_copy && writer.module.target.os == machine::Os::Windows;
         if comdat {
             _ = writeln!(out, "${} = comdat any", text::quoted(symbol.as_bytes()));
         }
