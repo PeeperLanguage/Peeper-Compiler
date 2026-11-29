@@ -6,6 +6,7 @@ use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
+use model::program::ImportId;
 use model::thir::Fact;
 use model::thir::FactKind;
 use model::thir::Symbol;
@@ -57,11 +58,15 @@ impl Checker<'_> {
             .unwrap_or_default();
         rest.sort_unstable_by_key(|(definition, _)| definition.index);
         let checked = &self.modules[module.index()];
-        let aliases = (checked.imports.iter())
+        let aliases = (checked.imports.iter().enumerate())
             .filter(|_| self.facts.is_some())
-            .filter_map(|import| {
+            .filter_map(|(index, import)| {
                 let alias = import.kind.declaration(&checked.ast)?.alias?;
-                let kind = FactKind::Name(Symbol::Module(import.module));
+                let resolved = ImportId {
+                    importer: module,
+                    index: index as u32,
+                };
+                let kind = FactKind::Name(Symbol::Module(resolved));
                 Some(Fact {
                     span: alias.span,
                     kind,

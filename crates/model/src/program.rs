@@ -220,6 +220,20 @@ pub fn method_names(modules: &[Module], definition: DefId) -> Option<impl Iterat
     Some(methods.iter().map(|method| method.text(file)))
 }
 
+/// The written import that brought a name into scope, by its importer
+/// and its place among that module's resolved imports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportId {
+    pub importer: ModuleId,
+    pub index: u32,
+}
+
+impl ImportId {
+    pub fn resolve(self, modules: &[Module]) -> &Import {
+        &modules[self.importer.index()].imports[self.index as usize]
+    }
+}
+
 /// One resolved import of a module.
 pub struct Import {
     pub kind: ImportKind,

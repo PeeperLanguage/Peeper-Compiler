@@ -1303,7 +1303,7 @@ fn main() {
         (shown, name, line)
     };
     let shown = |written: &str, line: u64| (written.to_string(), "main.peep".to_string(), line);
-    let import = "import \"app:utils\"".to_string();
+    let import = "import \"app:utils\" as u".to_string();
     assert_eq!(answer("u;", 0), (import, "utils.peep".to_string(), 0));
     assert_eq!(answer("Box", 1), shown("struct Box<T> { value: T }", 1));
     assert_eq!(answer("T", 0), shown("T: type", 1)); // a type's
@@ -1495,7 +1495,9 @@ where
 /// exports; after `Type::` the type's functions; after `value.` the value's
 /// fields and methods. A local declared after the place, in a block closed
 /// before it, or set by the `let` whose value holds it is not offered. In a
-/// comment, a literal or between declarations it answers null.
+/// comment, a literal or between declarations it answers null. Each name
+/// has its kind, and its declaration on one line as its detail: without
+/// comments, an import as written, a constant with its checked type.
 #[test]
 fn completes_names_by_place() {
     let folder = std::env::temp_dir().join(format!("peeper-lsp-completion-{}", std::process::id()));
@@ -1506,12 +1508,13 @@ fn completes_names_by_place() {
         "name = \"app\"\nbuild = \"program\"\n",
     )
     .unwrap();
-    let utils = "fn Add() -> i32 { return 1; }\nfn helper() -> i32 { return 2; }\nstruct Spot { x: i32 }\niface Thing {\n    fn go(&self) -> i32\n}\n";
+    let utils = "fn Add() -> i32 { return 1; }\nfn helper() -> i32 { return 2; }\nstruct Spot { x: i32 }\niface Thing {\n    fn go(&self) -> i32\n}\nconst Limit: u8 = 200;\ntype Meters = i64;\nconst Top = 3;\nfn Join(\n    a: i32, // the first\n    b: i32,\n) -> i32 {\n    return a + b;\n}\n";
     std::fs::write(folder.join("src/utils.peep"), utils).unwrap();
     let file = folder.join("src/main.peep");
     let program = |typed: &str| {
         format!(
             "import \"app:utils\";
+import \"app:utils\" as tools;
 iface Shape {{
     fn area(&self) -> i32
 }}
@@ -1523,6 +1526,13 @@ fn Point::origin() -> Point {{
     return Point::{{ x = 0, y = 0 }};
 }}
 // a comment
+fn Keep<T>(kept: T) -> T {{
+    return kept;
+}}
+fn Sized(const N: u8) -> u8 {{
+    const M = N + 1;
+    return M;
+}}
 fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot) {{
     let total = 1;
     const TOP = 1;
@@ -1547,8 +1557,8 @@ fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot) {{
         .apply_notification(Notification::new("textDocument/didOpen".to_string(), open))
         .unwrap();
     let mut version = 1;
-    // The names offered at `needle` once `typed` is written in `main`;
-    // `None` when the answer is null.
+    // What is offered at `needle` once `typed` is written in `main`: each
+    // name with its kind and detail; `None` when the answer is null.
     let mut complete = |typed: &str, needle: &str| {
         version += 1;
         let text = program(typed);
@@ -1567,13 +1577,28 @@ fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot) {{
         let Response { result, error, .. } = server.answer_request(request);
         assert!(error.is_none(), "{error:?}");
         let result = result.unwrap();
-        let items = result.as_array()?;
-        let labels = items
-            .iter()
-            .map(|item| item["label"].as_str().unwrap().to_string());
-        Some(labels.collect::<Vec<_>>())
+        let items = result.as_array()?.iter().map(|item| {
+            let label = item["label"].as_str().unwrap().to_string();
+            (
+                label,
+                item["kind"].as_u64().unwrap(),
+                item["detail"].clone(),
+            )
+        });
+        Some(items.collect::<Vec<_>>())
     };
-    let names = complete("let after = to;", "to;̲").unwrap();
+    let labels = |items: &[(String, u64, serde_json::Value)]| {
+        let labels = items.iter().map(|(label, _, _)| label.clone());
+        labels.collect::<Vec<_>>()
+    };
+    // The kind and detail of `label` among `items`.
+    let described = |items: &[(String, u64, serde_json::Value)], label: &str| {
+        let item = items.iter().find(|(offered, _, _)| offered == label);
+        let (_, kind, detail) = item.unwrap_or_else(|| panic!("no {label}: {items:?}"));
+        (*kind, detail.clone())
+    };
+    let items = complete("let after = to;", "to;̲").unwrap();
+    let names = labels(&items);
     let nearest = ["s", "p", "TOP", "total", "spot", "thing", "shape"];
     assert_eq!(names[..7], nearest, "{names:?}");
     for name in ["Point", "Shape", "main", "utils", "i32", "bool"] {
@@ -1588,14 +1613,71 @@ fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot) {{
             "{name}: {names:?}"
         );
     }
-    // The place is before the `;` that ends `typed`; the names of a module
-    // or a type in any order.
+    // LSP's kinds: method 2, function 3, field 5, variable 6, interface 8,
+    // module 9, constant 21, struct 22, type parameter 25.
+    let expected = [
+        ("s", 6, json!("s: &str")),
+        ("TOP", 21, json!("const TOP: i32")),
+        ("shape", 6, json!("shape: &Shape")),
+        ("Point", 22, json!("struct Point")),
+        ("Shape", 8, json!("iface Shape")),
+        (
+            "main",
+            3,
+            json!("fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot)"),
+        ),
+        ("utils", 9, json!("import \"app:utils\"")),
+        ("tools", 9, json!("import \"app:utils\" as tools")),
+        ("i32", 22, json!(null)),
+    ];
+    for (label, kind, detail) in expected {
+        assert_eq!(described(&items, label), (kind, detail), "{label}");
+    }
+    let generic = complete("", "return ke̲pt").unwrap();
+    assert_eq!(described(&generic, "kept"), (6, json!("kept: T")));
+    assert_eq!(described(&generic, "T"), (25, json!("T: type")));
+    let sized = complete("", "return M\u{332}").unwrap();
+    assert_eq!(described(&sized, "N"), (21, json!("const N: u8")));
+    assert_eq!(described(&sized, "M"), (21, json!("const M: u8")));
+    // The place is before the `;` that ends `typed`.
+    let mut offered = |typed: &str| complete(typed, &format!("{typed}\u{332}")).unwrap();
+    let point = offered("let a = p.;");
+    assert_eq!(
+        described(&point, "norm"),
+        (2, json!("fn Point::norm(&self) -> i32"))
+    );
+    assert_eq!(described(&point, "x"), (5, json!("x: i32")));
+    let shape = offered("let a = shape.;");
+    assert_eq!(
+        described(&shape, "area"),
+        (2, json!("fn area(&self) -> i32"))
+    );
+    let origin = offered("let a = Point::;");
+    assert_eq!(
+        described(&origin, "origin"),
+        (3, json!("fn Point::origin() -> Point"))
+    );
+    let utils = offered("let a = utils::;");
+    assert_eq!(described(&utils, "Spot"), (22, json!("struct Spot")));
+    assert_eq!(described(&utils, "Limit"), (21, json!("const Limit: u8")));
+    assert_eq!(
+        described(&utils, "Meters"),
+        (22, json!("type Meters = i64"))
+    );
+    assert_eq!(described(&utils, "Top"), (21, json!("const Top")));
+    assert_eq!(
+        described(&utils, "Join"),
+        (3, json!("fn Join(a: i32, b: i32) -> i32"))
+    );
+    assert_eq!(described(&offered("let a = s.;"), "len"), (5, json!(null)));
+    // The names of a module or a type in any order.
     let mut members = |typed: &str| {
-        let mut names = complete(typed, &format!("{typed}\u{332}")).unwrap();
+        let mut names = labels(&offered(typed));
         names.sort();
         names
     };
-    assert_eq!(members("let a = utils::;"), ["Add", "Spot", "Thing"]);
+    let exported = ["Add", "Join", "Limit", "Meters", "Spot", "Thing", "Top"];
+    assert_eq!(members("let a = utils::;"), exported);
     assert_eq!(members("let a = Point::;"), ["norm", "origin"]);
     assert_eq!(members("let a = p.;"), ["norm", "x", "y"]);
     assert_eq!(members("let a = shape.;"), ["area"]);

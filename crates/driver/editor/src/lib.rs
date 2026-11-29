@@ -15,18 +15,21 @@ mod tests;
 use std::path::Path;
 use std::sync::Arc;
 
+use arena::Id;
 use check::Checker;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
 use model::machine::Machine;
+use model::program::ImportId;
 use model::program::Module;
 use model::program::Program;
 use model::semantic_types;
 use model::thir;
 use source::SourceFile;
 use source::Span;
+use token::TokenKind;
 use tree::ast;
 
 /// What hover shows at the 1-based `line` and UTF-16 `column` of `file`, in
@@ -77,6 +80,34 @@ pub fn definition<'p>(
         .map(|(file, declared, _)| (file, declared))
 }
 
+/// A name completion offers, with what it is.
+pub struct Completion<'p> {
+    pub name: &'p str,
+    pub kind: NameKind,
+    /// How it is declared, on one line, as Peeper text holding the name:
+    /// `fn Add(a: i32) -> i32`, `mut total: i64`, `struct Spot`. `None`
+    /// for a name no declaration declares, as `len` or `i32`.
+    pub declared: Option<String>,
+}
+
+/// What a name completion offers stands for, as an editor groups names.
+/// Worked out only in `Found::described`, from what the compiler records
+/// (`thir::FactKind`, `entries::EntryKind`); a driver renames it to its
+/// protocol's kind and decides nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameKind {
+    Function,
+    Method, // a function taking `self`
+    Field,
+    Variable,
+    Constant,
+    Type, // a struct, an alias or a built-in type
+    Interface,
+    Enum,
+    Module,
+    TypeParameter,
+}
+
 /// The names that may be written at the 1-based `line` and UTF-16 `column`
 /// of `file` (`Found::completion`), from a check of the declaration there in
 /// the first of `programs` that holds the file, for `target`.
@@ -86,7 +117,7 @@ pub fn completion<'p>(
     line: usize,
     column: usize,
     target: &'static Machine,
-) -> Option<Vec<&'p str>> {
+) -> Option<Vec<Completion<'p>>> {
     checks_at(programs, file, line, column, target)
         .next()?
         .completion()
@@ -368,26 +399,20 @@ impl<'p> Found<'p> {
                 let declared_in = &modules[owner.module.index()];
                 let tree = &declared_in.ast;
                 let path = &declared_in.path;
-                let &ast::Decl::Type(written) = &tree.decls[tree.declaration(owner.index)] else {
-                    unreachable!("a member's owner is a type declaration")
-                };
-                let (declared, hover) = match tree.types[written.ty] {
-                    ast::Type::Struct { fields } => {
-                        let field = (tree.children.lists.items(fields)).nth(place as usize)?;
+                let (declared, hover) = match member(tree, owner, place)? {
+                    Member::Field(field) => {
                         let declared = tree.children.fields[field].name.span;
                         let shown = tree.file.slice(tree.children.fields.span(field));
                         let hover =
                             markdown::hover_text(&tree.file, path, declared, shown, None, None);
                         (declared, hover)
                     }
-                    ast::Type::Interface { methods } => {
-                        let method = (tree.children.lists.items(methods)).nth(place as usize)?;
+                    Member::Method(method) => {
                         let elsewhere = declared_in.path != module.path;
                         let hover =
                             markdown::declaration_hover(tree, method, path, None, None, elsewhere);
                         (tree.decls[method].name().span, hover)
                     }
-                    _ => unreachable!("only a struct or an interface has members"),
                 };
                 Some((&tree.file, declared, hover))
             }
@@ -408,17 +433,28 @@ impl<'p> Found<'p> {
                     markdown::hover_text(file, &module.path, declared, &binding, None, None);
                 Some((file, declared, hover))
             }
-            thir::FactKind::Name(thir::Symbol::Module(imported)) => {
-                let imported = &modules[imported.index()];
-                // In a string: a highlighter would read `06_x` as a number.
-                let hover = format!("```peeper\nimport \"{}\"\n```\n", imported.path);
-                Some((&imported.ast.file, Span::at(0), hover))
+            thir::FactKind::Name(thir::Symbol::Module(import)) => {
+                let written = self.written_import(import);
+                let hover = format!("```peeper\n{written}\n```\n");
+                let imported = import.resolve(modules).module;
+                Some((&modules[imported.index()].ast.file, Span::at(0), hover))
             }
             thir::FactKind::Name(thir::Symbol::Builtin(_)) => {
                 unreachable!("`hover` and `definition` answer a built-in name")
             }
             thir::FactKind::Literal(_) => unreachable!("`name_at` gives no literal"),
         }
+    }
+
+    /// The resolved import as written, on one line: `import "app:utils" as u`.
+    fn written_import(&self, import: ImportId) -> String {
+        let tree = &self.modules[import.importer.index()].ast;
+        let written = import
+            .resolve(self.modules)
+            .kind
+            .declaration(tree)
+            .expect("a module's name is brought in by a written import");
+        one_line(&tree.file, written.span)
     }
 
     /// What hover shows for a variable or parameter declared at `declared`
@@ -460,6 +496,80 @@ impl<'p> Found<'p> {
         );
         Some((&tree.file, declared, hover))
     }
+}
+
+/// A member of a type declaration, as `tree` writes it.
+enum Member {
+    Field(Id<ast::Field>),
+    Method(Id<ast::Decl>), // of an interface
+}
+
+/// The member at `place` of the type declaration `owner`, written in `tree`
+/// (`thir::FactKind::Member`); `None` past its last.
+fn member(tree: &ast::Tree, owner: DefId, place: u32) -> Option<Member> {
+    let &ast::Decl::Type(written) = &tree.decls[tree.declaration(owner.index)] else {
+        unreachable!("a member's owner is a type declaration")
+    };
+    let lists = &tree.children.lists;
+    match tree.types[written.ty] {
+        ast::Type::Struct { fields } => lists.items(fields).nth(place as usize).map(Member::Field),
+        ast::Type::Interface { methods } => {
+            lists.items(methods).nth(place as usize).map(Member::Method)
+        }
+        _ => unreachable!("only a struct or an interface has members"),
+    }
+}
+
+/// The part of `declaration` of `tree` that names it and gives its type,
+/// as hover and completion show it: a function up to its body, a constant
+/// up to its value, a type up to its members; else all of it.
+fn head(tree: &ast::Tree, declaration: Id<ast::Decl>) -> Span {
+    let span = tree.decls.span(declaration);
+    let end = match tree.decls[declaration] {
+        ast::Decl::Function(function) => function
+            .body
+            .map_or(span.end, |body| tree.blocks.span(body).start),
+        ast::Decl::Const {
+            value: Some(value), ..
+        } => tree.exprs.span(value).start,
+        ast::Decl::Type(declared) => tree.types.span(declared.ty).start,
+        _ => span.end,
+    };
+    Span {
+        start: span.start,
+        end,
+    }
+}
+
+/// What `file` holds at `span`, on one line, from its tokens: one space
+/// where white space or a comment parts two, but none after `(` or before
+/// `)`; a `,` before `)` and a last `;` or `=` are left out.
+fn one_line(file: &SourceFile, span: Span) -> String {
+    let part = Arc::new(SourceFile::new(file.path.as_str(), file.slice(span)));
+    let (mut tokens, _) = lexer::scan(&part);
+    tokens.retain(|token| !matches!(token.kind, TokenKind::Eof | TokenKind::DocComment));
+    let ending = tokens.last().map(|last| last.kind);
+    if matches!(ending, Some(TokenKind::Semicolon | TokenKind::Assign)) {
+        tokens.pop();
+    }
+    let mut line = String::new();
+    let mut previous: Option<token::Token> = None;
+    for (index, &token) in tokens.iter().enumerate() {
+        let next = tokens.get(index + 1).map(|next| next.kind);
+        if token.kind == TokenKind::Comma && next == Some(TokenKind::RightParen) {
+            continue;
+        }
+        if let Some(previous) = previous
+            && previous.span.end < token.span.start
+            && previous.kind != TokenKind::LeftParen
+            && token.kind != TokenKind::RightParen
+        {
+            line.push(' ');
+        }
+        line.push_str(part.slice(token.span));
+        previous = Some(token);
+    }
+    line
 }
 
 /// A variable as hover shows it: `name: ty`, or `mut name: ty`; its name

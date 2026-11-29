@@ -13,6 +13,7 @@ use model::ConstArguments;
 use model::DefId;
 use model::ModuleId;
 use model::entries;
+use model::program::ImportId;
 use model::program::ImportKind;
 use model::semantic_types::ConstArgument;
 use model::semantic_types::TypeId;
@@ -196,8 +197,8 @@ impl<'p> Checker<'p> {
         given: Option<TypeId>,
         head_span: Span,
     ) -> Option<(ModuleId, Owner)> {
-        if let Symbol::Module(imported) = symbol {
-            return Some((imported, Owner::Module));
+        if let Symbol::Module(import) = symbol {
+            return Some((import.resolve(self.modules).module, Owner::Module));
         }
         let ty = match (symbol, given) {
             (_, Some(ty)) => ty,
@@ -209,17 +210,22 @@ impl<'p> Checker<'p> {
     }
 
     /// The names that may follow `symbol::`, named at `used_at` in
-    /// `module`, as `resolve_path` finds them (`names_after`): another
-    /// module's only when exported (`member`). None after a name that holds
-    /// none.
-    pub fn path_names(&mut self, symbol: Symbol, module: ModuleId, used_at: Span) -> Vec<&'p str> {
+    /// `module`, as `resolve_path` finds them (`names_after`), with what each
+    /// stands for: another module's only when exported (`member`). None
+    /// after a name that holds none.
+    pub fn path_names(
+        &mut self,
+        symbol: Symbol,
+        module: ModuleId,
+        used_at: Span,
+    ) -> Vec<(&'p str, Symbol)> {
         let Some((holder, owner)) = self.names_after(symbol, None, used_at) else {
             return Vec::new();
         };
         let elsewhere = holder != module;
-        let names = self.names_in(holder, owner).map(|(name, _)| name);
+        let names = self.names_in(holder, owner);
         names
-            .filter(|name| !elsewhere || model::program::is_exported(name))
+            .filter(|&(name, _)| !elsewhere || model::program::is_exported(name))
             .collect()
     }
 
@@ -302,21 +308,28 @@ impl<'p> Checker<'p> {
         (self.names_in(module, Owner::Module)).chain(exported)
     }
 
-    /// The names `resolve_global` finds in the declaration `definition`, a
-    /// name maybe more than once: its type parameters, what its module sees
-    /// (`visible_symbols`), then the built-in types.
-    pub fn global_names(&mut self, definition: DefId) -> impl Iterator<Item = &'p str> + 'p {
+    /// The names `resolve_global` finds in `definition`, with what each
+    /// stands for, nearest first: its type
+    /// parameters, of no type in its own check, then the built-in types,
+    /// then what its module sees (`visible_symbols`).
+    pub fn global_names(&mut self, definition: DefId) -> Vec<(&'p str, Symbol)> {
         let modules = self.modules;
         let file = &modules[definition.module.index()].ast.file;
         let entry = model::program::entry(modules, definition);
-        let parameters =
-            (entry.copy_parameters.iter().flatten()).map(move |&span| file.slice(span));
-        let visible = self.visible_symbols(definition.module);
-        let builtin =
-            model::semantic_types::builtin::builtin_names().map(|name| -> &'p str { name });
-        parameters
-            .chain(visible.map(|(name, _)| name))
-            .chain(builtin)
+        let parameters = (entry.copy_parameters.iter().flatten()).map(|&declared| {
+            let ty = TypeId::INVALID;
+            (file.slice(declared), Symbol::TypeArgument { ty, declared })
+        });
+        let mut names: Vec<(&'p str, Symbol)> = parameters.collect();
+        for name in model::semantic_types::builtin::builtin_names() {
+            let ty = self
+                .types
+                .builtin(name)
+                .expect("a built-in name names a type");
+            names.push((name, Symbol::Builtin(ty)));
+        }
+        names.extend(self.visible_symbols(definition.module));
+        names
     }
 }
 
@@ -372,8 +385,13 @@ fn imports_of(
     owner: Owner,
 ) -> impl Iterator<Item = (&str, Symbol)> {
     let imports = (owner == Owner::Module).then(|| modules[module.index()].imports.iter());
-    (imports.into_iter().flatten())
-        .filter_map(|import| Some((import.name()?, Symbol::Module(import.module))))
+    (imports.into_iter().flatten().enumerate()).filter_map(move |(index, import)| {
+        let resolved = ImportId {
+            importer: module,
+            index: index as u32,
+        };
+        Some((import.name()?, Symbol::Module(resolved)))
+    })
 }
 
 /// What the declaration `definition` of `modules` stands for by its name.
@@ -418,6 +436,7 @@ mod tests {
     use model::DefId;
     use model::ModuleId;
     use model::program::Import;
+    use model::program::ImportId;
     use model::program::ImportKind;
     use model::thir::Symbol;
 
@@ -456,7 +475,13 @@ mod tests {
             ),
         ];
         let name = |name| name_of(&modules, main, Owner::Module, name);
-        assert_eq!(name("utils"), Some(Symbol::Module(utils)));
+        assert_eq!(
+            name("utils"),
+            Some(Symbol::Module(ImportId {
+                importer: main,
+                index: 0,
+            }))
+        );
         let later = DefId {
             module: main,
             index: 1,

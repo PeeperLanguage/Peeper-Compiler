@@ -11,8 +11,8 @@ use super::Found;
 const MAIN: &str = "/peeper-editor-test/src/main.peep";
 
 /// The program whose module `app:main` is written as `text`, loaded from
-/// the editor's text alone.
-fn load(text: &str) -> model::program::Program {
+/// the editor's text alone, with any `imports` by file name.
+fn load(text: &str, imports: &[(&str, &str)]) -> model::program::Program {
     let folder = PathBuf::from("/peeper-editor-test/src");
     let project = project::Project {
         packages: HashMap::from([("app".to_string(), folder.clone())]),
@@ -20,7 +20,12 @@ fn load(text: &str) -> model::program::Program {
         root: PathBuf::from("/peeper-editor-test"),
         name: "app".to_string(),
     };
-    let open_files = HashMap::from([(PathBuf::from(MAIN), text.to_string())]);
+    let mut open_files = HashMap::from([(PathBuf::from(MAIN), text)]);
+    open_files.extend(
+        imports
+            .iter()
+            .map(|&(path, text)| (folder.join(path), text)),
+    );
     let program = project::load(&project, &open_files, None);
     assert!(program.checkable);
     program
@@ -29,7 +34,7 @@ fn load(text: &str) -> model::program::Program {
 /// Each declaration of the module `app:main`, written as `text`, by name,
 /// with the text of each fact its check for hover records, in order.
 fn facts_by_declaration(text: &str) -> Vec<(String, Vec<String>)> {
-    let program = load(text);
+    let program = load(text, &[]);
     let index = (program.modules.iter()).position(|module| module.path == "app:main");
     let module = ModuleId::from_index(index.unwrap());
     let tree = &program.modules[module.index()].ast;
@@ -114,11 +119,96 @@ fn a_where_check_records_no_parameter_again() {
 #[test]
 fn a_where_of_a_signature_with_an_error_has_no_local() {
     let text = "fn Value(value: i32)\nwhere\n    value: Positive\n{}\nfn Positive(const n: i32) -> bool { return n > 0; }";
-    let program = load(text);
+    let program = load(text, &[]);
     let target = Machine::named("x86_64-linux").unwrap();
     // `value` after `where`, on line 3.
     let hover = super::hover(&[&program], Path::new(MAIN), 3, 6, target);
     assert_eq!(hover, None);
     let positive = super::hover(&[&program], Path::new(MAIN), 3, 13, target);
     assert!(positive.is_some_and(|hover| hover.contains("fn Positive")));
+}
+
+#[test]
+fn completion_describes_the_accepted_bindings() {
+    let text = "const i32 = true;
+struct Thing { value: i32 }
+fn main(input: bool, parameter: bool, parameter: i64) {
+    const item = 1;
+    const item = true;
+    let Thing = 2;
+    if true {
+        let input = 3;
+        println(item, parameter, input);
+    }
+}";
+    let program = load(text, &[]);
+    let target = Machine::named("x86_64-linux").unwrap();
+    let file = Path::new(MAIN);
+    let source = &program.module_of(file).unwrap().ast.file;
+    let (line, column) = source.utf16_position(text.find("item, parameter").unwrap());
+    let names = super::completion(&[&program], file, line, column, target).unwrap();
+    for (name, kind, detail) in [
+        ("item", super::NameKind::Constant, Some("const item: i32")),
+        (
+            "parameter",
+            super::NameKind::Variable,
+            Some("parameter: bool"),
+        ),
+        ("input", super::NameKind::Variable, Some("input: i32")),
+        ("Thing", super::NameKind::Type, Some("struct Thing")),
+        ("i32", super::NameKind::Type, None),
+    ] {
+        let mut found = names.iter().filter(|item| item.name == name);
+        let item = found.next().unwrap_or_else(|| panic!("missing `{name}`"));
+        assert_eq!(item.kind, kind, "{name}");
+        assert_eq!(item.declared.as_deref(), detail, "{name}");
+        assert!(found.next().is_none(), "duplicate `{name}`");
+    }
+}
+
+#[test]
+fn completion_formats_module_constants_without_checking_initializers() {
+    let text = "const Unknown = 42;
+const Written: u8 = 200;
+fn main() { println(Written); }";
+    let program = load(text, &[]);
+    let target = Machine::named("x86_64-linux").unwrap();
+    let file = Path::new(MAIN);
+    let source = &program.module_of(file).unwrap().ast.file;
+    let (line, column) = source.utf16_position(text.rfind("Written").unwrap());
+    let names = super::completion(&[&program], file, line, column, target).unwrap();
+    for (name, expected) in [
+        ("Unknown", "const Unknown"),
+        ("Written", "const Written: u8"),
+    ] {
+        let item = names.iter().find(|item| item.name == name).unwrap();
+        assert_eq!(item.declared.as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn reexported_module_uses_the_import_that_resolved_its_name() {
+    let text = "import \"app:a\";
+import \"app:b\";
+fn main() { let value = b::Shared::Answer; }";
+    let program = load(
+        text,
+        &[
+            ("a.peep", "import \"app:leaf.peep\" as Shared;"),
+            ("b.peep", "import \"app:leaf\" as Shared;"),
+            ("leaf.peep", "const Answer = 42;"),
+        ],
+    );
+    let target = Machine::named("x86_64-linux").unwrap();
+    let file = Path::new(MAIN);
+    let source = &program.module_of(file).unwrap().ast.file;
+    let (line, column) = source.utf16_position(text.find("Shared").unwrap() + 1);
+    let expected = "import \"app:leaf\" as Shared";
+    let hover = super::hover(&[&program], file, line, column, target).unwrap();
+    assert!(hover.contains(expected), "{hover}");
+    let (declared, _) = super::definition(&[&program], file, line, column, target).unwrap();
+    assert!(declared.path.ends_with("/leaf.peep"), "{}", declared.path);
+    let names = super::completion(&[&program], file, line, column, target).unwrap();
+    let item = names.iter().find(|item| item.name == "Shared").unwrap();
+    assert_eq!(item.declared.as_deref(), Some(expected));
 }

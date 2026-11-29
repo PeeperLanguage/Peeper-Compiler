@@ -13,6 +13,7 @@ use lsp_types::CodeActionKind;
 use lsp_types::CodeActionOrCommand;
 use lsp_types::CodeActionParams;
 use lsp_types::CompletionItem;
+use lsp_types::CompletionItemKind;
 use lsp_types::Hover;
 use lsp_types::HoverContents;
 use lsp_types::Location;
@@ -86,20 +87,8 @@ impl Server<'_> {
             return Response::new_ok(id, location);
         }
         if method == "textDocument/completion" {
-            let names = editor::completion(&programs, &file, line, column, host());
-            // The editor replaces the word at the place with the label, and
-            // sorts by `sort_text`: in the order given.
-            let items = names.map(|names| {
-                let items = names
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, name)| CompletionItem {
-                        label: name.to_string(),
-                        sort_text: Some(format!("{index:05}")),
-                        ..CompletionItem::default()
-                    });
-                items.collect::<Vec<_>>()
-            });
+            let items =
+                editor::completion(&programs, &file, line, column, host()).map(completion_items);
             return Response::new_ok(id, items);
         }
         let hover = editor::hover(&programs, &file, line, column, host());
@@ -176,6 +165,35 @@ impl Server<'_> {
         actions.extend(fix_all.map(CodeActionOrCommand::CodeAction));
         Response::new_ok(id, actions)
     }
+}
+
+/// Encodes rich labels without changing what accepting a suggestion inserts.
+fn completion_items(items: Vec<editor::Completion<'_>>) -> Vec<CompletionItem> {
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let kind = match name.kind {
+                editor::NameKind::Function => CompletionItemKind::FUNCTION,
+                editor::NameKind::Method => CompletionItemKind::METHOD,
+                editor::NameKind::Field => CompletionItemKind::FIELD,
+                editor::NameKind::Variable => CompletionItemKind::VARIABLE,
+                editor::NameKind::Constant => CompletionItemKind::CONSTANT,
+                editor::NameKind::Type => CompletionItemKind::STRUCT,
+                editor::NameKind::Interface => CompletionItemKind::INTERFACE,
+                editor::NameKind::Enum => CompletionItemKind::ENUM,
+                editor::NameKind::Module => CompletionItemKind::MODULE,
+                editor::NameKind::TypeParameter => CompletionItemKind::TYPE_PARAMETER,
+            };
+            CompletionItem {
+                label: name.name.to_string(),
+                kind: Some(kind),
+                detail: name.declared,
+                sort_text: Some(format!("{index:05}")),
+                ..CompletionItem::default()
+            }
+        })
+        .collect()
 }
 
 /// The answer to the request `id` whose parameters are not what it takes.

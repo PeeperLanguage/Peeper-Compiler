@@ -84,17 +84,11 @@ impl Checker<'_> {
                 tree.blocks.span(block),
             );
             builder.declare_parameters(function.signature, arguments, &parameters, outermost);
-            // Only the body records what the parameters' names mean, as the
-            // `where` check declares them too (`constraints_hold`): a `const`
-            // value where declared, the others being the signature's
-            // (`signature_type`), and each name after `in`.
-            for declared in &builder.names {
-                if let Local::Constant(_) = declared.local {
-                    let span = builder.body.declared_at(declared.local);
-                    let symbol = Symbol::Local(declared.local);
-                    builder.checker.record(span, FactKind::Name(symbol));
-                }
+            if records_facts && copy.arguments == ConstArguments::NONE {
+                builder.record_body_parameters(definition);
             }
+            // The `where` check has separate locals. Names after `in` in
+            // the body's facts must refer to the body's bindings.
             for origin in tree.children.lists.items(function.signature.origins) {
                 let span = tree.children.names.span(origin);
                 if let Some(&position) = builder.innermost.get(tree.file.slice(span)) {
@@ -129,6 +123,41 @@ impl Checker<'_> {
 }
 
 impl<'a, 'p> ThirBuilder<'a, 'p> {
+    /// Links signature facts to the parameters that actually bound in the
+    /// body, in source order, and records accepted `const` value parameters
+    /// that had no signature fact. Rejected parameters remain signature facts.
+    fn record_body_parameters(&mut self, definition: model::DefId) {
+        let Some(by_declaration) = &mut self.checker.facts else {
+            return;
+        };
+        if let Some(facts) = by_declaration.get_mut(&definition) {
+            let variables = self
+                .names
+                .iter()
+                .filter_map(|declared| match declared.local {
+                    local @ Local::Variable(_) => Some((self.body.declared_at(local), local)),
+                    Local::Constant(_) => None,
+                });
+            let mut variables = variables.peekable();
+            for fact in facts.iter_mut() {
+                if matches!(fact.kind, FactKind::Parameter { .. })
+                    && let Some(&(span, local)) = variables.peek()
+                    && fact.span == span
+                {
+                    fact.kind = FactKind::Name(Symbol::Local(local));
+                    variables.next();
+                }
+            }
+        }
+        for declared in &self.names {
+            if let local @ Local::Constant(_) = declared.local {
+                let span = self.body.declared_at(local);
+                self.checker
+                    .record(span, FactKind::Name(Symbol::Local(local)));
+            }
+        }
+    }
+
     /// Declares the parameters of `signature`, of the function being
     /// checked, in `scope`: each one that is not `const` as a variable of
     /// its type in `types`, and each `const` value as a constant, the value

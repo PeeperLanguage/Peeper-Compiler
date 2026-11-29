@@ -58,13 +58,8 @@ pub(crate) fn declaration_hover(
             let initializer = tree.file.slice(tree.exprs.span(*value));
             (facts, (initializer != checked).then_some(initializer))
         }
-        (
-            ast::Decl::Function(ast::Function {
-                body: Some(body), ..
-            }),
-            _,
-        ) => {
-            let signature = written(tree.blocks.span(*body).start);
+        (ast::Decl::Function(ast::Function { body: Some(_), .. }), _) => {
+            let signature = written(crate::head(tree, declaration).end);
             (format!("{signature} {{ {HIDDEN} }}"), None)
         }
         (ast::Decl::Type(declared), _) => {
@@ -107,12 +102,8 @@ fn write_functions(tree: &ast::Tree, owner: ast::Ident, exported_only: bool, fac
         if !owned || (exported_only && !model::program::is_exported(name)) {
             continue;
         }
-        let span = tree.decls.span(declaration);
-        let end = function
-            .body
-            .map_or(span.end, |body| tree.blocks.span(body).start);
         facts.push_str(separator);
-        facts.push_str(tree.file.text[span.start as usize..end as usize].trim());
+        facts.push_str(tree.file.slice(crate::head(tree, declaration)).trim());
         if function.body.is_some() {
             _ = write!(facts, " {{ {HIDDEN} }}");
         }

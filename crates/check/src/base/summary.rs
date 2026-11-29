@@ -171,7 +171,10 @@ impl Checker<'_> {
                 let mut hasher = DefaultHasher::new();
                 std::mem::discriminant(&symbol).hash(&mut hasher);
                 match symbol {
-                    Symbol::Module(target) => modules[target.index()].path.hash(&mut hasher),
+                    Symbol::Module(import) => {
+                        let target = import.resolve(modules).module;
+                        modules[target.index()].path.hash(&mut hasher);
+                    }
                     Symbol::Function(definition)
                     | Symbol::Type(definition)
                     | Symbol::Constant(definition) => {
