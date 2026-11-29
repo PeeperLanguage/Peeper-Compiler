@@ -50,7 +50,7 @@ check "MIR readers read only MIR" bash -c "
 # context would let the compiler check it.
 foreign_tree_reads() {
     local file found=0
-    [ "$(grep -rn 'model::program::declaration(' crates/check/src | wc -l)" = 1 ] ||
+    [ "$(grep -rn 'model::program::declaration(' crates/check/src | wc -l)" -eq 1 ] ||
         { echo "only \`Checker::declaration\` calls \`model::program::declaration\`"; found=1; }
     for file in $(find crates/check/src -name '*.rs' ! -name tests.rs ! -name testing.rs); do
         # An inline `mod tests {` is the file's last part.

@@ -72,8 +72,7 @@ fn link_folder(original: &Path, link: &Path) -> std::io::Result<()> {
     linked
 }
 
-/// Whether this machine runs `i686-linux` programs, the only target a
-/// test program names: an x86-64 Linux does, with its 32-bit C library.
+/// Only x86-64 Linux runs the i686 fixtures, using its 32-bit C library.
 fn runs_i686() -> bool {
     Machine::host() == Machine::named("x86_64-linux")
 }
@@ -169,7 +168,7 @@ fn test_programs() {
     let mut failures = Vec::new();
     let mut checked = 0;
     for program in test_programs::all() {
-        if program.target.is_some() && !runs_i686() {
+        if program.mode == Mode::Run && program.target.is_some() && !runs_i686() {
             eprintln!(
                 "skipped {}: only x86-64 Linux runs its target",
                 program.name
