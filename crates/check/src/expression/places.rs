@@ -39,6 +39,9 @@ impl ThirBuilder<'_, '_> {
         }
         if types[viewed].has_fields() {
             let place = self.through_pointer(value, span);
+            if self.body.exprs[place].ty == TypeId::INVALID {
+                return Expr::INVALID; // reported: a raw pointer it cannot go through
+            }
             return structs::check_field(self, place, field);
         }
         if types[viewed].is_decided_per_copy() {

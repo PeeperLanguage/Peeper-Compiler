@@ -43,6 +43,10 @@ fn pointer(p: *Pair) {
     let read = p.*.first; //~ error[T0043]: raw pointers to structs holding references are not supported
 }
 
+fn pointer_field(p: *Pair) {
+    let read = p.first; //~ error[T0043]: raw pointers to structs holding references are not supported
+}
+
 #[extern("takes")]
 fn takes(p: &Pair); //~ error[T0043]: references to structs holding references in `extern` functions are not supported
 

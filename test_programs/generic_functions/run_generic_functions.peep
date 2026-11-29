@@ -52,6 +52,15 @@ fn Sum<T>(values: range[T]) -> T {
     return sum;
 }
 
+// A range made of a type parameter: each copy finds its step.
+fn Below<T>(end: T) -> i32 {
+    let mut count = 0;
+    for i in 0..end {
+        count = count + 1;
+    }
+    return count;
+}
+
 // No argument shows `T`: a call writes it.
 fn Zero<T>() -> T {
     return 0;
@@ -139,6 +148,7 @@ fn main() {
     // A `&mut` is lent as the `&T` the copy takes.
     println(Read(&count), Read(&mut count), At(@count));
     println(Sum(1u8..4), Sum(0..10:5));
+    println(Below(4), Below(3u8));
     println(Second(1, 2.5), Scaled(3, big), Point.{ x = 1 }.With(2.5), SEVEN, Twice(4));
     Kind(7);
     Kind(true);
