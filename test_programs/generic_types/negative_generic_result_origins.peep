@@ -4,7 +4,7 @@
 struct Box<T> { value: T }
 
 fn Boxed<T>(value: T, other: &i32) -> Box<T> in value { //~ error[T0016]: `in` needs a reference or slice result
-    return Box::<T>.{ value = value };
+    return Box::<T>::{ value = value };
 }
 
 fn main() {

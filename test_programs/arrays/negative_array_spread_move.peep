@@ -3,7 +3,7 @@
 struct Point { x: i32 }
 
 fn main() {
-    let points = [_]Point{Point.{ x = 1 }};
+    let points = [_]Point{Point::{ x = 1 }};
     let twice = [_]Point{points..., points...}; //~ error[T0034]: `points` is used after it was moved
 }
 

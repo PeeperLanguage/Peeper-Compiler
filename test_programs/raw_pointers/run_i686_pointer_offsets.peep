@@ -5,7 +5,7 @@
 import "core:memory";
 
 fn main() {
-    let mut heap = memory::Heap.{};
+    let mut heap = memory::Heap::{};
     let block = heap.Allocate(64, 4);
     let count: usize = 3;
     let mut at = block;

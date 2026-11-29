@@ -38,7 +38,7 @@ fn main() {
     let copy = r;
     println("totals:", total(r), total(copy), total(evens(9)));
 
-    let window = Window.{ values = 10..=20:5, tag = 1 };
+    let window = Window::{ values = 10..=20:5, tag = 1 };
     print("field:");
     for v in window.values { print("", v); }
     println(" tag", window.tag);

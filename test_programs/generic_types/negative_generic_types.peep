@@ -61,7 +61,7 @@ fn Sum<T>(items: T) -> i32 {
 }
 
 fn Make<T>() -> T {
-    let made: T = .{ x = 7 }; //~ error[P0007]: this struct literal needs its type: write it before `.{`
+    let made: T = .{ x = 7 }; //~ error[P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
     return made;
 }
 
@@ -74,7 +74,7 @@ fn Backward<T>(items: &T) {
 }
 
 fn main() {
-    Sum(Plain.{ x = 1 }); //~ label: in `Sum<Plain>`, the copy made here
+    Sum(Plain::{ x = 1 }); //~ label: in `Sum<Plain>`, the copy made here
     Make::<i32>(); //~ label: in `Make<i32>`, the copy made here
     First(true); //~ label: in `First<bool>`, the copy made here
     let b: Box<i32> = .{ value = true }; //~ error[T0001]: mismatched types: expected `i32`, found `bool`

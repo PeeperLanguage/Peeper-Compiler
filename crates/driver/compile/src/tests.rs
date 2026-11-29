@@ -727,7 +727,7 @@ fn a_prelude_struct_has_its_own_fields() {
         (
             "app:main",
             "fn main() {
-                    let pair = Pair.{ second = 2, first = 1 };
+                    let pair = Pair::{ second = 2, first = 1 };
                     let second: i64 = pair.second;
                     let wrong = pair.secnd;
                 }",
@@ -964,7 +964,7 @@ fn an_importer_is_checked_again_only_for_what_it_read() {
     let point = |fields: &str, made: &str, get: &str, extra: &str| {
         format!(
             "struct Point {{ {fields} }}
-            fn New() -> Point {{ return Point.{{ {made} }}; }}
+            fn New() -> Point {{ return Point::{{ {made} }}; }}
             {get}
             {extra}"
         )
@@ -1305,7 +1305,7 @@ fn a_kept_table_names_no_declaration_that_moved() {
     let point = ("app:point", "struct Point { x: i32 }");
     let maker = (
         "app:maker",
-        "import \"app:point\";\nfn Make() -> point::Point { return point::Point.{ x = 1 }; }",
+        "import \"app:point\";\nfn Make() -> point::Point { return point::Point::{ x = 1 }; }",
     );
     let user = |text: &'static str| ("app:user", text);
     let main = ("app:main", "import \"app:user\";\nfn main() {}");
@@ -1336,7 +1336,7 @@ fn a_kept_table_is_dropped_when_modules_move() {
     let point = ("app:point", "struct Point { x: i32 }");
     let maker = (
         "app:maker",
-        "import \"app:point\";\nfn Make() -> point::Point { return point::Point.{ x = 1 }; }",
+        "import \"app:point\";\nfn Make() -> point::Point { return point::Point::{ x = 1 }; }",
     );
     let main = (
         "app:main",
@@ -1584,7 +1584,7 @@ fn array_elements_keep_their_own_loans() {
         // `pairs[1].second` is the fourth holder, not the second.
         "fn f() {
             let mut a = 1; let b = 2; let c = 3;
-            let mut pairs = [2]Pair{ Pair.{ first = &c, second = &b }, Pair.{ first = &b, second = &a } };
+            let mut pairs = [2]Pair{ Pair::{ first = &c, second = &b }, Pair::{ first = &b, second = &a } };
             pairs[1].second = &c;
             a = 4;
             let all = &pairs;
@@ -1686,7 +1686,7 @@ fn a_move_that_never_runs_is_not_named() {
         "struct Pair { left: i32, right: &i32 }
         fn consume(p: Pair) {}
         fn f(flag: bool, n: &i32) {
-            let p = Pair.{ left = 1, right = n };
+            let p = Pair::{ left = 1, right = n };
             if flag { consume(p); }
             for {
                 consume(p);
@@ -1733,11 +1733,11 @@ fn only_a_move_from_a_loop_pass_says_so() {
         "struct Pair { left: i32, right: &i32 }
         fn consume(p: Pair) -> i32 { return 1; }
         fn set_from_move(n: &i32) {
-            let mut p = Pair.{ left = 1, right = n };
+            let mut p = Pair::{ left = 1, right = n };
             p.left = consume(p);
         }
         fn move_each_pass(n: &i32) {
-            let q = Pair.{ left = 1, right = n };
+            let q = Pair::{ left = 1, right = n };
             for { consume(q); }
         }
         fn main() {}",

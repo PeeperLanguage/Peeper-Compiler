@@ -27,7 +27,7 @@ fn WriteUnderShared() -> i32 {
 }
 
 fn MoveUnderShared() -> i32 {
-    let p = Pair.{ left = 1, right = 2 };
+    let p = Pair::{ left = 1, right = 2 };
     let r = &p;
     let moved = p; //~ error[T0037]: `p` is moved while a reference to it is still in use
     return r.left;
@@ -65,7 +65,7 @@ fn SharedUnderMutable() -> i32 {
 
 // The same field, and the whole struct, overlap the borrowed field.
 fn SameField() {
-    let mut pair = Pair.{ left = 1, right = 2 };
+    let mut pair = Pair::{ left = 1, right = 2 };
     let left = &mut pair.left;
     pair.left = 3; //~ error[T0037]: `pair` is changed while a `&mut` reference to it is still in use
     left.* = 4;
@@ -131,7 +131,7 @@ fn SharedBeforeCall() -> i32 {
 
 // Moving `p` while its `&mut` argument is reserved.
 fn MovedArgument() {
-    let mut p = Pair.{ left = 1, right = 2 };
+    let mut p = Pair::{ left = 1, right = 2 };
     consume(&mut p, p); //~ error[T0037]: `p` is moved while a `&mut` reference to it is still in use
 }
 

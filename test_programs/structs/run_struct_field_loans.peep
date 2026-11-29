@@ -12,7 +12,7 @@ struct Wrapper { counter: Counter }
 fn OtherField() {
     let mut a = 1;
     let b = 2;
-    let p = Pair.{ first = &a, second = &b };
+    let p = Pair::{ first = &a, second = &b };
     a = 3;
     println(p.second.*, a);
 }
@@ -20,7 +20,7 @@ fn OtherField() {
 // `count` holds no loan.
 fn PlainField() {
     let mut a = 1;
-    let m = Mark.{ label = &a, count = 2 };
+    let m = Mark::{ label = &a, count = 2 };
     a = 3;
     println(m.count, a);
 }
@@ -29,7 +29,7 @@ fn PlainField() {
 fn Moved() {
     let mut a = 1;
     let b = 2;
-    let p = Pair.{ first = &a, second = &b };
+    let p = Pair::{ first = &a, second = &b };
     let q = p;
     a = 3;
     println(q.second.*, a);
@@ -39,7 +39,7 @@ fn Moved() {
 fn FieldWrite() {
     let mut a = 1;
     let b = 2;
-    let mut p = Pair.{ first = &a, second = &b };
+    let mut p = Pair::{ first = &a, second = &b };
     p.first = &b;
     a = 3;
     println(p.first.*, a);
@@ -49,8 +49,8 @@ fn FieldWrite() {
 fn NestedField() {
     let mut a = 1;
     let b = 2;
-    let mut o = Outer.{ pair = Pair.{ first = &b, second = &b }, count = 1 };
-    o.pair = Pair.{ first = &a, second = &b };
+    let mut o = Outer::{ pair = Pair::{ first = &b, second = &b }, count = 1 };
+    o.pair = Pair::{ first = &a, second = &b };
     a = 3;
     println(o.count, a);
 }
@@ -58,7 +58,7 @@ fn NestedField() {
 // The temporary `6` ends with its statement, but `second` is not read again.
 fn TemporaryInField() {
     let five = 5;
-    let p = Pair.{ first = &five, second = &6 };
+    let p = Pair::{ first = &five, second = &6 };
     println(p.first.*);
 }
 
@@ -67,7 +67,7 @@ fn TemporaryInField() {
 fn ReferenceThroughReplacedField() {
     let mut n = 1;
     let mut m = 2;
-    let mut c = Counter.{ value = &mut n };
+    let mut c = Counter::{ value = &mut n };
     let r = &mut c.value.*;
     c.value = &mut m;
     c.value.* = 7;
@@ -79,9 +79,9 @@ fn ReferenceThroughReplacedField() {
 fn WholeFieldReplaced() {
     let mut n = 1;
     let mut m = 2;
-    let mut w = Wrapper.{ counter = Counter.{ value = &mut n } };
+    let mut w = Wrapper::{ counter = Counter::{ value = &mut n } };
     let r = &mut w.counter.value.*;
-    w.counter = Counter.{ value = &mut m };
+    w.counter = Counter::{ value = &mut m };
     w.counter.value.* = 7;
     r.* = 3;
     println(n, m);

@@ -18,6 +18,6 @@ fn grown(shape: &mut Shape) -> i32 {
 }
 
 fn main() {
-    let mut square = Square.{ side = 2 };
+    let mut square = Square::{ side = 2 };
     println(grown(&mut square));
 }

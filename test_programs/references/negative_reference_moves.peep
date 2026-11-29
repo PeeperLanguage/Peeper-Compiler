@@ -20,7 +20,7 @@ fn give(point: &Point) -> Point {
 }
 
 fn main() {
-    let mut p = Point.{ x = 1, y = 2 };
+    let mut p = Point::{ x = 1, y = 2 };
     let first = &mut p;
     let second = first; //~ label: `first` is moved here
     touch(first); //~ error[T0034]: `first` is used after it was moved

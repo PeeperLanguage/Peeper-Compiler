@@ -90,7 +90,7 @@ struct Arena { heap: Heap, block: rawptr, size: usize, used: usize }
 
 // An arena of `size` bytes; one that got no block has no room.
 fn Arena::New(size: usize) -> Arena {
-    let mut arena = Arena.{ heap = Heap.{}, block = none, size = 0, used = 0 };
+    let mut arena = Arena::{ heap = Heap::{}, block = none, size = 0, used = 0 };
     arena.block = arena.heap.Allocate(size, 16);
     if arena.block != none {
         arena.size = size;
@@ -145,7 +145,7 @@ struct Pool { heap: Heap, block: rawptr, chunk: usize, align: usize, free: rawpt
 // A pool of `count` chunks of `chunk` bytes, each starting at a multiple of
 // `align`; one with a wrong `align`, or that got no block, has no chunks.
 fn Pool::New(chunk: usize, align: usize, count: usize) -> Pool {
-    let mut pool = Pool.{ heap = Heap.{}, block = none, chunk = 0, align = 0, free = none };
+    let mut pool = Pool::{ heap = Heap::{}, block = none, chunk = 0, align = 0, free = none };
     if !aligns(align) || count == 0 {
         return pool;
     }
@@ -216,7 +216,7 @@ struct mark { used: usize, top: rawptr, last: rawptr }
 
 // A stack of `size` bytes; one that got no block has no room.
 fn Stack::New(size: usize) -> Stack {
-    return Stack.{ arena = Arena::New(size), top = none, last = none };
+    return Stack::{ arena = Arena::New(size), top = none, last = none };
 }
 fn Stack::Allocate(&mut self, size: usize, align: usize) -> rawptr {
     let used = self.arena.used;

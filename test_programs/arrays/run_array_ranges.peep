@@ -132,7 +132,7 @@ fn main() {
     // element or a variable set again.
     let n = 7;
     let grid = [_][3]i32{[3]i32{(0..3)...}, [3]i32{(n..n + 3)...}};
-    let holder = Holder.{ values = [3]i32{(n..n + 3)...}, tag = 5 };
+    let holder = Holder::{ values = [3]i32{(n..n + 3)...}, tag = 5 };
     println("places:", grid[0][0], grid[0][1], grid[0][2], grid[1][0], grid[1][1], grid[1][2], holder.values[0], holder.values[1], holder.values[2], holder.tag, total([3]i32{(n..n + 3)...}));
     let mut rows = [2][3]i32{[3]i32{0, 0, 0}, [3]i32{0, 0, 0}};
     let i: usize = 1;

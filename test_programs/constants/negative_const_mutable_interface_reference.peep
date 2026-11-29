@@ -7,6 +7,6 @@ iface Shape {
 struct Square { side: i32 }
 fn Square::area(&self) -> i32 { return self.side * self.side; }
 
-const SHAPE: &mut Shape = &mut Square.{ side = 3 }; //~ error[T0004]: a constant cannot hold a mutable reference, as all its uses would share one value
+const SHAPE: &mut Shape = &mut Square::{ side = 3 }; //~ error[T0004]: a constant cannot hold a mutable reference, as all its uses would share one value
 
 fn main() {}

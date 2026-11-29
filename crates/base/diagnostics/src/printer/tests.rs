@@ -261,17 +261,17 @@ Compilation failed with 1 error(s)
 fn marks_inside_marks() {
     let file = Arc::new(SourceFile::new(
         "a.peep",
-        "return wrap(P.{ x = f(1), y = g(2) });\n",
+        "return wrap(P::{ x = f(1), y = g(2) });\n",
     ));
     let d = Diagnostic::new(code("T0001", Severity::Error), "mismatched types")
         .label(
             &file,
-            span(&file, "wrap(P.{ x = f(1), y = g(2) })"),
+            span(&file, "wrap(P::{ x = f(1), y = g(2) })"),
             "`wrap` takes `Q`",
         )
         .label(
             &file,
-            span(&file, "P.{ x = f(1), y = g(2) }"),
+            span(&file, "P::{ x = f(1), y = g(2) }"),
             "`P` literal",
         )
         .label(&file, span(&file, "f(1)"), "`f` returns `bool`")
@@ -279,13 +279,13 @@ fn marks_inside_marks() {
     let want = "[T0001]: mismatched types
   --> a.peep:1:8
   |\x20
-  |                     ---- `f` returns `bool`
-  |                     |
-  |                     ----      ---- `g` returns `u8`
-1 | return wrap(P.{ x = f(1), y = g(2) });
-  |        ^^^^ ------------------------ `P` literal
+  |                      ---- `f` returns `bool`
+  |                      |
+  |                      ----      ---- `g` returns `u8`
+1 | return wrap(P::{ x = f(1), y = g(2) });
+  |        ^^^^ ------------------------- `P` literal
   |        |
-  |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `wrap` takes `Q`
+  |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `wrap` takes `Q`
 
 Compilation failed with 1 error(s)
 ";

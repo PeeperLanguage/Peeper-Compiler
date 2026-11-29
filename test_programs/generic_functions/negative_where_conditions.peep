@@ -156,11 +156,11 @@ where
 fn main() {
     Loop(1);
     Max(true, false); //~ error[T0004]: `T: Number` is false for `Max<bool>`
-    Whole(Point.{ x = 1 }); //~ error[T0004]: `T: is_int` is false for `Whole<Point>`
+    Whole(Point::{ x = 1 }); //~ error[T0004]: `T: is_int` is false for `Whole<Point>`
     Eight(1); //~ error[T0004]: `T: Sized(8)` is false for `Eight<i32>`
     Times(0, 5); //~ error[T0004]: `N: Positive` is false for `Times<i32, 0>`
     Area(&5); //~ error[T0004]: `T: Shape` is false for `Area<i32>`
-    Area(&Circle.{ radius = 1 }); //~ label: in `Area<Circle>`, the copy made here
+    Area(&Circle::{ radius = 1 }); //~ label: in `Area<Circle>`, the copy made here
     println(Max(1, 2), Eight(2.5), Times(2, 5));
     // The same types again are refused again.
     Max(false, true); //~ error[T0004]: `T: Number` is false for `Max<bool>`

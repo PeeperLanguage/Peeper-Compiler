@@ -36,8 +36,8 @@ fn sum_of_two(allocator: &mut memory::Allocator) -> i32 {
 }
 
 fn main() {
-    let mut heap = memory::Heap.{};
+    let mut heap = memory::Heap::{};
     println(sum_of_two(&mut heap));
-    let mut counting = Counting.{ heap = memory::Heap.{}, taken = 0, given = 0 };
+    let mut counting = Counting::{ heap = memory::Heap::{}, taken = 0, given = 0 };
     println(sum_of_two(&mut counting), counting.taken, counting.given);
 }

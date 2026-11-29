@@ -1,5 +1,5 @@
 //! Structs: checking `struct { name: Type, ... }` declarations and
-//! `Type.{ name = value, ... }` literals, and reading a field, as in
+//! `Type::{ name = value, ... }` literals, and reading a field, as in
 //! `point.x`. The checker gives a `Type::Struct`, an `ExprKind::StructLiteral`
 //! and an `ExprKind::Field`, so the phases after it know nothing of this
 //! file. Which values have fields, the dispatch decides
@@ -86,7 +86,7 @@ pub(crate) fn declare_struct_type(
     ty
 }
 
-/// `Type.{ name = value, ... }`, written at `span`, or `.{ ... }` taking
+/// `Type::{ name = value, ... }`, written at `span`, or `.{ ... }` taking
 /// the struct type `expected`: a struct value with each field set once.
 /// A field that is unknown, set twice or missing is reported.
 pub(crate) fn check_struct_literal(
@@ -116,7 +116,7 @@ pub(crate) fn check_struct_literal(
             expected
         }
         (None, _) => {
-            let message = "this struct literal needs its type: write it before `.{`";
+            let message = "this struct literal needs its type: write `Type::{` in place of `.{`";
             builder
                 .checker
                 .error(diagnostics::MISSING_TYPE, message, span)

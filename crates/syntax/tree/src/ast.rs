@@ -536,7 +536,7 @@ pub enum Expr {
     Range(WrittenRange),
     /// `@place`
     RawAddress(Id<Expr>),
-    /// `Type.{ name = value }`, or `.{ ... }` without a type
+    /// `Type::{ name = value }`, or `.{ ... }` without a type
     StructLiteral {
         ty: Option<Id<Type>>,
         fields: List<FieldValue>,

@@ -9,7 +9,7 @@ struct Cursor { data: &mut []i32 }
 fn CopiedOut() {
     let a = 1;
     let mut b = 2;
-    let p = Pair.{ first = &a, second = &b };
+    let p = Pair::{ first = &a, second = &b };
     let r = &p;
     let s = r.second;
     b = 5; //~ error[T0037]: `b` is changed while a reference to it is still in use
@@ -19,7 +19,7 @@ fn CopiedOut() {
 // Past a `&mut` field the borrow of `cursor` is kept: two `&mut` to `all[0]`.
 fn TwoMutPastMutField() {
     let mut all = [2]i32{ 1, 2 };
-    let mut cursor = Cursor.{ data = &mut all[..] };
+    let mut cursor = Cursor::{ data = &mut all[..] };
     let lent = &mut cursor;
     let a = &mut lent.data[0];
     let b = &mut lent.data[0]; //~ error[T0037]: `lent` is borrowed as `&mut` while a `&mut` reference to it is still in use
@@ -30,7 +30,7 @@ fn TwoMutPastMutField() {
 // A shared view past a `&mut` field keeps `cursor` borrowed too.
 fn SharedPastMutField() {
     let mut all = [2]i32{ 1, 2 };
-    let mut cursor = Cursor.{ data = &mut all[..] };
+    let mut cursor = Cursor::{ data = &mut all[..] };
     let view = &cursor;
     let seen = &view.data[0];
     cursor.data[0] = 9; //~ error[T0037]: `cursor` is changed while a reference to it is still in use

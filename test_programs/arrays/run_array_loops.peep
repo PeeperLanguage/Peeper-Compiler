@@ -107,7 +107,7 @@ fn main() -> i32 {
     }
     println("made:", made, "calls", calls);
 
-    let mut points = [2]Point{Point.{ x = 1, y = 2 }, Point.{ x = 3, y = 4 }};
+    let mut points = [2]Point{Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }};
     for point in &mut points {
         point.x = point.x - 1;
     }

@@ -51,7 +51,11 @@ impl Rules {
 
     /// The rule that reads what continues a path when the two tokens after
     /// it are `first` and `second`.
-    fn after_path_rule(&self, first: TokenKind, second: TokenKind) -> Option<AfterPathRule> {
+    pub(crate) fn after_path_rule(
+        &self,
+        first: TokenKind,
+        second: TokenKind,
+    ) -> Option<AfterPathRule> {
         let (paired, read) = self.after_path[first as usize]?;
         (paired == second).then_some(read)
     }
@@ -169,14 +173,9 @@ fn self_name(p: &mut Parser) -> Id<Expr> {
 
 /// Reads a name; or, when a path or type arguments follow it, a path
 /// (`a::B`, `Box::<T>::new`) or what a feature reads after one
-/// (`Point.{...}`).
+/// (`Point::{...}`).
 pub(crate) fn name_or_path(p: &mut Parser) -> Id<Expr> {
-    // `::` follows it, or `.{`, or type arguments that `::` or `.{` follow.
-    let starts_path = match p.ahead(1).kind {
-        TokenKind::ColonColon => true,
-        first => RULES.after_path_rule(first, p.ahead(2).kind).is_some(),
-    };
-    if !starts_path {
+    if p.ahead(1).kind != TokenKind::ColonColon {
         return p.leaf(Expr::Name);
     }
     let path = p.expression_path();

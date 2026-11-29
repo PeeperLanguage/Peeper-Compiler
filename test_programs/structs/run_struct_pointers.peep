@@ -16,7 +16,7 @@ fn Length(list: *Node) -> i32 {
 }
 
 fn Push(list: *Node, value: i32) -> *Node {
-    let mut heap = memory::Heap.{};
+    let mut heap = memory::Heap::{};
     let node = heap.Allocate(size_of(Node), align_of(Node)) as *Node;
     node.*.value = value;
     node.*.next = list;
@@ -126,30 +126,30 @@ fn main() {
     println();
 
     let empty: *Tree = none;
-    let mut left = Tree.{ left = empty, right = empty, value = 2 };
-    let mut right = Tree.{ left = empty, right = empty, value = 3 };
-    let mut root = Tree.{ left = @left, right = @right, value = 4 };
+    let mut left = Tree::{ left = empty, right = empty, value = 2 };
+    let mut right = Tree::{ left = empty, right = empty, value = 3 };
+    let mut root = Tree::{ left = @left, right = @right, value = 4 };
     println(Sum(@root));
 
-    let mut ping = Ping.{ pong = none, value = 5 };
-    let mut pong = Pong.{ ping = @ping, value = 6 };
+    let mut ping = Ping::{ pong = none, value = 5 };
+    let mut pong = Pong::{ ping = @ping, value = 6 };
     ping.pong = @pong;
     println(ping.pong.*.ping.*.pong.*.value);
 
-    let mut inner = Inner.{ outer = Outer.{ inner = none, value = 7 }, value = 8 };
-    let outer = Outer.{ inner = @inner, value = 9 };
+    let mut inner = Inner::{ outer = Outer::{ inner = none, value = 7 }, value = 8 };
+    let outer = Outer::{ inner = @inner, value = 9 };
     println(outer.inner.*.outer.value, outer.inner.*.value, outer.value);
 
     let none_chain: *Chain = none;
     let none_back: **Chain = none;
-    let mut first = Chain.{
+    let mut first = Chain::{
         next = none_chain,
         back = none_back,
         both = [_]*Chain{none_chain, none_chain},
         value = 10,
     };
     let mut pointer: *Chain = @first;
-    let second = Chain.{
+    let second = Chain::{
         next = pointer,
         back = @pointer,
         both = [_]*Chain{pointer, none_chain},
@@ -159,11 +159,11 @@ fn main() {
     println(second.both[1] == none);
 
     println(EmptyLate());
-    let mut late = Late.{ value = 12 };
+    let mut late = Late::{ value = 12 };
     let pointer_to_late: *Late = @late;
     println(pointer_to_late.*.value);
 
-    let early = NamesEarly.{ holding = none, value = 13 };
-    let names = NamesLate.{ holding = early.holding, value = 14 };
+    let early = NamesEarly::{ holding = none, value = 13 };
+    let names = NamesLate::{ holding = early.holding, value = 14 };
     println(early.value, names.value, names.holding == none);
 }

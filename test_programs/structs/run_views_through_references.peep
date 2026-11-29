@@ -12,7 +12,7 @@ struct Parser { input: &[]i32, position: usize }
 fn CopiedOut() {
     let z = 0;
     let w = 1;
-    let mut holder = Holder.{ item = &z };
+    let mut holder = Holder::{ item = &z };
     let lent = &mut holder;
     let item = lent.item;
     holder.item = &w;
@@ -23,7 +23,7 @@ fn CopiedOut() {
 // may change while it is in use.
 fn PastSharedSlice() {
     let all = [3]i32{ 1, 2, 3 };
-    let mut parser = Parser.{ input = &all[..], position = 0 };
+    let mut parser = Parser::{ input = &all[..], position = 0 };
     let view = &parser;
     let first = &view.input[0];
     parser.position = 1;

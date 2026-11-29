@@ -258,7 +258,7 @@ fn a_type_named_before_its_check_is_brought_in_whole() {
     let utils = "fn Show(shape: &Shape) {}\niface Shape { fn Area(&self) -> i32 }";
     let main = "struct Square { side: i32 }
 fn Square::Area(&self) -> i32 { return self.side; }
-fn main() { let square = Square.{ side = 2 }; utils::Show(&square); }
+fn main() { let square = Square::{ side = 2 }; utils::Show(&square); }
 import \"app:utils\";";
     let imports = vec![Import {
         kind: ImportKind::Declared {

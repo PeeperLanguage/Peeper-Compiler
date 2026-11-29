@@ -19,7 +19,7 @@ fn Sum(a: i32, b: i32) -> i32 {
 }
 
 fn main() {
-    let line = Line.{ start = .{ x = 1, y = 2 }, end = .{ x = 3, y = 4 } };
+    let line = Line::{ start = .{ x = 1, y = 2 }, end = .{ x = 3, y = 4 } };
     let total = Sum(Line::Sum(&line), 1);
     let again = line.Sum();
 }

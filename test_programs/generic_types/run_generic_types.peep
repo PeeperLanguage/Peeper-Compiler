@@ -134,7 +134,7 @@ fn Nest<T>(value: T) -> Box<Box<T>> {
 fn main() {
     // The type comes from where the value goes, or is written after `::`.
     let a: Box<i32> = .{ value = 1 };
-    let b = Box::<f64>.{ value = 2.5 };
+    let b = Box::<f64>::{ value = 2.5 };
     let nested: Box<Box<u8>> = .{ value = .{ value = 7 } };
     let pair: Pair<bool, i64> = .{ first = true, second = 9 };
     println(a.value, b.value, nested.value.value, pair.first, pair.second);
@@ -154,9 +154,9 @@ fn main() {
     let items = [3]i32{13, 14, 15};
     let d: Box<i32> = .{ value = 16 };
     println(Head(items), Read(&items[1]), Inner(d));
-    let mut point = Point.{ x = 0 };
+    let mut point = Point::{ x = 0 };
     SetX(&mut point);
     let made = Make::<Point>();
-    let holder = Holder.{ first = .{ value = 4 } };
+    let holder = Holder::{ first = .{ value = 4 } };
     println(Sum(items), Middle(&items), point.x, made.x, BorrowX(&point), PeekFirst(holder));
 }

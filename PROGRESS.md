@@ -36,7 +36,7 @@ toolchain and release work.
 | Feature | What works | What is left |
 | --- | --- | --- |
 | Arrays | `[N]T`, literals, `[_]T`, index with a run-time bounds check, `.len`, spreads `a...`, printing. | Arrays of references or slices; a range as an index. `.len` will later be a free function. |
-| Structs | Declarations, literals `Name.{ }` and `.{ }`, field reads and writes, moves, by-value parameters and results, references and slices in fields, generic structs `Box<T>`. | Struct types written inline. |
+| Structs | Declarations, literals `Name::{ }` and `.{ }`, field reads and writes, moves, by-value parameters and results, references and slices in fields, generic structs `Box<T>`. | Struct types written inline. |
 | Methods | `fn Point::name` for any declared type, with `self`, `&self` or `&mut self`; `fn Box<T>::name` for a generic type, called as `Box::<i32>::name()` when the arguments do not say what `T` is. | Methods of built-in types (`i32`, slices, `str`); methods for a family of types, `fn<T> T::name where ...`. |
 | Interfaces | `iface`, matched automatically by any type with its methods; `&Shape` and `&mut Shape` references; owned interface values; `where T: Shape`. | Owned interfaces as type arguments; interfaces in `extern` functions; C functions as interface methods. |
 | Generics | Generic functions `<T>`, generic structs, `const` parameters, `where` with interfaces and `bool` expressions. | Generic aliases. |

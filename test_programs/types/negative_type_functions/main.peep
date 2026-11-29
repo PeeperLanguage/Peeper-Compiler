@@ -40,7 +40,7 @@ fn main() {
     // An enum's variants are not supported, so `Ready` names no function.
     let f = Status::Ready; //~ error[T0002]: unknown name `Ready` in type `Status`
     // `&self` takes a reference; the call does not borrow by itself.
-    let local = Local.{ x = 1 };
+    let local = Local::{ x = 1 };
     let g = Local::get(local); //~ error[T0001]: mismatched types: expected `&Local`, found `Local`
     // A dot calls a function of the value's type that takes `self`.
     let h = local.f(); //~ error[T0004]: `f` takes no `self`: call it as `Local::f(...)`

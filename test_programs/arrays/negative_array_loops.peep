@@ -5,7 +5,7 @@
 struct Point { x: i32, y: i32 }
 
 fn MovesElements() {
-    let points = [2]Point{Point.{ x = 1, y = 2 }, Point.{ x = 3, y = 4 }};
+    let points = [2]Point{Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }};
     for point in points { //~ error[T0035]: cannot move an element out of its array
     //~ help: loop over `&points` for a reference to each element
         let x: bool = point.x; //~ error[T0001]: mismatched types: expected `bool`, found `i32`

@@ -25,7 +25,7 @@ fn lent(h: &mut Holder) -> i32 {
 }
 
 fn main() {
-    let mut square = Square.{ side = 3 };
-    let mut h = Holder.{ shape = &mut square };
+    let mut square = Square::{ side = 3 };
+    let mut h = Holder::{ shape = &mut square };
     println(lent(&mut h));
 }

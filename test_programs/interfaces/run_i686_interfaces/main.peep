@@ -38,8 +38,8 @@ fn bigger(a: &shapes::Shape, b: &shapes::Shape) -> &shapes::Shape {
 }
 
 fn main() {
-    let mut square = Square.{ side = 2.0 };
-    let mut circle = Circle.{ radius = 1.0, grown = 0 };
+    let mut square = Square::{ side = 2.0 };
+    let mut circle = Circle::{ radius = 1.0, grown = 0 };
     shapes::Show(&square);
     shapes::Show(&circle);
     twice(&mut square);
@@ -47,7 +47,7 @@ fn main() {
     println("big", bigger(&square, &circle).Area());
     let small: &shapes::Shape = &circle;
     println("picked", small.Area());
-    let labeled = Labeled.{ shape = &square, label = "sq" };
+    let labeled = Labeled::{ shape = &square, label = "sq" };
     println("label", labeled.shape.Area(), labeled.label);
     let edited: &mut shapes::Shape = &mut square;
     edited.Side().* = 5.0;

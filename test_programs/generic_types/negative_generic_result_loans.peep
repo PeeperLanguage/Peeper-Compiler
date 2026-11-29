@@ -6,11 +6,11 @@ struct View<T> { item: &T }
 struct Box<T> { value: T }
 
 fn Wrong<T>(item: &T, other: &T) -> View<T> in other {
-    return View::<T>.{ item = item }; //~ error[T0016]: returns a reference into `item`, which `in` does not name
+    return View::<T>::{ item = item }; //~ error[T0016]: returns a reference into `item`, which `in` does not name
 }
 
 fn Boxed<T>(value: T, other: &i32) -> Box<T> in value {
-    return Box::<T>.{ value = value };
+    return Box::<T>::{ value = value };
 }
 
 fn main() {

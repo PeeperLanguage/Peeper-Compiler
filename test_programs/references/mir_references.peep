@@ -15,7 +15,7 @@ fn set(n: &mut i32) {
 }
 
 fn main() -> i32 {
-    let mut p = Point.{ x = 1, y = 2 };
+    let mut p = Point::{ x = 1, y = 2 };
     let r = &mut p;
     shift(r);
     shift(r);

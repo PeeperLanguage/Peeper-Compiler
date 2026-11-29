@@ -31,14 +31,14 @@ fn second() -> i64 {
 }
 
 fn main() -> i32 {
-    let p = Point.{ y = second(), x = first() };
+    let p = Point::{ y = second(), x = first() };
     let q = p;
     let end: Place = .{ x = 10, y = 20 };
-    let segment = Segment.{ start = q, end = end, wide = 5, flag = true };
-    let nothing = Empty.{};
+    let segment = Segment::{ start = q, end = end, wide = 5, flag = true };
+    let nothing = Empty::{};
     let copied = segment;
     let y = copied.end.y + copied.start.y;
-    let picked = Point.{ x = 4, y = 0 }.x;
+    let picked = Point::{ x = 4, y = 0 }.x;
     if copied.flag && copied.wide == 5 && y == 22 {
         return copied.start.x + copied.end.x + picked + 27;
     }

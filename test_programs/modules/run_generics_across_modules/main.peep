@@ -14,15 +14,15 @@ fn main() {
     println("left:", left::Left());
     println("right:", right::Right());
     println("passed:", left::Take(right::Made()));
-    let mut last = boxes::Node.{ next = none, value = 9 };
-    let first = boxes::Node.{ next = @last, value = 1 };
+    let mut last = boxes::Node::{ next = none, value = 9 };
+    let first = boxes::Node::{ next = @last, value = 1 };
     println("node:", boxes::Next(&first));
     // Two modules' bodies make the table of a function given nothing.
     left::ShowNode(&first);
     boxes::Print(&first);
     // The copy first: its field's struct points back to it.
     let mut pair = boxes::MakePair(8);
-    let mut holder = boxes::Holder.{ pair = none, tag = 6 };
+    let mut holder = boxes::Holder::{ pair = none, tag = 6 };
     pair.holder = @holder;
     println("pair:", pair.value, pair.holder.*.tag);
     println("constant:", Twice, Made);

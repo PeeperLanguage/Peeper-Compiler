@@ -37,7 +37,7 @@ fn better(a: &Score, b: &Score) -> &Score {
 }
 
 fn main() {
-    let mut point = Point.{ x = 1, y = 2 };
+    let mut point = Point::{ x = 1, y = 2 };
     shift(&mut point, 10);
     println("shifted:", point.x, point.y, sum(&point));
 
@@ -50,8 +50,8 @@ fn main() {
     shift(lent, 1);                 // so it is used twice
     println("through:", lent.x, lent.*.y);
 
-    let alice = Score.{ best = 9, last = 4 };
-    let bob = Score.{ best = 7, last = 8 };
+    let alice = Score::{ best = 9, last = 4 };
+    let bob = Score::{ best = 7, last = 8 };
     let high = higher(&bob);
     let best = better(&alice, &bob);
     println("higher:", high.*, "better:", best.best);

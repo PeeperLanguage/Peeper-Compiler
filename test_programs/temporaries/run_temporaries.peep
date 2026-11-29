@@ -176,14 +176,14 @@ fn main() {
     later = &make();
     println(later[2]);
     println("19. kept in a struct or an array:");
-    let pair = Pair.{ first = &5, second = &read(&6) };
+    let pair = Pair::{ first = &5, second = &read(&6) };
     let both = [2]&[3]i32{&make(), &make()};
     println(pair.first.* + pair.second.*, both[1][2]);
     println("20. kept through a method's self:");
     let row = point().Row();
     println(row.*);
     println("21. a field or element set keeps it too:");
-    let mut set = Pair.{ first = &1, second = &2 };
+    let mut set = Pair::{ first = &1, second = &2 };
     set.first = &read(&40);
     let mut refs = [2]&i32{&1, &2};
     refs[1] = &read(&2);

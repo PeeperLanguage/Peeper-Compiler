@@ -26,7 +26,7 @@ fn Box<T>::tag() -> i32 {
 }
 
 fn main() {
-    let c = Box::<bool>.{ value = true };
+    let c = Box::<bool>::{ value = true };
     c.wide(); //~ label: in `Box::wide<bool>`, the copy made here
     Box::tag(); //~ error[T0004]: the arguments of `Box::tag` do not say what its `T` is: write it at the call, `Box::<...>::tag(...)`
     Box::<i32, bool>::tag(); //~ error[T0006]: `Box` takes 1 type argument, but 2 were given

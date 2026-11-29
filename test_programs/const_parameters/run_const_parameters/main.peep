@@ -68,10 +68,10 @@ const NAN: f64 = 0.0 / 0.0;
 
 fn main() {
     println(list::Bytes(u8, 5), list::Bytes(i64, 3), list::Bytes(*Point, 1), POINT_BYTES);
-    let points = [_]Point{Point.{ x = 1, y = 2 }, Point.{ x = 3, y = 4 }};
+    let points = [_]Point{Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }};
     println(list::At(Point, &points, 0).y, list::Last(Point, &points).x);
     println(other::Bytes());
-    let point = Point.{ x = 7, y = 0 };
+    let point = Point::{ x = 7, y = 0 };
     println(point.Plus(u16), point.Plus([3]i32));
     println(Sizes(1, u8, u32));
     // A call in a `const` argument runs when compiling.
@@ -83,7 +83,7 @@ fn main() {
     let old = memory::Replace(i64, &mut number, 9);
     println(old, number);
     let mut pair = points;
-    let first = memory::Replace(Point, &mut pair[0], Point.{ x = 0, y = 0 });
+    let first = memory::Replace(Point, &mut pair[0], Point::{ x = 0, y = 0 });
     println(first.x, pair[0].x, pair[1].x);
     let mut word = "old";
     let was = memory::Replace(&str, &mut word, "new");

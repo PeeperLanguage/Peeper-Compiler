@@ -32,7 +32,7 @@ fn reads(count: &i32) -> i32 {
 }
 
 fn main() {
-    let p = Point.{ x = 1, y = 2 };
+    let p = Point::{ x = 1, y = 2 };
     let r = &p;
     r.x = 3; //~ error[T0007]: cannot assign to `r.x` through shared reference `r`
     //~ help: make `r` a `&mut` reference

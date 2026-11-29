@@ -59,9 +59,9 @@ fn addresses() -> i32 {
     let qq = @q;
     qq.*.* = x + 1;
     set_through(&p, x);
-    let holder = Holder.{ memory = p, value = p };
+    let holder = Holder::{ memory = p, value = p };
     set_field(&holder, x);
-    let mut s = Point.{ x = 1, y = 2 };
+    let mut s = Point::{ x = 1, y = 2 };
     let y = @s.y;
     y.* = 20;
     if holder.memory != holder.value { return 0; }

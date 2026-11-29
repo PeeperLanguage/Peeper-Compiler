@@ -51,7 +51,7 @@ fn without_spread(a: [2]i32, s: &[]i32) {
 }
 
 fn moved() {
-    let p = Point.{ row = 1 };
+    let p = Point::{ row = 1 };
     rows(p, p); //~ error[T0034]: `p` is used after it was moved
 }
 

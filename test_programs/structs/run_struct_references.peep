@@ -14,12 +14,12 @@ struct Mixed { shared: &i32, unique: &mut i32 }
 struct Wrap { inner: &Pair }
 
 fn pair_of(a: &i32, b: &i32) -> Pair {
-    return Pair.{ first = a, second = b };
+    return Pair::{ first = a, second = b };
 }
 
 // Rust's `elided_result`: by the origin rule.
 fn only(x: &i32) -> Pair {
-    return Pair.{ first = x, second = x };
+    return Pair::{ first = x, second = x };
 }
 
 fn second_of(p: Pair) -> &i32 {
@@ -72,11 +72,11 @@ fn take(counter: Counter) -> &mut i32 {
 
 // A result with a `&mut` field may also hold what shared parameters lend.
 fn mixed(shared: &i32, unique: &mut i32) -> Mixed {
-    return Mixed.{ shared = shared, unique = unique };
+    return Mixed::{ shared = shared, unique = unique };
 }
 
 fn counter_of(value: &mut i32) -> Counter {
-    return Counter.{ value = value, steps = 0 };
+    return Counter::{ value = value, steps = 0 };
 }
 
 fn view(text: Text) -> &[]u8 {
@@ -113,7 +113,7 @@ fn total_through(grid: &Grid) -> i32 {
 fn total(base: i32) -> i32 {
     let a = base;
     let b = base + 1;
-    let p = Pair.{ first = &a, second = &b };
+    let p = Pair::{ first = &a, second = &b };
     let q = p;
     return q.first.* + q.second.*;
 }
@@ -128,20 +128,20 @@ fn main() {
 
     // Rust accepts with two lifetimes: `p` is not used after `a` changes,
     // and `r` holds only the loans of `second`.
-    let p = Pair.{ first = &a, second = &b };
+    let p = Pair::{ first = &a, second = &b };
     let r = p.second;
     a = 3;
     println(r.*);
 
     // Moving the struct takes each field's loans along.
-    let moved = Pair.{ first = &a, second = &b };
+    let moved = Pair::{ first = &a, second = &b };
     let taken = moved;
     println(taken.first.*, taken.second.*);
 
     // Writing the whole value replaces its loans: Rust's `whole_assign_ends_loan`.
-    let mut w = Pair.{ first = &a, second = &b };
+    let mut w = Pair::{ first = &a, second = &b };
     println(w.first.*);
-    w = Pair.{ first = &b, second = &b };
+    w = Pair::{ first = &b, second = &b };
     a = 4;
     println(w.first.*, a);
 
@@ -157,7 +157,7 @@ fn main() {
     println(second_of(pair_of(&a, &b)).*);
 
     // A reference to the holder, and nesting.
-    let o = Outer.{ pair = Pair.{ first = &a, second = &b }, count = 9 };
+    let o = Outer::{ pair = Pair::{ first = &a, second = &b }, count = 9 };
     let to_o = &o;
     let inner = to_o.pair.first;
     println(inner.*, to_o.count, o.pair.second.*);
@@ -172,25 +172,25 @@ fn main() {
     // `ref_through_holder_outlives`.
     let outlives: &i32;
     {
-        let holder = Pair.{ first = &a, second = &b };
+        let holder = Pair::{ first = &a, second = &b };
         outlives = &holder.first.*;
     }
     println(outlives.*);
 
     // Slices in fields, read, indexed, sliced, measured and walked.
     let bytes = [4]u8{1, 2, 3, 4};
-    let text = Text.{ bytes = &bytes };
+    let text = Text::{ bytes = &bytes };
     println(text.bytes.len, text.bytes[2], sum(&text));
     // A constant index here has a check, which `&&` must count.
     println(text.bytes[0] == 1 && text.bytes[1] == 2);
-    let rest = Text.{ bytes = &text.bytes[1..3] };
+    let rest = Text::{ bytes = &text.bytes[1..3] };
     println(rest.bytes.len, rest.bytes[0], sum(&rest));
-    let mut cursor = Cursor.{ input = &bytes, position = 1 };
+    let mut cursor = Cursor::{ input = &bytes, position = 1 };
     println(next(&mut cursor), next(&mut cursor), cursor.position);
 
     // `&mut` fields and `&mut []` fields.
     let mut number = 10;
-    let mut counter = Counter.{ value = &mut number, steps = 0 };
+    let mut counter = Counter::{ value = &mut number, steps = 0 };
     step(&mut counter);
     step(&mut counter);
     counter.value.* = counter.value.* + 5;
@@ -199,12 +199,12 @@ fn main() {
     through.* = through.* + 1;
     println(number);
 
-    let taken_value = take(Counter.{ value = &mut number, steps = 0 });
+    let taken_value = take(Counter::{ value = &mut number, steps = 0 });
     taken_value.* = taken_value.* + 1;
     println(number);
 
     let mut cells = [3]i32{1, 2, 3};
-    let grid = Grid.{ cells = &mut cells };
+    let grid = Grid::{ cells = &mut cells };
     grid.cells[1] = 20;
     println(grid.cells[1], grid.cells.len);
     for cell in grid.cells {
@@ -221,15 +221,15 @@ fn main() {
     let spread_cells = [3]i32{&grid.cells[0..]...};
     let spread_bytes = [4]u8{text.bytes...};
     println(element.*, spread_cells[0], spread_cells[1], spread_cells[2], spread_bytes[0], spread_bytes[1], spread_bytes[2], spread_bytes[3]);
-    println(view(Text.{ bytes = &text.bytes[2..] })[0]);
+    println(view(Text::{ bytes = &text.bytes[2..] })[0]);
     println(cells[0], cells[1], cells[2]);
     let mut lent = [2]i32{1, 2};
-    let mut lent_grid = Grid.{ cells = &mut lent };
+    let mut lent_grid = Grid::{ cells = &mut lent };
     fill_through(&mut lent_grid);
     println(total_through(&lent_grid));
     let mut seven = 7;
-    let shown = Pair.{ first = &a, second = &b };
-    let shown_counter = Counter.{ value = &mut seven, steps = 1 };
+    let shown = Pair::{ first = &a, second = &b };
+    let shown_counter = Counter::{ value = &mut seven, steps = 1 };
     println(shown.first, shown.second, shown_counter.value, shown_counter.steps);
 
     // A `&mut` field of a call's result.
@@ -242,21 +242,21 @@ fn main() {
     println(other);
 
     // `p` is set again before it is read, so `a` is free in between.
-    let mut looped = Pair.{ first = &b, second = &b };
+    let mut looped = Pair::{ first = &b, second = &b };
     for i in 0..3 {
         println(looped.first.*);
         a = i;
-        looped = Pair.{ first = &a, second = &b };
+        looped = Pair::{ first = &a, second = &b };
     }
 
     // A reference in a field to a struct that holds references.
-    let wrapped = Pair.{ first = &a, second = &b };
-    let wrap = Wrap.{ inner = &wrapped };
+    let wrapped = Pair::{ first = &a, second = &b };
+    let wrap = Wrap::{ inner = &wrapped };
     let read_out = wrap.inner.first;
     println(read_out.*, wrap.inner.second.*);
 
     // A reference to a plain struct in a field.
-    let point = Point.{ x = 5, y = 6 };
-    let marked = Marked.{ point = &point };
+    let point = Point::{ x = 5, y = 6 };
+    let marked = Marked::{ point = &point };
     println(marked.point.x, marked.point.y);
 }

@@ -1,4 +1,4 @@
-//! Structs: `struct { name: Type, ... }` and `Type.{ name = value, ... }`.
+//! Structs: `struct { name: Type, ... }` and `Type::{ name = value, ... }`.
 //! The tree holds a struct type (`ast::Type::Struct`) and a struct literal
 //! (`ast::Expr::StructLiteral`), with `ast::Field` and `ast::FieldValue`.
 //! Reading a field, as in `point.x`, is an infix rule of `expression.rs`.
@@ -20,7 +20,7 @@ pub(crate) const fn rows(rules: &mut Rules) {
     rules.declaration(TokenKind::Struct, declaration::type_decl);
     rules.type_start(TokenKind::Struct, struct_type);
     rules.prefix(TokenKind::Dot, anonymous_literal);
-    rules.after_path(TokenKind::Dot, TokenKind::LeftBrace, typed_literal);
+    rules.after_path(TokenKind::ColonColon, TokenKind::LeftBrace, typed_literal);
 }
 
 /// Reads `{ name: Type, ... }`, the fields of a struct type that starts at
@@ -48,18 +48,18 @@ fn anonymous_literal(p: &mut Parser) -> Id<ast::Expr> {
     literal(p, None, start)
 }
 
-/// Reads `.{ name = value, ... }` after the type `path`.
+/// Reads `::{ name = value, ... }` after the type `path`.
 fn typed_literal(p: &mut Parser, path: Id<ast::Type>) -> Id<ast::Expr> {
     let start = p.tree.types.span(path).start;
     literal(p, Some(path), start)
 }
 
-/// Reads `.{ name = value, ... }` after `ty` (none when there is no type), a
-/// literal that starts at `start`. A `name: value` field, the colon of a
-/// declaration where a field is set, is read as if it were `=`, and all such
-/// colons are reported in one error.
+/// Reads `::{ name = value, ... }` after `ty`, or `.{ ... }` when there is
+/// no type, a literal that starts at `start`. A `name: value` field, the
+/// colon of a declaration where a field is set, is read as if it were `=`,
+/// and all such colons are reported in one error.
 fn literal(p: &mut Parser, ty: Option<Id<ast::Type>>, start: u32) -> Id<ast::Expr> {
-    p.next(); // `.`
+    p.next(); // `::` or `.`
     let mut colons = Vec::new();
     let fields = p.delimited(
         TokenKind::LeftBrace,
@@ -195,7 +195,7 @@ mod tests {
     /// A literal with a type, without one, and as an argument.
     #[test]
     fn parses_expressions() {
-        let text = "fn f() {\n    Point.{ x = 1, y = -2 };\n    .{ a = &mut v, b = !flag };\n    line(.{ end = Box::<i32>::new(1) });\n}\n";
+        let text = "fn f() {\n    Point::{ x = 1, y = -2 };\n    .{ a = &mut v, b = !flag };\n    line(.{ end = Box::<i32>::new(1) });\n}\n";
         let (tree, errors) = testing::parse_text(text);
         assert!(errors.is_empty(), "{errors:?}");
         let found = testing::statements(&tree);
@@ -224,17 +224,27 @@ mod tests {
             "expected `=` after struct literal field name",
             None,
         );
+        // A type before `.{` is no literal: `.` reads a field.
+        one_error(
+            "fn f() { Point.{ x = 1 }; }",
+            "expected `identifier`, found `{`",
+            None,
+        );
     }
 
-    /// In an expression, type arguments follow `::`, before `.{` too.
+    /// In an expression, type arguments follow `::`, before `::{` too.
     #[test]
     fn comparison_is_not_type_arguments() {
-        let (tree, errors) = testing::parse_text("fn f() { Pair::<A, B>.{}; }");
+        let (tree, errors) = testing::parse_text("fn f() { Pair::<A, B>::{}; }");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(
-            literal(&tree, testing::statements(&tree)[0]),
-            (Some("Pair::<A, B>"), Vec::new())
-        );
+        let found = testing::statements(&tree)[0];
+        assert_eq!(literal(&tree, found), (Some("Pair::<A, B>"), Vec::new()));
+        // The `::` before `{` ends the path: its type is the generic one,
+        // not a path of one segment.
+        let ast::Expr::StructLiteral { ty: Some(ty), .. } = tree.exprs[found] else {
+            panic!("not a typed literal")
+        };
+        assert!(matches!(tree.types[ty], ast::Type::Generic { .. }));
     }
 
     /// Every span of a tree read from broken structs lies in the text and
@@ -244,7 +254,7 @@ mod tests {
         for text in [
             "fn f() { .{ a = }; }",
             "fn f() { .{ a: 1, b: 2 }; }",
-            "fn f() { a::<b>.{}; }",
+            "fn f() { a::<b>::{}; }",
             "struct",
             "struct S {",
             "struct S { a: }",
@@ -279,7 +289,7 @@ mod tests {
     #[test]
     fn missing_token_place() {
         let (tree, errors) =
-            testing::parse_text("fn f() { let p = Point.{ .x = 1, y = 2 }; }\nfn g() {}");
+            testing::parse_text("fn f() { let p = Point::{ .x = 1, y = 2 }; }\nfn g() {}");
         let got: Vec<_> = errors.iter().map(|e| e.message.as_str()).collect();
         assert_eq!(got, ["expected `}`, found `.`"]);
         assert_eq!(tree.top_level.len(), 2);

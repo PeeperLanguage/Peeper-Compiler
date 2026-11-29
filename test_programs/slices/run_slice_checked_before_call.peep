@@ -42,7 +42,7 @@ fn main() {
     let mut c = [2]i32{ 1, 2 };
     let mut d = [2]i32{ 3, 4 };
     let mut rows = [2]&mut []i32{ &mut c[..], &mut d[..] };
-    let mut table = Table.{ rows = &mut rows[..], count = 0 };
+    let mut table = Table::{ rows = &mut rows[..], count = 0 };
     println(table.rows[1][Bump(&mut table.count)]);
     table.rows[1][Bump(&mut table.count)] = 9;
     println(table.rows[1][0], table.count);

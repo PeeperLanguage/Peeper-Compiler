@@ -9,7 +9,7 @@ struct Wrap { inner: &Pair }
 struct Two { left: &mut i32, right: &mut i32 }
 
 fn pair_of(a: &i32, b: &i32) -> Pair {
-    return Pair.{ first = a, second = b };
+    return Pair::{ first = a, second = b };
 }
 
 fn second_of(p: Pair) -> &i32 {
@@ -26,7 +26,7 @@ fn look(p: &Pair) {}
 fn Literal() {
     let mut a = 1;
     let b = 2;
-    let p = Pair.{ first = &a, second = &b };
+    let p = Pair::{ first = &a, second = &b };
     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
     println(p.first.*);
 }
@@ -35,7 +35,7 @@ fn Literal() {
 fn Nested() {
     let mut a = 1;
     let b = 2;
-    let o = Outer.{ pair = Pair.{ first = &a, second = &b }, count = 1 };
+    let o = Outer::{ pair = Pair::{ first = &a, second = &b }, count = 1 };
     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
     println(o.pair.first.*);
 }
@@ -43,10 +43,10 @@ fn Nested() {
 // Rust's E0597: the struct outlives what it borrows.
 fn Dangling() {
     let a = 1;
-    let mut p = Pair.{ first = &a, second = &a };
+    let mut p = Pair::{ first = &a, second = &a };
     {
         let gone = 2;
-        p = Pair.{ first = &gone, second = &a };
+        p = Pair::{ first = &gone, second = &a };
     } //~ error[T0037]: `gone` is gone while a reference to it is still in use
     println(p.first.*);
 }
@@ -55,7 +55,7 @@ fn Dangling() {
 fn WholeUse() {
     let mut a = 1;
     let b = 2;
-    let p = Pair.{ first = &a, second = &b };
+    let p = Pair::{ first = &a, second = &b };
     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
     look(&p);
 }
@@ -64,7 +64,7 @@ fn WholeUse() {
 fn FieldWriteOnOnePath(flag: bool) {
     let mut a = 1;
     let b = 2;
-    let mut p = Pair.{ first = &a, second = &b };
+    let mut p = Pair::{ first = &a, second = &b };
     if flag {
         p.first = &b;
     }
@@ -76,7 +76,7 @@ fn FieldWriteOnOnePath(flag: bool) {
 fn ThroughReference() {
     let a = 1;
     let mut b = 2;
-    let p = Pair.{ first = &a, second = &b };
+    let p = Pair::{ first = &a, second = &b };
     let r = &p;
     let s = r.second;
     b = 5; //~ error[T0037]: `b` is changed while a reference to it is still in use
@@ -86,7 +86,7 @@ fn ThroughReference() {
 fn ThroughReferenceUse() {
     let mut a = 1;
     let b = 2;
-    let p = Pair.{ first = &a, second = &b };
+    let p = Pair::{ first = &a, second = &b };
     let r = &p;
     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
     println(r.second.*);
@@ -122,7 +122,7 @@ fn ThroughSignature() {
 fn ThroughSignatureReference() {
     let mut a = 1;
     let b = 2;
-    let p = Pair.{ first = &a, second = &b };
+    let p = Pair::{ first = &a, second = &b };
     let r = second_through(&p);
     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
     println(r.*);
@@ -131,14 +131,14 @@ fn ThroughSignatureReference() {
 // Rust's E0506 for a `&mut` field: the loan lasts while the struct is used.
 fn MutableField() {
     let mut n = 1;
-    let c = Counter.{ value = &mut n };
+    let c = Counter::{ value = &mut n };
     n = 2; //~ error[T0037]: `n` is changed while a `&mut` reference to it is still in use
     println(c.value.*);
 }
 
 fn MutableFieldLentTwice() {
     let mut n = 1;
-    let mut c = Counter.{ value = &mut n };
+    let mut c = Counter::{ value = &mut n };
     let r = &mut c.value.*;
     let s = &mut c.value.*; //~ error[T0037]: `c` is borrowed as `&mut` while a `&mut` reference to it is still in use
     r.* = 2;
@@ -150,7 +150,7 @@ fn ThroughFieldGone() {
     let mut n = 1;
     let r: &mut i32;
     {
-        let c = Counter.{ value = &mut n };
+        let c = Counter::{ value = &mut n };
         r = &mut c.value.*;
     }
     n = 2; //~ error[T0037]: `n` is changed while a `&mut` reference to it is still in use
@@ -159,7 +159,7 @@ fn ThroughFieldGone() {
 
 fn MovedWhileLent() {
     let mut n = 1;
-    let c = Counter.{ value = &mut n };
+    let c = Counter::{ value = &mut n };
     let r = &mut c.value.*;
     let d = c; //~ error[T0037]: `c` is moved while a `&mut` reference to it is still in use
     r.* = 2;
@@ -170,8 +170,8 @@ fn MovedWhileLent() {
 fn ThroughWrapped() {
     let mut a = 1;
     let b = 2;
-    let p = Pair.{ first = &a, second = &b };
-    let w = Wrap.{ inner = &p };
+    let p = Pair::{ first = &a, second = &b };
+    let w = Wrap::{ inner = &p };
     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
     println(w.inner.first.*);
 }
@@ -179,7 +179,7 @@ fn ThroughWrapped() {
 // Returned: T0036, as for a reference.
 fn ReturnsLocal(x: &i32) -> Pair {
     let a = 1;
-    return Pair.{ first = x, second = &a }; //~ error[T0036]: returns a reference into `a`, which is gone once the function returns
+    return Pair::{ first = x, second = &a }; //~ error[T0036]: returns a reference into `a`, which is gone once the function returns
 }
 
 fn ReturnsIntoParameter(m: Mark) -> &i32 {
@@ -194,7 +194,7 @@ fn NotNamed(p: Pair, other: &i32) -> &i32 in other {
 // T0034: a moved struct.
 fn UsedAfterMove() {
     let a = 1;
-    let p = Pair.{ first = &a, second = &a };
+    let p = Pair::{ first = &a, second = &a };
     let q = p;
     println(p.first.*, q.first.*); //~ error[T0034]: `p` is used after it was moved
 }
@@ -202,7 +202,7 @@ fn UsedAfterMove() {
 // T0035: a `&mut` field is lent again, never moved out.
 fn MovedOutThroughReference() {
     let mut n = 1;
-    let c = Counter.{ value = &mut n };
+    let c = Counter::{ value = &mut n };
     let r = &c;
     let v = r.value; //~ error[T0035]: cannot move out of a reference or pointer
     //~ help: lend it again with `&mut r.value.*`, or `&r.value.*` to only read
@@ -211,7 +211,7 @@ fn MovedOutThroughReference() {
 
 fn MovedOut() {
     let mut n = 1;
-    let c = Counter.{ value = &mut n };
+    let c = Counter::{ value = &mut n };
     let r = c.value; //~ error[T0035]: cannot move a field out of its struct
     //~ help: lend it again with `&mut c.value.*`, or `&c.value.*` to only read
     r.* = 2;
@@ -219,7 +219,7 @@ fn MovedOut() {
 
 fn SliceMovedOut() {
     let mut cells = [1]i32{1};
-    let g = Grid.{ cells = &mut cells };
+    let g = Grid::{ cells = &mut cells };
     let c = g.cells; //~ error[T0035]: cannot move a field out of its struct
     //~ help: lend it again with `&mut g.cells[..]`, or `&g.cells[..]` to only read
     c[0] = 2;
@@ -230,7 +230,7 @@ fn SliceMovedOut() {
 fn ReadWholeFromBehindAReference() {
     let first_source = 1;
     let mut second_source = 2;
-    let pair = Pair.{ first = &first_source, second = &second_source };
+    let pair = Pair::{ first = &first_source, second = &second_source };
     let view = &pair;
     let read = view.*; //~ error[T0035]: cannot move out of a reference or pointer
     let second = read.second; // from here only this field's loans are in use
@@ -242,7 +242,7 @@ fn ReadWholeFromBehindAReference() {
 fn OtherFieldWritten() {
     let mut a = 1;
     let b = 2;
-    let mut p = Pair.{ first = &a, second = &b };
+    let mut p = Pair::{ first = &a, second = &b };
     p.second = &b;
     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
     println(p.first.*);
@@ -253,7 +253,7 @@ fn OtherFieldWritten() {
 fn ReferenceThroughReplacedField() {
     let mut n = 1;
     let mut m = 2;
-    let mut c = Counter.{ value = &mut n };
+    let mut c = Counter::{ value = &mut n };
     let r = &mut c.value.*;
     c.value = &mut m;
     n = 5; //~ error[T0037]: `n` is changed while a `&mut` reference to it is still in use
@@ -265,7 +265,7 @@ fn OtherFieldReplacedKeepsLoan() {
     let mut x = 1;
     let mut y = 2;
     let mut z = 3;
-    let mut t = Two.{ left = &mut x, right = &mut y };
+    let mut t = Two::{ left = &mut x, right = &mut y };
     let r = &mut t.left.*;
     t.right = &mut z;
     t.left.* = 5; //~ error[T0037]: `t` is changed while a `&mut` reference to it is still in use
@@ -278,7 +278,7 @@ fn DeepOtherFieldKeepsLoan() {
     let mut x = 1;
     let mut y = 2;
     let mut z = 3;
-    let mut h = Nest.{ two = Two.{ left = &mut x, right = &mut y } };
+    let mut h = Nest::{ two = Two::{ left = &mut x, right = &mut y } };
     let r = &mut h.two.left.*;
     h.two.right = &mut z;
     h.two.left.* = 5; //~ error[T0037]: `h` is changed while a `&mut` reference to it is still in use

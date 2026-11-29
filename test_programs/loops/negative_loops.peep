@@ -20,7 +20,7 @@ fn SetTwice() {
 }
 
 fn MovedInEarlierPass(count: i32) {
-    let p = Point.{ x = 1, y = 2 };
+    let p = Point::{ x = 1, y = 2 };
     for count > 0 { take(p); } //~ error[T0034]: `p` is used after it was moved
     //~ note: it was moved in an earlier pass of the loop
 }

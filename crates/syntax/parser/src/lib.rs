@@ -60,7 +60,7 @@ use crate::types::TypeStartRule;
 pub(crate) struct Rules {
     prefix: [Option<PrefixRule>; 256],
     /// After a path, the rule of the token there when the token after it is
-    /// the one paired with it (`Point.{` begins a struct literal).
+    /// the one paired with it (`Point::{` begins a struct literal).
     after_path: [Option<(TokenKind, AfterPathRule)>; 256],
     infix: [Option<(Precedence, InfixRule)>; 256],
     binary: [Option<BinaryOp>; 256],

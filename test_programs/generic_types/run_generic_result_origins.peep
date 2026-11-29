@@ -9,17 +9,17 @@ struct Box<T> { value: T }
 
 // Holds a reference whatever `T` is.
 fn ViewOf<T>(item: &T, other: &i32) -> View<T> in item {
-    return View::<T>.{ item = item, count = 1 };
+    return View::<T>::{ item = item, count = 1 };
 }
 
 // Holds a reference only in a copy given one.
 fn Boxed<T>(value: T, other: &i32) -> Box<T> in value {
-    return Box::<T>.{ value = value };
+    return Box::<T>::{ value = value };
 }
 
 // An open parameter given by value.
 fn Counted<T>(view: View<T>, count: usize) -> View<T> in view {
-    return View::<T>.{ item = view.item, count = count };
+    return View::<T>::{ item = view.item, count = count };
 }
 
 fn main() {

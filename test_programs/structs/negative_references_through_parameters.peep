@@ -95,7 +95,7 @@ fn PointerToPointer(outer: &mut &mut Holder, v: &i32) {
 // A call through the interface's table would not show the store.
 fn ThroughInterface() {
     let z = 0;
-    let mut holder = Holder.{ item = &z, value = 0 };
+    let mut holder = Holder::{ item = &z, value = 0 };
     let setter: &mut Setter = &mut holder; //~ error[T0043]: a function that stores a reference through a parameter cannot be called through its address
     setter.set(&z);
 }
@@ -103,7 +103,7 @@ fn ThroughInterface() {
 fn ChangedAfterStore() {
     let z = 0;
     let mut y = 2;
-    let mut holder = Holder.{ item = &z, value = 0 };
+    let mut holder = Holder::{ item = &z, value = 0 };
     Store(&mut holder, &y);
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
     println(holder.item.*);
@@ -112,7 +112,7 @@ fn ChangedAfterStore() {
 fn Swapped() {
     let x = 1;
     let mut y = 2;
-    let mut pair = Pair.{ a = &x, b = &y };
+    let mut pair = Pair::{ a = &x, b = &y };
     Swap(&mut pair);
     y = 5; //~ error[T0037]: `y` is changed while a reference to it is still in use
     println(pair.a.*);
@@ -121,8 +121,8 @@ fn Swapped() {
 fn StoredThroughStruct() {
     let z = 0;
     let mut y = 2;
-    let mut holder = Holder.{ item = &z, value = 0 };
-    ThroughStruct(Ref.{ h = &mut holder }, &y);
+    let mut holder = Holder::{ item = &z, value = 0 };
+    ThroughStruct(Ref::{ h = &mut holder }, &y);
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
     println(holder.item.*);
 }
@@ -130,7 +130,7 @@ fn StoredThroughStruct() {
 fn StoredByCopy() {
     let z = 0;
     let mut y = 2;
-    let mut boxed = Box::<&i32>.{ value = &z };
+    let mut boxed = Box::<&i32>::{ value = &z };
     Put(&mut boxed, &y);
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
     println(boxed.value.*);
@@ -139,8 +139,8 @@ fn StoredByCopy() {
 fn CopiedBetweenParameters() {
     let z = 0;
     let mut y = 2;
-    let mut a = Holder.{ item = &z, value = 0 };
-    let b = Holder.{ item = &y, value = 0 };
+    let mut a = Holder::{ item = &z, value = 0 };
+    let b = Holder::{ item = &y, value = 0 };
     CopyItem(&mut a, &b);
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
     println(a.item.*);
@@ -151,7 +151,7 @@ fn CopiedBetweenParameters() {
 fn MutStoredByCall() {
     let mut x = 1;
     let mut y = 2;
-    let mut holder = MutHolder.{ item = &mut y };
+    let mut holder = MutHolder::{ item = &mut y };
     StoreMut(&mut holder, &mut x);
     let read = x; //~ error[T0037]: `x` is read while a `&mut` reference to it is still in use
     holder.item.* = 5;
@@ -161,8 +161,8 @@ fn MutStoredByCall() {
 fn MayNotStore() {
     let mut z = 0;
     let y = 2;
-    let mut a = Holder.{ item = &z, value = 0 };
-    let b = Holder.{ item = &y, value = 0 };
+    let mut a = Holder::{ item = &z, value = 0 };
+    let b = Holder::{ item = &y, value = 0 };
     CopyItem(&mut a, &b);
     z = 1; //~ error[T0037]: `z` is changed while a reference to it is still in use
     println(a.item.*);
@@ -172,7 +172,7 @@ fn MayNotStore() {
 fn KeptAndReturned() {
     let mut z = 0;
     let y = 2;
-    let mut holder = Holder.{ item = &z, value = 0 };
+    let mut holder = Holder::{ item = &z, value = 0 };
     let old = Keep(&mut holder, &y);
     z = 4; //~ error[T0037]: `z` is changed while a reference to it is still in use
     println(old.*, holder.item.*);
@@ -181,8 +181,8 @@ fn KeptAndReturned() {
 fn ReadBack() {
     let z = 0;
     let mut y = 2;
-    let mut a = Holder.{ item = &z, value = 0 };
-    let mut b = Holder.{ item = &z, value = 0 };
+    let mut a = Holder::{ item = &z, value = 0 };
+    let mut b = Holder::{ item = &z, value = 0 };
     Relay(&mut b, &mut a, &y);
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
     println(b.item.*);
@@ -191,7 +191,7 @@ fn ReadBack() {
 fn ReturnedAfterStore() {
     let z = 0;
     let mut y = 2;
-    let mut a = Holder.{ item = &z, value = 0 };
+    let mut a = Holder::{ item = &z, value = 0 };
     let got = Back(&mut a, &y);
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
     println(got.*);
@@ -203,7 +203,7 @@ fn ReturnedAfterStore() {
 fn ThroughLaterCycle() {
     let z = 0;
     let mut y = 2;
-    let mut holder = Holder.{ item = &z, value = 0 };
+    let mut holder = Holder::{ item = &z, value = 0 };
     Odd(&mut holder, &y, 5);
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
     println(holder.item.*);

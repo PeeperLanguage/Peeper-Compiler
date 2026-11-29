@@ -156,7 +156,7 @@ struct Pair {
     b: i32,
 }
 fn pair() -> Pair {
-    return Pair.{ a = 1, b = 2 };
+    return Pair::{ a = 1, b = 2 };
 }
 fn numbers() -> [2]i32 {
     return [2]i32{1, 2}; //~ label: a constant cannot hold an array
@@ -167,7 +167,7 @@ fn span() -> range[i32] {
 const PAIR = pair(); //~ error[T0044]: this call cannot be evaluated at compile time
 const NUMBERS = numbers(); //~ error[T0044]: this call cannot be evaluated at compile time
 const SPAN = span(); //~ error[T0044]: this call cannot be evaluated at compile time
-const LITERAL: Pair = Pair.{ a = 1, b = 2 }; //~ error[T0004]: a constant cannot hold a struct
+const LITERAL: Pair = Pair::{ a = 1, b = 2 }; //~ error[T0004]: a constant cannot hold a struct
 // What holds up a constant is named, not a value it has no need to read: an
 // array's `len` is known from its type.
 fn named(after_len: i32) -> i32 { //~ label: `after_len` gets its value only when the program runs

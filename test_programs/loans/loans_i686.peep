@@ -10,7 +10,7 @@ struct Two { first: &i32, second: &i32 }
 fn SideBySide() -> i32 {
     let mut y = 2;
     let z = 3;
-    let mut two = Two.{ first = &z, second = &z };
+    let mut two = Two::{ first = &z, second = &z };
     two.first = &y;
     y = 4;
     return two.second.*;

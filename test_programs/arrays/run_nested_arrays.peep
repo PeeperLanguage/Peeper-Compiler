@@ -24,11 +24,11 @@ fn rows(s: &[][3]i32) -> i32 {
 }
 fn make() -> Holder {
     let g = [2][3]i32{[3]i32{1, 2, 3}, [3]i32{4, 5, 6}};
-    let c = Cell.{ tag = 7, grid = g, wide = 9 };
-    let d = Cell.{ tag = 8, grid = [2][3]i32{[3]i32{7, 8, 9}, [3]i32{10, 11, 12}}, wide = 10 };
+    let c = Cell::{ tag = 7, grid = g, wide = 9 };
+    let d = Cell::{ tag = 8, grid = [2][3]i32{[3]i32{7, 8, 9}, [3]i32{10, 11, 12}}, wide = 10 };
     let e = [2]u8{1, 2};
     let f = [2][2]u8{e, [2]u8{3, 4}};
-    return Holder.{ cells = [2]Cell{c, d}, cube = [2][2][2]u8{f, [2][2]u8{[2]u8{5, 6}, [2]u8{7, 8}}} };
+    return Holder::{ cells = [2]Cell{c, d}, cube = [2][2][2]u8{f, [2][2]u8{[2]u8{5, 6}, [2]u8{7, 8}}} };
 }
 fn main() {
     let mut g = [2][3]i32{[3]i32{1, 2, 3}, [3]i32{4, 5, 6}};
@@ -56,6 +56,6 @@ fn main() {
     let z = [0][3]i32{}; println(z.len); let y = [2][0]i32{[0]i32{}, [0]i32{}}; println(y.len); println(y[1].len);
     let w = [2][2]i128{[2]i128{1, 2}, [2]i128{3, 4}}; println(w[1][0] + w[0][1]);
     let b = [2][2]bool{[2]bool{true, false}, [2]bool{false, true}}; println(b[1][1]); println(b[0][0], b[0][1], b[1][0], b[1][1]);
-    let e = [2][2]Empty{[2]Empty{Empty.{}, Empty.{}}, [2]Empty{Empty.{}, Empty.{}}}; println(e.len);
+    let e = [2][2]Empty{[2]Empty{Empty::{}, Empty::{}}, [2]Empty{Empty::{}, Empty::{}}}; println(e.len);
     println(g[i][3 - 1]);
 }

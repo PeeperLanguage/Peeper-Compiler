@@ -1,4 +1,4 @@
-// Structs: `struct` names a group of fields. `Name.{ field = value }` makes
+// Structs: `struct` names a group of fields. `Name::{ field = value }` makes
 // one, with the fields in any order, and `.{ ... }` takes the type from
 // where it goes. A struct moves when assigned or passed: the old variable
 // is then unset, until a `mut` one is set again.
@@ -12,17 +12,17 @@ fn length(line: Line) -> i32 {      // takes the line, moved in
 }
 
 fn main() {
-    let start = Point.{ y = 2, x = 1 };
+    let start = Point::{ y = 2, x = 1 };
     let end: Point = .{ x = 4, y = 6 };
-    let mut line = Line.{ start = start, end = end, weight = 1.5 };
+    let mut line = Line::{ start = start, end = end, weight = 1.5 };
     line.start.x = 0;               // a field of a field
     line.weight = 2.0;
     println("fields:", line.start.x, line.end.y, line.weight);
     println("length:", length(line));   // `line` moves; it is unset now
 
-    let mut point = Point.{ x = 1, y = 1 };
+    let mut point = Point::{ x = 1, y = 1 };
     let taken = point;              // moves `point`
-    point = Point.{ x = taken.y, y = 5 };   // set again, so usable
+    point = Point::{ x = taken.y, y = 5 };   // set again, so usable
     println("again:", point.x, point.y, taken.x, taken.y);
-    let empty = Empty.{};           // a struct may have no fields
+    let empty = Empty::{};           // a struct may have no fields
 }

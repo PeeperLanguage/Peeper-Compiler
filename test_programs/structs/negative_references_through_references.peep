@@ -3,7 +3,7 @@
 struct Holder { item: &i32 }
 
 fn make(v: &i32) -> Holder in v {
-    return Holder.{ item = v };
+    return Holder::{ item = v };
 }
 
 iface Shape {
@@ -22,7 +22,7 @@ struct Framed { shape: Shape }
 fn ChangeAfterStore() {
     let z = 0;
     let mut y = 2;
-    let mut holder = Holder.{ item = &z };
+    let mut holder = Holder::{ item = &z };
     let lent = &mut holder;
     lent.item = &y;
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
@@ -33,7 +33,7 @@ fn ChangeAfterStore() {
 fn ReadThroughPointer() {
     let z = 0;
     let mut y = 2;
-    let mut holder = Holder.{ item = &z };
+    let mut holder = Holder::{ item = &z };
     let lent = &mut holder;
     lent.item = &y;
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
@@ -43,7 +43,7 @@ fn ReadThroughPointer() {
 // `y` ends at its block while `holder` still holds `&y`.
 fn Dangling() {
     let z = 0;
-    let mut holder = Holder.{ item = &z };
+    let mut holder = Holder::{ item = &z };
     {
         let y = 2;
         let lent = &mut holder;
@@ -56,8 +56,8 @@ fn Dangling() {
 fn EitherPlace() {
     let z = 0;
     let mut y = 2;
-    let mut first = Holder.{ item = &z };
-    let mut second = Holder.{ item = &z };
+    let mut first = Holder::{ item = &z };
+    let mut second = Holder::{ item = &z };
     let mut lent = &mut first;
     if y > 1 {
         lent = &mut second;
@@ -83,9 +83,9 @@ fn ElementThroughPointer() {
 fn WholeStruct() {
     let z = 0;
     let mut y = 2;
-    let mut holder = Holder.{ item = &z };
+    let mut holder = Holder::{ item = &z };
     let lent = &mut holder;
-    lent.* = Holder.{ item = &y };
+    lent.* = Holder::{ item = &y };
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
     println(holder.item.*);
 }
@@ -105,7 +105,7 @@ fn SliceElement() {
 fn CallResult() {
     let z = 0;
     let mut y = 2;
-    let mut holder = Holder.{ item = &z };
+    let mut holder = Holder::{ item = &z };
     let lent = &mut holder;
     lent.* = make(&y);
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
@@ -126,9 +126,9 @@ fn ArrayLiteral() {
 // Behind a reference, the new struct is a temporary that ends with its
 // statement, while `framed` keeps it.
 fn InterfaceTemporary() {
-    let mut framed = Framed.{ shape = Square.{ side = 1 } };
+    let mut framed = Framed::{ shape = Square::{ side = 1 } };
     let lent = &mut framed;
-    lent.shape = Square.{ side = 3 }; //~ error[T0037]: a temporary value is gone while a `&mut` reference to it is still in use
+    lent.shape = Square::{ side = 3 }; //~ error[T0037]: a temporary value is gone while a `&mut` reference to it is still in use
     println(framed.shape.area());
 }
 
@@ -137,7 +137,7 @@ fn InterfaceTemporary() {
 fn PointerToPointer() {
     let z = 0;
     let y = 2;
-    let mut holder = Holder.{ item = &z };
+    let mut holder = Holder::{ item = &z };
     let mut lent = &mut holder;
     let outer = &mut lent;
     outer.*.item = &y; //~ error[T0043]: storing a reference here is not supported

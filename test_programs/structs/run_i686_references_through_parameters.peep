@@ -15,7 +15,7 @@ struct Ref { h: &mut Holder }
 struct Box<T> { value: T }
 
 fn make(v: &i32) -> Holder in v {
-    return Holder.{ item = v };
+    return Holder::{ item = v };
 }
 
 fn Store(h: &mut Holder, v: &i32) {
@@ -96,7 +96,7 @@ fn Odd(h: &mut Holder, v: &i32, n: i32) {
 fn ChangeAfterLastRead() {
     let z = 0;
     let mut y = 3;
-    let mut holder = Holder.{ item = &z };
+    let mut holder = Holder::{ item = &z };
     Store(&mut holder, &y);
     println(holder.item.*);
     y = 4;
@@ -107,7 +107,7 @@ fn ChangeAfterLastRead() {
 fn Reborrow() {
     let z = 0;
     let y = 5;
-    let mut holder = Holder.{ item = &z };
+    let mut holder = Holder::{ item = &z };
     let lent = &mut holder;
     let again = &mut lent.*;
     again.item = &y;
@@ -117,10 +117,10 @@ fn Reborrow() {
 fn main() {
     let z = 0;
     let y = 1;
-    let mut holder = Holder.{ item = &z };
+    let mut holder = Holder::{ item = &z };
     Store(&mut holder, &y);
     println(holder.item.*);
-    Replace(&mut holder, Holder.{ item = &z });
+    Replace(&mut holder, Holder::{ item = &z });
     println(holder.item.*);
     CallResult(&mut holder, &y);
     ParameterCopy(&mut holder, &z);
@@ -128,7 +128,7 @@ fn main() {
     Twice(&mut holder, &y);
     println(holder.item.*);
     let all = [3]u8{ 7, 8, 9 };
-    let mut text = Text.{ input = &all[..] };
+    let mut text = Text::{ input = &all[..] };
     Advance(&mut text);
     LendAgain(&mut text);
     println(text.input[0]);
@@ -136,15 +136,15 @@ fn main() {
     let mut view: &[]i32 = &numbers[..1];
     Repoint(&mut view, &numbers[1..]);
     println(view[0]);
-    let mut pair = Pair.{ a = &z, b = &y };
+    let mut pair = Pair::{ a = &z, b = &y };
     Swap(&mut pair);
     println(pair.a.*, pair.b.*);
-    let mut holders = [1]Holder{ Holder.{ item = &z } };
+    let mut holders = [1]Holder{ Holder::{ item = &z } };
     Fill(&mut holders[..], &y);
     println(holders[0].item.*);
-    ThroughStruct(Ref.{ h = &mut holder }, &y);
+    ThroughStruct(Ref::{ h = &mut holder }, &y);
     println(holder.item.*);
-    let mut boxed = Box::<&i32>.{ value = &z };
+    let mut boxed = Box::<&i32>::{ value = &z };
     Put(&mut boxed, &y);
     println(boxed.value.*);
     Outer(&mut holder, &z);

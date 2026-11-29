@@ -23,9 +23,9 @@ fn count(points: &[]geometry::Point) -> usize {
 }
 
 fn main() {
-    let literal = geometry::Point.{ x = 7, y = 8 };
+    let literal = geometry::Point::{ x = 7, y = 8 };
     println("literal:", literal.x);
-    let line = Line.{ start = .{ x = 1, y = 2 }, length = 2.5 };
+    let line = Line::{ start = .{ x = 1, y = 2 }, length = 2.5 };
     println("field:", line.start.x, line.start.y, line.length);
     let length: geometry::Meters = 2.5;
     println("alias:", length);
@@ -35,7 +35,7 @@ fn main() {
     println("reference:", second(&line.start));
     let points = [3]geometry::Point{ .{ x = 1, y = 2 }, .{ x = 3, y = 4 }, .{ x = 5, y = 6 } };
     println("slice:", count(&points));
-    let mut held = geometry::Point.{ x = 4, y = 0 };
+    let mut held = geometry::Point::{ x = 4, y = 0 };
     let pointer: *geometry::Point = @held;
     println("pointer:", pointer.*.x);
     println("element:", points[2].y);

@@ -8,11 +8,11 @@ struct Point { x: i32, y: i32 }
 struct Mixed { small: u8, wide: i64, huge: u128, on: bool, point: Point }
 
 fn moved(p: Point, by: i32) -> Point {
-    return Point.{ x = p.x + by, y = p.y - by };
+    return Point::{ x = p.x + by, y = p.y - by };
 }
 
 fn points() -> i32 {
-    let mut p = Point.{ x = 1, y = 2 };
+    let mut p = Point::{ x = 1, y = 2 };
     p.x = 10;
     let q = moved(p, 5);
     let y = q.y;
@@ -21,12 +21,12 @@ fn points() -> i32 {
 }
 
 fn mixed() -> u128 {
-    let mut m = Mixed.{ small = 255, wide = -2, huge = 1, on = true, point = Point.{ x = 3, y = 4 } };
+    let mut m = Mixed::{ small = 255, wide = -2, huge = 1, on = true, point = Point::{ x = 3, y = 4 } };
     m.huge = (m.huge << 100) + 7;
     m.small = m.small - 1;
     m.point.y = m.point.y * 2;
     let copy = m;
-    m = Mixed.{ small = 0, wide = 0, huge = 0, on = false, point = Point.{ x = 0, y = 0 } };
+    m = Mixed::{ small = 0, wide = 0, huge = 0, on = false, point = Point::{ x = 0, y = 0 } };
     if copy.on && !m.on {
         return copy.huge + copy.small as u128 + (copy.wide + 9) as u128 + copy.point.y as u128;
     }
@@ -93,7 +93,7 @@ fn get(array: &[3]Point) -> &Point in array {
 fn references() -> i32 {
     let mut n = 1;
     set(&mut n, 41);
-    let array = [3]Point{Point.{ x = 1, y = 2 }, Point.{ x = 3, y = 4 }, Point.{ x = 5, y = 6 }};
+    let array = [3]Point{Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }, Point::{ x = 5, y = 6 }};
     let last = get(&array);
     return n + last.x * last.y;
 }
@@ -124,7 +124,7 @@ struct Spaced { small: u8, wide: i64 }
 
 // An `i64`'s place differs by target: at byte 8 here, at byte 4 on i686.
 fn spacing() -> u8 {
-    let mut spaced = Spaced.{ small = 1, wide = 2 };
+    let mut spaced = Spaced::{ small = 1, wide = 2 };
     let bytes = @spaced as *[12]u8;
     return bytes.*[8];
 }
@@ -147,9 +147,9 @@ fn store(at: *i32, value: i32) {
 // kept in a struct that moves.
 fn kept_addresses() -> i32 {
     let mut held = 1;
-    let holder = Holder.{ at = @held, count = 41 };
+    let holder = Holder::{ at = @held, count = 41 };
     let moved = holder;
-    let both = [2]Holder{moved, Holder.{ at = @held, count = 1 }};
+    let both = [2]Holder{moved, Holder::{ at = @held, count = 1 }};
     store(both[0].at, both[0].count);
     store(both[1].at, both[0].at.* + both[1].count);
     if both[0].at == none {

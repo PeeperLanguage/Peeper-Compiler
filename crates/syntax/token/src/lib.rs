@@ -556,7 +556,7 @@ tokens! {
         ///     y: i32,
         /// }
         ///
-        /// let origin = Point.{ x = 0, y = 0 };
+        /// let origin = Point::{ x = 0, y = 0 };
         /// ```
         Struct = "struct",
         /// Gives another name to a type. The two names stand for the same type.

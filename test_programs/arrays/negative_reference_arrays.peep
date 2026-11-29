@@ -100,7 +100,7 @@ fn PointerToReference(p: *&i32) {} //~ error[T0043]: raw pointers to references 
 
 // An interface reference prints nothing of its own yet.
 fn PrintShapes() {
-    let square = Square.{ side = 2.0 };
+    let square = Square::{ side = 2.0 };
     let shapes = [1]&Shape{ &square };
     println(shapes); //~ error[T0004]: `[1]&Shape` cannot be printed
 }

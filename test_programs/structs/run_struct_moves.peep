@@ -10,13 +10,13 @@ fn sum(p: Point) -> i32 {
 }
 
 fn main() -> i32 {
-    let mut p = Point.{ x = 1, y = 2 };
+    let mut p = Point::{ x = 1, y = 2 };
     let first = sum(p);
-    p = Point.{ x = 3, y = 4 };
+    p = Point::{ x = 3, y = 4 };
     let x = p.x;
     if x > 0 {
         let moved = p;
-        p = Point.{ x = moved.y, y = x };
+        p = Point::{ x = moved.y, y = x };
     }
     return first + sum(p) + x;
 }

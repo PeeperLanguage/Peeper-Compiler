@@ -48,7 +48,7 @@ fn main() {
     let mut b = Box::new(20);
     b.set(21);
     println(b.get().*);
-    let f = Box::<f64>.{ value = 1.5 };
+    let f = Box::<f64>::{ value = 1.5 };
     println(f.get().*);
     println(Box::get(&b).*);
     let p = b.joined(true);

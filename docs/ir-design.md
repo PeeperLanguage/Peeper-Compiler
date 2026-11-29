@@ -551,7 +551,7 @@ variable, or an assignment gives a place in a variable's own storage (the
 variable, or a field or element of it, not behind a reference:
 `ThirBuilder::place_root` finds no pointer), keeps every temporary made in
 computing it as long as that variable (`let r = &make();`, `r = &make();`,
-`p.first = &make()[0];`, `let r = id(&num());`, `let p = Pair.{ first =
+`p.first = &make()[0];`, `let r = id(&num());`, `let p = Pair::{ first =
 &5, second = &6 };`), so whatever loan the variable may hold lasts as long as it does; the
 loan check follows uses, so keeping one nothing holds refuses nothing. The
 checker marks each with the variable as `kept_by` (`Body::keep_temporaries`,
@@ -601,8 +601,8 @@ place, `&s` or a method's `&self`, is a `Borrow` of `s.*`, which lends
 again what it views as its own two words (`Place::lent_again`); a method
 taking `self` whole moves `s` and gets the struct's address. A struct
 field, an array or slice element holds a `Shape` as it holds any loan
-holder (`Types::holders_in`, `layout`): `h.shape = Circle.{ radius = 1 };`
-and `all[1] = Circle.{ radius = 1 };` keep the new struct as long as `h`
+holder (`Types::holders_in`, `layout`): `h.shape = Circle::{ radius = 1 };`
+and `all[1] = Circle::{ radius = 1 };` keep the new struct as long as `h`
 and `all`. A `Shape` is not yet a type argument or reached through a raw
 pointer, and is set through a reference as any loan holder is.
 

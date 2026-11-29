@@ -7,7 +7,7 @@ import "core:memory";
 fn free(count: i32) -> i32 { return count + 1; }
 
 fn main() {
-    let mut heap = memory::Heap.{};
+    let mut heap = memory::Heap::{};
     let block = heap.Allocate(8, 4);
     let numbers = block as *i32;
     numbers.* = 7;

@@ -45,7 +45,7 @@ fn main() -> i32 {
     println("bools:", true, 1 > 2);
     println("text:", Name, "100% sure");
 
-    let mut point = Point.{ x = 3, y = 4 };
+    let mut point = Point::{ x = 3, y = 4 };
     println("fields:", point.x, point.y);
     let shared = &point.y;
     println("shared:", shared, shared.*);

@@ -164,7 +164,7 @@ fn a_division_is_checked_unless_by_a_constant() {
 fn a_struct_lives_in_a_slot_and_its_fields_at_offsets() {
     let text = lowered(
         "struct Point { x: i32, y: i64 }
-fn main() -> i64 { let p = Point.{ x = 1, y = 2 }; return p.y; }",
+fn main() -> i64 { let p = Point::{ x = 1, y = 2 }; return p.y; }",
     );
     assert_eq!(
         text,
@@ -186,7 +186,7 @@ fn a_struct_argument_is_a_copy_passed_by_address() {
     let text = lowered(
         "struct Point { x: i32, y: i64 }
 fn sum(p: Point) -> i64 { return p.y; }
-fn main() -> i64 { let p = Point.{ x = 1, y = 2 }; return sum(p); }",
+fn main() -> i64 { let p = Point::{ x = 1, y = 2 }; return sum(p); }",
     );
     assert!(
         text.contains(
@@ -228,7 +228,7 @@ fn a_call_writes_a_struct_result_into_its_place() {
     let text = lowered(
         "struct Point { x: i32, y: i64 }
 fn main() -> i32 { let p = make(); return p.x; }
-fn make() -> Point { return Point.{ x = 1, y = 2 }; }",
+fn make() -> Point { return Point::{ x = 1, y = 2 }; }",
     );
     assert!(
         text.contains("    call make() into 16 p.0\n    %1 = load i32 p.0[+0]\n"),
@@ -350,7 +350,7 @@ fn an_interface_value_is_an_address_and_a_table() {
         "struct Square { side: i32 }
 iface Shape { fn area(&self) -> i32 }
 fn Square::area(&self) -> i32 { return self.side * self.side; }
-fn main() -> i32 { let s = Square.{ side = 3 }; let shape: &Shape = &s; return shape.area(); }",
+fn main() -> i32 { let s = Square::{ side = 3 }; let shape: &Shape = &s; return shape.area(); }",
     );
     assert!(text.contains("borrow 4 s.0 as reference\n"), "{text}");
     assert!(text.contains("store ptr shape.1[+8], global 0\n"), "{text}");
@@ -471,11 +471,11 @@ fn a_value_in_memory_moves_after_it_is_read() {
 struct Square { side: i32 }
 fn Square::retire(self) -> i32 { return self.side; }
 struct Pair { a: Square, b: Square }
-fn make() -> Pair { return Pair.{ a = Square.{ side = 1 }, b = Square.{ side = 2 } }; }
+fn make() -> Pair { return Pair::{ a = Square::{ side = 1 }, b = Square::{ side = 2 } }; }
 fn main() {
     let p = make();
     let q = p;
-    let s: Shape = Square.{ side = 3 };
+    let s: Shape = Square::{ side = 3 };
     let n = s.retire();
     let a = make().a;
 }",

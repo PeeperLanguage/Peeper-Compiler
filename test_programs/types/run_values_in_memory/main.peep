@@ -17,7 +17,7 @@ struct Outer { inner: Inner, cells: [3]i32 }
 struct Pair { a: [2]i32, b: [2]i32 }
 
 fn make() -> Outer {
-    return Outer.{ inner = Inner.{ x = 7, y = 8 }, cells = [3]i32{1, 2, 3} };
+    return Outer::{ inner = Inner::{ x = 7, y = 8 }, cells = [3]i32{1, 2, 3} };
 }
 
 // A field of a temporary is an address inside it, so it is copied out.
@@ -44,7 +44,7 @@ fn total(outer: Outer) -> i32 {
 }
 
 fn reset(outer: &mut Outer) {
-    outer.inner = Inner.{ x = 0, y = 0 };
+    outer.inner = Inner::{ x = 0, y = 0 };
     outer.cells = [3]i32{4, 5, 6};
 }
 
@@ -55,7 +55,7 @@ fn replace(values: &mut [3]i32) {
 // Each builds its result where the caller points, which may be what `from`
 // refers to: every part is read before the result is written.
 fn swapped(from: &Inner) -> Inner {
-    return Inner.{ x = from.y, y = from.x };
+    return Inner::{ x = from.y, y = from.x };
 }
 
 fn passed(from: &Inner) -> Inner {
@@ -106,8 +106,8 @@ fn main() -> i32 {
     release(memory);
 
     // Values built straight into a place they are read from.
-    let mut point = Inner.{ x = 1, y = 2 };
-    point = Inner.{ x = point.y, y = point.x };
+    let mut point = Inner::{ x = 1, y = 2 };
+    point = Inner::{ x = point.y, y = point.x };
     print("aliases:", point.x, point.y);
     point = swapped(&point);
     print("", point.x, point.y);
@@ -115,7 +115,7 @@ fn main() -> i32 {
     print("", point.x, point.y);
     point = point;
     print("", point.x, point.y);
-    let mut pair = Pair.{ a = [2]i32{1, 2}, b = [2]i32{3, 4} };
+    let mut pair = Pair::{ a = [2]i32{1, 2}, b = [2]i32{3, 4} };
     pair.a = pair.b;
     pair.a = same(&pair.a);
     pair.b = [2]i32{pair.a[1], pair.a[0]};

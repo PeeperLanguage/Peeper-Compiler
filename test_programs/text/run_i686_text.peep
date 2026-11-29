@@ -15,7 +15,7 @@ fn pick(first: bool) -> &str {
 
 fn main() {
     greet("Ada");
-    let pet = Pet.{ name = "Rex", legs = 4 };
+    let pet = Pet::{ name = "Rex", legs = 4 };
     println("field:", pet.name, pet.legs);
     let mut word = "a";
     word = "bcd";

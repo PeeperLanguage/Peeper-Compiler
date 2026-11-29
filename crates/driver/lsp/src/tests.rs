@@ -577,7 +577,7 @@ fn P::Grow(mut self) -> P {
     return self;
 }
 fn main() {
-    let p = P.{ x = 1 };
+    let p = P::{ x = 1 };
     let a = p.Sum();
     let b = P::Sum(&p);
 }
@@ -1267,7 +1267,7 @@ fn read(spot: &u::Spot) -> i32 {
     return spot.x;
 }
 fn main() {
-    let square = Square.{ side = 2 };
+    let square = Square::{ side = 2 };
     println(measured(&square));
 }
 ";
@@ -1520,7 +1520,7 @@ fn Point::norm(&self) -> i32 {{
     return self.x;
 }}
 fn Point::origin() -> Point {{
-    return Point.{{ x = 0, y = 0 }};
+    return Point::{{ x = 0, y = 0 }};
 }}
 // a comment
 fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot) {{

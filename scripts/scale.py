@@ -39,7 +39,7 @@ def module(k):
     for n in range(100):
         lines.append("")
         lines.append(f"fn F{n}(a: i32) -> i32 {{")
-        lines.append(f"    let p = Point.{{ x = a, y = a + {n} }};")
+        lines.append(f"    let p = Point::{{ x = a, y = a + {n} }};")
         lines.append("    let mut total = p.Sum();")
         lines.append("    for i in 0..3 {")
         lines.append("        total = total + i;")

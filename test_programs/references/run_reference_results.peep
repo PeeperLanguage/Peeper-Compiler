@@ -48,16 +48,16 @@ fn same(score: &Score) -> &Score {
 }
 
 fn main() -> i32 {
-    let mut alice = Score.{ best = 9, last = 4 };
-    let mut bob = Score.{ best = 7, last = 8 };
-    let mut log = Log.{ writes = 0 };
+    let mut alice = Score::{ best = 9, last = 4 };
+    let mut bob = Score::{ best = 7, last = 8 };
+    let mut log = Log::{ writes = 0 };
 
     let top = better(&alice, &bob);
 
     let temp: Score;
 
     {
-        temp = Score.{ best = 0, last = 0 };
+        temp = Score::{ best = 0, last = 0 };
     }
 
     better(&alice, &temp);
@@ -74,7 +74,7 @@ fn main() -> i32 {
     let again = same(&alice);
     let alice_best = again.best; // 9
 
-    let mut step = Score.{ best = 1, last = 0 };
+    let mut step = Score::{ best = 1, last = 0 };
     let raised = raise(&mut alice, &step);
     step.best = 5; // valid: `raised` does not borrow `step`
     raised.* = raised.* + step.best; // 9 + 1 + 5

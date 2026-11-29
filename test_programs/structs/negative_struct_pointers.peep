@@ -61,7 +61,7 @@ fn ReadHeld(holder: Holder) {
 }
 
 fn main() {
-    let holder = Holder.{ broken = none };
+    let holder = Holder::{ broken = none };
     Keep(holder);
 }
 

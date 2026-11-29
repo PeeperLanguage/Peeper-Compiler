@@ -26,7 +26,7 @@ fn Sum(piece: rawptr, count: usize) -> usize {
 }
 
 fn Heap() {
-    let mut heap = memory::Heap.{};
+    let mut heap = memory::Heap::{};
     let piece = Filled(&mut heap, 4);
     let grown = heap.Realloc(piece, 4, 4096, 8);
     // Read before shrinking: a shrink may move the piece and free `grown`.

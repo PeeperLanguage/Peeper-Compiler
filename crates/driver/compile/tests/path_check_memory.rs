@@ -66,7 +66,7 @@ fn main() {
             text,
             "    let mut a{group} = {group};
     let b{group} = 1;
-    let h{group} = Holder.{{ value = &a{group}, other = &b{group} }};
+    let h{group} = Holder::{{ value = &a{group}, other = &b{group} }};
     total = total + use_it(&h{group});
     if total > 1000 {{ total = 0; }}
     a{group} = 2;
