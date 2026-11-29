@@ -346,6 +346,86 @@ fn a_save_checks_at_once() {
     );
     assert!(server.pending.is_empty());
 }
+
+/// Saving the caller verifies a closed dependency even when an atomic
+/// replacement keeps its settled stamp. Unchanged dependencies keep their trees.
+#[test]
+fn a_save_verifies_closed_dependencies() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-refresh-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    let src = folder.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        folder.join("peeper.toml"),
+        "name = \"app\"\nbuild = \"program\"\n",
+    )
+    .unwrap();
+    let main = src.join("main.peep");
+    let answer = src.join("answer.peep");
+    let stable = src.join("stable.peep");
+    let text = "import \"app:answer\";\nimport \"app:stable\";\nfn main() { let a = answer::Answer; let b = stable::Stable; }\n";
+    std::fs::write(&main, text).unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(60);
+    let settled = |file: &Path, text: &str| {
+        let mut file = std::fs::File::create(file).unwrap();
+        std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+        file.set_modified(old).unwrap();
+    };
+    settled(&answer, "const Answer: i32 = 42;\n");
+    settled(&stable, "const Stable: i32 = 10;\n");
+    let uri = Url::from_file_path(&main).unwrap();
+    let (connection, _client) = Connection::memory();
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let notify = |server: &mut Server, method: &str, params: serde_json::Value| {
+        server
+            .apply_notification(Notification::new(method.to_string(), params))
+            .unwrap();
+    };
+    let hover = |server: &Server, needle: &str, expected: &str| {
+        let params = place(&uri, text, needle, 0);
+        let request = Request::new(RequestId::from(1), "textDocument/hover".to_string(), params);
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        let shown = result.unwrap();
+        let shown = shown["contents"]["value"].as_str().unwrap();
+        assert!(shown.contains(expected), "{shown}");
+    };
+    let stable_tree = |server: &Server| {
+        let program = server.checked[&folder].program.as_ref().unwrap();
+        Arc::clone(&program.module_of(&stable).unwrap().ast)
+    };
+    let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": text } });
+    notify(&mut server, "textDocument/didOpen", open);
+    hover(&server, "Answer", "const Answer: i32 = 42");
+    let original = stable_tree(&server);
+
+    let replacement = src.join("answer.tmp");
+    settled(&replacement, "const Answer: i32 = 84;\n");
+    let stamp = |file: &Path| {
+        let metadata = std::fs::metadata(file).unwrap();
+        (metadata.modified().unwrap(), metadata.len())
+    };
+    assert_eq!(stamp(&answer), stamp(&replacement));
+    std::fs::rename(replacement, &answer).unwrap();
+    let change = json!({
+        "textDocument": { "uri": uri, "version": 2 },
+        "contentChanges": [{ "text": format!("{text}// typed\n") }],
+    });
+    notify(&mut server, "textDocument/didChange", change);
+    hover(&server, "Answer", "const Answer: i32 = 42"); // still pending
+    server.check_pending().unwrap();
+    hover(&server, "Answer", "const Answer: i32 = 42"); // settled-stamp fast path
+    notify(
+        &mut server,
+        "textDocument/didSave",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+    hover(&server, "Answer", "const Answer: i32 = 84");
+    hover(&server, "Stable", "const Stable: i32 = 10");
+    assert!(Arc::ptr_eq(&original, &stable_tree(&server)));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 /// Hover and go to definition read the editor's text, though a change
 /// waits to be checked: the first hover over a name the change added shows
 /// its type.
@@ -1159,7 +1239,7 @@ fn answers_only_from_the_current_text() {
         main
     };
     let (first, second) = (project("first"), project("second"));
-    let (connection, _client) = Connection::memory();
+    let (connection, client) = Connection::memory();
     let mut server = Server::new(&connection, &libraries, true);
     let notify = |server: &mut Server, method: &str, file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
@@ -1218,9 +1298,86 @@ fn answers_only_from_the_current_text() {
         serde_json::Value::Null,
         "not loaded"
     );
-    // The next load takes its unchanged trees from the last program checked.
     notify(&mut server, "textDocument/didOpen", &second, uses);
     assert_eq!(hover(&server, &second), value("2"), "loaded again");
+    for _ in client.receiver.try_iter() {}
+
+    // Both callers' text stays unchanged while the shared dependency drops
+    // the constant and adds a broken import alongside a valid one.
+    let helper = libraries.join("shared/src/helper.peep");
+    std::fs::write(&helper, "fn Help() {}\n").unwrap();
+    let broken = "import \"shared:helper\";\nimport \"shared:gone\";\n";
+    notify(&mut server, "textDocument/didChange", &library, broken);
+    for caller in [&first, &second] {
+        assert_eq!(hover(&server, caller), json!(null), "bad edit is pending");
+    }
+    server.check_pending().unwrap();
+    for caller in [&first, &second] {
+        assert_eq!(hover(&server, caller), json!(null), "latest load failed");
+    }
+    let published = || {
+        client.receiver.try_iter().map(|message| {
+            let Message::Notification(notification) = message else {
+                panic!("not a diagnostic notification: {message:?}");
+            };
+            assert_eq!(notification.method, "textDocument/publishDiagnostics");
+            serde_json::from_value::<PublishDiagnosticsParams>(notification.params).unwrap()
+        })
+    };
+    let library_uri = Url::from_file_path(&library).unwrap();
+    let expect_missing = || {
+        let diagnostics: Vec<_> = published().collect();
+        assert_eq!(
+            diagnostics.len(),
+            3,
+            "the library and both dependent projects"
+        );
+        for publish in diagnostics {
+            assert_eq!(publish.uri, library_uri);
+            assert_eq!(publish.diagnostics.len(), 1);
+            assert_eq!(
+                publish.diagnostics[0].code,
+                Some(NumberOrString::String("M0001".to_string()))
+            );
+        }
+    };
+    expect_missing();
+    // The helper is held only in the failed load, but its edit still
+    // rechecks both callers.
+    notify(
+        &mut server,
+        "textDocument/didChange",
+        &helper,
+        "fn Help() { }\n",
+    );
+    server.check_pending().unwrap();
+    expect_missing();
+    notify(
+        &mut server,
+        "textDocument/didChange",
+        &library,
+        "const Value: i32 = 2;\n",
+    );
+    for caller in [&first, &second] {
+        assert_eq!(hover(&server, caller), value("2"), "repair is pending");
+    }
+    server.check_pending().unwrap();
+    for caller in [&first, &second] {
+        assert_eq!(hover(&server, caller), value("2"), "recovered load");
+        let key = caller.parent().unwrap().parent().unwrap();
+        assert!(
+            server.checked[key]
+                .results
+                .reused()
+                .any(|file| Path::new(&file.path) == caller)
+        );
+    }
+    let cleared: Vec<_> = published().collect();
+    assert_eq!(cleared.len(), 3);
+    for publish in cleared {
+        assert_eq!(publish.uri, library_uri);
+        assert!(publish.diagnostics.is_empty());
+    }
 }
 
 /// Names outside bodies and members, each answering what it is and where:

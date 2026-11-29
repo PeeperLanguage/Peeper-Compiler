@@ -54,8 +54,8 @@ impl Server<'_> {
             return Response::new_ok(id, None::<()>);
         };
         // A change no check has seen yet: each program holding the file is
-        // loaded again with the open files, keeping what it can of its last
-        // check. Else the last checks hold the editor's text.
+        // loaded again with the open files, keeping what it can of the
+        // previous load. Otherwise use the latest loaded programs.
         let loaded: Vec<model::program::Program>;
         let programs: Vec<&model::program::Program> = if self.pending.is_empty() {
             (self.modules_of(&file))
@@ -64,9 +64,12 @@ impl Server<'_> {
         } else {
             loaded = (self.projects_holding(&file).into_iter())
                 .map(|(key, project)| {
-                    let checked = self.checked.get(&key);
-                    let previous = checked.and_then(|checked| checked.program.as_ref());
-                    project::load(&project, &self.open_files, previous)
+                    let load = self
+                        .checked
+                        .get(&key)
+                        .and_then(|checked| checked.program.as_ref())
+                        .map_or(project::Load::Fresh, project::Load::Reuse);
+                    project::load(&project, &self.open_files, load)
                 })
                 .collect();
             loaded.iter().collect()
@@ -103,10 +106,9 @@ impl Server<'_> {
         Response::new_ok(id, hover)
     }
 
-    /// The module read from `file` in each program last checked that holds
-    /// it, in the order of what it is kept by, with what that check keeps. A module
-    /// read from other text than the editor now has, before a check or after
-    /// one that could not load, is left out: its places are not the
+    /// The module read from `file` in each project's latest load, in project
+    /// key order, with its check state. Before a pending edit is loaded, an
+    /// old module with different text is left out: its places are not the
     /// editor's.
     pub(crate) fn modules_of<'a>(
         &'a self,

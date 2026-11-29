@@ -362,8 +362,11 @@ every module's names again is most of what remains (about 7 ms).
 
 `peeper lsp` (crate `lsp`, the only user of `lsp-server` and `lsp-types`)
 keeps the text of open files, which `project::load` reads before
-the disk, and one `compile::Results` per program. A change is checked 200 ms after the
-last keystroke; opening, saving and closing a file are checked at once.
+the disk. Each project keeps its latest loaded program for editor queries,
+including a load with import errors. Its last compile's `Results` are kept
+separately for the next successful load to reuse. A change is checked 200 ms
+after the last keystroke; opening, saving and closing a file are checked at
+once. Saving verifies closed dependencies on disk even when their stamps match.
 
 Go to definition and hover (owner's choice, 2026-10-18: the checker records
 names, not a second resolver). While checking a body, the checker appends a

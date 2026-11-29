@@ -78,11 +78,12 @@ impl<'m> Job<'m> {
         }
     }
 
-    /// The kept module, when the file is as it was when that module was
-    /// read: the same stamp.
-    pub(crate) fn same_on_disk(&self) -> Option<&'m Module> {
-        let same = |module: &&Module| self.stamp.is_some() && module.stamp == self.stamp;
-        self.kept.filter(same)
+    /// The kept module when its stamp matches and the load trusts stamps.
+    pub(crate) fn same_on_disk(&self, verify_disk: bool) -> Option<&'m Module> {
+        if verify_disk || self.stamp.is_none() {
+            return None;
+        }
+        self.kept.filter(|module| module.stamp == self.stamp)
     }
 }
 
@@ -94,18 +95,19 @@ const SETTLED: Duration = Duration::from_secs(2);
 /// Reads, parses and resolves the imports of one module, taking
 /// its text from `open_files` when it is open there. A file whose text is
 /// that of the job's kept module takes its tree, its entries and its
-/// names, and is not parsed again; one whose stamp is the same is not read
-/// either. A file that cannot be read, or is not UTF-8, gets an
+/// names, and is not parsed again; a matching stamp skips the read unless
+/// this load verifies disk text. A file that cannot be read, or is not UTF-8, gets an
 /// empty tree and one error.
 pub(crate) fn load_module(
     packages: &HashMap<String, PathBuf>,
     open_files: &HashMap<PathBuf, impl AsRef<str>>,
     job: Job,
     with_prelude: bool,
+    verify_disk: bool,
 ) -> Loaded {
     let path = path_text(&job.file);
     let kept = job.kept;
-    let same_on_disk = job.same_on_disk();
+    let same_on_disk = job.same_on_disk(verify_disk);
     let text = match open_files.get(&job.file) {
         // Copied: every worker shares the map, and a source file owns its text.
         Some(text) => Some(Ok(text.as_ref().as_bytes().to_vec())),

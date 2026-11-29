@@ -26,7 +26,7 @@ fn load(text: &str, imports: &[(&str, &str)]) -> model::program::Program {
             .iter()
             .map(|&(path, text)| (folder.join(path), text)),
     );
-    let program = project::load(&project, &open_files, None);
+    let program = project::load(&project, &open_files, project::Load::Fresh);
     assert!(program.checkable);
     program
 }

@@ -31,14 +31,14 @@ impl Server<'_> {
     /// Keeps the open files' text current and checks the program of the file
     /// the notification is about: at once for an opened, saved or closed file
     /// (a closed file's text is the disk's again), after `DEBOUNCE` for a
-    /// changed one. Other notifications, and documents that are not local
-    /// files, are ignored.
+    /// changed one. A save verifies the closed files on disk. Other
+    /// notifications, and documents that are not local files, are ignored.
     pub(crate) fn apply_notification(
         &mut self,
         notification: Notification,
     ) -> Result<(), BoxError> {
         let Notification { method, params } = notification;
-        let (file, debounce) = match method.as_str() {
+        let (file, verify_disk) = match method.as_str() {
             "textDocument/didOpen" => {
                 let params: DidOpenTextDocumentParams = serde_json::from_value(params)?;
                 let file = file_path(&params.text_document.uri);
@@ -53,20 +53,23 @@ impl Server<'_> {
             }
             "textDocument/didChange" => {
                 let mut params: DidChangeTextDocumentParams = serde_json::from_value(params)?;
-                let file = file_path(&params.text_document.uri);
-                // Full sync: each change holds the whole text; the last wins.
-                if let (Some(file), Some(change)) = (&file, params.content_changes.pop()) {
-                    let open = OpenFile {
-                        text: change.text,
-                        version: params.text_document.version,
-                    };
-                    self.open_files.insert(file.clone(), open);
+                if let Some(file) = file_path(&params.text_document.uri) {
+                    // Full sync: each change holds the whole text; the last wins.
+                    if let Some(change) = params.content_changes.pop() {
+                        let open = OpenFile {
+                            text: change.text,
+                            version: params.text_document.version,
+                        };
+                        self.open_files.insert(file.clone(), open);
+                    }
+                    self.pending.insert(file);
+                    self.deadline = Some(Instant::now() + DEBOUNCE);
                 }
-                (file, true)
+                return Ok(());
             }
             "textDocument/didSave" => {
                 let params: DidSaveTextDocumentParams = serde_json::from_value(params)?;
-                (file_path(&params.text_document.uri), false)
+                (file_path(&params.text_document.uri), true)
             }
             "textDocument/didClose" => {
                 let params: DidCloseTextDocumentParams = serde_json::from_value(params)?;
@@ -81,15 +84,10 @@ impl Server<'_> {
         let Some(file) = file else {
             return Ok(());
         };
-        if debounce {
-            self.pending.insert(file);
-            self.deadline = Some(Instant::now() + DEBOUNCE);
-            return Ok(());
-        }
         // Other pending files of its programs are still checked once more.
         self.pending.remove(&file);
         for (key, project) in self.projects_holding(&file) {
-            self.check(key, project, &file)?;
+            self.check(key, project, &file, verify_disk)?;
         }
         Ok(())
     }
@@ -104,19 +102,21 @@ impl Server<'_> {
             }
         }
         for (key, (project, file)) in programs {
-            self.check(key, project, &file)?;
+            self.check(key, project, &file, false)?;
         }
         Ok(())
     }
 
-    /// The projects to check after `file` changed: its own (`project_of`),
-    /// and each one whose program last checked holds it, as every program
-    /// holds a bundled library's module; once each, with its key.
+    /// The projects to check after `file` changed: its own (`project_of`)
+    /// and each one whose latest load holds it, including through a bundled
+    /// library; once each, with its key.
     pub(super) fn projects_holding(&self, file: &Path) -> Vec<(PathBuf, project::Project)> {
         let holding = (self.checked.iter())
             .filter(|(_, checked)| {
-                let program = checked.program.as_ref();
-                program.is_some_and(|program| program.module_of(file).is_some())
+                checked
+                    .program
+                    .as_ref()
+                    .is_some_and(|program| program.module_of(file).is_some())
             })
             .map(|(key, _)| key.as_path());
         let mut projects: Vec<(PathBuf, project::Project)> = std::iter::once(file)
@@ -155,10 +155,15 @@ impl Server<'_> {
         key: PathBuf,
         project: project::Project,
         file: &Path,
+        verify_disk: bool,
     ) -> Result<(), BoxError> {
-        let previous = (self.checked.get(&key)).and_then(|checked| checked.program.as_ref());
-        let program = project::load(&project, &self.open_files, previous);
         let mut checked = self.checked.remove(&key).unwrap_or_default();
+        let load = match (&checked.program, verify_disk) {
+            (None, _) => project::Load::Fresh,
+            (Some(previous), true) => project::Load::VerifyDisk(previous),
+            (Some(previous), false) => project::Load::Reuse(previous),
+        };
+        let program = project::load(&project, &self.open_files, load);
         // A program that cannot be checked keeps the last compile for the next.
         if program.checkable {
             let previous = std::mem::take(&mut checked.results);
@@ -173,9 +178,7 @@ impl Server<'_> {
         let (published, fix_all) = self.publish(all, &checked.published, file, &project.root)?;
         checked.published = published;
         checked.fix_all = fix_all;
-        if program.checkable {
-            checked.program = Some(program);
-        }
+        checked.program = Some(program);
         self.checked.insert(key, checked);
         Ok(())
     }

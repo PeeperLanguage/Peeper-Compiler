@@ -46,7 +46,7 @@ fn load(modules: &[(&str, &str)]) -> model::program::Program {
         root: PathBuf::from("/peeper-build-test"),
         name: "app".to_string(),
     };
-    let program = project::load(&project, &open_files, None);
+    let program = project::load(&project, &open_files, project::Load::Fresh);
     let reported: Vec<&str> = program
         .diagnostics
         .iter()
@@ -1829,7 +1829,7 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
         let folder = projects.join(&program.name);
         program.write_project(&folder);
         let project = project::find(&folder, &libraries).unwrap();
-        let first = project::load(&project, &none, None);
+        let first = project::load(&project, &none, project::Load::Fresh);
         for (file, _) in &program.sources {
             let path = project::canonical_path(&folder.join("src").join(file)).unwrap();
             let Some(module) =
@@ -1867,7 +1867,7 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
             ));
             for edited_text in texts {
                 let open = HashMap::from([(path.clone(), edited_text)]);
-                let edited = project::load(&project, &open, Some(&first));
+                let edited = project::load(&project, &open, project::Load::Reuse(&first));
                 let reused = compile(&edited, compile(&first, Results::default()));
                 let fresh = compile(&edited, Results::default());
                 let name = &program.name;

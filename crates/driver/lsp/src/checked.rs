@@ -10,10 +10,10 @@ use lsp_types::CodeAction;
 /// What the server keeps of a program between checks.
 #[derive(Default)]
 pub(crate) struct Checked {
-    pub(crate) results: compile::Results, // reused by the next compile
+    pub(crate) results: compile::Results, // last compile, kept across failed loads for reuse
     pub(crate) published: HashSet<PathBuf>, // the files last given diagnostics
-    /// The program as last checked, whose trees the next load keeps while
-    /// their text is the same; definition and hover check it.
+    /// Latest load, even if uncheckable. Requests use this graph, and the
+    /// next load keeps its trees where the text is unchanged.
     pub(crate) program: Option<model::program::Program>,
     pub(crate) fix_all: HashMap<PathBuf, CodeAction>, // each file's sure fixes, as of the last check
 }

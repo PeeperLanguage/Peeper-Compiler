@@ -141,13 +141,14 @@ phases follow the same rule: a phase returns its diagnostics with its result.
 
 Each compile loads the whole program again, taking an open file's text from
 the editor, but `project::load` keeps what it can of the load before. A file
-whose text is the same keeps its syntax tree, entries and names. A file on
-disk whose size and change time (`FileStamp`) are the same is not read at
-all; a stamp is kept only once the change time is two seconds old, since a
-filesystem may keep the time to the second only, and a write within the same
-tick would leave it as it was. A compile then reuses the check: a module whose
-text, and what its check read of other modules, are unchanged keeps its
-diagnostics and is not checked again (`Checker::reuse`; "Reuse between
+whose text is the same keeps its syntax tree, entries and names. Ordinary
+editor loads can skip a disk read when a closed file's size and modification
+time (`FileStamp`) match. A stamp is kept only once the modification time
+is two seconds old, since a filesystem may round it to the second. An
+explicit save checks closed files' bytes even when their stamps match, and
+still reuses syntax trees for unchanged text. A compile then reuses the
+check of a module whose text and reads of other modules are unchanged. It
+keeps the module's diagnostics without checking again (`Checker::reuse`; "Reuse between
 compiles and the language server" in [`ir-design.md`](ir-design.md)).
 
 ## Later phases (contract only)

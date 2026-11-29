@@ -247,6 +247,13 @@ pub fn library_packages(
     Ok(found)
 }
 
+/// How a load may reuse the preceding program of the same project.
+pub enum Load<'a> {
+    Fresh,
+    Reuse(&'a Program),      // trust matching settled stamps for closed files
+    VerifyDisk(&'a Program), // read closed files even when their stamps match
+}
+
 /// Reads `project`'s entry, or each source file of a library, and every
 /// module they import, directly or not. Files
 /// are read and parsed by a pool of worker threads, or by this thread on wasm,
@@ -260,13 +267,18 @@ pub fn library_packages(
 /// Each `.peep` file of a package in it is loaded too, imported or not, so an
 /// editor checks the file it has open.
 ///
-/// A file still holding the text it had in `previous`, a load of the same
-/// project, takes its tree from there instead of being parsed again.
+/// A file still holding the text it had in the preceding program takes its
+/// tree from there instead of being parsed again.
 pub fn load(
     project: &Project,
     open_files: &HashMap<PathBuf, impl AsRef<str> + Sync>,
-    previous: Option<&Program>,
+    load: Load<'_>,
 ) -> Program {
+    let (previous, verify_disk) = match load {
+        Load::Fresh => (None, false),
+        Load::Reuse(previous) => (Some(previous), false),
+        Load::VerifyDisk(previous) => (Some(previous), true),
+    };
     let with_prelude = file_of(&project.packages, PRELUDE_PATH)
         .is_some_and(|file| file.is_file() || open_files.contains_key(&file));
     let workers = if cfg!(target_family = "wasm") {
@@ -333,7 +345,13 @@ pub fn load(
                     // A panic goes to the main thread, which would
                     // otherwise wait for this module forever.
                     let loaded = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                        load_module(&project.packages, open_files, job, with_prelude)
+                        load_module(
+                            &project.packages,
+                            open_files,
+                            job,
+                            with_prelude,
+                            verify_disk,
+                        )
                     }));
                     _ = send_module.send(loaded);
                 }
@@ -367,7 +385,7 @@ pub fn load(
         // Each path enters `seen` once, and `modules` when it is loaded.
         loop {
             for job in found.drain(..) {
-                if workers == 0 || job.same_on_disk().is_some() {
+                if workers == 0 || job.same_on_disk(verify_disk).is_some() {
                     here.push(job);
                 } else {
                     _ = send_job.send(job);
@@ -381,7 +399,13 @@ pub fn load(
                 break;
             }
             let loaded = if let Some(job) = here.pop() {
-                load_module(&project.packages, open_files, job, with_prelude)
+                load_module(
+                    &project.packages,
+                    open_files,
+                    job,
+                    with_prelude,
+                    verify_disk,
+                )
             } else {
                 // This thread holds `send_module`, so a receive always ends.
                 let loaded = done.recv().expect("this thread holds a sender");
