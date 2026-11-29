@@ -107,9 +107,6 @@ The next steps of the other work in progress:
   real program and the owner's go. A constant may use an address but not read
   it (`docs/ir-design.md`). Seen again on 2026-11-23: a constant cannot hold
   an array.
-- **Compound assignment:** `+=` and the other `op=` forms are not supported
-  (seen 2026-11-23). When added, lower the target's place after the value, as
-  `=` does, so a call in the value cannot change a slice checked in the target.
 - **Unit and never types** (owner, 2026-11-23): both are needed. Today a
   function with no result gives the built-in `void`
   (`semantic_types/builtin.rs`), and there is no never type for `panic`,

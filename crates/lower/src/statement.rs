@@ -107,12 +107,28 @@ impl Lowering<'_> {
                     self.declare(declared);
                     return Some(());
                 }
-                thir::Stmt::Assign { target, value } => {
-                    let ty = self.types.real(self.thir.exprs[value].ty);
+                thir::Stmt::Assign { target, op, value } => {
+                    let right_type = self.types.real(self.thir.exprs[value].ty);
                     let value = self.lower_expr(value)?;
                     // The value is read before the target's code runs.
-                    let value = self.settled(value, ty, self.thir.has_call(target), span);
+                    let value = self.settled(value, right_type, self.thir.has_call(target), span);
                     let place = self.place_of(target)?;
+                    let (ty, value) = if let Some(op) = op {
+                        let left_type = self.types.real(self.thir.exprs[target].ty);
+                        let left =
+                            self.read(place.clone(), left_type, self.thir.exprs.span(target));
+                        let result = self.binary(
+                            op,
+                            left_type,
+                            right_type,
+                            left.register(),
+                            value.register(),
+                            span,
+                        );
+                        (left_type, Value::Register(result))
+                    } else {
+                        (right_type, value)
+                    };
                     self.put(place, value, ty, span);
                 }
                 thir::Stmt::Expression(value) => {

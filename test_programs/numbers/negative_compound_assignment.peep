@@ -1,0 +1,49 @@
+//@ library
+
+const Fixed = 1;
+
+fn Constant() {
+    Fixed += 1; //~ error[T0018]: cannot assign to constant `Fixed`
+}
+
+fn Immutable() {
+    let x = 1;
+    x *= 2; //~ error[T0007]: cannot assign to immutable `x`
+}
+
+fn Shared(x: &i32) {
+    x.* -= 1; //~ error[T0007]: cannot assign to `x.*` through shared reference `x`
+}
+
+fn Unset() {
+    let mut x: i32;
+    x += 1; //~ error[T0039]: `x` is used before it is set
+}
+
+fn Loan() {
+    let mut x = 1;
+    let p = &x;
+    x += 1; //~ error[T0037]: `x` is changed while a reference to it is still in use
+    println(p.*);
+}
+
+fn BadType() {
+    let mut x = 1;
+    x += true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+}
+
+fn BadOperator() {
+    let mut x = true;
+    x += true; //~ error[T0004]: operator `+` cannot be applied to `bool`
+}
+
+fn Zero() {
+    let mut x = 1;
+    x /= 0; //~ error[T0004]: division by zero
+}
+
+fn PlainInitialization() -> i32 {
+    let x: i32;
+    x = 1;
+    return x;
+}

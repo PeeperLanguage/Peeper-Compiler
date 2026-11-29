@@ -471,7 +471,7 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                 ast::Stmt::Panic(message) => self.check_panic(message)?,
                 ast::Stmt::Match { .. } => crate::concepts::enums::check_match(self, span)?,
                 ast::Stmt::Expression(value) => Stmt::Expression(self.add_expr(value, None)),
-                ast::Stmt::Assign { target, value } => self.assign(target, value)?,
+                ast::Stmt::Assign { target, op, value } => self.assign(target, op, value, span)?,
                 ast::Stmt::If {
                     condition,
                     then,

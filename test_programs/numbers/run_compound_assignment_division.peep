@@ -1,0 +1,13 @@
+//@ run
+//@ exit-code: 101
+
+fn Divide(x: i32, by: i32) -> i32 {
+    let mut n = x;
+    n /= by;
+    return n;
+}
+
+fn main() {
+    println(Divide(8, 2));
+    Divide(8, 0);
+}

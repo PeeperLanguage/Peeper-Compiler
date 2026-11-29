@@ -530,6 +530,12 @@ has a call, lowering lends the checked slice, shared, at its check, and a
 `hold` of that loan after the last part keeps it in use: the call's `&mut s`
 in `s[2][Repoint(&mut s, &short[..])]` is then a loan error (owner,
 2026-11-23). A `hold` runs no code; an index with no later call gets none.
+
+Assignment evaluates its right-hand side before taking the destination.
+Arithmetic compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) then reads the
+old value and writes the result using the same place. Destination expressions
+and bounds checks run once; the read must see an already initialized value.
+
 `&place` and
 `&mut place` are a `borrow` of the place, its address. The checker also makes
 the spec's reborrow explicit: a `&mut` in a variable passed to a call becomes a

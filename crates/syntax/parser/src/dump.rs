@@ -412,9 +412,9 @@ impl<'t> Dumper<'t> {
                 ("match statement", None, nested)
             }
             Stmt::Expression(e) => ("expression statement", None, vec![Item::Expr(e)]),
-            Stmt::Assign { target, value } => (
+            Stmt::Assign { target, op, value } => (
                 "assign statement",
-                None,
+                op.map(|op| op.symbol()),
                 vec![Item::Expr(target), Item::Expr(value)],
             ),
             Stmt::Destructure { pattern, value } => (
