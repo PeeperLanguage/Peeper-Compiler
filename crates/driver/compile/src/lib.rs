@@ -43,9 +43,19 @@ pub struct Results {
 }
 
 impl Results {
-    /// Every diagnostic, module by module in the program's order.
+    /// Every diagnostic, module by module in the program's order, but one
+    /// that a module before reports: a copy of another module's function
+    /// finds again what that function's own body reports there.
     pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
-        self.modules.iter().flat_map(|module| &module.diagnostics)
+        let modules = self.modules.iter().enumerate();
+        modules.flat_map(move |(index, module)| {
+            let reported = move |diagnostic: &Diagnostic| {
+                let earlier = self.modules[..index].iter();
+                let mut earlier = earlier.flat_map(|module| &module.diagnostics);
+                earlier.any(|earlier| earlier.reports_same(diagnostic))
+            };
+            (module.diagnostics.iter()).filter(move |diagnostic| !reported(diagnostic))
+        })
     }
 
     /// The entry module's `main` and whether it returns the program's exit

@@ -199,12 +199,14 @@ impl Diagnostic {
 
     /// Whether it reports what `other` does: the same code and message at
     /// the same primary place. A function's copies each find again what
-    /// its text has wrong whatever its types are.
+    /// its text has wrong whatever its types are. A place is a file's path,
+    /// not its loaded text: one kept from an earlier compile points into
+    /// the file as that compile loaded it.
     pub fn reports_same(&self, other: &Diagnostic) -> bool {
-        let place = |diagnostic: &Diagnostic| {
-            let label = diagnostic.labels.first();
-            label.map(|label| (Arc::as_ptr(&label.file), label.span))
-        };
+        fn place(diagnostic: &Diagnostic) -> Option<(&str, Span)> {
+            let label = diagnostic.labels.first()?;
+            Some((label.file.path.as_str(), label.span))
+        }
         self.code == other.code && self.message == other.message && place(self) == place(other)
     }
 
