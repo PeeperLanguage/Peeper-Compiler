@@ -73,8 +73,8 @@ impl Checker<'_> {
     /// Takes `previous`, the check of `module` in a compile before, in place
     /// of this compile's, when it still holds: the module's text is the
     /// same, each of its reads finds the fingerprint it found, and the
-    /// modules whose bodies its constants ran and whose files its
-    /// diagnostics point into are reused. Its type table comes too when
+    /// modules whose bodies its const expressions depend on and whose files
+    /// its diagnostics point into are reused. Its type table comes too when
     /// `table_kept`: while it and every module before it have the places
     /// they had then, by which the table names modules and declarations.
     /// Gives whether it did. Asked once each module before it is done.
@@ -100,8 +100,8 @@ impl Checker<'_> {
                         .all(|(key, fingerprint)| checks.summary.get(key) == fingerprint.as_ref())
             })
         });
-        // A constant's value depends on the bodies it ran, and a diagnostic
-        // on the text of each file it points into.
+        // Const checking and evaluation depend on callee bodies, and each
+        // diagnostic depends on the text of the files it points into.
         let reused = |path: &String| {
             *path == file.path
                 || place(path).is_some_and(|place| self.module_checks[place.index()].reused)
@@ -111,7 +111,7 @@ impl Checker<'_> {
             let labels = diagnostic.labels.iter().map(|label| &label.file);
             labels.chain(fixes.map(|fix| &fix.file))
         });
-        let others_reused = (previous.ran_modules.iter())
+        let others_reused = (previous.const_body_dependencies.iter())
             .chain(pointed.map(|file| &file.path))
             .all(reused);
         if !reads_unchanged || !others_reused {

@@ -159,7 +159,9 @@ fn limbs(value: &Value) -> Vec<u64> {
         Value::Bool(value) => vec![u64::from(*value)],
         Value::Integer(limbs) => limbs.as_slice().to_vec(),
         Value::Float(bits) => vec![*bits],
-        Value::Bytes(_) | Value::Null => unreachable!("no operation gives a string or a pointer"),
+        Value::Bytes(_) | Value::Null | Value::Aggregate(_) => {
+            unreachable!("this test only evaluates numeric operations")
+        }
     }
 }
 

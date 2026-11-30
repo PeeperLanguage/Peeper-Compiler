@@ -1,0 +1,20 @@
+struct Counter { value: i8 }
+
+struct Packet {
+    flag: bool,
+    count: usize,
+    wide: i64,
+    nested: [2]Counter,
+    text: &str,
+    raw: rawptr,
+}
+
+const Items = [2]i32{1, 2};
+const PacketValue = Packet::{
+    text = "ok",
+    raw = none,
+    count = 4294967295,
+    flag = true,
+    nested = [2]Counter{Counter::{ value = 9 }, Counter::{ value = 12 }},
+    wide = 65536,
+};

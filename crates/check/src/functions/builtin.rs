@@ -52,7 +52,7 @@ pub(crate) fn type_fact(name: &str) -> Option<TypeFact> {
 
 impl Checker<'_> {
     /// What the `#[builtin]` function `function`, a copy for the type it
-    /// is given, answers when its call at `span` runs (`evaluate_call`): the
+    /// is given, answers at `span`: the
     /// fact of that type its name asks for. `None` for a type the fact is
     /// not of, reported.
     pub(crate) fn builtin_value(

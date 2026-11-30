@@ -15,7 +15,6 @@ use crate::Loop;
 use crate::Lowering;
 use crate::Value;
 use crate::expression;
-use crate::slot_of;
 
 /// A range's walk: the five fields of a range value (`range_fields`). Its
 /// values are `start`, then each `delta` more than the one before,
@@ -477,14 +476,12 @@ impl Lowering<'_> {
         };
         let delta = |lowering: &mut Self, up: bool| match known(step, step_integer.bits) {
             Some(step) => {
-                let delta = if up {
-                    bigint::extend(step_integer.bits, step_integer.signed, &step, integer.bits)
+                let step = if up {
+                    step
                 } else {
-                    let step =
-                        bigint::extend(step_integer.bits, step_integer.signed, &step, integer.bits);
                     bigint::negate(integer.bits, &step)
                 };
-                lowering.integer_operand(integer, &Limbs::new(integer.bits, delta.as_slice()), span)
+                lowering.integer_operand(integer, &step, span)
             }
             None if up => lowering.convert_integer(step, step_integer, integer, span),
             None => {
@@ -625,7 +622,7 @@ impl Lowering<'_> {
         let counter = self.register_slot(class, range_span);
         let left = self.register_slot(size_class, range_span);
         let going = self.register_slot(mir::Class::I8, range_span);
-        let index_slot = index.map(slot_of);
+        let index_slot = index.map(|index| self.slot_of(index));
         let passes_class = index.map(|index| {
             let passes_type = self.thir.variables[index].ty;
             self.class(self.types.real(passes_type))
@@ -660,7 +657,7 @@ impl Lowering<'_> {
         let left_now = self.load(size_class, mir::Place::whole(left), range_span);
         let declared = self.declared.len(); // the pass's variables, then its body's
         if let Some(value) = value {
-            let slot = slot_of(value);
+            let slot = self.slot_of(value);
             let value_span = self.mir.slots.span(slot);
             self.store(class, mir::Place::whole(slot), counter_now, value_span);
             self.declare(slot);
@@ -765,7 +762,7 @@ impl Lowering<'_> {
         let Some(mutable) = self.types[ty].borrows() else {
             unreachable!("a slice's type is a slice")
         };
-        let mut place = self.place_of(array)?;
+        let mut place = self.place_of(array, false)?;
         let viewed = self.types.real(self.thir.exprs[array].ty);
         let mut lent = None;
         let (element, length) = match &self.types[viewed] {

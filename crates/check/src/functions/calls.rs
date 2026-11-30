@@ -116,7 +116,7 @@ impl builder::ThirBuilder<'_, '_> {
         // The places among the written arguments of what a copy is for.
         let mut const_places = Vec::new();
         // The written arguments checked to find a type parameter, by place.
-        let mut checked_early: Vec<Option<thir::Expr>> = Vec::new();
+        let mut checked_early = Vec::new();
         let type_parameters = match found {
             Some((Callee::Function(function), _)) => {
                 model::program::entry(self.checker.modules, function.definition)
@@ -262,7 +262,7 @@ impl builder::ThirBuilder<'_, '_> {
             && model::program::entry(self.checker.modules, function.definition).is_builtin()
         {
             // Its answer is known now, wherever the call is.
-            let Some(value) = self.checker.evaluate_call(function, &[], span) else {
+            let Some(value) = self.checker.builtin_value(function, span) else {
                 return thir::Expr::INVALID; // reported
             };
             let ty = match value {
@@ -272,43 +272,20 @@ impl builder::ThirBuilder<'_, '_> {
             let kind = thir::ExprKind::Constant(value);
             return thir::Expr { ty, kind };
         }
-        let arguments = self.body.children.lists.add(&checked);
-        // In a constant's value, a call on constants runs now.
-        let constant_arguments = || {
-            let values = self.body.children.lists.items(arguments).map(|argument| {
-                match &self.body.exprs[argument].kind {
-                    thir::ExprKind::Constant(value) => Some(value.clone()),
-                    _ => None,
-                }
-            });
-            values.collect::<Option<Vec<constant::Value>>>()
-        };
+
         if !runs_now && self.in_constant {
             return thir::Expr {
                 ty: result,
                 kind: thir::ExprKind::Undecided,
             };
         }
-        if let Callee::Function(function) = callee
-            && runs_now
-            && self.in_constant
-            && result != semantic_types::TypeId::VOID
-            && let Some(values) = constant_arguments()
-        {
-            return match self.checker.evaluate_call(function, &values, span) {
-                Some(value) => thir::Expr {
-                    ty: result,
-                    kind: thir::ExprKind::Constant(value),
-                },
-                None => thir::Expr::INVALID,
-            };
-        }
+
         thir::Expr {
             ty: result,
             kind: thir::ExprKind::Call {
                 callee,
                 signature,
-                arguments,
+                arguments: self.body.children.lists.add(&checked),
             },
         }
     }

@@ -150,24 +150,13 @@ fn unknown(given: i32) -> i32 { //~ label: `given` gets its value only when the 
     const L = later + 1; //~ error[T0004]: the value of a constant must be known at compile time
     return K + L;
 }
-// A known value a constant has no form for is told apart from those.
-struct Pair {
-    a: i32,
-    b: i32,
+
+fn yes() -> bool { return true; }
+fn reached_capture(given: bool) -> bool { //~ label: `given` gets its value only when the program runs
+    const Bad = yes() && given; //~ error[T0004]: the value of a constant must be known at compile time
+    return Bad;
 }
-fn pair() -> Pair {
-    return Pair::{ a = 1, b = 2 };
-}
-fn numbers() -> [2]i32 {
-    return [2]i32{1, 2}; //~ label: a constant cannot hold an array
-}
-fn span() -> range[i32] {
-    return 0..2; //~ label: a constant cannot hold a range
-}
-const PAIR = pair(); //~ error[T0044]: this call cannot be evaluated at compile time
-const NUMBERS = numbers(); //~ error[T0044]: this call cannot be evaluated at compile time
-const SPAN = span(); //~ error[T0044]: this call cannot be evaluated at compile time
-const LITERAL: Pair = Pair::{ a = 1, b = 2 }; //~ error[T0004]: a constant cannot hold a struct
+
 // What holds up a constant is named, not a value it has no need to read: an
 // array's `len` is known from its type.
 fn named(after_len: i32) -> i32 { //~ label: `after_len` gets its value only when the program runs
@@ -175,8 +164,8 @@ fn named(after_len: i32) -> i32 { //~ label: `after_len` gets its value only whe
     const M = double(held.len as i32) + double(after_len); //~ error[T0004]: the value of a constant must be known at compile time
     return M;
 }
-// All its values are known, so it is not told that one is not.
-const PICKED = [1]i32{double(2)}[0]; //~ error[T0004]: this value cannot be worked out at compile time
+// A known scalar result can be folded inside an array literal.
+const PICKED = [1]i32{double(2)}[0];
 // Rust refuses this too: all its uses would share one value.
 const LENT_MUTABLY = &mut 5; //~ error[T0004]: a constant cannot hold a mutable reference, as all its uses would share one value
 // An address can be used, but only the running program knows one, so what
@@ -186,9 +175,10 @@ fn same_pointer(p: *i32) -> *i32 {
 }
 fn gives_pointer() -> *i32 {
     let mut n = 1;
-    return same_pointer(@n); //~ label: an address is known only when the program runs
+    return same_pointer(@n);
 }
 const POINTER = gives_pointer(); //~ error[T0044]: this call cannot be evaluated at compile time
+//~ label: an address is known only when the program runs
 fn compares_addresses() -> bool {
     let mut a = 1;
     let mut b = 2;

@@ -1,7 +1,14 @@
 //! Constant values, as the MIR and a compile-time run hold them; a
 //! constant with its type is `semantic_types::Constant`.
 
+use std::sync::Arc;
+
 use bigint::Limbs;
+
+/// Limits for the expanded payload, independent of its layout in memory.
+pub const MAX_AGGREGATE_DEPTH: usize = 129;
+pub const AGGREGATE_BUDGET: usize = 16 << 20;
+pub const AGGREGATE_VALUE_COST: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Value {
@@ -17,6 +24,9 @@ pub enum Value {
     Bytes(Box<[u8]>),
     /// The null address: `none` as a raw pointer.
     Null,
+    /// The array elements or struct/range fields in layout order. Their
+    /// types come from the enclosing constant's type, not this payload.
+    Aggregate(Arc<[Value]>),
 }
 
 /// The bits of an integer in full: decimal when they fit one limb, else hex

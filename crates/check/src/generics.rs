@@ -11,6 +11,7 @@ use model::Callee;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
+use model::constant::Value;
 use model::entries;
 use model::semantic_types;
 use model::thir;
@@ -225,7 +226,7 @@ impl builder::ThirBuilder<'_, '_> {
                     continue;
                 }
                 let checked = if kind == entries::ParameterKind::Constant {
-                    self.check_in_constant(arguments[place], None)
+                    self.check_in_constant(|builder| builder.check_expr(arguments[place], None))
                 } else {
                     self.check_expr(arguments[place], None)
                 };
@@ -307,10 +308,23 @@ impl builder::ThirBuilder<'_, '_> {
                 .substitute(value_type, definition, before);
             let checked = match checked_early.get_mut(place).and_then(Option::take) {
                 Some(checked) => self.require(checked, argument, ty),
-                None => self.check_in_constant(argument, Some(ty)),
+                None => self.check_in_constant(|builder| builder.check_required(argument, ty)),
             };
             let written = self.checker.module().ast.exprs.span(argument);
-            let value = self.known_constant(checked, written);
+            let value = match self.known_constant(checked, written) {
+                Some(semantic_types::CheckedConstant::Known(semantic_types::Constant {
+                    value: Value::Aggregate(_),
+                    ..
+                })) => {
+                    self.checker.error(
+                        diagnostics::INVALID_OPERATION,
+                        "aggregate values are not supported as `const` arguments yet",
+                        written,
+                    );
+                    None
+                }
+                value => value,
+            };
             // One each copy gives makes the arguments open: no copy is made.
             if let Some(constant) = value {
                 given.push(semantic_types::ConstArgument::Value(constant));

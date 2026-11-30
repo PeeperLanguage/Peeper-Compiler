@@ -79,13 +79,14 @@ pub(crate) fn check_array_literal(
         }
     };
     let entries = tree.children.lists.items(entries);
-    let (parts, count) = builder.check_entries(entries, element, None);
+    let (parts, count) = builder.check_entries(entries, element, None, length.is_none());
     let Some(count) = count.filter(|_| element != semantic_types::TypeId::INVALID) else {
         return thir::Expr::INVALID;
     };
     let Some(ty) = builder.array_literal_type(written, element, length, count, span) else {
         return thir::Expr::INVALID;
     };
+
     thir::Expr {
         ty,
         kind: thir::ExprKind::ArrayLiteral(builder.body.children.lists.add(&parts)),
@@ -167,30 +168,38 @@ pub(crate) fn check_element(
         return thir::Expr::INVALID;
     };
     // A negative constant, or one past `u64`, is outside every slice.
-    if let thir::ExprKind::Constant(Value::Integer(value)) = &builder.body.exprs[index].kind
-        && bigint::to_u64(integer.bits, integer.signed, value)
-            .is_none_or(|at| length.is_some_and(|length| at >= length))
+    if let thir::ExprKind::Constant(Value::Integer(value)) = &builder.body.exprs[index].kind {
+        let position = bigint::to_u64(integer.bits, integer.signed, value);
+        if position.is_none_or(|at| length.is_some_and(|length| at >= length)) {
+            let index_span = builder.body.exprs.span(index);
+            let written = builder.checker.module().ast.file.slice(index_span);
+            let viewed = builder.checker.type_text(ty);
+            let message = match length {
+                Some(length) => {
+                    format!("index `{written}` is outside `{viewed}`, whose length is {length}")
+                }
+                None => format!("index `{written}` is outside every `{viewed}`"),
+            };
+            builder
+                .checker
+                .error(diagnostics::INVALID_OPERATION, message, index_span);
+            return thir::Expr::INVALID;
+        }
+    }
+    let kind = thir::ExprKind::Index { array, index };
+    let (start, _) = builder.place_root(array);
+    // A known projection read needs no parent storage. A borrow still calls `make_place`.
+    if !matches!(
+        builder.body.exprs[start].kind,
+        thir::ExprKind::Constant(Value::Aggregate(_))
+    ) || builder
+        .body
+        .constant_value(&kind, &builder.checker.types)
+        .is_none()
     {
-        let index_span = builder.body.exprs.span(index);
-        let written = builder.checker.module().ast.file.slice(index_span);
-        let viewed = builder.checker.type_text(ty);
-        let message = match length {
-            Some(length) => {
-                format!("index `{written}` is outside `{viewed}`, whose length is {length}")
-            }
-            None => format!("index `{written}` is outside every `{viewed}`"),
-        };
-        builder
-            .checker
-            .error(diagnostics::INVALID_OPERATION, message, index_span);
-        return thir::Expr::INVALID;
+        builder.place_variable(start);
     }
-    // An element is read through the array's address, so from a place.
-    builder.make_place(array);
-    thir::Expr {
-        ty: element,
-        kind: thir::ExprKind::Index { array, index },
-    }
+    thir::Expr { ty: element, kind }
 }
 
 #[cfg(test)]
@@ -222,6 +231,15 @@ mod tests {
             bodies,
             ["    let b.1 = [4]i32{ 1:i32, (a.0)..., 4:i32 }\n    let c.2 = invalid\n"]
         );
+    }
+
+    #[test]
+    fn a_constant_index_reads_a_value_without_a_temporary() {
+        let (bodies, reported) = testing::bodies(
+            "fn f() { const a = [2]i32{1, 2}; const last = a[1]; let kept = last; }",
+        );
+        assert!(reported.is_empty(), "{reported:?}");
+        assert_eq!(bodies, ["    let kept.0 = 2:i32\n"]);
     }
 
     /// A temporary is stored where it is computed, and each one a `let`'s

@@ -1,10 +1,23 @@
 struct Point { x: i32, y: i32 }
+struct Borrowed { value: &i32 }
 
-// A struct value is not folded, so a constant cannot hold one; the
-// declared type must still be the struct's, so no type mismatch is reported.
-const Origin: Point = Point::{ x = 0, y = 0 }; //~ error[T0004]: a constant cannot hold a struct
+const Origin = Point::{ y = 0, x = 0 };
+const View = Borrowed::{ value = &5 }; //~ error[T0004]: an address is known only when the program runs
+const Points = [1]Point{Origin};
+const Outside = Points[1]; //~ error[T0004]: index `1` is outside `[1]Point`, whose length is 1
+
+fn runtime(value: i32) -> i32 {
+    const point: Point = .{ x = value, y = 0 }; //~ error[T0004]: the value of a constant must be known at compile time
+    return point.x;
+}
+
+fn runtime_projection() -> i32 {
+    Points[0].x = 2; //~ error[T0007]: cannot assign to a temporary value
+    let address = @Points[0].x; //~ error[T0004]: cannot take address of a temporary value
+    return Points[2].x; //~ error[T0004]: index `2` is outside `[1]Point`, whose length is 1
+}
 
 fn main() -> i32 {
-    const corner: Point = Point::{ x = 1, y = 1 }; //~ error[T0004]: a constant cannot hold a struct
-    return 0;
+    const result = Points[0].x;
+    return result;
 }

@@ -61,6 +61,6 @@ fn shared_only(p: Pair) -> &mut i32 in p { //~ error[T0016]: a `&mut` result can
 // Nothing to borrow from.
 fn made() -> Pair {} //~ error[T0016]: a result holding references needs a parameter that holds one
 
-const Held = Pair::{ first = &1, second = &2 }; //~ error[T0004]: a constant cannot hold a struct
+const Held = Pair::{ first = &1, second = &2 }; //~ error[T0004]: an address is known only when the program runs
 
 fn main() {}

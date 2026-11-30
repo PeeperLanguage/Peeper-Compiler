@@ -106,18 +106,18 @@ impl builder::ThirBuilder<'_, '_> {
         }?;
         match symbol {
             thir::Symbol::Function(_) => {
-                let outer = std::mem::replace(&mut self.in_constant, true);
-                let found = self.function_called(Some(symbol), bound_span);
-                let checked = self.call_found(
-                    found,
-                    None,
-                    written_owner,
-                    bound_span,
-                    List::EMPTY,
-                    &given,
-                    span,
-                );
-                self.in_constant = outer;
+                let checked = self.check_in_constant(|builder| {
+                    let found = builder.function_called(Some(symbol), bound_span);
+                    builder.call_found(
+                        found,
+                        None,
+                        written_owner,
+                        bound_span,
+                        List::EMPTY,
+                        &given,
+                        span,
+                    )
+                });
                 if checked.ty == semantic_types::TypeId::INVALID {
                     return None; // reported
                 }

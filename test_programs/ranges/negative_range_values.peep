@@ -1,7 +1,7 @@
 // A range holds integers, and its type names them: `range[T]`. Only `range`
 // takes a type in brackets. A spread of a range that is not written in place
-// has no length the checker can count, a range does not print, and a range
-// value cannot be made at compile time, as an array cannot.
+// has no length the checker can count in runtime code unless it is known,
+// and a range does not print.
 #[extern("walk")]
 fn walk(r: range[i32]); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
 
@@ -14,11 +14,6 @@ fn unknown(r: range[Nope]) {} //~ error[T0002]: unknown type `Nope`
 
 fn bracketed(n: i32[u8]) {} //~ error[P0011]: `i32` takes no type in brackets
 
-fn first(r: range[i32]) -> i32 {
-    return 0;
-}
-
-const FIRST = first(0..3); //~ error[T0004]: this value cannot be worked out at compile time
 
 fn main() {
     let r = 0..3;

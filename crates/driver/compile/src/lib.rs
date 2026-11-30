@@ -141,6 +141,9 @@ pub fn interpret(
             PANIC_EXIT_CODE as u8
         }
         Err(Failure::NoMir { .. }) => unreachable!("each function of a checked program has MIR"),
+        Err(Failure::RuntimeVariable { .. }) => {
+            unreachable!("only compile-time entries can have unavailable captures")
+        }
     };
     let interpreted = Interpreted { output, exit_code };
     (results, Some(interpreted))

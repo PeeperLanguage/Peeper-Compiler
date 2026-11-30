@@ -113,6 +113,7 @@ impl ThirBuilder<'_, '_> {
         entries: impl Iterator<Item = Id<ast::Expr>>,
         element: TypeId,
         alone_in: Option<TypeId>,
+        infer_length: bool,
     ) -> (Vec<NonZeroU32>, Option<EntryCount>) {
         let tree = &self.checker.module().ast;
         let hint = (element != TypeId::INVALID).then_some(element);
@@ -120,8 +121,10 @@ impl ThirBuilder<'_, '_> {
         let mut total = Some(EntryCount::known(0));
         for entry in entries {
             let (part, count) = if let ast::Expr::Spread(values) = tree.exprs[entry] {
+                let demand = infer_length && self.in_constant;
                 let spread = self.add_spread(tree.unparenthesized(values), element);
-                let Some(checked) = self.count_spread(spread, element, tree.exprs.span(entry))
+                let Some(checked) =
+                    self.count_spread(spread, element, tree.exprs.span(entry), demand)
                 else {
                     total = None;
                     continue;
@@ -256,7 +259,7 @@ impl ThirBuilder<'_, '_> {
                 self.body.exprs[spread] = self.require(slice, written, parameter);
                 return spread;
             }
-            match self.count_spread(spread, element, tree.exprs.span(written)) {
+            match self.count_spread(spread, element, tree.exprs.span(written), false) {
                 Some((
                     _,
                     EntryCount {
@@ -273,7 +276,7 @@ impl ThirBuilder<'_, '_> {
             }
         } else {
             let alone_in = (values.len() == 1).then_some(parameter);
-            self.check_entries(values.iter().copied(), element, alone_in)
+            self.check_entries(values.iter().copied(), element, alone_in, false)
         };
         let Some(count) = count.filter(|_| element != TypeId::INVALID) else {
             return self.body.add(Expr::INVALID, span);
@@ -374,6 +377,7 @@ impl ThirBuilder<'_, '_> {
         spread: Id<Expr>,
         element: TypeId,
         entry: Span,
+        demand: bool,
     ) -> Option<(Id<Expr>, EntryCount)> {
         let span = self.body.exprs.span(spread);
         let ty = self.body.exprs[spread].ty;
@@ -450,23 +454,51 @@ impl ThirBuilder<'_, '_> {
             ExprKind::Constant(Value::Integer(limbs)) => Some(limbs),
             _ => None,
         };
-        let ExprKind::Range {
+        let Type::Range {
+            element: range_element,
+        } = types[ty]
+        else {
+            unreachable!("only range counts are left")
+        };
+        let Type::Integer(integer) = types[range_element] else {
+            return Some((spread, EntryCount::per_copy()));
+        };
+        // Keep static counts cheap. If typing needs an inferred length, retain the
+        // evaluated value in THIR so lowering doesn't execute the spread twice.
+        let count = if let ExprKind::Range {
             start,
             end,
             step,
             inclusive,
         } = exprs[spread].kind
-        else {
-            return Some((spread, EntryCount::later(entry, uncounted))); // a range value
+            && let (Some(first), Some(last), Some(by)) =
+                (constant(start), constant(end), constant(step))
+        {
+            integer.range_count(first, last, by, inclusive)? // zero step was reported
+        } else {
+            if !matches!(exprs[spread].kind, ExprKind::Constant(_)) {
+                if !demand {
+                    return Some((spread, EntryCount::later(entry, uncounted)));
+                }
+                let value = self.known_constant(self.body.exprs[spread].clone(), span)?;
+                let CheckedConstant::Known(value) = value else {
+                    return Some((spread, EntryCount::per_copy()));
+                };
+                self.body.exprs[spread].kind = ExprKind::Constant(value.value);
+            }
+            let ExprKind::Constant(Value::Aggregate(fields)) = &self.body.exprs[spread].kind else {
+                unreachable!("a constant range holds its walk")
+            };
+            use model::semantic_types::ranges::field;
+            let (Value::Integer(distance), Value::Integer(step), Value::Bool(inclusive)) = (
+                &fields[field::LEFT],
+                &fields[field::STEP],
+                &fields[field::INCLUSIVE],
+            ) else {
+                unreachable!("the shape of a checked range matches its walk")
+            };
+            integer.count_over(distance, step, *inclusive)?
         };
-        let (Some(first), Some(last), Some(by)) = (constant(start), constant(end), constant(step))
-        else {
-            return Some((spread, EntryCount::later(entry, uncounted)));
-        };
-        let Type::Integer(integer) = types[exprs[start].ty] else {
-            unreachable!("a range is of integers")
-        };
-        let count = integer.range_count(first, last, by, inclusive)?; // a zero step was reported
         if !self.checker.length_fits(count.as_slice(), span) {
             return None;
         }
