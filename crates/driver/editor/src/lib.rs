@@ -132,7 +132,7 @@ pub fn completion<'p>(
 
 /// What the check of the declaration at a place in one program found.
 struct Found<'p> {
-    modules: &'p [Module],
+    program: &'p Program,
     module: ModuleId,
     offset: u32,                // the place, in the module's text
     declaration: Option<DefId>, // the one holding the place, checked
@@ -240,7 +240,7 @@ impl<'p> Found<'p> {
             None => checker.other_facts(module),
         };
         Found {
-            modules,
+            program,
             module,
             offset,
             declaration,
@@ -251,14 +251,14 @@ impl<'p> Found<'p> {
     }
 
     fn module(&self) -> &'p Module {
-        &self.modules[self.module.index()]
+        &self.program.modules[self.module.index()]
     }
 
     /// The text of `ty`, a type of the module's table; `None` for one the
     /// check did not find, as after an error.
     fn known_type(&self, ty: semantic_types::TypeId) -> Option<String> {
         (ty != semantic_types::TypeId::INVALID)
-            .then(|| model::program::type_text(self.modules, &self.checker.types, ty))
+            .then(|| model::program::type_text(&self.program.modules, &self.checker.types, ty))
     }
 
     /// The first name whose span `holds`, with what it stands for, a local's
@@ -334,7 +334,7 @@ impl<'p> Found<'p> {
         let text = token.kind.text();
         let shown = match fact.map(|fact| fact.kind) {
             Some(thir::FactKind::Literal(ty)) => {
-                model::program::type_text(self.modules, &self.checker.types, ty)
+                model::program::type_text(&self.program.modules, &self.checker.types, ty)
             }
             Some(thir::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable)))) => {
                 let variable = self.body.variables[variable];
@@ -370,11 +370,11 @@ impl<'p> Found<'p> {
                 function: DeclarationCopy { definition, .. },
                 ..
             } => {
-                let (name, file) = model::program::declared_name(self.modules, definition);
+                let (name, file) = model::program::declared_name(&self.program.modules, definition);
                 Some((file, name.span))
             }
             thir::FactKind::Member { owner, place } => {
-                let tree = &self.modules[owner.module.index()].ast;
+                let tree = &self.program.modules[owner.module.index()].ast;
                 let name = match member(tree, owner, place)? {
                     Member::Field(field) => tree.children.fields[field].name,
                     Member::Method(method) => tree.decls[method].name(),
@@ -382,8 +382,11 @@ impl<'p> Found<'p> {
                 Some((&tree.file, name.span))
             }
             thir::FactKind::Name(thir::Symbol::Module(import)) => {
-                let imported = import.resolve(self.modules).module;
-                Some((&self.modules[imported.index()].ast.file, Span::at(0)))
+                let imported = import.resolve(&self.program.modules).module;
+                Some((
+                    &self.program.modules[imported.index()].ast.file,
+                    Span::at(0),
+                ))
             }
             thir::FactKind::Name(thir::Symbol::Builtin(_)) => None,
             thir::FactKind::Literal(_) => unreachable!("`name_at` gives no literal"),
@@ -393,7 +396,7 @@ impl<'p> Found<'p> {
     /// Hover details for a resolved name, including a constant's value when known.
     fn name_hover(&mut self, fact: thir::Fact) -> Option<String> {
         let thir::Fact { span, kind } = fact;
-        let modules = self.modules;
+        let modules = self.program.modules.as_slice();
         let module = self.module();
         match kind {
             thir::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable))) => {
@@ -479,9 +482,9 @@ impl<'p> Found<'p> {
 
     /// The resolved import as written, on one line: `import "app:utils" as u`.
     fn written_import(&self, import: ImportId) -> String {
-        let tree = &self.modules[import.importer.index()].ast;
+        let tree = &self.program.modules[import.importer.index()].ast;
         let written = import
-            .resolve(self.modules)
+            .resolve(&self.program.modules)
             .kind
             .declaration(tree)
             .expect("a module's name is brought in by a written import");
@@ -497,15 +500,19 @@ impl<'p> Found<'p> {
     }
 
     /// Hover for a module declaration, with a constant's evaluated value
-    /// or the specialized signature at a call site when available.
+    /// or the specialized signature at a call site when available. A
+    /// program that cannot be checked evaluates nothing: in an import
+    /// cycle a constant would read a module its own is not after.
     fn declared_hover(&mut self, definition: DefId, copy: Option<&str>) -> String {
-        let modules = self.modules;
+        let modules = self.program.modules.as_slice();
         let declared_in = &modules[definition.module.index()];
         let tree = &declared_in.ast;
         let declaration = tree.declaration(definition.index);
         let declared = tree.decls[declaration].name().span;
         let constant = match tree.decls[declaration] {
-            ast::Decl::Const { .. } => self.checker.constant(definition, declared),
+            ast::Decl::Const { .. } if self.program.checkable => {
+                self.checker.constant(definition, declared)
+            }
             _ => None,
         };
         let constant = (constant.as_ref())

@@ -162,7 +162,7 @@ impl<'p> Found<'p> {
         stands_for: Option<thir::FactKind>,
         implicit: Option<usize>,
     ) -> Completion<'p> {
-        let modules = self.modules;
+        let modules = self.program.modules.as_slice();
         let mut arguments = None;
         let (kind, declared) = match stands_for {
             None => (NameKind::Field, None),
@@ -250,7 +250,7 @@ impl<'p> Found<'p> {
 
     /// The head of the declaration `definition` on one line (`crate::head`).
     fn declared_head(&self, definition: DefId) -> String {
-        let tree = &self.modules[definition.module.index()].ast;
+        let tree = &self.program.modules[definition.module.index()].ast;
         let head = crate::head(tree, tree.declaration(definition.index));
         crate::one_line(&tree.file, head)
     }

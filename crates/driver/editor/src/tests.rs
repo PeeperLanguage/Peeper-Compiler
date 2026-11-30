@@ -11,8 +11,16 @@ use super::Found;
 const MAIN: &str = "/peeper-editor-test/src/main.peep";
 
 /// The program whose module `app:main` is written as `text`, loaded from
-/// the editor's text alone, with any `imports` by file name.
+/// the editor's text alone, with any `imports` by file name; it can be
+/// checked.
 fn load(text: &str, imports: &[(&str, &str)]) -> model::program::Program {
+    let program = load_any(text, imports);
+    assert!(program.checkable);
+    program
+}
+
+/// `load`'s program, whether it can be checked or not.
+fn load_any(text: &str, imports: &[(&str, &str)]) -> model::program::Program {
     let folder = PathBuf::from("/peeper-editor-test/src");
     let project = project::Project {
         packages: HashMap::from([("app".to_string(), folder.clone())]),
@@ -26,9 +34,7 @@ fn load(text: &str, imports: &[(&str, &str)]) -> model::program::Program {
             .iter()
             .map(|&(path, text)| (folder.join(path), text)),
     );
-    let program = project::load(&project, &open_files, project::Load::Fresh);
-    assert!(program.checkable);
-    program
+    project::load(&project, &open_files, project::Load::Fresh)
 }
 
 /// Each declaration of the module `app:main`, written as `text`, by name,
@@ -154,6 +160,28 @@ fn definition_does_not_evaluate_a_constant_for_hover() {
     let hover = super::hover(&[&program], file, 5, 8, target).expect("Answer has hover text");
     assert!(hover.contains("const Answer: i32 = 42"), "{hover}");
     assert!(hover.contains("// from\nTwice(21)"), "{hover}");
+}
+
+/// A program that cannot be checked, by an import cycle or a missing
+/// module, shows a constant as written: evaluating it would read a module
+/// the cycle puts after its own, or give a value the compile never would.
+#[test]
+fn hover_shows_a_constant_of_an_unchecked_program_as_written() {
+    let cycle = (
+        "import \"app:geo\";\nconst A = geo::B;\nfn main() {}",
+        "geo.peep",
+    );
+    let geo = "import \"app:main\";\nconst B = 1;";
+    let missing = "import \"app:nothere\";\nconst A = Point::{ x = 1 }.x;\nstruct Point { x: i32 }\nfn main() {}";
+    let target = Machine::named("x86_64-linux").unwrap();
+    for (text, imports) in [(cycle.0, vec![(cycle.1, geo)]), (missing, vec![])] {
+        let program = load_any(text, &imports);
+        assert!(!program.checkable);
+        let hover = super::hover(&[&program], Path::new(MAIN), 2, 7, target);
+        let hover = hover.expect("`A` has hover text");
+        assert!(hover.contains("const A = "), "{hover}");
+        assert!(!hover.contains("const A:"), "{hover}");
+    }
 }
 
 #[test]
