@@ -1481,8 +1481,9 @@ fn a_prelude_function_made_builtin_checks_its_callers() {
 
 /// What a copy's check finds goes to the module that called for it, with
 /// that call marked, also from a copy made inside another copy; an error
-/// every copy finds in the function's text is reported once, by the
-/// function's own body, in its module.
+/// every copy finds in the function's text is shown once, as the
+/// function's own body reports it in its module, also after an error of
+/// the calling module's own.
 #[test]
 fn copies_report_once_to_the_calling_module() {
     let program = load(&[
@@ -1494,7 +1495,7 @@ fn copies_report_once_to_the_calling_module() {
         (
             "app:main",
             "import \"app:list\";
-            fn main() { list::Twice(i32, 1); list::Twice(bool, true); list::Twice(i64, 2); }",
+            fn main() { let own: bool = 1; list::Twice(i32, 1); list::Twice(bool, true); list::Twice(i64, 2); }",
         ),
     ]);
     let results = run(
@@ -1504,33 +1505,98 @@ fn copies_report_once_to_the_calling_module() {
         Options::default(),
         &mut |_| {},
     );
-    let found = |module: &ModuleChecks| -> Vec<(String, Vec<String>)> {
+    let found = |diagnostics: &mut dyn Iterator<Item = &Diagnostic>| {
         let labels = |diagnostic: &Diagnostic| {
             let label = |label: &diagnostics::Label| {
                 format!("{} {}", label.file.slice(label.span), label.message)
             };
             diagnostic.labels.iter().map(label).collect()
         };
-        let diagnostics = module.diagnostics.iter();
         diagnostics
             .map(|diagnostic| (diagnostic.message.clone(), labels(diagnostic)))
-            .collect()
+            .collect::<Vec<(String, Vec<String>)>>()
     };
     let wrong_whatever_its_types = (
         "mismatched types: expected `i32`, found `bool`".to_string(),
         vec!["true ".to_string()],
     );
-    assert_eq!(found(&results.modules[0]), [wrong_whatever_its_types]);
+    let own = found(&mut results.modules[0].diagnostics.iter());
+    assert_eq!(own, std::slice::from_ref(&wrong_whatever_its_types));
     assert_eq!(
-        found(&results.modules[1]),
-        [(
-            "operator `+` cannot be applied to `bool`".to_string(),
-            vec![
-                "x + x ".to_string(),
-                "add(T, x) in `add<bool>`, the copy made here".to_string(),
-            ]
-        ),]
+        found(&mut results.diagnostics()),
+        [
+            wrong_whatever_its_types,
+            (
+                "mismatched types: expected `bool`, found `i32`".to_string(),
+                vec!["1 ".to_string()],
+            ),
+            (
+                "operator `+` cannot be applied to `bool`".to_string(),
+                vec![
+                    "x + x ".to_string(),
+                    "add(T, x) in `add<bool>`, the copy made here".to_string(),
+                ]
+            ),
+        ]
     );
+}
+
+/// Two modules make one copy whose body has an error, which the first
+/// reports. An edit that takes the first one's call away leaves the
+/// error to the second, reused, as a fresh compile reports it.
+#[test]
+fn a_copy_error_stays_when_its_first_caller_stops_calling() {
+    let list = (
+        "app:list",
+        "fn Add(const T: type, x: T) -> T { return x + x; }",
+    );
+    let first_caller = (
+        "app:a",
+        "import \"app:list\";\nfn A() { list::Add(bool, true); }",
+    );
+    let second_caller = (
+        "app:b",
+        "import \"app:list\";\nfn B() { list::Add(bool, false); }",
+    );
+    let main = (
+        "app:main",
+        "import \"app:a\";\nimport \"app:b\";\nfn main() { a::A(); b::B(); }",
+    );
+    let (first, _) = recompile(
+        &[list, first_caller, second_caller, main],
+        Results::default(),
+    );
+    let found = messages(&first);
+    assert_eq!(found, ["operator `+` cannot be applied to `bool`"]);
+    let edited = ("app:a", "import \"app:list\";\nfn A() {}");
+    let (second, checked) = recompile(&[list, edited, second_caller, main], first);
+    assert_eq!(checked, ["app:a"]);
+    assert_eq!(messages(&second), found);
+}
+
+/// A copy finds again what its function's own body reports, and leaves it
+/// out, though that function's module is reused and its file loaded again.
+#[test]
+fn a_copy_repeats_no_error_of_a_reused_function() {
+    let list = (
+        "app:list",
+        "fn Add(const T: type, x: T) -> T { let wrong: i32 = true; return x; }",
+    );
+    let main = (
+        "app:main",
+        "import \"app:list\";\nfn main() { list::Add(i32, 1); }",
+    );
+    let (first, _) = recompile(&[list, main], Results::default());
+    let found = messages(&first);
+    assert_eq!(found, ["mismatched types: expected `i32`, found `bool`"]);
+    let edited = (
+        "app:main",
+        "import \"app:list\";\nfn main() { list::Add(i32, 2); }",
+    );
+    let (second, _) = recompile(&[list, edited], first);
+    let reused: Vec<&str> = second.reused().map(|file| file.path.as_str()).collect();
+    assert_eq!(reused, ["/peeper-build-test/src/list.peep"]);
+    assert_eq!(messages(&second), found);
 }
 
 /// A constraint false for what a call gives is the error of each such call,

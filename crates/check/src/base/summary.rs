@@ -12,7 +12,6 @@ use std::hash::Hash;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use diagnostics::Diagnostic;
 use model::DefId;
 use model::ModuleId;
 use model::entries;
@@ -128,21 +127,11 @@ impl Checker<'_> {
     }
 
     /// Finishes the check of `module`, its bodies checked: what other
-    /// modules can read of it (`summary`). What it found again that a
-    /// module before it reported is dropped: a copy of another module's
-    /// function finds what that function's own body reported there.
+    /// modules can read of it (`summary`). What it found stays whole, also
+    /// what a module before it reported, so that what a reused module keeps
+    /// depends on nothing another module found.
     pub fn finish_module(&mut self, module: ModuleId) {
-        let summary = self.summary(module);
-        let (earlier, rest) = self.module_checks.split_at_mut(module.index());
-        let checks = &mut rest[0];
-        checks.summary = summary;
-        let reported = |diagnostic: &Diagnostic| {
-            let mut earlier = earlier.iter().flat_map(|module| &module.diagnostics);
-            earlier.any(|earlier| earlier.reports_same(diagnostic))
-        };
-        checks
-            .diagnostics
-            .retain(|diagnostic| !reported(diagnostic));
+        self.module_checks[module.index()].summary = self.summary(module);
     }
 
     /// What other modules can read of `module`, each with a fingerprint
