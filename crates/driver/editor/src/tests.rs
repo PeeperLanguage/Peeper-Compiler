@@ -129,6 +129,34 @@ fn a_where_of_a_signature_with_an_error_has_no_local() {
 }
 
 #[test]
+fn definition_does_not_evaluate_a_constant_for_hover() {
+    let text = "const Answer = Twice(21);\nfn Twice(n: i32) -> i32 { return n * 2; }\nfn Keep(n: i32)\nwhere\n    n: Answer\n{}";
+    let program = load(text, &[]);
+    let target = Machine::named("x86_64-linux").unwrap();
+    let file = Path::new(MAIN);
+    let checks: Vec<_> = super::checks_at(&[&program], file, 5, 8, target).collect();
+    let (index, fact) = super::name_at(&checks).expect("the invalid bound still names Answer");
+    let found = &checks[index];
+    let super::thir::FactKind::Name(super::thir::Symbol::Constant(answer)) = fact.kind else {
+        panic!("expected a constant, got {fact:?}");
+    };
+    assert!(found.checker.checked_constant(answer).is_none());
+    let (source, span) = found.definition_of(fact).expect("Answer has a definition");
+    assert_eq!(
+        super::definition(&[&program], file, 5, 8, target).map(|(file, span)| (&file.path, span)),
+        Some((&source.path, span))
+    );
+    assert_eq!(Path::new(&source.path), file);
+    assert_eq!(source.utf16_position(span.start as usize), (1, 7));
+    assert_eq!(source.slice(span), "Answer");
+    assert!(found.checker.checked_constant(answer).is_none());
+
+    let hover = super::hover(&[&program], file, 5, 8, target).expect("Answer has hover text");
+    assert!(hover.contains("const Answer: i32 = 42"), "{hover}");
+    assert!(hover.contains("// from\nTwice(21)"), "{hover}");
+}
+
+#[test]
 fn completion_describes_the_accepted_bindings() {
     let text = "const i32 = true;
 struct Thing { value: i32 }

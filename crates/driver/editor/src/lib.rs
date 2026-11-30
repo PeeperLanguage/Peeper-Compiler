@@ -50,13 +50,14 @@ pub fn hover(
     if let Some(hover) = checks.first()?.token_doc() {
         return Some(hover);
     }
-    let (found, fact) = name_at(&mut checks)?;
+    let (index, fact) = name_at(&checks)?;
+    let found = &mut checks[index];
     if let thir::FactKind::Name(thir::Symbol::Builtin(_)) = fact.kind {
         let written = found.module().ast.file.slice(fact.span);
         let doc = semantic_types::builtin::builtin_doc(written, target.pointer_bits)?;
         return Some(markdown::doc_hover(written, &doc));
     }
-    found.declaration_of(fact).map(|(_, _, hover)| hover)
+    found.name_hover(fact)
 }
 
 /// The file and span where the name at the 1-based `line` and UTF-16
@@ -70,14 +71,9 @@ pub fn definition<'p>(
     column: usize,
     target: &'static Machine,
 ) -> Option<(&'p Arc<SourceFile>, Span)> {
-    let mut checks: Vec<Found> = checks_at(programs, file, line, column, target).collect();
-    let (found, fact) = name_at(&mut checks)?;
-    if let thir::FactKind::Name(thir::Symbol::Builtin(_)) = fact.kind {
-        return None;
-    }
-    found
-        .declaration_of(fact)
-        .map(|(file, declared, _)| (file, declared))
+    let checks: Vec<Found> = checks_at(programs, file, line, column, target).collect();
+    let (index, fact) = name_at(&checks)?;
+    checks[index].definition_of(fact)
 }
 
 /// Suggestions at one source position and the text they replace.
@@ -171,18 +167,17 @@ fn checks_at<'a, 'p>(
 /// holds the bytes of its span, and else one ending at the place is taken,
 /// as a cursor right after a word is on it; each rule is tried in every
 /// check before the next.
-fn name_at<'f, 'p>(checks: &'f mut [Found<'p>]) -> Option<(&'f mut Found<'p>, thir::Fact)> {
+fn name_at(checks: &[Found<'_>]) -> Option<(usize, thir::Fact)> {
     let holds: [fn(Span, u32) -> bool; 2] = [
         |span, offset| span.start <= offset && offset < span.end,
         |span, offset| span.end == offset,
     ];
-    let (index, fact) = holds.into_iter().find_map(|holds| {
-        (checks.iter().enumerate()).find_map(|(index, found)| {
+    holds.into_iter().find_map(|holds| {
+        checks.iter().enumerate().find_map(|(index, found)| {
             let fact = found.name_holding(|span| holds(span, found.offset))?;
             Some((index, fact))
         })
-    })?;
-    Some((&mut checks[index], fact))
+    })
 }
 
 impl<'p> Found<'p> {
@@ -357,22 +352,58 @@ impl<'p> Found<'p> {
         Some(markdown::doc_hover(&shown, doc))
     }
 
-    /// The file and span where the name `fact` stands for is declared, and
-    /// what hover shows for it. A built-in name has no declaration.
-    fn declaration_of(&mut self, fact: thir::Fact) -> Option<(&'p Arc<SourceFile>, Span, String)> {
+    /// Where the resolved name is declared, without asking for its value or type.
+    fn definition_of(&self, fact: thir::Fact) -> Option<(&'p Arc<SourceFile>, Span)> {
+        match fact.kind {
+            thir::FactKind::Name(thir::Symbol::Local(_)) | thir::FactKind::Parameter { .. } => {
+                Some((&self.module().ast.file, fact.span))
+            }
+            thir::FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
+                Some((&self.module().ast.file, declared))
+            }
+            thir::FactKind::Name(
+                thir::Symbol::Function(definition)
+                | thir::Symbol::Constant(definition)
+                | thir::Symbol::Type(definition),
+            )
+            | thir::FactKind::Copy {
+                function: DeclarationCopy { definition, .. },
+                ..
+            } => {
+                let (name, file) = model::program::declared_name(self.modules, definition);
+                Some((file, name.span))
+            }
+            thir::FactKind::Member { owner, place } => {
+                let tree = &self.modules[owner.module.index()].ast;
+                let name = match member(tree, owner, place)? {
+                    Member::Field(field) => tree.children.fields[field].name,
+                    Member::Method(method) => tree.decls[method].name(),
+                };
+                Some((&tree.file, name.span))
+            }
+            thir::FactKind::Name(thir::Symbol::Module(import)) => {
+                let imported = import.resolve(self.modules).module;
+                Some((&self.modules[imported.index()].ast.file, Span::at(0)))
+            }
+            thir::FactKind::Name(thir::Symbol::Builtin(_)) => None,
+            thir::FactKind::Literal(_) => unreachable!("`name_at` gives no literal"),
+        }
+    }
+
+    /// Hover details for a resolved name, including a constant's value when known.
+    fn name_hover(&mut self, fact: thir::Fact) -> Option<String> {
         let thir::Fact { span, kind } = fact;
         let modules = self.modules;
         let module = self.module();
-        let local = |hover: String| Some((&module.ast.file, span, hover));
         match kind {
             thir::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable))) => {
                 let variable = self.body.variables[variable];
                 let ty = self.known_type(variable.ty);
-                local(self.variable_hover(variable.mutable, span, ty.as_deref()))
+                Some(self.binding_hover(variable.mutable, span, ty.as_deref()))
             }
             thir::FactKind::Parameter { ty, mutable } => {
                 let ty = self.known_type(ty);
-                local(self.variable_hover(mutable, span, ty.as_deref()))
+                Some(self.binding_hover(mutable, span, ty.as_deref()))
             }
             thir::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(constant))) => {
                 let text = match &self.body.constants[constant] {
@@ -404,54 +435,43 @@ impl<'p> Found<'p> {
                     let written = tree.file.slice(params.span(parameter));
                     markdown::hover_text(&tree.file, &module.path, span, written, None, None)
                 };
-                local(hover)
+                Some(hover)
             }
             thir::FactKind::Member { owner, place } => {
                 let declared_in = &modules[owner.module.index()];
                 let tree = &declared_in.ast;
                 let path = &declared_in.path;
-                let (declared, hover) = match member(tree, owner, place)? {
+                Some(match member(tree, owner, place)? {
                     Member::Field(field) => {
                         let declared = tree.children.fields[field].name.span;
                         let shown = tree.file.slice(tree.children.fields.span(field));
-                        let hover =
-                            markdown::hover_text(&tree.file, path, declared, shown, None, None);
-                        (declared, hover)
+                        markdown::hover_text(&tree.file, path, declared, shown, None, None)
                     }
                     Member::Method(method) => {
                         let elsewhere = declared_in.path != module.path;
-                        let hover =
-                            markdown::declaration_hover(tree, method, path, None, None, elsewhere);
-                        (tree.decls[method].name().span, hover)
+                        markdown::declaration_hover(tree, method, path, None, None, elsewhere)
                     }
-                };
-                Some((&tree.file, declared, hover))
+                })
             }
             thir::FactKind::Name(
                 thir::Symbol::Function(definition)
                 | thir::Symbol::Constant(definition)
                 | thir::Symbol::Type(definition),
-            ) => self.declared_hover(definition, None),
+            ) => Some(self.declared_hover(definition, None)),
             thir::FactKind::Copy { function, ty } => {
                 let copy = markdown::copy_signature(modules, function, ty, &self.checker.types);
-                self.declared_hover(function.definition, Some(&copy))
+                Some(self.declared_hover(function.definition, Some(&copy)))
             }
             thir::FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
                 // Only a copy knows its type.
-                let file = &module.ast.file;
-                let binding = binding(false, file.slice(declared), Some("type"));
-                let hover =
-                    markdown::hover_text(file, &module.path, declared, &binding, None, None);
-                Some((file, declared, hover))
+                Some(self.binding_hover(false, declared, Some("type")))
             }
             thir::FactKind::Name(thir::Symbol::Module(import)) => {
                 let written = self.written_import(import);
-                let hover = format!("```peeper\n{written}\n```\n");
-                let imported = import.resolve(modules).module;
-                Some((&modules[imported.index()].ast.file, Span::at(0), hover))
+                Some(format!("```peeper\n{written}\n```\n"))
             }
             thir::FactKind::Name(thir::Symbol::Builtin(_)) => {
-                unreachable!("`hover` and `definition` answer a built-in name")
+                unreachable!("`hover` answers a built-in name from its docs")
             }
             thir::FactKind::Literal(_) => unreachable!("`name_at` gives no literal"),
         }
@@ -468,23 +488,17 @@ impl<'p> Found<'p> {
         one_line(&tree.file, written.span)
     }
 
-    /// What hover shows for a variable or parameter declared at `declared`
-    /// in the module: its binding.
-    fn variable_hover(&self, mutable: bool, declared: Span, ty: Option<&str>) -> String {
+    /// Hover for a binding declared at `declared` in the current module.
+    fn binding_hover(&self, mutable: bool, declared: Span, ty: Option<&str>) -> String {
         let module = self.module();
         let file = &module.ast.file;
         let binding = binding(mutable, file.slice(declared), ty);
         markdown::hover_text(file, &module.path, declared, &binding, None, None)
     }
 
-    /// Where `definition` is declared, and what hover shows for it: a
-    /// module constant with its checked value, a function under `copy`, the
-    /// signature of the copy a call made of it.
-    fn declared_hover(
-        &mut self,
-        definition: DefId,
-        copy: Option<&str>,
-    ) -> Option<(&'p Arc<SourceFile>, Span, String)> {
+    /// Hover for a module declaration, with a constant's evaluated value
+    /// or the specialized signature at a call site when available.
+    fn declared_hover(&mut self, definition: DefId, copy: Option<&str>) -> String {
         let modules = self.modules;
         let declared_in = &modules[definition.module.index()];
         let tree = &declared_in.ast;
@@ -497,15 +511,14 @@ impl<'p> Found<'p> {
         let constant = (constant.as_ref())
             .map(|constant| markdown::ConstantText::new(modules, constant, &self.checker.types));
         let elsewhere = declared_in.path != self.module().path;
-        let hover = markdown::declaration_hover(
+        markdown::declaration_hover(
             tree,
             declaration,
             &declared_in.path,
             constant.as_ref(),
             copy,
             elsewhere,
-        );
-        Some((&tree.file, declared, hover))
+        )
     }
 }
 
