@@ -9,6 +9,7 @@ use flow::loans::LoanSummary;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
+use model::ModuleId;
 use model::constant;
 use model::entries::Runs;
 use model::layout;
@@ -251,45 +252,7 @@ impl Checker<'_> {
             .last()
             .expect("a compile-time demand belongs to a declaration")
             .definition;
-        // Prepare every possible callee for validation and execution. One
-        // still being checked is left out: only an executed call to it is a cycle.
-        let mut reached = FxHashSet::default();
-        let mut pending: Vec<_> = mir.named_functions().collect();
-        while let Some(next) = pending.pop() {
-            if self.grew_too_deep(next) {
-                return None; // reported
-            }
-            if !reached.insert(next) {
-                continue;
-            }
-            if !matches!(
-                self.table_work.built_bodies.get(&next),
-                Some(Built::Kept(_))
-            ) {
-                if self.stack.iter().any(|frame| frame.is(self.table, next)) {
-                    continue;
-                }
-                let mut thir = thir::Body::default();
-                let body = self.build_function(next, span, &mut thir, false).flatten();
-                self.table_work
-                    .built_bodies
-                    .insert(next, Built::Kept(body.map(Box::new)));
-            }
-            let Some(Built::Kept(Some(body))) = self.table_work.built_bodies.get(&next) else {
-                continue;
-            };
-            pending.extend(body.named_functions());
-        }
-        // A generic copy is cached in the caller's table, even while the
-        // checker reads the declaration in the provider's source module.
-        let table = self.table;
-        let dependencies = &mut self.module_checks[table.index()].const_body_dependencies;
-        for copy in reached {
-            let path = &self.modules[copy.definition.module.index()].ast.file.path;
-            if !dependencies.contains(path) {
-                dependencies.push(path.clone());
-            }
-        }
+        let table = self.prepare_const_callees(&mir, span)?;
         let module = self.current_module().index();
         let file = &self.modules[module].ast.file;
         let mut found = Vec::new();
@@ -309,7 +272,6 @@ impl Checker<'_> {
         if failed {
             return None;
         }
-        // Every body the run may reach is built above in the table in use.
         let mir_of = |_, copy: DeclarationCopy| match self.table_work.built_bodies.get(&copy) {
             Some(Built::Kept(mir)) => mir.as_deref().map(|body| (body, table)),
             None | Some(Built::Reported) => None,
@@ -344,8 +306,7 @@ impl Checker<'_> {
                 }) => (callee, (function, span)),
             };
             // Another copy of a function being checked is no cycle.
-            if let Some(start) = (self.stack.iter()).position(|frame| frame.is(self.table, callee))
-            {
+            if let Some(start) = (self.stack.iter()).position(|frame| frame.is(table, callee)) {
                 self.report_cycle(start, span);
                 return None;
             }
@@ -372,6 +333,50 @@ impl Checker<'_> {
                 .label(stopped_file, stopped, message),
         );
         None
+    }
+
+    /// Prepare every possible callee for validation and execution, and record
+    /// its body dependency in the same table where its MIR is cached.
+    fn prepare_const_callees(&mut self, mir: &mir::Body, span: Span) -> Option<ModuleId> {
+        let mut reached = FxHashSet::default();
+        let mut pending: Vec<_> = mir.named_functions().collect();
+        while let Some(next) = pending.pop() {
+            if self.grew_too_deep(next) {
+                return None; // reported
+            }
+            if !reached.insert(next) {
+                continue;
+            }
+            if !matches!(
+                self.table_work.built_bodies.get(&next),
+                Some(Built::Kept(_))
+            ) {
+                // Only an executed call to a declaration still being checked is a cycle.
+                if self.stack.iter().any(|frame| frame.is(self.table, next)) {
+                    continue;
+                }
+                let mut thir = thir::Body::default();
+                let body = self.build_function(next, span, &mut thir, false).flatten();
+                self.table_work
+                    .built_bodies
+                    .insert(next, Built::Kept(body.map(Box::new)));
+            }
+            let Some(Built::Kept(Some(body))) = self.table_work.built_bodies.get(&next) else {
+                continue;
+            };
+            pending.extend(body.named_functions());
+        }
+        // A generic copy is cached in the caller's table, even while the
+        // checker reads the declaration in the provider's source module.
+        let table = self.table;
+        let dependencies = &mut self.module_checks[table.index()].const_body_dependencies;
+        for copy in reached {
+            let path = &self.modules[copy.definition.module.index()].ast.file.path;
+            if !dependencies.contains(path) {
+                dependencies.push(path.clone());
+            }
+        }
+        Some(table)
     }
 
     pub(crate) fn report_runtime_constant_read(&mut self, declared: Span, span: Span) {
