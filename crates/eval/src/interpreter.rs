@@ -1,9 +1,8 @@
 //! Running a function's MIR (`model::mir`) with no backend: a
 //! constant's call (`run_function`), or a whole program (`program::run`).
-//! The run knows registers and bytes, never a type: only a constant's
-//! arguments and result are read through their shapes (`ConstantShape`),
-//! which the caller gives, where they cross into it. Each operation means what LLVM's does, as the program compiled
-//! would compute it.
+//! The run knows registers and bytes, never a type. Only the final constant
+//! result is read through a caller-supplied `ConstantShape`. Each operation
+//! means what LLVM's does, as the compiled program would compute it.
 //!
 //! Memory (`memory::Memory`) is bytes laid out as the MIR says, so
 //! references, slices and raw pointers are real addresses; a constant's run
@@ -25,6 +24,9 @@ use bigint::Limbs;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
+use model::constant::AGGREGATE_BUDGET;
+use model::constant::AGGREGATE_VALUE_COST;
+use model::constant::MAX_AGGREGATE_DEPTH;
 use model::constant::Value;
 use model::machine::Machine;
 use model::mir::Block;
@@ -77,27 +79,91 @@ const INVALID_ACCESS: &str = "this reads or writes memory the program does not o
 pub const ADDRESS_NOT_KNOWN: &str = "an address is known only when the program runs";
 
 const OUT_OF_STACK: &str = "this ran out of stack";
+pub const AGGREGATE_LIMIT: &str =
+    "aggregate constant exceeds the compile-time size or nesting limit";
 
-/// How a constant of a type sits in a register or in memory: what a run
-/// needs to know of an argument's or a result's type.
-#[derive(Clone, Copy, Debug)]
+/// How the final constant result sits in a register or in memory.
+#[derive(Clone, Debug)]
 pub enum ConstantShape {
     Bool,
-    Integer {
-        bits: u32,
-        signed: bool,
-    },
+    Integer(u32),
     Float(Class),
     /// A raw pointer, whose only constant is `none`.
     RawPointer,
     CString,
     Str,
-    /// No constant has this type, for the reason given.
-    Refused(&'static str),
+    Array {
+        length: u64,
+        stride: u64,
+        element: Box<ConstantShape>,
+    },
+    /// Fields in payload order, each with its byte offset.
+    Record(Box<[(u64, ConstantShape)]>),
 }
 
-/// Why a function could not run at compile time, at `span` in the body of
-/// `function`.
+impl ConstantShape {
+    /// Budget the expanded fixed-size payload without walking every array
+    /// element. String bytes are charged when their length is known.
+    fn fixed_payload_cost(&self, depth: usize, limit: usize) -> Option<usize> {
+        let limit = limit.checked_sub(AGGREGATE_VALUE_COST)?;
+        let extra = match self {
+            ConstantShape::Array {
+                length, element, ..
+            } => {
+                let depth = depth.checked_sub(1)?;
+                match usize::try_from(*length).ok()? {
+                    0 => 0,
+                    length => element.fixed_payload_cost(depth, limit / length)? * length,
+                }
+            }
+            ConstantShape::Record(fields) => {
+                let depth = depth.checked_sub(1)?;
+                let mut remaining = limit;
+                for (_, field) in fields.iter() {
+                    remaining -= field.fixed_payload_cost(depth, remaining)?;
+                }
+                limit - remaining
+            }
+            // `Limbs::as_slice` includes both inline limbs even for narrow integers.
+            ConstantShape::Integer(width) => width.div_ceil(64).max(2) as usize * size_of::<u64>(),
+            _ => 0,
+        };
+        (extra <= limit).then_some(AGGREGATE_VALUE_COST + extra)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ConstantLocation<'a> {
+    Register(u128),
+    /// A slice of the caller's result block, not an unbounded address.
+    Memory(&'a [u8]),
+}
+
+impl<'a> ConstantLocation<'a> {
+    fn offset(self, offset: u64) -> Result<Self, &'static str> {
+        let ConstantLocation::Memory(bytes) = self else {
+            return Err(INVALID_ACCESS);
+        };
+        let offset = usize::try_from(offset).map_err(|_| INVALID_ACCESS)?;
+        Ok(ConstantLocation::Memory(
+            bytes.get(offset..).ok_or(INVALID_ACCESS)?,
+        ))
+    }
+
+    fn bits(self, class: Class, pointer: u64) -> Result<u128, &'static str> {
+        match self {
+            ConstantLocation::Register(bits) => Ok(bits),
+            ConstantLocation::Memory(bytes) => {
+                let size = class.bytes(pointer) as usize;
+                let mut word = [0; 16];
+                word[..size].copy_from_slice(bytes.get(..size).ok_or(INVALID_ACCESS)?);
+                Ok(u128::from_le_bytes(word))
+            }
+        }
+    }
+}
+
+/// Why a run stopped before producing a value.
 #[derive(Debug)]
 pub enum Failure {
     /// It stopped with `message`.
@@ -113,6 +179,9 @@ pub enum Failure {
         function: DefId,
         span: Span,
     },
+    /// The constant expression accessed an outer runtime variable in its
+    /// entry frame's prefix of unavailable slots.
+    RuntimeVariable { index: usize },
 }
 
 /// Why a run left its calls before the first returned.
@@ -128,62 +197,76 @@ const FUNCTIONS_START: u64 = 1 << 31;
 /// How far apart two functions' addresses are.
 const FUNCTION_STRIDE: u64 = 16;
 
-/// What `function`, whose MIR is `body`, returns for `arguments`, each a
-/// value with the shape of its parameter's type, for `target`: `None` for a
-/// function without a result, which has the shape `result` otherwise. A
-/// function it calls has the MIR `mir_of` gives, if any (`MirOf`); `body`
-/// is of the type table of `table`.
+/// Run the argument-free constant expression in `body` on `target` and
+/// extract its result using `result`, or `None` for a body without a result.
+/// The first `unavailable` slots stand for outer runtime variables and have
+/// no storage. Callees use the ordinary MIR ABI and are resolved by `mir_of`;
+/// `body` belongs to the type table of `table`.
 pub fn run_function<'b>(
     function: DefId,
     body: &'b Body,
     table: ModuleId,
-    arguments: &[(&Value, ConstantShape)],
-    result: ConstantShape,
+    result: &ConstantShape,
+    unavailable: usize,
     target: &Machine,
     mir_of: MirOf<'_, 'b>,
 ) -> Result<Option<Value>, Failure> {
+    debug_assert!(body.signature.parameters.is_empty());
     let mut run = Interpreter::new(target, mir_of, Memory::for_constant());
-    let span = body.blocks.span(Id::from_index(0));
-    let failed = |message: &str| Failure::Stopped {
-        message: message.to_owned(),
-        function,
-        span,
-    };
+    run.unavailable = unavailable;
     // A result kept in memory is written where the hidden first argument
     // points.
     let kept_at = match body.signature.result {
         Some(Passing::Memory { size, .. }) => {
-            let at = run.memory.open_block(size);
-            let at = at.ok_or_else(|| failed(OUT_OF_STACK))?;
+            let at = run
+                .memory
+                .open_block(size)
+                .ok_or_else(|| Failure::Stopped {
+                    message: OUT_OF_STACK.to_owned(),
+                    function,
+                    span: body.blocks.span(Id::from_index(0)),
+                })?;
             run.registers.push(u128::from(at));
-            Some(at)
+            Some((at, size))
         }
         _ => None,
     };
-    let passings = body.signature.parameters.iter();
-    for (&(argument, shape), &passing) in arguments.iter().zip(passings) {
-        let register = run.register_of(argument, passing, shape);
-        let register = register.ok_or_else(|| failed(OUT_OF_STACK))?;
-        run.registers.push(register);
-    }
+
     let (value, returned_at) = run
         .run_from(function, body, table)
         .map_err(|halt| match halt {
             Halt::Failed(failure) => failure,
             Halt::Exited(_) => unreachable!("only a program's C call exits"),
         })?;
-    let value = match (value, kept_at) {
-        (_, Some(at)) => u128::from(at),
-        (Some(value), None) => value,
+    let failed = |message: &str| Failure::Stopped {
+        message: message.to_owned(),
+        function,
+        span: returned_at,
+    };
+    let location = match (value, kept_at) {
+        (_, Some((at, size))) => ConstantLocation::Memory(
+            run.memory
+                .bytes(at, size)
+                .ok_or_else(|| failed(INVALID_ACCESS))?,
+        ),
+        (Some(bits), None) => ConstantLocation::Register(bits),
         (None, None) => return Ok(None),
     };
-    run.constant_of(value, result)
+    let mut remaining = usize::MAX;
+    if matches!(
+        result,
+        ConstantShape::Array { .. } | ConstantShape::Record(_)
+    ) {
+        // The payload budget counts the children, not the root node.
+        let limit = AGGREGATE_BUDGET + AGGREGATE_VALUE_COST;
+        let fixed = result
+            .fixed_payload_cost(MAX_AGGREGATE_DEPTH, limit)
+            .ok_or_else(|| failed(AGGREGATE_LIMIT))?;
+        remaining = limit - fixed;
+    }
+    run.constant_of(result, location, &mut remaining)
         .map(Some)
-        .map_err(|message| Failure::Stopped {
-            message: message.to_owned(),
-            function,
-            span: returned_at,
-        })
+        .map_err(failed)
 }
 
 /// Where a body keeps its slots, from the start of its frame, and where its
@@ -233,6 +316,7 @@ struct Interpreter<'b, 'f> {
     steps: u64, // run so far, by every call; past the limit the run stops, so it cannot wrap
     host: Host, // what a program printed; a constant's call prints nothing
     memory: Memory,
+    unavailable: usize, // index after the entry frame's runtime variable slots
     /// Each function called so far, by the table of the body that named it:
     /// its body, layout and table, or `None` when `mir_of` gives it no
     /// body; asked once each.
@@ -262,6 +346,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             mir_of,
             steps: 0,
             memory,
+            unavailable: 0,
             host: Host::default(),
             called: FxHashMap::default(),
             functions: Vec::new(),
@@ -283,7 +368,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
     ) -> Result<(Option<u128>, Span), Halt> {
         let span = body.blocks.span(Id::from_index(0));
         let start = memory::STACK_START;
-        let layout = Rc::new(self.layout_of(body, table));
+        let layout = Rc::new(self.layout_of(body, table, self.unavailable));
         let called = Called {
             body,
             layout,
@@ -354,7 +439,7 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         }
         let called = (self.mir_of)(table, function).map(|(body, table)| Called {
             body,
-            layout: Rc::new(self.layout_of(body, table)),
+            layout: Rc::new(self.layout_of(body, table, 0)),
             table,
         });
         self.called.insert((table, function), called.clone());
@@ -362,11 +447,15 @@ impl<'b, 'f> Interpreter<'b, 'f> {
     }
 
     /// Where the slots and globals of `body`, of `table`'s type table, are,
-    /// its globals placed in the run's data.
-    fn layout_of(&mut self, body: &'b Body, table: ModuleId) -> Layout {
+    /// its globals placed in the run's data. Keep slot indices stable without
+    /// reserving space for captures that execution cannot access.
+    fn layout_of(&mut self, body: &'b Body, table: ModuleId, unavailable: usize) -> Layout {
         let mut size = 0u64;
         let slots = (body.slots.ids())
             .map(|id| {
+                if id.index() < unavailable {
+                    return 0;
+                }
                 let slot = &body.slots[id];
                 let offset = size.next_multiple_of(slot.align);
                 size = offset.saturating_add(slot.size);
@@ -664,14 +753,18 @@ impl<'b, 'f> Interpreter<'b, 'f> {
     /// new block each time it starts, so an address of the last one, from
     /// an earlier pass of a loop, cannot reach this one.
     fn slot_address(&mut self, slot: Id<Slot>, id: Id<Instruction>) -> Result<u64, Halt> {
+        let index = slot.index();
+        if index < self.unavailable && self.frames.len() == 1 {
+            return Err(Halt::Failed(Failure::RuntimeVariable { index }));
+        }
         let frame = self.frame();
         if let Some(parameter) = frame.body.parameter_in_memory(slot) {
             return Ok(self.operand(Operand::Parameter(parameter)) as u64);
         }
         if !self.memory.is_constant() {
-            return Ok(frame.start + frame.layout.slots[slot.index()]);
+            return Ok(frame.start + frame.layout.slots[index]);
         }
-        if let Some(started) = frame.slots[slot.index()] {
+        if let Some(started) = frame.slots[index] {
             return Ok(started.get());
         }
         let size = frame.body.slots[slot].size;
@@ -679,86 +772,87 @@ impl<'b, 'f> Interpreter<'b, 'f> {
             return Err(self.fail(OUT_OF_STACK, self.span_of(id)));
         };
         let started = NonZeroU64::new(start).expect("a block starts above the null address");
-        self.frame_mut().slots[slot.index()] = Some(started);
+        self.frame_mut().slots[index] = Some(started);
         Ok(start)
     }
 
-    /// The register `value`, of the shape `shape`, is, passed as `passing`:
-    /// `None` when a value kept in memory finds no room.
-    fn register_of(
-        &mut self,
-        value: &Value,
-        passing: Passing,
-        shape: ConstantShape,
-    ) -> Option<u128> {
-        let pointer = self.target.pointer_bytes() as usize;
-        Some(match (value, passing) {
-            (Value::Bool(value), _) => u128::from(*value),
-            // Extended to its class, as its type's values are kept.
-            (Value::Integer(limbs), Passing::Register { class, .. }) => {
-                let ConstantShape::Integer { bits, signed } = shape else {
-                    unreachable!("an integer constant has an integer type")
-                };
-                let to = class.bits();
-                let extended = bigint::extend(bits, signed, limbs, to);
-                // Its register is the next one pushed.
-                let value = RegisterValue::of_limbs(to, Cow::Owned(extended));
-                self.hold(self.registers.len(), value)
-            }
-            (Value::Float(bits), Passing::Register { class, .. }) => {
-                operations::float_bits(class, f64::from_bits(*bits))
-            }
-            (Value::Null, _) => 0,
-            (Value::Bytes(text), Passing::Register { .. }) => {
-                u128::from(self.memory.string_address(text))
-            }
-            // A `&str`: its bytes' address and count, in memory.
-            (Value::Bytes(text), Passing::Memory { size, .. }) => {
-                let address = self.memory.string_address(text);
-                let at = self.memory.open_block(size)?;
-                let words = self.memory.bytes_mut(at, size)?;
-                words[..pointer].copy_from_slice(&address.to_le_bytes()[..pointer]);
-                let length = text.len() as u64;
-                words[pointer..].copy_from_slice(&length.to_le_bytes()[..pointer]);
-                u128::from(at)
-            }
-            _ => unreachable!("a constant is a number, `bool`, string or `none`"),
-        })
-    }
-
-    /// The constant of the shape `shape` the run gave in `bits`: an address
-    /// for a value kept in memory. `Err` says why it cannot be one.
-    fn constant_of(&self, bits: u128, shape: ConstantShape) -> Result<Value, &'static str> {
+    /// Extract an owned payload; only strings can follow a pointer, and
+    /// their bytes, not their addresses, become part of the constant.
+    fn constant_of(
+        &self,
+        shape: &ConstantShape,
+        location: ConstantLocation<'_>,
+        remaining: &mut usize,
+    ) -> Result<Value, &'static str> {
         let pointer = self.target.pointer_bytes();
-        let word = |at: u64| -> Result<u64, &'static str> {
-            let bytes = self.memory.bytes(at, pointer);
-            let bytes = bytes.ok_or(INVALID_ACCESS)?;
-            let mut word = [0; 8];
-            word[..pointer as usize].copy_from_slice(bytes);
-            Ok(u64::from_le_bytes(word))
-        };
-        Ok(match shape {
-            ConstantShape::Bool => Value::Bool(bits != 0),
-            ConstantShape::Integer { bits: width, .. } => match Class::integer(width) {
-                Class::Wide(_) => Value::Integer(self.wides[bits as usize].clone()),
-                _ => Value::Integer(RegisterValue::Narrow(bits).limbs(width).into_owned()),
-            },
+        let text = match shape {
+            ConstantShape::Bool => return Ok(Value::Bool(location.bits(Class::I8, pointer)? != 0)),
+            ConstantShape::Integer(width) => {
+                let limbs = match location {
+                    ConstantLocation::Memory(bytes) => {
+                        let size = width.div_ceil(8) as usize;
+                        Limbs::from_le_bytes(*width, bytes.get(..size).ok_or(INVALID_ACCESS)?)
+                    }
+                    ConstantLocation::Register(bits)
+                        if matches!(Class::integer(*width), Class::Wide(_)) =>
+                    {
+                        self.wides[bits as usize].clone()
+                    }
+                    ConstantLocation::Register(bits) => {
+                        RegisterValue::Narrow(bits).limbs(*width).into_owned()
+                    }
+                };
+                return Ok(Value::Integer(limbs));
+            }
             ConstantShape::Float(class) => {
-                Value::Float(operations::float_value(class, bits).to_bits())
+                let bits = location.bits(*class, pointer)?;
+                return Ok(Value::Float(
+                    operations::float_value(*class, bits).to_bits(),
+                ));
             }
-            ConstantShape::RawPointer if bits == 0 => Value::Null,
-            ConstantShape::RawPointer => return Err(ADDRESS_NOT_KNOWN),
-            ConstantShape::CString => match self.memory.c_text(bits as u64) {
-                Some(text) => Value::Bytes(text.into()),
-                None => return Err(INVALID_ACCESS),
-            },
+            ConstantShape::RawPointer => {
+                return if location.bits(Class::Pointer, pointer)? == 0 {
+                    Ok(Value::Null)
+                } else {
+                    Err(ADDRESS_NOT_KNOWN)
+                };
+            }
+            ConstantShape::CString => {
+                let address = location.bits(Class::Pointer, pointer)? as u64;
+                let text = self.memory.c_text(address).ok_or(INVALID_ACCESS)?;
+                // The terminator must be in the same live block as the text.
+                self.memory
+                    .bytes(address, text.len() as u64 + 1)
+                    .ok_or(INVALID_ACCESS)?;
+                text
+            }
             ConstantShape::Str => {
-                let (address, length) = (word(bits as u64)?, word(bits as u64 + pointer)?);
-                let text = self.memory.bytes(address, length);
-                Value::Bytes(text.ok_or(INVALID_ACCESS)?.into())
+                let address = location.bits(Class::Pointer, pointer)? as u64;
+                let length = location.offset(pointer)?.bits(Class::Pointer, pointer)? as u64;
+                self.memory.bytes(address, length).ok_or(INVALID_ACCESS)?
             }
-            ConstantShape::Refused(message) => return Err(message),
-        })
+            ConstantShape::Array {
+                length,
+                stride,
+                element,
+            } => {
+                let mut values = Vec::with_capacity(*length as usize);
+                for index in 0..*length {
+                    let offset = index.checked_mul(*stride).ok_or(INVALID_ACCESS)?;
+                    values.push(self.constant_of(element, location.offset(offset)?, remaining)?);
+                }
+                return Ok(Value::Aggregate(values.into()));
+            }
+            ConstantShape::Record(fields) => {
+                let mut values = Vec::with_capacity(fields.len());
+                for (offset, field) in fields.iter() {
+                    values.push(self.constant_of(field, location.offset(*offset)?, remaining)?);
+                }
+                return Ok(Value::Aggregate(values.into()));
+            }
+        };
+        *remaining = remaining.checked_sub(text.len()).ok_or(AGGREGATE_LIMIT)?;
+        Ok(Value::Bytes(text.into()))
     }
 }
 
@@ -773,4 +867,361 @@ fn fits(called: &Signature, body: &Signature) -> bool {
     called.hidden_parameters() == body.hidden_parameters()
         && called.result.as_ref().map(class) == body.result.as_ref().map(class)
         && parameters.eq(body.parameters.iter().map(class))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::ConstArguments;
+    use model::mir::Root;
+    use model::mir::Step;
+
+    fn returning(size: u64, kinds: impl IntoIterator<Item = InstructionKind>, span: Span) -> Body {
+        let mut body = Body {
+            blocks: Default::default(),
+            instructions: Default::default(),
+            slots: Default::default(),
+            signature: Signature {
+                parameters: Box::default(),
+                result: Some(Passing::Memory { size, align: 16 }),
+                c: None,
+                origins: Box::default(),
+            },
+            returned: None,
+            debug_scopes: Default::default(),
+            result_debug_type: None,
+            globals: Vec::new(),
+            signatures: Vec::new(),
+            lists: Default::default(),
+        };
+        let debug_scope = Id::from_index(0);
+        let entries: Vec<_> = kinds
+            .into_iter()
+            .map(|kind| {
+                body.instructions
+                    .push(Instruction { kind, debug_scope }, span)
+                    .into()
+            })
+            .collect();
+        body.blocks.push(
+            Block {
+                instructions: body.lists.add(&entries),
+                terminator: Terminator::Return { value: None, span },
+                debug_scope,
+            },
+            Span::new(0, 0),
+        );
+        body
+    }
+
+    #[test]
+    fn extracts_nested_results_from_mir_on_both_pointer_widths() {
+        let module = ModuleId::from_index(0);
+        let function = DefId { module, index: 0 };
+        let callee = DeclarationCopy {
+            definition: DefId { module, index: 1 },
+            arguments: ConstArguments::NONE,
+        };
+        let returned_at = Span::new(10, 16);
+        let result = Place {
+            root: Root::Result,
+            steps: Box::default(),
+        };
+        let store = |offset, class, value| InstructionKind::Store {
+            class,
+            place: result.clone().then(Step::Offset(offset)),
+            value,
+            holds_loans: false,
+        };
+        for target in ["i686-linux", "x86_64-linux"] {
+            let target = Machine::named(target).unwrap();
+            let mut called = returning(
+                96,
+                [
+                    store(0, Class::I8, Operand::Parameter(0)),
+                    store(
+                        4,
+                        Class::F32,
+                        Operand::integer(Class::F32, u64::from((-0.0f32).to_bits())),
+                    ),
+                    store(
+                        12,
+                        Class::F32,
+                        Operand::integer(Class::F32, u64::from(1.5f32.to_bits())),
+                    ),
+                    store(16, Class::I8, Operand::integer(Class::I8, 1)),
+                    InstructionKind::Copy {
+                        to: result.clone().then(Step::Offset(32)),
+                        from: Place {
+                            root: Root::At(Operand::Global(0)),
+                            steps: Box::default(),
+                        },
+                        size: 18,
+                        holds_loans: false,
+                    },
+                    store(64, Class::Pointer, Operand::Global(1)),
+                    store(
+                        64 + target.pointer_bytes(),
+                        Class::integer(target.pointer_bits),
+                        Operand::integer(Class::integer(target.pointer_bits), 3),
+                    ),
+                    store(80, Class::Pointer, Operand::Global(2)),
+                ],
+                Span::new(20, 26),
+            );
+            called.signature.parameters = Box::new([Passing::Register {
+                class: Class::I8,
+                signed: false,
+            }]);
+            called.globals = vec![
+                Global::Bytes([0xff; 18].into()),
+                Global::Bytes(b"a\0b".as_slice().into()),
+                Global::Bytes(b"c\0more".as_slice().into()),
+            ];
+            let mut entry = returning(
+                96,
+                [InstructionKind::Call {
+                    callee: Callee::Function(callee),
+                    signature: 0,
+                    arguments: Box::new([Operand::integer(Class::I8, 1)]),
+                    result: Some((result.clone(), 96)),
+                }],
+                returned_at,
+            );
+            entry.signatures.push(called.signature.clone());
+            let run = |shape: &ConstantShape| {
+                run_function(function, &entry, module, shape, 0, target, &|_, copy| {
+                    (copy == callee).then_some((&called, module))
+                })
+            };
+            let shape = ConstantShape::Record(Box::new([
+                (0, ConstantShape::Bool),
+                (
+                    4,
+                    ConstantShape::Array {
+                        length: 2,
+                        stride: 8,
+                        element: Box::new(ConstantShape::Record(Box::new([
+                            (0, ConstantShape::Float(Class::F32)),
+                            (4, ConstantShape::Bool),
+                        ]))),
+                    },
+                ),
+                (32, ConstantShape::Integer(137)),
+                (64, ConstantShape::Str),
+                (80, ConstantShape::CString),
+                (88, ConstantShape::RawPointer),
+            ]));
+            assert_eq!(
+                run(&shape).unwrap(),
+                Some(Value::Aggregate(
+                    [
+                        Value::Bool(true),
+                        Value::Aggregate(
+                            [
+                                Value::Aggregate(
+                                    [Value::Float((-0.0f64).to_bits()), Value::Bool(false)].into()
+                                ),
+                                Value::Aggregate(
+                                    [Value::Float(1.5f64.to_bits()), Value::Bool(true)].into()
+                                ),
+                            ]
+                            .into()
+                        ),
+                        Value::Integer(Limbs::new(137, &[u64::MAX, u64::MAX, 511])),
+                        Value::Bytes(b"a\0b".as_slice().into()),
+                        Value::Bytes(b"c".as_slice().into()),
+                        Value::Null,
+                    ]
+                    .into()
+                ))
+            );
+
+            for (offset, field, expected) in [
+                (80, ConstantShape::RawPointer, ADDRESS_NOT_KNOWN),
+                (88, ConstantShape::Str, INVALID_ACCESS),
+                (u64::MAX, ConstantShape::Bool, INVALID_ACCESS),
+                (
+                    64,
+                    ConstantShape::Record(Box::new([
+                        (0, ConstantShape::Str),
+                        (
+                            0,
+                            ConstantShape::Array {
+                                length: (AGGREGATE_BUDGET / AGGREGATE_VALUE_COST - 4) as u64,
+                                stride: 0,
+                                element: Box::new(ConstantShape::Record(Box::default())),
+                            },
+                        ),
+                    ])),
+                    AGGREGATE_LIMIT,
+                ),
+            ] {
+                let shape =
+                    ConstantShape::Record(Box::new([(0, ConstantShape::Bool), (offset, field)]));
+                assert!(
+                    matches!(run(&shape), Err(Failure::Stopped { message, function: failed, span })
+                    if message == expected && failed == function && span == returned_at),
+                    "{shape:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_executed_entry_capture_access_fails() {
+        let module = ModuleId::from_index(0);
+        let function = DefId { module, index: 0 };
+        let callee = DeclarationCopy {
+            definition: DefId { module, index: 1 },
+            arguments: ConstArguments::NONE,
+        };
+        let target = Machine::named("x86_64-linux").unwrap();
+        let span = Span::new(0, 1);
+        let debug_scope = Id::from_index(0);
+        let slot = Slot {
+            size: 1,
+            align: 1,
+            holders: Box::default(),
+            debug_type: None,
+            debug_scope,
+            mutable: false,
+            initialized: true,
+        };
+        let passing = Passing::Register {
+            class: Class::I8,
+            signed: false,
+        };
+        let index = Id::from_index(0);
+        let load = InstructionKind::Load {
+            class: Class::I8,
+            place: Place::whole(index),
+        };
+        let ret = |value| Terminator::Return {
+            value: Some(value),
+            span,
+        };
+        let block = Id::from_index(0);
+        let mut guard = returning(
+            0,
+            [
+                InstructionKind::Store {
+                    class: Class::I8,
+                    place: Place::whole(index),
+                    value: Operand::Parameter(0),
+                    holds_loans: false,
+                },
+                load.clone(),
+            ],
+            span,
+        );
+        guard.slots.push(slot.clone(), span);
+        guard.signature.parameters = Box::new([passing]);
+        guard.signature.result = Some(passing);
+        guard.blocks[block].terminator = ret(Operand::Value(
+            guard.lists.get(guard.blocks[block].instructions, 1),
+        ));
+
+        for flag in [0, 1] {
+            let mut entry = returning(
+                0,
+                [
+                    InstructionKind::Call {
+                        callee: Callee::Function(callee),
+                        signature: 0,
+                        arguments: Box::new([Operand::integer(Class::I8, flag)]),
+                        result: None,
+                    },
+                    load.clone(),
+                ],
+                span,
+            );
+            // Large captures must not reserve frame space on either path.
+            entry.slots.push(
+                Slot {
+                    size: 1 << 30,
+                    ..slot.clone()
+                },
+                span,
+            );
+            entry.signature.result = Some(passing);
+            entry.signatures.push(guard.signature.clone());
+            let list = entry.blocks[block].instructions;
+            let condition = entry.lists.get(list, 0);
+            let capture = entry.lists.get(list, 1);
+            let then = entry.blocks.push(
+                Block {
+                    instructions: entry.lists.add(&[capture.into()]),
+                    terminator: ret(Operand::Value(capture)),
+                    debug_scope,
+                },
+                span,
+            );
+            let otherwise = entry.blocks.push(
+                Block {
+                    instructions: arena::List::EMPTY,
+                    terminator: ret(Operand::integer(Class::I8, 0)),
+                    debug_scope,
+                },
+                span,
+            );
+            entry.blocks[block].instructions = entry.lists.add(&[condition.into()]);
+            entry.blocks[block].terminator = Terminator::Branch {
+                condition: Operand::Value(condition),
+                span,
+                then,
+                otherwise,
+            };
+            let outcome = run_function(
+                function,
+                &entry,
+                module,
+                &ConstantShape::Bool,
+                1,
+                target,
+                &|_, copy| (copy == callee).then_some((&guard, module)),
+            );
+            if flag == 0 {
+                assert_eq!(outcome.unwrap(), Some(Value::Bool(false)));
+            } else {
+                assert!(
+                    matches!(outcome, Err(Failure::RuntimeVariable { index: 0 })),
+                    "{outcome:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bounds_zero_size_expansion_and_depth() {
+        let module = ModuleId::from_index(0);
+        let function = DefId { module, index: 0 };
+        let span = Span::new(10, 16);
+        let body = returning(0, [], span);
+        let target = Machine::named("x86_64-linux").unwrap();
+        let run = |shape: &ConstantShape| {
+            run_function(function, &body, module, shape, 0, target, &|_, _| None)
+        };
+        let array = |length, element| ConstantShape::Array {
+            length,
+            stride: 0,
+            element: Box::new(element),
+        };
+        let empty = || ConstantShape::Record(Box::default());
+        let mut deepest = empty();
+        for _ in 1..MAX_AGGREGATE_DEPTH {
+            deepest = array(1, deepest);
+        }
+        assert!(matches!(run(&deepest), Ok(Some(Value::Aggregate(_)))));
+        assert_eq!(
+            run(&array(0, ConstantShape::RawPointer)).unwrap(),
+            Some(Value::Aggregate([].into()))
+        );
+        let full = array((AGGREGATE_BUDGET / AGGREGATE_VALUE_COST) as u64, empty());
+        for shape in [array(1, deepest), array(2, full)] {
+            assert!(
+                matches!(run(&shape), Err(Failure::Stopped { message, .. }) if message == AGGREGATE_LIMIT)
+            );
+        }
+    }
 }

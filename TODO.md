@@ -101,12 +101,11 @@ The next steps of the other work in progress:
 - **Features:** enums and `match` (with `Option` as `?T`), strings, and
   methods for all types: built-in types' methods, then families
   `fn<T> T::name where ...`.
-- **Constants:** Rust's can hold structs, arrays and references to known data
-  (`const P = &5;`); Peeper's refuse them with "yet". Saved data must be read
-  only, and this reverses "`Value` stays free of addresses", so it waits on a
-  real program and the owner's go. A constant may use an address but not read
-  it (`docs/ir-design.md`). Seen again on 2026-11-23: a constant cannot hold
-  an array.
+- **Constants:** By-value arrays, structs, and ranges, including computed
+  values and function arguments/results, use the ordinary MIR evaluator.
+  Aggregates cannot yet specialize a generic `const` parameter. Shared references
+  and slices into known data (such as `const P = &5;`) need read-only storage
+  and symbolic addresses (`docs/ir-design.md`).
 - **Unit and never types** (owner, 2026-11-23): both are needed. Today a
   function with no result gives the built-in `void`
   (`semantic_types/builtin.rs`), and there is no never type for `panic`,

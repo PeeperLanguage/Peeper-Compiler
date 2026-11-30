@@ -230,8 +230,8 @@ fn constants_short_circuit() {
             ),
             (
                 "T0044",
-                "this call cannot be evaluated at compile time",
-                "bad()"
+                "this expression cannot be evaluated at compile time",
+                "true && bad()"
             ),
         ])
     );
@@ -1117,6 +1117,83 @@ fn a_body_edit_checks_constants_that_reach_it_through_others() {
     let (second, checked) = recompile(&[two, utils, main], first);
     assert_eq!(checked, ["app:other", "app:main"]);
     assert!(messages(&second).is_empty(), "{:?}", messages(&second));
+}
+
+#[test]
+fn an_edited_callee_changes_the_runtime_value_of_an_aggregate_constant() {
+    let main = (
+        "app:main",
+        "import \"app:utils\";
+         const Values = utils::Values();
+         fn main() -> i32 { return Values[1]; }",
+    );
+    let before = (
+        "app:utils",
+        "fn Values() -> [2]i32 { return [2]i32{1, 2}; }",
+    );
+    let after = (
+        "app:utils",
+        "fn Values() -> [2]i32 { return [2]i32{1, 7}; }",
+    );
+    let compile_and_run = |provider, previous| {
+        let program = load(&[provider, main]);
+        let mut mir = None;
+        let results = run(
+            &program,
+            x86_64(),
+            previous,
+            Options { require_main: true },
+            &mut |checked| {
+                if model::program::declared_path(&program.modules, checked.function.definition)
+                    == "main"
+                {
+                    mir = checked.mir;
+                }
+            },
+        );
+        assert!(messages(&results).is_empty(), "{:?}", messages(&results));
+        let (definition, _) = results.entry_point().expect("the program has a main");
+        let mir = mir.expect("the changed constant invalidates main's MIR");
+        let outcome = eval::interpreter::program::run(definition, &mir, x86_64(), &|_, _| None);
+        (
+            results,
+            outcome.ending.expect("main returns its projected value"),
+        )
+    };
+    let (previous, old) = compile_and_run(before, Results::default());
+    let (_, incremental) = compile_and_run(after, previous);
+    let (_, fresh) = compile_and_run(after, Results::default());
+    assert_eq!((old, incremental, fresh), (2, 7, 7));
+}
+
+#[test]
+fn an_edited_const_callee_invalidates_the_table_that_built_the_generic_copy() {
+    let generic = (
+        "app:generic",
+        "import \"app:provider\";
+         fn Divide(const N: i32) -> i32 {
+             const D = provider::Values(N)[1];
+             return 10 / D;
+         }",
+    );
+    let main = (
+        "app:main",
+        "import \"app:generic\";\nfn main() { generic::Divide(2); }",
+    );
+    let before = (
+        "app:provider",
+        "fn Values(n: i32) -> [2]i32 { return [2]i32{n, 2}; }",
+    );
+    let after = (
+        "app:provider",
+        "fn Values(n: i32) -> [2]i32 { return [2]i32{n, 0}; }",
+    );
+    let (previous, _) = recompile(&[before, generic, main], Results::default());
+    assert_eq!(messages(&previous), Vec::<String>::new());
+    let (incremental, _) = recompile(&[after, generic, main], previous);
+    let (fresh, _) = recompile(&[after, generic, main], Results::default());
+    assert_eq!(messages(&fresh), ["division by zero"]);
+    assert_eq!(messages(&incremental), messages(&fresh));
 }
 
 /// A length is any number, so it must not read as the kind of the type after

@@ -1281,6 +1281,7 @@ pub fn value_text<'v>(value: &'v Value, ty: &'v Type) -> impl Display + 'v {
     fmt::from_fn(move |out| match (value, ty) {
         (Value::Bool(value), _) => write!(out, "{value}"),
         (Value::Null, _) => out.write_str("none"),
+        (Value::Aggregate(parts), _) => write!(out, "<{} values>", parts.len()),
         (Value::Bytes(bytes), Type::Str) => write!(out, "\"{}\"", bytes.escape_ascii()),
         (Value::Bytes(bytes), _) => write!(out, "c\"{}\"", bytes.escape_ascii()),
         (Value::Float(bits), Type::Float(Float::F32))

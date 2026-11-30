@@ -3,14 +3,13 @@
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use model::layout;
+
 use model::semantic_types;
 use model::thir;
 use source::Span;
 use tree::ast;
 
 use crate::base::builder;
-use crate::functions;
 
 impl builder::ThirBuilder<'_, '_> {
     /// `let mut name: ty = value;`. The variable is declared after its value is
@@ -112,32 +111,36 @@ impl builder::ThirBuilder<'_, '_> {
                 .error(diagnostics::INVALID_OPERATION, message, name.span);
             return None;
         };
-        let checked = self.check_in_constant(value, declared);
+        let checked = self.check_in_constant(|builder| match declared {
+            Some(ty) => builder.check_required(value, ty),
+            None => builder.check_expr(value, None),
+        });
         let span = self.checker.module().ast.exprs.span(value);
         self.known_constant(checked, span)
     }
 
-    /// `value`, of the type `declared` when given, checked as a value known
-    /// at compile time is, a constant's or a `const` parameter's argument
-    /// (`copy_called`): calls in it run now. Not yet a constant
-    /// (`known_constant`).
+    /// Check a compile-time demand, rejecting it if checking reports an error.
     pub(crate) fn check_in_constant(
         &mut self,
-        value: Id<ast::Expr>,
-        declared: Option<semantic_types::TypeId>,
+        check: impl FnOnce(&mut Self) -> thir::Expr,
     ) -> thir::Expr {
+        let module = self.checker.current_module().index();
+        let reported = self.checker.module_checks[module].diagnostics.len();
+
         let outer = std::mem::replace(&mut self.in_constant, true);
-        let checked = match declared {
-            Some(ty) => self.check_required(value, ty),
-            None => self.check_expr(value, None),
-        };
+        let checked = check(self);
         self.in_constant = outer;
+        if self.checker.module_checks[module].diagnostics[reported..]
+            .iter()
+            .any(Diagnostic::is_error)
+        {
+            return thir::Expr::INVALID;
+        }
         checked
     }
 
-    /// `checked`, worked out with `in_constant`, as a constant; reported at
-    /// `span` when it is not one. In a generic declaration's own check, one
-    /// each copy works out is known by its type only.
+    /// Resolve a checked value at a compile-time demand. An open check rejects
+    /// required runtime reads; the concrete copy evaluates conditional reads.
     pub(crate) fn known_constant(
         &mut self,
         checked: thir::Expr,
@@ -152,37 +155,37 @@ impl builder::ThirBuilder<'_, '_> {
             }
             thir::ExprKind::Invalid => None, // reported
             _ => {
-                let file = self.checker.module().ast.file.clone();
-                let unknown = self.body.first_named_variable(&checked.kind);
-                // Each copy knows it, unless it reads what only a run knows:
-                // one that holds what each copy decides, or is of a type each
-                // copy gives, as `3` given for a `T`.
-                let per_copy = self.body.holds_undecided(&checked.kind)
-                    || self.checker.types.is_open(checked.ty);
-                if unknown.is_none() && per_copy {
-                    return Some(semantic_types::CheckedConstant::PerCopy(checked.ty));
+                let ty = checked.ty;
+                let per_copy =
+                    self.checker.types.is_open(ty) || self.body.holds_undecided(&checked.kind);
+                let (captures, temporaries) =
+                    self.body.expression_variables(&checked.kind, !per_copy);
+                if per_copy {
+                    if let Some(&variable) = captures.first() {
+                        self.checker
+                            .report_runtime_constant_read(self.body.variables.span(variable), span);
+                        return None;
+                    }
+                    return Some(semantic_types::CheckedConstant::PerCopy(ty));
                 }
-                let types = &self.checker.types;
-                let message = if unknown.is_some() {
-                    "the value of a constant must be known at compile time"
-                } else if layout::held(types, checked.ty) == layout::Held::Memory
-                    || types[checked.ty].borrows() == Some(true)
-                    || matches!(types[checked.ty], semantic_types::Type::RawPointer { .. })
-                {
-                    functions::bodies::constant_refusal(&types[checked.ty])
-                } else {
-                    "this value cannot be worked out at compile time"
-                };
-                let mut diagnostic =
-                    Diagnostic::new(diagnostics::INVALID_OPERATION, message).label(&file, span, "");
-                if let Some(variable) = unknown {
-                    let declared = self.body.variables.span(variable);
-                    let name = file.slice(declared);
-                    let label = format!("`{name}` gets its value only when the program runs");
-                    diagnostic = diagnostic.label(&file, declared, label);
+                if ty == semantic_types::TypeId::VOID {
+                    self.checker.error(
+                        diagnostics::INVALID_OPERATION,
+                        "this value cannot be worked out at compile time",
+                        span,
+                    );
+                    return None;
                 }
-                self.checker.report(diagnostic);
-                None
+                let expression = self.body.add(checked, span);
+                let value = self.checker.evaluate_constant(
+                    self.body,
+                    expression,
+                    &captures,
+                    &temporaries,
+                )?;
+                Some(semantic_types::CheckedConstant::Known(
+                    semantic_types::Constant { ty, value },
+                ))
             }
         }
     }

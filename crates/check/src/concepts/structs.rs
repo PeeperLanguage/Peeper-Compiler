@@ -13,6 +13,7 @@ use diagnostics::suggest::nearest_name;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
+
 use model::layout;
 use model::semantic_types;
 use model::thir;
@@ -199,6 +200,7 @@ pub(crate) fn check_struct_literal(
             .checker
             .error(diagnostics::MISSING_FIELD, message, span);
     }
+
     thir::Expr {
         ty,
         kind: thir::ExprKind::StructLiteral(builder.body.children.lists.add(&checked)),

@@ -1,6 +1,7 @@
 //! A function's body built to checked MIR (THIR, lowering, the path checks),
-//! and calls run at compile time on it (`evaluate_call`).
+//! and checked expressions run at compile time (`evaluate_constant`).
 
+use arena::Id;
 use diagnostics::Diagnostic;
 use eval::interpreter;
 use flow::loans::CalleeLoans;
@@ -10,6 +11,7 @@ use model::DeclarationCopy;
 use model::DefId;
 use model::constant;
 use model::entries::Runs;
+use model::layout;
 use model::mir;
 use model::semantic_types;
 use model::thir;
@@ -32,7 +34,7 @@ pub(crate) enum Built {
 impl Checker<'_> {
     /// Builds the body of the function `copy`, asked for at `used_at`, into
     /// `thir`, recording its facts when `records_facts` (not when it is
-    /// built only to run at compile time, `evaluate_call`): checks it
+    /// built only to run at compile time, `evaluate_constant`): checks it
     /// (`check_body`), lowers it to MIR and runs the path checks. `None` when
     /// it has no body or its signature had an error; else its MIR, `None`
     /// when it had an error, naming the debug types of the table in use
@@ -98,7 +100,14 @@ impl Checker<'_> {
             unreachable!("a checked body has a function type")
         };
         let debug_types = &mut self.debug_types;
-        let mir = lower::lower(thir, ty, &self.types, self.target, modules, debug_types)?;
+        let mir = lower::lower(
+            thir,
+            lower::Entry::Function(ty),
+            &self.types,
+            self.target,
+            modules,
+            debug_types,
+        )?;
         let file = &modules[module].ast.file;
         let diagnostics = &mut self.module_checks[module].diagnostics;
         let types = &self.types;
@@ -200,26 +209,52 @@ impl Checker<'_> {
         }
     }
 
-    /// What the call of `function` with `arguments`, written at `span`,
-    /// gives when it runs while compiling: a `#[builtin]` function's answer
-    /// (`builtin_value`), else its MIR, and that of each function it may
-    /// call, is built and run (`eval::interpreter::run_function`). `None`
-    /// when it cannot run, reported unless a function it runs had an
-    /// error, which was.
-    pub(crate) fn evaluate_call(
+    /// Run a checked expression through ordinary MIR and retain only its result.
+    pub(crate) fn evaluate_constant(
         &mut self,
-        function: DeclarationCopy,
-        arguments: &[constant::Value],
-        span: Span,
+        body: &thir::Body,
+        expression: Id<thir::Expr>,
+        captures: &[Id<thir::Variable>],
+        temporaries: &[Id<thir::Variable>],
     ) -> Option<constant::Value> {
-        if model::program::entry(self.modules, function.definition).is_builtin() {
-            return self.builtin_value(function, span);
-        }
-        // Every function the run may reach, built first: the run then only
-        // reads the table. Their modules are what the value depends on. One
-        // still being checked is left out: only a run that calls it is a
-        // cycle, not one that only may.
-        let (mut reached, mut pending) = (FxHashSet::default(), vec![function]);
+        let span = body.exprs.span(expression);
+        let ty = body.exprs[expression].ty;
+        let is_call = matches!(body.exprs[expression].kind, thir::ExprKind::Call { .. });
+        let mut remaining = constant::AGGREGATE_BUDGET + constant::AGGREGATE_VALUE_COST;
+        let Ok(result) = constant_shape(
+            &self.types,
+            ty,
+            self.target,
+            constant::MAX_AGGREGATE_DEPTH,
+            &mut remaining,
+        )
+        .inspect_err(|message| {
+            self.error(diagnostics::INVALID_OPERATION, *message, span);
+        }) else {
+            return None;
+        };
+        let entry = lower::Entry::Constant {
+            expression,
+            captures,
+            temporaries,
+        };
+        let mir = lower::lower(
+            body,
+            entry,
+            &self.types,
+            self.target,
+            self.modules,
+            &mut self.debug_types,
+        )?;
+        let definition = self
+            .stack
+            .last()
+            .expect("a compile-time demand belongs to a declaration")
+            .definition;
+        // Prepare every possible callee for validation and execution. One
+        // still being checked is left out: only an executed call to it is a cycle.
+        let mut reached = FxHashSet::default();
+        let mut pending: Vec<_> = mir.named_functions().collect();
         while let Some(next) = pending.pop() {
             if self.grew_too_deep(next) {
                 return None; // reported
@@ -245,72 +280,68 @@ impl Checker<'_> {
             };
             pending.extend(body.named_functions());
         }
-        let module = self.current_module().index();
-        let ran = &mut self.module_checks[module].ran_modules;
+        // A generic copy is cached in the caller's table, even while the
+        // checker reads the declaration in the provider's source module.
+        let table = self.table;
+        let dependencies = &mut self.module_checks[table.index()].const_body_dependencies;
         for copy in reached {
             let path = &self.modules[copy.definition.module.index()].ast.file.path;
-            if !ran.contains(path) {
-                ran.push(path.clone());
+            if !dependencies.contains(path) {
+                dependencies.push(path.clone());
             }
         }
-        let ty = self.copy_type(function, span);
-        let semantic_types::Type::Function {
-            parameters, result, ..
-        } = &self.types[ty]
-        else {
-            unreachable!("a body is a function's")
-        };
-        let shape = |ty: semantic_types::TypeId| match &self.types[ty] {
-            semantic_types::Type::Bool => interpreter::ConstantShape::Bool,
-            &semantic_types::Type::Integer(integer) => interpreter::ConstantShape::Integer {
-                bits: integer.bits,
-                signed: integer.signed,
+        let module = self.current_module().index();
+        let file = &self.modules[module].ast.file;
+        let mut found = Vec::new();
+        flow::variable_state::report_variable_state_errors(&mir, file, &mut found);
+        flow::loans::report_loan_errors(
+            &mir,
+            self.target.pointer_bytes(),
+            &|callee| match self.callee_loans(callee) {
+                CalleeLoans::Unchecked => CalleeLoans::Signature,
+                checked => checked,
             },
-            &semantic_types::Type::Float(float) => interpreter::ConstantShape::Float(float.class()),
-            semantic_types::Type::RawPointer { .. } => interpreter::ConstantShape::RawPointer,
-            semantic_types::Type::CString => interpreter::ConstantShape::CString,
-            semantic_types::Type::Str => interpreter::ConstantShape::Str,
-            other => interpreter::ConstantShape::Refused(constant_refusal(other)),
-        };
-        let shaped_arguments: Vec<(&constant::Value, interpreter::ConstantShape)> = (arguments
-            .iter())
-        .zip(parameters)
-        .map(|(argument, &ty)| (argument, shape(ty)))
-        .collect();
-        let result = shape(*result);
+            file,
+            &mut found,
+        );
+        let failed = found.iter().any(Diagnostic::is_error);
+        self.module_checks[module].diagnostics.extend(found);
+        if failed {
+            return None;
+        }
         // Every body the run may reach is built above in the table in use.
-        let table = self.table;
         let mir_of = |_, copy: DeclarationCopy| match self.table_work.built_bodies.get(&copy) {
             Some(Built::Kept(mir)) => mir.as_deref().map(|body| (body, table)),
             None | Some(Built::Reported) => None,
         };
-        // Where the run stopped (`None`: at this call), and why.
+        // Where the run stopped, and why.
         let (place, message) = 'failed: {
-            let (callee, place) = match mir_of(table, function) {
-                Some((body, _)) => {
-                    match eval::interpreter::run_function(
-                        function.definition,
-                        body,
-                        table,
-                        &shaped_arguments,
-                        result,
-                        self.target,
-                        &mir_of,
-                    ) {
-                        Ok(value) => return value,
-                        Err(interpreter::Failure::Stopped {
-                            message,
-                            function,
-                            span,
-                        }) => break 'failed (Some((function, span)), message),
-                        Err(interpreter::Failure::NoMir {
-                            callee,
-                            function,
-                            span,
-                        }) => (callee, Some((function, span))),
-                    }
+            let (callee, place) = match interpreter::run_function(
+                definition,
+                &mir,
+                table,
+                &result,
+                captures.len(),
+                self.target,
+                &mir_of,
+            ) {
+                Ok(value) => return value,
+                Err(interpreter::Failure::RuntimeVariable { index }) => {
+                    self.report_runtime_constant_read(body.variables.span(captures[index]), span);
+                    return None;
                 }
-                None => (function, None),
+                Err(interpreter::Failure::Stopped {
+                    message,
+                    function,
+                    span,
+                }) => {
+                    break 'failed ((function, span), message);
+                }
+                Err(interpreter::Failure::NoMir {
+                    callee,
+                    function,
+                    span,
+                }) => (callee, (function, span)),
             };
             // Another copy of a function being checked is no cycle.
             if let Some(start) = (self.stack.iter()).position(|frame| frame.is(self.table, callee))
@@ -328,32 +359,108 @@ impl Checker<'_> {
             let message = "an `extern` function cannot run at compile time";
             (place, message.to_string())
         };
-        let diagnostic = Diagnostic::new(
-            diagnostics::EVALUATION_FAILED,
-            "this call cannot be evaluated at compile time",
-        );
-        let file = &self.module().ast.file;
-        let diagnostic = match place {
-            Some((function, stopped)) => {
-                let (_, callee_file) = model::program::declared_name(self.modules, function);
-                (diagnostic.label(file, span, "")).label(callee_file, stopped, message)
-            }
-            None => diagnostic.label(file, span, message),
+        let complaint = if is_call {
+            "this call cannot be evaluated at compile time"
+        } else {
+            "this expression cannot be evaluated at compile time"
         };
-        self.report(diagnostic);
+        let (function, stopped) = place;
+        let (_, stopped_file) = model::program::declared_name(self.modules, function);
+        self.report(
+            Diagnostic::new(diagnostics::EVALUATION_FAILED, complaint)
+                .label(&self.module().ast.file, span, "")
+                .label(stopped_file, stopped, message),
+        );
         None
+    }
+
+    pub(crate) fn report_runtime_constant_read(&mut self, declared: Span, span: Span) {
+        let file = &self.module().ast.file;
+        let name = file.slice(declared);
+        self.report(
+            Diagnostic::new(
+                diagnostics::INVALID_OPERATION,
+                "the value of a constant must be known at compile time",
+            )
+            .label(file, span, "")
+            .label(
+                file,
+                declared,
+                format!("`{name}` gets its value only when the program runs"),
+            ),
+        );
     }
 }
 
-/// Why a constant cannot hold a value of the type `ty`.
-pub(crate) fn constant_refusal(ty: &semantic_types::Type) -> &'static str {
-    match ty {
-        semantic_types::Type::Struct { .. } => "a constant cannot hold a struct",
-        semantic_types::Type::Array { .. } => "a constant cannot hold an array",
-        semantic_types::Type::Range { .. } => "a constant cannot hold a range",
-        _ if ty.borrows() == Some(true) => {
-            "a constant cannot hold a mutable reference, as all its uses would share one value"
-        }
-        _ => interpreter::ADDRESS_NOT_KNOWN,
+/// The type's layout as seen by the evaluator, without a checker-local type ID.
+fn constant_shape(
+    types: &semantic_types::Types,
+    ty: semantic_types::TypeId,
+    target: &model::machine::Machine,
+    depth: usize,
+    remaining: &mut usize,
+) -> Result<interpreter::ConstantShape, &'static str> {
+    use interpreter::ConstantShape;
+    use semantic_types::Type;
+
+    *remaining = remaining
+        .checked_sub(constant::AGGREGATE_VALUE_COST)
+        .ok_or(interpreter::AGGREGATE_LIMIT)?;
+    let aggregate = matches!(
+        types[ty],
+        Type::Array { .. } | Type::Struct { .. } | Type::Range { .. }
+    );
+    if aggregate && depth == 0 {
+        return Err(interpreter::AGGREGATE_LIMIT);
     }
+    let mut nested = |ty| constant_shape(types, ty, target, depth.saturating_sub(1), remaining);
+    Ok(match &types[ty] {
+        Type::Bool => ConstantShape::Bool,
+        Type::Integer(integer) => ConstantShape::Integer(integer.bits),
+        Type::Float(float) => ConstantShape::Float(float.class()),
+        Type::RawPointer { .. } => ConstantShape::RawPointer,
+        Type::CString => ConstantShape::CString,
+        Type::Str => ConstantShape::Str,
+        Type::Array {
+            element, length, ..
+        } => {
+            let length = length.laid_out_length();
+            if length == 0 {
+                return Ok(ConstantShape::Record(Box::default()));
+            }
+            ConstantShape::Array {
+                length,
+                stride: layout::layout(types, *element, target).0,
+                element: Box::new(nested(*element)?),
+            }
+        }
+        Type::Struct {
+            internals, fields, ..
+        } => ConstantShape::Record(
+            internals
+                .offsets
+                .iter()
+                .copied()
+                .zip(fields)
+                .map(|(offset, &ty)| Ok((offset, nested(ty)?)))
+                .collect::<Result<_, _>>()?,
+        ),
+        Type::Range { element } => {
+            let fields = types.range_fields(*element).map(|(_, ty)| ty);
+            let (offsets, ..) = layout::struct_layout(types, &fields, target);
+            ConstantShape::Record(
+                offsets
+                    .into_iter()
+                    .zip(fields)
+                    .map(|(offset, ty)| Ok((offset, nested(ty)?)))
+                    .collect::<Result<_, _>>()?,
+            )
+        }
+        ty if ty.borrows() == Some(true) => {
+            return Err(
+                "a constant cannot hold a mutable reference, as all its uses would share one value",
+            );
+        }
+        _ => return Err(interpreter::ADDRESS_NOT_KNOWN),
+    })
 }

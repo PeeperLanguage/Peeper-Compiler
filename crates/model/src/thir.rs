@@ -9,6 +9,7 @@ use std::fmt::Write;
 use crate::Callee;
 use crate::DeclarationCopy;
 use crate::DefId;
+use crate::constant::MAX_AGGREGATE_DEPTH;
 use crate::constant::Value;
 use crate::program::ImportId;
 use crate::semantic_types::CheckedConstant;
@@ -382,6 +383,42 @@ impl Body {
         T::arena(self).push(node, span)
     }
 
+    /// A known value or a field/index read from one, without computing a place.
+    /// A temporary, dereference or runtime index needs ordinary lowering.
+    pub fn constant_value<'a>(&'a self, kind: &'a ExprKind, types: &Types) -> Option<&'a Value> {
+        fn project<'a>(
+            body: &'a Body,
+            kind: &'a ExprKind,
+            types: &Types,
+            depth: usize,
+        ) -> Option<&'a Value> {
+            let (base, index) = match kind {
+                ExprKind::Constant(value) => return Some(value),
+                ExprKind::Field { value, index } => (*value, *index as usize),
+                ExprKind::Index { array, index } => {
+                    let Expr { ty, kind } = &body.exprs[*index];
+                    let (ExprKind::Constant(Value::Integer(value)), Type::Integer(integer)) =
+                        (kind, &types[*ty])
+                    else {
+                        return None;
+                    };
+                    let index = bigint::to_u64(integer.bits, integer.signed, value)?;
+                    (*array, usize::try_from(index).ok()?)
+                }
+                _ => return None,
+            };
+            let Value::Aggregate(parts) =
+                project(body, &body.exprs[base].kind, types, depth.checked_sub(1)?)?
+            else {
+                return None;
+            };
+            parts.get(index)
+        }
+
+        // A longer place cannot be read entirely from a constant payload.
+        project(self, kind, types, MAX_AGGREGATE_DEPTH)
+    }
+
     /// Whether computing `expression` calls a function, which could change
     /// a value read before it; a block's statements are not looked into,
     /// so it counts as one that does.
@@ -406,25 +443,54 @@ impl Body {
         }
     }
 
-    /// The first variable with a name that `kind` reads, going through its
-    /// parts and not `exprs`, which also holds what folding left behind: the
-    /// `array` of an array's `.len`, the right side of `false && right`.
-    pub fn first_named_variable(&self, kind: &ExprKind) -> Option<Id<Variable>> {
-        if let ExprKind::Variable(variable) = *kind
-            && !self.variables[variable].hidden
-        {
-            return Some(variable);
+    /// The captures and temporaries reachable from a checked const expression,
+    /// each sorted and deduplicated. An open check can exclude conditional
+    /// operands; lowering needs both branches. Arena order cannot identify
+    /// the slots: checking other arguments can allocate slots in between.
+    pub fn expression_variables(
+        &self,
+        kind: &ExprKind,
+        include_conditional: bool,
+    ) -> (Vec<Id<Variable>>, Vec<Id<Variable>>) {
+        let mut pending = Vec::new();
+        let mut captures = Vec::new();
+        let mut temporaries = Vec::new();
+        let mut kind = kind;
+        loop {
+            match *kind {
+                ExprKind::Variable(variable) => captures.push(variable),
+                ExprKind::Temporary { variable, .. } => temporaries.push(variable),
+                _ => {}
+            }
+            // Const checking has already folded a known left operand that
+            // skips the right. A surviving known left requires the right.
+            if !include_conditional
+                && let ExprKind::Binary {
+                    op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
+                    left,
+                    ..
+                } = *kind
+                && !matches!(self.exprs[left].kind, ExprKind::Constant(Value::Bool(_)))
+            {
+                pending.push(left);
+            } else {
+                self.any_part(kind, |part| {
+                    pending.push(part);
+                    false
+                });
+            }
+            let Some(next) = pending.pop() else { break };
+            kind = &self.exprs[next].kind;
         }
-        let mut found = None;
-        self.any_part(kind, |part| {
-            found = self.first_named_variable(&self.exprs[part].kind);
-            found.is_some()
-        });
-        found
+        temporaries.sort_unstable();
+        temporaries.dedup();
+        captures.sort_unstable();
+        captures.dedup();
+        captures.retain(|id| temporaries.binary_search(id).is_err());
+        (captures, temporaries)
     }
 
-    /// Whether `kind` or a part of it, going through its parts as
-    /// `first_named_variable` does, is one each copy computes
+    /// Whether `kind` or a part of it is one each copy computes
     /// (`ExprKind::Undecided`), as `size_of(T) + 1` in a generic body.
     pub fn holds_undecided(&self, kind: &ExprKind) -> bool {
         matches!(kind, ExprKind::Undecided)
@@ -859,6 +925,49 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
             }
             ExprKind::Undecided => self.out.push_str("undecided"),
             ExprKind::Invalid => self.out.push_str("invalid"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_const_slot_walk_distinguishes_conditional_and_required_operands() {
+        let mut body = Body::default();
+        let span = Span::at(0);
+        let capture = body.add(
+            Variable {
+                ty: TypeId::BOOL,
+                mutable: false,
+                initialized: true,
+                scope: Id::from_index(0),
+                hidden: false,
+            },
+            span,
+        );
+        let left = body.add(
+            Expr {
+                ty: TypeId::BOOL,
+                kind: ExprKind::Undecided,
+            },
+            span,
+        );
+        let right = body.add(
+            Expr {
+                ty: TypeId::BOOL,
+                kind: ExprKind::Variable(capture),
+            },
+            span,
+        );
+        for (op, continues) in [(BinaryOp::LogicalAnd, true), (BinaryOp::LogicalOr, false)] {
+            let kind = ExprKind::Binary { op, left, right };
+            body.exprs[left].kind = ExprKind::Undecided;
+            assert!(body.expression_variables(&kind, false).0.is_empty());
+            assert_eq!(body.expression_variables(&kind, true).0, [capture]);
+            body.exprs[left].kind = ExprKind::Constant(Value::Bool(continues));
+            assert_eq!(body.expression_variables(&kind, false).0, [capture]);
         }
     }
 }

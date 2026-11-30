@@ -155,29 +155,32 @@ body and a MIR body each list their arenas once with it.
 
 ## Constant evaluation
 
-One owner for the meaning of every operation: the `eval` crate's functions, on
-top of `pkg/bigint` for integer arithmetic (add, compare, cast; later build an
-aggregate, read a field). Two drivers call them, each for
-what the other cannot do:
+One owner for the meaning of each numeric operation: the `eval` crate's
+functions, on top of `bigint` for integer arithmetic. Two paths reuse them:
 
-- **Check folds** literals, operators, casts and references to other
-  constants, while it builds THIR (not yet struct and enum literals or field
-  reads: a value has no struct or array form yet). A `const`
-  declaration's value comes from this today.
-- **The interpreter** (`eval::interpreter::run_function`) runs what folding cannot: calls and control
-  flow, over the MIR of core concepts (`model::mir`,
-  `docs/feature-free-mir.md`). In a constant's value (a module `const` or one in a body), a
-  call whose arguments are all constants is run at once
-  (`Checker::evaluate_call`), so its result folds on (`f(3) + 2`). It keeps
-  variables and values in memory (structs, arrays, ranges) in bytes laid out
-  for the target, so references, slices and raw pointers are real addresses,
-  checked at each access; a constant's own value is still a number, a bool or
-  a `&cstr`. `print` and `extern` functions are errors at compile time (T0044),
+- **Check folds** scalar expressions and names of known constants while building
+  ordinary THIR. A known field or index value read takes only the selected part,
+  even in runtime code. Borrows still need a place.
+- **The interpreter** runs checked expressions that must produce a compile-time
+  value (`Checker::evaluate_constant`). Expressions lower to the same MIR as in
+  runtime code (`docs/feature-free-mir.md`), entered without runtime arguments.
+  An expression entry takes only its reachable temporaries and enclosing
+  variables; an enclosing variable is unavailable if execution touches it.
+  An open generic const rejects required runtime reads, but leaves operands
+  behind an unknown `&&` or `||` condition to the concrete copy.
+  Calls inside the expression use ordinary argument and result passing. Inferred
+  range spread lengths use the same evaluator when the type needs a count and
+  retain the evaluated range rather than run it twice.
+- **Result extraction** reads the target layout into a portable structural
+  payload with no padding or process-local addresses. It bounds expanded depth
+  and size, including repeated zero-size values. Runtime by-value uses get fresh
+  storage. During execution references, slices and raw pointers are real
+  interpreter addresses, checked at each access. `print` and `extern` functions are errors at compile time (T0044),
   as are a `panic`, a failed check, a bad address, running out of stack,
   100,000 calls at once and more than 1,000,000 steps (owner, 2026-10-26: a
   fixed limit, no setting until a program needs one), where each
   instruction is a step and each 256 bytes copied count as a step too. The error is
-  at the call, with a label where the run stopped. A constant's value goes into
+  at the compile-time expression, with a label where the run stopped. A constant's value goes into
   the program, and only the running program knows an address, so a constant may
   use an address but not read it (owner, 2026-11-01). `@`, storing a pointer,
   passing it, using it to read or write, and comparing it with `none` all run.
@@ -333,11 +336,12 @@ summary; another declaration it names is hashed by module and name, so a
 change in it reaches only the modules that read it. A name's fingerprint is
 that of the declaration it stands for. Adding a function after the others
 checks only modules that looked up its name; adding one before them moves
-the rest, and checks the modules that read those. Bodies are not part of a summary, so a module whose
-constants ran functions at compile time also remembers those functions'
-modules, and is reused only if each of them was
-(`ModuleChecks::ran_modules`): such a constant's value, and an error pointing
-into the function's file, depend on the function's body.
+the rest, and checks the modules that read those. A function's summary does
+not normally include its body. The table that checks a const expression
+also records the modules of bodies prepared for checking and evaluation
+(`ModuleChecks::const_body_dependencies`). It is reused only if those
+modules were too. A generic copy records those dependencies in the caller's
+table, independently of where its diagnostics point.
 
 What checking a module found is one value, kept between compiles
 (`check::ModuleChecks`): its source, summary, reads, diagnostics, loan

@@ -1,0 +1,15 @@
+//@ run
+//@ exit-code: 37
+
+fn Use<T, U>(const n: T, x: &U) -> T { return n; }
+fn Seed() -> i32 { return 37; }
+fn Id<T>(x: T) -> T { return x; }
+
+fn Outer<V>(x: V) -> i32 { return Use(Seed(), &Id(x)); }
+
+fn main() -> i32 {
+    if Use(Seed(), &Id(5)) != 37 {
+        return 1;
+    }
+    return Outer(5);
+}

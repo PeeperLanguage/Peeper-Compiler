@@ -37,8 +37,8 @@ pub(crate) struct ThirBuilder<'a, 'p> {
     pub(crate) block: Id<Block>,
     pub(crate) result: TypeId, // the function's result type
     pub(crate) loops: u32,     // how many loops the code being checked is in
-    /// Whether the code being checked is a constant's value, whose calls run
-    /// at compile time (`Checker::evaluate_call`).
+    /// Whether this expression must supply a compile-time value. Expression
+    /// evaluation itself happens at a demand, after checking.
     pub(crate) in_constant: bool,
 }
 

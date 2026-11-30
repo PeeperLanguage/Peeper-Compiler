@@ -14,12 +14,9 @@ use source::Span;
 use crate::Loop;
 use crate::Lowering;
 use crate::Value;
-use crate::slot_of;
 
 impl Lowering<'_> {
-    /// Lowers the statements of the source block `block`, whose debug
-    /// scope has the same id and whose slots start at `start` in
-    /// `declared`.
+    /// Lowers the statements of `block`, whose slots start at `start` in `declared`.
     pub(super) fn lower_block(&mut self, block: Id<thir::Block>, start: usize) -> Option<()> {
         let outer = std::mem::replace(&mut self.debug_scope, Id::from_index(block.index()));
         for statement in self
@@ -74,6 +71,34 @@ impl Lowering<'_> {
         Some(())
     }
 
+    /// Computes the return value and ends the scopes it leaves.
+    pub(super) fn lower_return(
+        &mut self,
+        value: Option<Id<thir::Expr>>,
+        span: Span,
+    ) -> Option<Terminator> {
+        let value = match value {
+            Some(value) if matches!(self.mir.signature.result, Some(Passing::Memory { .. })) => {
+                let result = Place {
+                    root: Root::Result,
+                    steps: Box::default(),
+                };
+                self.lower_into(value, result)?;
+                None
+            }
+            Some(value) => match self.lower_expr(value)? {
+                Value::Register(operand) => Some(operand),
+                Value::Nothing => None,
+                Value::Memory(_) | Value::Moving(..) => {
+                    unreachable!("a value kept in memory is given there")
+                }
+            },
+            None => None,
+        };
+        self.emit_scope_ends(0, span);
+        Some(Terminator::Return { value, span })
+    }
+
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
@@ -87,7 +112,7 @@ impl Lowering<'_> {
             let temporaries = self.declared.len();
             match self.thir.stmts[statement] {
                 thir::Stmt::Let { variable, value } => {
-                    let declared = slot_of(variable);
+                    let declared = self.slot_of(variable);
                     match value {
                         // One store with the statement's span, as an
                         // assignment's: a warning underlines the whole `let`.
@@ -112,7 +137,7 @@ impl Lowering<'_> {
                     let value = self.lower_expr(value)?;
                     // The value is read before the target's code runs.
                     let value = self.settled(value, right_type, self.thir.has_call(target), span);
-                    let place = self.place_of(target)?;
+                    let place = self.place_of(target, false)?;
                     let (ty, value) = if let Some(op) = op {
                         let left_type = self.types.real(self.thir.exprs[target].ty);
                         let left =
@@ -139,31 +164,8 @@ impl Lowering<'_> {
                     }
                 }
                 thir::Stmt::Return(value) => {
-                    let value = match value {
-                        Some(value)
-                            if matches!(
-                                self.mir.signature.result,
-                                Some(Passing::Memory { .. })
-                            ) =>
-                        {
-                            let result = Place {
-                                root: Root::Result,
-                                steps: Box::default(),
-                            };
-                            self.lower_into(value, result)?;
-                            None
-                        }
-                        Some(value) => match self.lower_expr(value)? {
-                            Value::Register(operand) => Some(operand),
-                            Value::Nothing => None,
-                            Value::Memory(_) | Value::Moving(..) => {
-                                unreachable!("a value kept in memory is given there")
-                            }
-                        },
-                        None => None,
-                    };
-                    self.emit_scope_ends(0, span); // out of the function
-                    self.finish_and_leave(Terminator::Return { value, span }, span);
+                    let terminator = self.lower_return(value, span)?;
+                    self.finish_and_leave(terminator, span);
                     // Its value's temporaries were ended above; a jump or a
                     // panic has none.
                     self.declared.truncate(temporaries);

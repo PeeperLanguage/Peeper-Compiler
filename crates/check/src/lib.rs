@@ -101,9 +101,9 @@ pub struct ModuleChecks {
     /// Taken from a compile before, not checked in this one.
     pub reused: bool,
     own_table: base::tables::OwnTable,
-    /// The files of the modules whose functions its constants run at
-    /// compile time, whose bodies no summary holds.
-    ran_modules: Vec<String>,
+    /// Modules whose function bodies were needed to check or run const
+    /// expressions in this table, including bodies of generic copies.
+    const_body_dependencies: Vec<String>,
     /// What its check read of each module before it, by that module's
     /// path: each key with the fingerprint it had, `None` when it named
     /// nothing.
@@ -151,7 +151,7 @@ impl<'p> Checker<'p> {
                     file: modules[index].ast.file.clone(),
                     reused: false,
                     own_table: base::tables::OwnTable::new(declarations),
-                    ran_modules: Vec::new(),
+                    const_body_dependencies: Vec::new(),
                     reads: FxHashMap::default(),
                     summary: FxHashMap::default(),
                     diagnostics: Vec::new(),

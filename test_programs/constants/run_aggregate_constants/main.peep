@@ -1,0 +1,45 @@
+//@ run
+
+import "run_aggregate_constants:data";
+
+const Pick = data::PacketValue.nested[1].value;
+const Count = data::PacketValue.count;
+const Empty = [0]data::Counter{};
+const Spread = [_]i32{0, data::Items..., 4};
+const Down: range[i8] = 5..=1:2;
+const Explicit = [3]i32{(0..3)...};
+const Inferred = [_]i8{ChooseRange()...};
+const Copied = Pass(data::PacketValue);
+const Total = Sum(1, 2);
+
+fn ChooseRange() -> range[i8] { return Down; }
+fn Pass(packet: data::Packet) -> data::Packet { return packet; }
+fn False() -> bool { return false; }
+fn Sum(values: ...i32) -> i32 { return values[0] + values[1]; }
+
+fn Skips(given: bool) -> bool {
+    const Checked = False() && given;
+    return Checked;
+}
+
+fn First(packet: data::Packet) -> i8 {
+    return packet.nested[0].value;
+}
+
+fn main() {
+    const counter2 = data::Counter::{ value = 127 };
+    const typed: data::Counter = .{ value = Pick };
+    const indexed = [2]i32{1, 6 * 7}[1];
+    let mut local = data::PacketValue;
+    local.nested[1].value = 55;
+    println(counter2.value, typed.value, local.nested[1].value, data::PacketValue.nested[1].value);
+    println(First(data::PacketValue), Spread[2], Empty.len, indexed);
+    println(data::PacketValue.flag, Count, data::PacketValue.wide, data::PacketValue.text, data::PacketValue.raw == none);
+    let shared = &data::PacketValue.nested[1].value;
+    let index = 2;
+    println(shared.*, Spread[index]);
+    println(Explicit[2], Inferred.len, Inferred[2], Copied.nested[1].value, Skips(true), Total);
+    for item in Down {
+        println(item);
+    }
+}

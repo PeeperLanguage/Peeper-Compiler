@@ -1,0 +1,23 @@
+fn Wide(bytes: usize) -> bool { return bytes > 1; }
+
+fn ReadIfWide<T>(maybe: bool) -> bool { //~ label: `maybe` gets its value only when the program runs
+    const Value = Wide(size_of(T)) && maybe; //~ error[T0004]: the value of a constant must be known at compile time
+    return Value;
+}
+
+// The left operand is required even when no copy is made.
+fn UncalledLeft(const RUN: bool, left: bool) -> bool { //~ label: `left` gets its value only when the program runs
+    const Value = left || RUN; //~ error[T0004]: the value of a constant must be known at compile time
+    return Value;
+}
+
+// A known left operand that continues makes the right operand required too.
+fn UncalledRight(const RUN: bool, right: bool) -> bool { //~ label: `right` gets its value only when the program runs
+    const Value = (true && right) == RUN; //~ error[T0004]: the value of a constant must be known at compile time
+    return Value;
+}
+
+fn main() {
+    ReadIfWide::<u8>(true);
+    ReadIfWide::<i32>(false); //~ label: in `ReadIfWide<i32>`, the copy made here
+}

@@ -3,17 +3,22 @@
 
 use std::sync::Arc;
 
+use arena::Id;
 use check::Checker;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
+
 use model::machine::Machine;
 use model::mir;
 use model::mir::DebugType;
 use model::mir::DebugTypes;
+use model::semantic_types::TypeId;
+use model::semantic_types::Types;
 use model::thir;
 use source::SourceFile;
+use source::Span;
 use tree::ast;
 
 /// The MIR text of the function `main` of the one-module program `text`,
@@ -70,7 +75,7 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
     let mut debug_types = super::TableDebugTypes::default();
     let mir = super::lower(
         &body,
-        ty,
+        super::Entry::Function(ty),
         &checker.types,
         target,
         &modules,
@@ -80,6 +85,130 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
     let name_of =
         |function: DeclarationCopy| model::program::declared_path(&modules, function.definition);
     (mir.text(&file, name_of), mir, debug_types.table)
+}
+
+#[test]
+fn a_constant_entry_places_captures_before_its_temporaries() {
+    let mut body = thir::Body {
+        has_errors: true,
+        ..Default::default()
+    };
+    let span = Span::new(0, 4);
+    let enclosing = thir::Variable {
+        ty: TypeId::INVALID,
+        mutable: false,
+        initialized: true,
+        scope: Id::from_index(3),
+        hidden: false,
+    };
+    body.add(enclosing, span);
+    let capture = body.add(
+        thir::Variable {
+            ty: TypeId::BOOL,
+            initialized: false,
+            ..enclosing
+        },
+        span,
+    );
+
+    let variable = body.add(
+        thir::Variable {
+            ty: TypeId::BOOL,
+            hidden: true,
+            ..enclosing
+        },
+        span,
+    );
+    let value = body.add(
+        thir::Expr {
+            ty: TypeId::BOOL,
+            kind: thir::ExprKind::Variable(capture),
+        },
+        span,
+    );
+    let expression = body.add(
+        thir::Expr {
+            ty: TypeId::BOOL,
+            kind: thir::ExprKind::Temporary {
+                variable,
+                value,
+                kept_by: None,
+            },
+        },
+        span,
+    );
+    let target = Machine::named("x86_64-linux").unwrap();
+    let mut types = Types::new(target.pointer_bits);
+    let open = types.intern(model::semantic_types::Type::Parameter {
+        definition: DefId {
+            module: ModuleId::from_index(0),
+            index: 0,
+        },
+        place: 0,
+    });
+    body.add(
+        thir::Variable {
+            ty: open,
+            hidden: true,
+            ..enclosing
+        },
+        span,
+    );
+    let (captures, temporaries) = body.expression_variables(&body.exprs[expression].kind, true);
+    assert_eq!(captures, [capture]);
+    assert_eq!(temporaries, [variable]);
+    let mir = super::lower(
+        &body,
+        super::Entry::Constant {
+            expression,
+            captures: &captures,
+            temporaries: &temporaries,
+        },
+        &types,
+        target,
+        &[],
+        &mut super::TableDebugTypes::default(),
+    )
+    .expect("the expression lowers without its enclosing body");
+    assert!(mir.signature.parameters.is_empty());
+    assert_eq!(
+        mir.signature.result,
+        Some(mir::Passing::Register {
+            class: mir::Class::I8,
+            signed: false,
+        })
+    );
+    assert_eq!(mir.blocks.len(), 1);
+    assert_eq!(mir.slots.len(), 2);
+    assert_eq!(mir.debug_scopes.len(), 1);
+    let block = &mir.blocks[Id::from_index(0)];
+    let capture_slot = Id::from_index(0);
+    let slot = Id::from_index(1);
+    assert!(mir.slots[capture_slot].initialized);
+    assert_eq!(mir.slots[slot].debug_scope, block.debug_scope);
+    assert_eq!(block.instructions.len(), 4);
+    let [read_capture, store, load, dead] =
+        [0, 1, 2, 3].map(|index| mir.lists.get(block.instructions, index));
+    let place = mir::Place::whole(slot);
+    assert!(matches!(
+        &mir.instructions[read_capture].kind,
+        mir::InstructionKind::Load { place, .. } if place.root == mir::Root::Slot(capture_slot)
+    ));
+    assert!(matches!(
+        &mir.instructions[store].kind,
+        mir::InstructionKind::Store { place: at, value, .. }
+            if *at == place && *value == mir::Operand::Value(read_capture)
+    ));
+    assert!(matches!(
+        &mir.instructions[load].kind,
+        mir::InstructionKind::Load { place: at, .. } if *at == place
+    ));
+    assert!(
+        matches!(mir.instructions[dead].kind, mir::InstructionKind::Dead(ended) if ended == slot)
+    );
+    assert!(
+        matches!(block.terminator, mir::Terminator::Return { value: Some(mir::Operand::Value(value)), .. } if value == load)
+    );
 }
 
 #[test]
@@ -103,6 +232,27 @@ fn integers_are_registers_and_variables_are_slots() {
     fall off at `}`
 "
     );
+}
+
+#[test]
+fn a_const_call_result_field_does_not_move_from_an_enclosing_slot() {
+    let text = lowered(include_str!(
+        "../../../test_programs/constants/run_const_call_result_field.peep"
+    ));
+    assert!(text.contains("return 37"), "{text}");
+}
+
+#[test]
+fn a_constant_projection_reads_only_the_selected_value() {
+    let (text, mir, _) = lower_main(
+        "struct Point { x: i32, y: i32 }
+         const Points = [2]Point{.{ x = 1, y = 2 }, .{ x = 37, y = 4 }};
+         fn main() -> i32 { return Points[1].x; }",
+        "x86_64-linux",
+    );
+    assert_eq!(mir.slots.len(), 1, "{text}");
+    assert_eq!(mir.slots[mir.slots.ids().next().unwrap()].size, 4, "{text}");
+    assert!(text.contains("store i32 .0, 37\n"), "{text}");
 }
 
 #[test]

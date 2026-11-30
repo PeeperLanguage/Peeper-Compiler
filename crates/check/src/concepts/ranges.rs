@@ -95,6 +95,7 @@ pub(crate) fn check_range(
     if ty == semantic_types::TypeId::INVALID {
         return thir::Expr::INVALID;
     }
+
     thir::Expr {
         ty,
         kind: thir::ExprKind::Range {

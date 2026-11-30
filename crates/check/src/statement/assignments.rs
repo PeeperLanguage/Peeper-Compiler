@@ -140,7 +140,7 @@ impl ThirBuilder<'_, '_> {
                 // The value is gone when the statement ends, so nothing could
                 // read what is written.
                 let message = self
-                    .fixed_length(start)
+                    .fixed_length(place)
                     .unwrap_or("cannot assign to a temporary value");
                 let span = self.body.exprs.span(place);
                 self.checker

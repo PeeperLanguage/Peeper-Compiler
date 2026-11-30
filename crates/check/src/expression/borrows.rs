@@ -95,8 +95,13 @@ impl ThirBuilder<'_, '_> {
     /// through.
     pub(crate) fn make_place(&mut self, place: Id<Expr>) -> (Id<Variable>, Option<Id<Expr>>) {
         let (start, decider) = self.place_root(place);
+        (self.place_variable(start), decider)
+    }
+
+    /// The variable at an already resolved place root, making a temporary if needed.
+    pub(crate) fn place_variable(&mut self, start: Id<Expr>) -> Id<Variable> {
         if let Some(variable) = self.start_variable(start) {
-            return (variable, decider);
+            return variable;
         }
         // The value moves to a new id and its own becomes the temporary, so
         // each expression holding it now holds the temporary.
@@ -112,7 +117,7 @@ impl ThirBuilder<'_, '_> {
                 kept_by: None,
             },
         };
-        (variable, decider)
+        variable
     }
 
     /// The variable that `start`, where a place starts (`place_root`), is

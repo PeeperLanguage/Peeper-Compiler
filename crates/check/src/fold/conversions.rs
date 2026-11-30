@@ -32,7 +32,9 @@ pub fn convert(cast: mir::Cast, from: &Type, to: &Type, value: &Value) -> Value 
         }
         // The only constant pointer is `none`, null as every pointer type.
         Value::Null => return Value::Null,
-        Value::Bytes(_) => unreachable!("check converts no string"),
+        Value::Bytes(_) | Value::Aggregate(_) => {
+            unreachable!("a numeric conversion does not take strings or aggregates")
+        }
     };
     let ((from_class, from_bits), (to_class, to_bits)) = (number(from), number(to));
     let converted = operations::convert(cast, from_class, from_bits, to_class, to_bits, &register);
