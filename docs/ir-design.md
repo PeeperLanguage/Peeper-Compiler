@@ -381,7 +381,7 @@ checker resolved, not a copy: a local or body `const` by its id (the body's
 arenas hold its span and type, so body `const`s get an arena of their own,
 `constants`), else a module-level declaration or module. A body with an error
 keeps its THIR, marked `has_errors` (as rustc marks typeck results
-`tainted_by_errors`), so names work while a function is broken; `lower::lower`
+`tainted_by_errors`), so names work while a function is broken; `lower::lower_function`
 gives no MIR for it, and `use_output` gets its THIR alone. `compile` runs the
 phases one by one: `Checker::check_body` gives the THIR, `compile`'s `lower`
 the MIR. `compile` has no second way in for editors: the language

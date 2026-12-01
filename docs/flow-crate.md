@@ -22,7 +22,7 @@ check from `check_loans` there, and `finish_loan_checks` at a module's end).
 ```mermaid
 flowchart LR
     subgraph check["check crate: functions/bodies.rs"]
-        lower["lower::lower → mir::Body"]
+        lower["lower::lower_function → mir::Body"]
     end
     lower --> VS["variable_state::report_variable_state_errors<br/>(body, file, diagnostics)<br/>T0039 T0034 T0035 T0007"]
     lower --> LO["loans::report_loan_errors<br/>(body, pointer_bytes, callee_loans, file, diagnostics)<br/>T0037 T0036 T0016 T0007 T0043"]

@@ -33,7 +33,7 @@
 //!
 //! - No type, name or operator rules, and no constant folding: the checker did
 //!   those while building THIR. A function whose checking reported an error
-//!   is not lowered at all (`lower::lower`), so these checks never
+//!   is not lowered at all (`lower::lower_function`), so these checks never
 //!   repeat or follow from an earlier error.
 //! - No changes to the MIR, and no fixes: they only report.
 //! - No use of constant values to decide which paths exist. `if false { ... }`

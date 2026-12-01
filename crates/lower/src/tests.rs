@@ -73,9 +73,9 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
         .collect();
     assert!(reported.is_empty(), "{reported:?}");
     let mut debug_types = super::TableDebugTypes::default();
-    let mir = super::lower(
+    let mir = super::lower_function(
         &body,
-        super::Entry::Function(ty),
+        ty,
         &checker.types,
         target,
         &modules,
@@ -158,13 +158,11 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
     let (captures, temporaries) = body.expression_variables(&body.exprs[expression].kind, true);
     assert_eq!(captures, [capture]);
     assert_eq!(temporaries, [variable]);
-    let mir = super::lower(
+    let mir = super::lower_constant(
         &body,
-        super::Entry::Constant {
-            expression,
-            captures: &captures,
-            temporaries: &temporaries,
-        },
+        expression,
+        &captures,
+        &temporaries,
         &types,
         target,
         &[],

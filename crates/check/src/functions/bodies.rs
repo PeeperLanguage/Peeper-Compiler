@@ -101,14 +101,7 @@ impl Checker<'_> {
             unreachable!("a checked body has a function type")
         };
         let debug_types = &mut self.debug_types;
-        let mir = lower::lower(
-            thir,
-            lower::Entry::Function(ty),
-            &self.types,
-            self.target,
-            modules,
-            debug_types,
-        )?;
+        let mir = lower::lower_function(thir, ty, &self.types, self.target, modules, debug_types)?;
         let file = &modules[module].ast.file;
         let diagnostics = &mut self.module_checks[module].diagnostics;
         let types = &self.types;
@@ -234,14 +227,11 @@ impl Checker<'_> {
         }) else {
             return None;
         };
-        let entry = lower::Entry::Constant {
+        let mir = lower::lower_constant(
+            body,
             expression,
             captures,
             temporaries,
-        };
-        let mir = lower::lower(
-            body,
-            entry,
             &self.types,
             self.target,
             self.modules,
