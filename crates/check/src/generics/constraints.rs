@@ -1,7 +1,7 @@
 //! A function's constraints, after `where`: what its type parameters and
-//! `const` values must satisfy. They are part of its signature, so they are
-//! asked wherever a signature is checked: a function's own, a copy's, an
-//! interface method's, with or without a body.
+//! `const` values must satisfy. The declaration's own signature and a
+//! materialized copy check its constraints. A known runtime signature in
+//! a generic own check does not make a copy or check its constraints.
 
 use arena::Id;
 use arena::List;
@@ -169,7 +169,7 @@ impl builder::ThirBuilder<'_, '_> {
                 }
                 // `None` after reporting what the type lacks.
                 self.checker
-                    .implementation(ty, interface, span)
+                    .interface_conformance(ty, interface, span, false)
                     .map(|_| true)
             }
             _ => {

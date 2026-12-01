@@ -77,8 +77,13 @@ impl FunctionKind {
 }
 
 impl Checker<'_> {
-    /// The type of the module's function or method `definition`.
-    pub(crate) fn check_function(&mut self, definition: DefId) -> semantic_types::TypeId {
+    /// The type of the module's function or method `definition`. Checking
+    /// a closed signature without making a copy does not ask its `where`.
+    pub(crate) fn check_function(
+        &mut self,
+        definition: DefId,
+        check_constraints: bool,
+    ) -> semantic_types::TypeId {
         let tree = &self.module().ast;
         let &ast::Function {
             owner,
@@ -120,7 +125,7 @@ impl Checker<'_> {
         let first_const = generics::first_copy_parameter(tree, signature);
         let module = definition.module.index();
         let reported = self.module_checks[module].diagnostics.len();
-        let ty = self.signature_type(name, signature, owner.is_some(), kind);
+        let ty = self.signature_type(name, signature, owner.is_some(), kind, check_constraints);
         // A copy's signature differs only by what it is given: an error in
         // the function's own is in each copy's.
         let failed = || {
@@ -217,6 +222,7 @@ impl Checker<'_> {
         signature: ast::Signature,
         has_owner: bool,
         kind: &FunctionKind,
+        check_constraints: bool,
     ) -> semantic_types::TypeId {
         let tree = &self.module().ast;
         let first = tree.children.lists.items(signature.parameters).next();
@@ -327,7 +333,10 @@ impl Checker<'_> {
         let Some(origins) = self.result_origins(&signature, &parameters, result) else {
             return semantic_types::TypeId::INVALID;
         };
-        if !signature.constraints.is_empty() && !self.constraints_hold(signature, &parameters) {
+        if check_constraints
+            && !signature.constraints.is_empty()
+            && !self.constraints_hold(signature, &parameters)
+        {
             return semantic_types::TypeId::INVALID;
         }
         let parameters = parameters.into();

@@ -1,0 +1,42 @@
+struct Box<T> { value: T }
+
+iface Shown {
+    fn show(&self) -> i32,
+}
+
+fn Box<T>::show(&self) -> i32
+where
+    T: is_int
+{
+    return 4;
+}
+
+fn show_ref(value: &Shown) -> i32 { return value.show(); }
+fn show_owned(value: Shown) -> i32 { return value.show(); }
+
+// A signature-only cache hit must not stand in for checked conformance.
+fn through_interface<U>() {
+    let good = Box::<i32>::{ value = 1 };
+    show_ref(&good);
+    let bad = Box::<bool>::{ value = true };
+    show_ref(&bad); //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+    show_owned(bad); //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+}
+
+// A closed conversion in a compile-time demand must be checked immediately.
+fn compile_time<U>() {
+    const bad: Box<bool> = Box::<bool>::{ value = true };
+    const number: i32 = show_ref(&bad); //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+}
+
+fn take<T, U>(example: T, const argument: T, other: U) {}
+
+// An argument checked early for inference is still converted at compile time.
+fn inferred<V>(reference: &Shown, good: &Box<i32>, bad: &Box<bool>) {
+    take(reference, good, 0); //~ error[T0004]: an address is known only when the program runs
+    take(reference, bad, 0); //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+}
+
+fn main() {
+    through_interface::<i32>(); //~ label: in `through_interface<i32>`, the copy made here
+}
