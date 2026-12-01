@@ -1,9 +1,9 @@
 //! The checker a web page runs, built for `wasm32-wasip1`: reads a request from
 //! stdin as a JSON object, with `files`, an object from file path to text, and
 //! `run`, true to run the program as well, or `place`, a place in one file to
-//! answer hover and go to definition at. It writes the program's diagnostics
-//! to stdout as a JSON list, for a run an object (`run`), and for a place an
-//! object (`at_place`). The files are a
+//! answer hover and go to definition at, or completion if `place.completion`
+//! is true. It writes the program's diagnostics to stdout as a JSON list, for
+//! a run an object (`run`), and for a place an object (`at_place`). The files are a
 //! project, as on a disk: peeper.toml and src/main.peep at the least, and a file
 //! imports another by the name in peeper.toml, as "name:path", so a message names
 //! a file as the page does. Nothing is read from a disk. The compiler can
@@ -66,12 +66,17 @@ fn main() -> ExitCode {
         println!("{answer}");
         return ExitCode::SUCCESS;
     };
-    let place = (place["file"].as_str()).zip(place["line"].as_u64().zip(place["column"].as_u64()));
-    let Some((file, (line, column))) = place else {
+    let completion = place["completion"] == true;
+    let position =
+        (place["file"].as_str()).zip(place["line"].as_u64().zip(place["column"].as_u64()));
+    let Some((file, (line, column))) = position else {
         eprintln!("the request's `place` is not an object with a `file`, `line` and `column`");
         return ExitCode::FAILURE;
     };
-    println!("{}", at_place(files, file, line as usize, column as usize));
+    println!(
+        "{}",
+        at_place(files, file, line as usize, column as usize, completion)
+    );
     ExitCode::SUCCESS
 }
 
@@ -187,15 +192,35 @@ fn run(files: HashMap<String, String>) -> Value {
 /// and where the name there is declared (`editor::definition`): its `file`
 /// with its `start` and `end`. Each is null when nothing is there, and a
 /// declaration in a bundled library, which the page does not have, is too.
-fn at_place(files: HashMap<String, String>, file: &str, line: usize, column: usize) -> Value {
-    let nothing = json!({ "hover": null, "definition": null });
+/// A completion request instead gives names, snippets and their edit range.
+fn at_place(
+    files: HashMap<String, String>,
+    file: &str,
+    line: usize,
+    column: usize,
+    completion: bool,
+) -> Value {
     let Ok(project) = project_of(&files) else {
-        return nothing; // `check` reports why
+        // `check` reports why.
+        return if completion {
+            json!({ "completion": null })
+        } else {
+            json!({ "hover": null, "definition": null })
+        };
     };
-    let page_files: Vec<String> = files.keys().cloned().collect();
+    let page_files: Vec<_> = if completion {
+        Vec::new()
+    } else {
+        files.keys().cloned().collect()
+    };
     let program = load(&project, files);
     let target = Machine::named(TARGET).expect("the target is a machine");
     let (programs, file) = ([&program], Path::new(file));
+    if completion {
+        let found =
+            editor::completion(&programs, file, line, column, target, true).map(completion_json);
+        return json!({ "completion": found });
+    }
     let hover = editor::hover(&programs, file, line, column, target);
     let definition = editor::definition(&programs, file, line, column, target)
         .filter(|(file, _)| page_files.contains(&file.path))
@@ -207,6 +232,34 @@ fn at_place(files: HashMap<String, String>, file: &str, line: usize, column: usi
             })
         });
     json!({ "hover": hover, "definition": definition })
+}
+
+/// Monaco's kind names and one UTF-16 replacement range for the whole list.
+fn completion_json(found: editor::Completions<'_>) -> Value {
+    let items: Vec<_> = found
+        .items
+        .into_iter()
+        .map(|item| {
+            let kind = match item.kind {
+                editor::NameKind::Function => "Function",
+                editor::NameKind::Method => "Method",
+                editor::NameKind::Field => "Field",
+                editor::NameKind::Variable => "Variable",
+                editor::NameKind::Constant => "Constant",
+                editor::NameKind::Type => "Struct",
+                editor::NameKind::Interface => "Interface",
+                editor::NameKind::Enum => "Enum",
+                editor::NameKind::Module => "Module",
+                editor::NameKind::TypeParameter => "TypeParameter",
+            };
+            json!({ "name": item.name, "kind": kind, "detail": item.declared, "snippet": item.snippet() })
+        })
+        .collect();
+    json!({
+        "start": position(found.file, found.word.start),
+        "end": position(found.file, found.word.end),
+        "items": items,
+    })
 }
 
 /// Each diagnostic of `program` and `results`: its `severity`, `code` and full

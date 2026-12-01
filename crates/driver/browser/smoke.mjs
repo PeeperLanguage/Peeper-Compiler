@@ -1,7 +1,7 @@
 // Runs the built checker as a page would, with Node's WASI. It proves what the
 // native tests cannot: that wasm loads two files with no threads, finds the core
 // library inside the wasm file, survives a runaway recursion in a constant,
-// runs a program, and answers hover and go to definition.
+// runs a program, and answers hover, definition and completion.
 // node crates/driver/browser/smoke.mjs <browser.wasm>
 import assert from "node:assert/strict";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -106,4 +106,41 @@ assert.deepEqual(at.definition, {
     start: { line: 1, column: 4 },
     end: { line: 1, column: 12 },
 });
-console.log("the wasm checker found every error, ran the programs and answered hover");
+const complete = async (line, column) => (await send({
+    place: { file: "src/main.peep", line: 6, column, completion: true },
+    files: project({
+        "main.peep": `import "playground:other";
+struct Point { x: i32 }
+fn Point::shift(&self, by: i32) -> i32 { return self.x + by; }
+fn main() {
+    let p = Point::{ x = 1 };
+${line}
+}
+`,
+        "other.peep": "fn Value(n: i32) -> i32 { return n; }\n",
+    }),
+})).completion;
+
+const member = await complete("    p.", 7);
+assert.deepEqual(member.start, { line: 6, column: 7 });
+assert.deepEqual(member.end, member.start);
+assert.deepEqual(member.items.find(({ name }) => name === "x"), {
+    name: "x", kind: "Field", detail: "x: i32", snippet: null,
+});
+assert.equal(member.items.find(({ name }) => name === "shift").snippet, "shift(${1:by})$0");
+assert.ok(!member.items.some(({ name }) => name === "Value"));
+
+const qualified = await complete("    other::", 12);
+assert.equal(qualified.items.find(({ name }) => name === "Value").snippet, "Value(${1:n})$0");
+const midword = '    println("🌱", p.shift(2));';
+const start = midword.indexOf("shift") + 1;
+const existingCall = await complete(midword, start + 2);
+assert.deepEqual(existingCall.start, { line: 6, column: start });
+assert.deepEqual(existingCall.end, { line: 6, column: start + 5 });
+assert.equal(existingCall.items.find(({ name }) => name === "shift").snippet, null);
+assert.equal(await complete("    // p.", 10), null);
+assert.deepEqual(await send({
+    files: {}, place: { file: "src/main.peep", line: 1, column: 1, completion: true },
+}), { completion: null });
+
+console.log("the wasm checker found every error, ran the programs and answered editor queries");

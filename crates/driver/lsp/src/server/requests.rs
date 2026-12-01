@@ -1,7 +1,6 @@
 //! Answering the editor's requests: hover, go to definition, completion
 //! and code actions.
 
-use std::fmt::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -196,32 +195,21 @@ fn completion_items(result: editor::Completions<'_>, cursor: Position) -> Vec<Co
                 editor::NameKind::Module => CompletionItemKind::MODULE,
                 editor::NameKind::TypeParameter => CompletionItemKind::TYPE_PARAMETER,
             };
-            let mut item = CompletionItem {
-                label: name.name.to_string(),
+            let label = name.name.to_string();
+            let snippet = name.snippet();
+            let insert_text_format = snippet.as_ref().map(|_| InsertTextFormat::SNIPPET);
+            let text_edit = snippet
+                .or_else(|| (cursor < range.end).then(|| label.clone()))
+                .map(|new_text| CompletionTextEdit::Edit(TextEdit { range, new_text }));
+            CompletionItem {
+                label,
                 kind: Some(kind),
                 detail: name.declared,
                 sort_text: Some(format!("{index:05}")),
+                insert_text_format,
+                text_edit,
                 ..CompletionItem::default()
-            };
-            let new_text = if let Some(arguments) = name.arguments {
-                item.insert_text_format = Some(InsertTextFormat::SNIPPET);
-                let mut snippet = String::from(name.name);
-                snippet.push('(');
-                // Identifier tokens cannot contain snippet metacharacters.
-                for (index, argument) in arguments.into_iter().enumerate() {
-                    if index != 0 {
-                        snippet.push_str(", ");
-                    }
-                    write!(snippet, "${{{}:{argument}}}", index + 1).unwrap();
-                }
-                snippet.push_str(")$0");
-                Some(snippet)
-            } else {
-                (cursor < range.end).then(|| item.label.clone())
-            };
-            item.text_edit =
-                new_text.map(|new_text| CompletionTextEdit::Edit(TextEdit { range, new_text }));
-            item
+            }
         })
         .collect()
 }
