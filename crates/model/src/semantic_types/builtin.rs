@@ -122,6 +122,12 @@ builtin_types! {
     RANGE "range",
 }
 
+/// Whether `name` is a built-in type's on every target (`Types::builtin`).
+pub fn names_a_builtin_type(name: &str) -> bool {
+    // A pointer's width changes only what `usize` is, not that it is one.
+    NAMED.iter().any(|&(text, _)| text == name) || integers::integer_named(name, 64).is_some()
+}
+
 /// The built-in type names a program writes most, for "did you mean"
 /// guesses: each in `NAMED`, `isize` and `usize`.
 pub fn builtin_names() -> impl Iterator<Item = &'static str> {

@@ -401,41 +401,28 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
             return false;
         }
         // No local holds a type's name, so only top-level names can clash.
-        let ty = match self.checker.resolve_global(text) {
-            Some(Symbol::Builtin(_) | Symbol::TypeArgument { .. }) => None,
-            Some(Symbol::Type(definition)) => Some(definition),
-            _ => {
-                let hides = self.innermost.insert(text, self.names.len());
-                self.names.push(builder::Declared {
-                    name: text,
-                    local,
-                    hides,
-                });
-                match local {
-                    Local::Variable(variable) => {
-                        self.body.variables[variable].visible_from = visible_from;
-                    }
-                    Local::Constant(constant) => {
-                        self.body.constants[constant].visible_from = visible_from;
-                    }
-                }
-                return true;
-            }
-        };
-        let file = &self.checker.module().ast.file;
-        let message = format!("`{text}` is a type; a value can't take its name");
-        let mut diagnostic = Diagnostic::new(diagnostics::ALREADY_DECLARED, message).label(
-            file,
-            name.span,
-            "declared here",
-        );
-        if let Some(definition) = ty {
-            let (declared, declared_in) =
-                model::program::declared_name(self.checker.modules, definition);
-            diagnostic = diagnostic.label(declared_in, declared.span, "the type is declared here");
+        let symbol = self.checker.resolve_global(text);
+        if self
+            .checker
+            .report_type_name_taken(name.span, symbol, "a value")
+        {
+            return false;
         }
-        self.checker.report(diagnostic);
-        false
+        let hides = self.innermost.insert(text, self.names.len());
+        self.names.push(builder::Declared {
+            name: text,
+            local,
+            hides,
+        });
+        match local {
+            Local::Variable(variable) => {
+                self.body.variables[variable].visible_from = visible_from;
+            }
+            Local::Constant(constant) => {
+                self.body.constants[constant].visible_from = visible_from;
+            }
+        }
+        true
     }
 
     /// What the name written at `span` stands for: a name of the current

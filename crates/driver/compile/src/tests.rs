@@ -2071,3 +2071,27 @@ fn a_name_read_through_an_import_follows_the_import() {
     let (second, _) = recompile(&[one, two, lib(after), main], first);
     assert_eq!(messages(&second), ["unknown name `Run` in module `Thing`"]);
 }
+
+/// A module reused at another place in the program's order declares its
+/// types again (`declare_types`); what that reports stays once, as a fresh
+/// compile reports it.
+#[test]
+fn a_moved_reused_module_reports_its_type_parameters_once() {
+    let lib = ("app:lib", "struct Pair<bool> { first: bool }");
+    let extra = ("app:extra", "fn Extra() {}");
+    let main = |text: &'static str| ("app:main", text);
+    let before = "import \"app:lib\";\nfn main() {}";
+    let (first, _) = recompile(&[lib, main(before)], Results::default());
+    let taken = "`bool` is a type; a type parameter can't take its name";
+    assert_eq!(messages(&first), [taken]);
+    let after = "import \"app:extra\";\nimport \"app:lib\";\nfn main() {}";
+    let program = [extra, lib, main(after)];
+    let (second, _) = recompile(&program, first);
+    let reused: Vec<&str> = second.reused().map(|file| file.path.as_str()).collect();
+    assert!(
+        reused.iter().any(|path| path.ends_with("lib.peep")),
+        "{reused:?}"
+    );
+    let (fresh, _) = recompile(&program, Results::default());
+    assert_eq!(messages(&second), messages(&fresh));
+}

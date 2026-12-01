@@ -1,0 +1,39 @@
+// A type parameter can't take the name of a type its declaration sees,
+// declared or built-in, as a value can't: inside, the name would stand for
+// another type than the one it reads as. A declaration can't take a
+// built-in type's name either. Each is reported once, however many copies
+// are asked for, none included.
+struct Point { x: i32 }
+
+struct Box<T> { value: T }
+
+fn same<i32>(x: i32) -> i32 { //~ error[T0003]: `i32` is a type; a type parameter can't take its name
+    return x;
+}
+
+fn Box<Point>::get(&self) -> Point { //~ error[T0003]: `Point` is a type; a type parameter can't take its name
+    return self.value;
+}
+
+fn Read(const str: type, x: &str) -> str { //~ error[T0003]: `str` is a type; a type parameter can't take its name
+    return x.*;
+}
+
+fn unused<Point>(x: Point) -> Point { //~ error[T0003]: `Point` is a type; a type parameter can't take its name
+    return x;
+}
+
+struct Pair<bool> { first: bool } //~ error[T0003]: `bool` is a type; a type parameter can't take its name
+
+struct u24 { x: i32 } //~ error[T0003]: `u24` is a type; a declaration can't take its name
+
+fn main() {
+    let a = same(true);
+    let b = same(1);
+    let boxed = Box::<bool>::{ value = true };
+    let got = boxed.get();
+    let n: i32 = 7;
+    let read = Read(i32, &n);
+    let first = Pair::<i32>::{ first = 1 };
+    let other = Pair::<f64>::{ first = 1.5 };
+}

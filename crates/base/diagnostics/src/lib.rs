@@ -177,6 +177,21 @@ impl Diagnostic {
         .label(file, first, "first declared here")
     }
 
+    /// `name`, a type's name, given at `span` of `file` to `what` ("a
+    /// value"), which would hide the type where the name is seen.
+    pub fn type_name_taken(
+        file: &Arc<SourceFile>,
+        name: &str,
+        what: &str,
+        span: Span,
+    ) -> Diagnostic {
+        Diagnostic::new(
+            ALREADY_DECLARED,
+            format!("`{name}` is a type; {what} can't take its name"),
+        )
+        .label(file, span, "declared here")
+    }
+
     /// The message, then the primary place's text and each note on a line of
     /// its own, for a reader with no source drawn beside them.
     pub fn full_message(&self) -> String {

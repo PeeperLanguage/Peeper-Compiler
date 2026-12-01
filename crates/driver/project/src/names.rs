@@ -6,6 +6,7 @@
 
 use diagnostics::Diagnostic;
 use model::entries;
+use model::semantic_types;
 use tree::ast::Tree;
 
 /// The names of the declarations of `tree`, whose entries are `entries`,
@@ -26,6 +27,13 @@ pub fn module_names(tree: &Tree, entries: &[entries::Entry]) -> (entries::Names,
         if let Some(&first) = names.declarations.get(text) {
             let first = entries[first as usize].name.span;
             let diagnostic = Diagnostic::redeclared(file, text, "module", entry.name.span, first);
+            diagnostics.push(diagnostic);
+            continue;
+        }
+        // A built-in type's name always means the type (`Symbol::Builtin`).
+        if semantic_types::builtin::names_a_builtin_type(text) {
+            let what = "a declaration";
+            let diagnostic = Diagnostic::type_name_taken(file, text, what, entry.name.span);
             diagnostics.push(diagnostic);
             continue;
         }

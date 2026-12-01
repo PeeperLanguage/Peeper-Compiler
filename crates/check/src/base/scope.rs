@@ -90,9 +90,8 @@ impl<'p> Checker<'p> {
     /// What `name` stands for at the top level: a type parameter of the
     /// function or struct being checked, `<T>` or `const T: type`, the type
     /// it is given (`Frame::arguments`; a `const` value is a local of the
-    /// body); else a built-in type, which no declaration
-    /// hides; else a name in the module's scope; else an exported name of
-    /// the prelude.
+    /// body); else what it stands for around the declaration
+    /// (`resolve_around`).
     pub(crate) fn resolve_global(&mut self, name: &str) -> Option<Symbol> {
         let frame = self.stack.last().expect("a declaration is being checked");
         if frame.arguments != ConstArguments::NONE {
@@ -109,6 +108,13 @@ impl<'p> Checker<'p> {
                 return Some(Symbol::TypeArgument { ty, declared });
             }
         }
+        self.resolve_around(name)
+    }
+
+    /// What `name` stands for around the declaration being checked: a
+    /// built-in type, which no declaration takes the name of; else a name in
+    /// the module's scope; else an exported name of the prelude.
+    fn resolve_around(&mut self, name: &str) -> Option<Symbol> {
         if let Some(builtin) = self.types.builtin(name) {
             return Some(Symbol::Builtin(builtin));
         }
@@ -118,6 +124,43 @@ impl<'p> Checker<'p> {
         let prelude = self.prelude(self.current_module())?;
         (self.name_in(prelude, Owner::Module, name))
             .filter(|&symbol| prelude_shares(self.modules, name, symbol))
+    }
+
+    /// Reports the name written at `span`, given to `what` ("a value"), when
+    /// it stands for `symbol`, a type, which it would hide; gives whether it
+    /// did.
+    pub(crate) fn report_type_name_taken(
+        &mut self,
+        span: Span,
+        symbol: Option<Symbol>,
+        what: &str,
+    ) -> bool {
+        let declared = match symbol {
+            Some(Symbol::Builtin(_) | Symbol::TypeArgument { .. }) => None,
+            Some(Symbol::Type(definition)) => Some(definition),
+            _ => return false,
+        };
+        let file = &self.module().ast.file;
+        let mut diagnostic = Diagnostic::type_name_taken(file, file.slice(span), what, span);
+        if let Some(definition) = declared {
+            let (declared, declared_in) = model::program::declared_name(self.modules, definition);
+            diagnostic = diagnostic.label(declared_in, declared.span, "the type is declared here");
+        }
+        self.report(diagnostic);
+        true
+    }
+
+    /// Reports each of `parameters`, where a declaration names its type
+    /// parameters, that stands for a type around it (`resolve_around`),
+    /// which it would hide inside; gives whether one did.
+    pub(crate) fn report_type_named_parameters(&mut self, parameters: &[Span]) -> bool {
+        let mut reported = false;
+        for &parameter in parameters {
+            let name = self.module().ast.file.slice(parameter);
+            let symbol = self.resolve_around(name);
+            reported |= self.report_type_name_taken(parameter, symbol, "a type parameter");
+        }
+        reported
     }
 
     /// What the path written as the type expression `path` stands for:
