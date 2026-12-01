@@ -89,8 +89,8 @@ pub enum Symbol {
     Builtin(TypeId),
     /// A type parameter, `<T>` or `const T: type`, of the function being
     /// checked: the type its copy is given, invalid in the function's own
-    /// check, and its name where declared. It hides a built-in type of its
-    /// name.
+    /// check, and its name where declared. No type's name is one
+    /// (`Checker::report_type_named_parameters`).
     TypeArgument { ty: TypeId, declared: Span },
 }
 

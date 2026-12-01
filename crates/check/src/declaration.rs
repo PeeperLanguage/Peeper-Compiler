@@ -100,7 +100,13 @@ impl Checker<'_> {
         if written.type_parameters.is_empty() || self.in_copy() {
             return self.declare_written_type(definition, written);
         }
-        if self.declare_written_type(definition, written) == TypeId::INVALID {
+        let names = &self.module().ast.children;
+        let parameters: Vec<Span> = (names.lists.items(written.type_parameters))
+            .map(|parameter| names.names.span(parameter))
+            .collect();
+        if self.report_type_named_parameters(&parameters)
+            || self.declare_written_type(definition, written) == TypeId::INVALID
+        {
             return TypeId::INVALID;
         }
         self.types.intern(Type::Named {

@@ -249,6 +249,9 @@ impl Checker<'_> {
                 return semantic_types::TypeId::INVALID;
             }
         }
+        if self.report_type_named_parameters(&type_names) {
+            return semantic_types::TypeId::INVALID;
+        }
         let tree = &self.module().ast;
         let mut parameters = Vec::with_capacity(signature.parameters.len());
         let mut variadic = false;

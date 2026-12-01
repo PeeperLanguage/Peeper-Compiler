@@ -431,6 +431,19 @@ fn builtin_names() {
     assert_eq!(Types::new(64).usize, TypeId::U64);
 }
 
+/// A name is a built-in type's whatever the target, as a lookup finds it.
+#[test]
+fn names_a_builtin_type() {
+    let mut types = Types::new(32);
+    for name in [
+        "bool", "i32", "u24", "usize", "isize", "f64", "cstr", "str", "i8388608", "i0", "u08",
+        "i8388609", "u", "i8x", "Point", "range", "void", "",
+    ] {
+        let found = types.builtin(name).is_some();
+        assert_eq!(builtin::names_a_builtin_type(name), found, "{name}");
+    }
+}
+
 #[test]
 fn type_text() {
     let mut types = Types::new(64);
