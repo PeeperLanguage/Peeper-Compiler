@@ -107,7 +107,8 @@ def time_editor(folder):
     files = sorted(os.listdir(f"{folder}/src"))
     middle = f"{folder}/src/{files[len(files) // 2]}"
     uri = "file://" + middle
-    text = open(middle).read()
+    with open(middle) as f:
+        text = f.read()
     place = {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 0}}
     version = [1]
 
