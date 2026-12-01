@@ -235,9 +235,8 @@ flowchart TD
 
     P4 --> ACT["activation_error: a reserved &mut taking hold at its call"]
     P4 --> ACC["accesses(id) → broken_loan (T0037), move_of_read"]
-    P4 --> CS["check_stores (T0036, T0007, T0043) and the summary's stores"]
+    SH --> CS["check_stores (T0036, T0007, T0043) and the summary's stores"]
     P4 --> SH["step_held, then keep_used"]
     ACC & ACT --> LLU["label_later_use: where the broken loan's holder is next used"]
-    CS --> SBP["stores_behind_pointers: a store's or a callee's stores, stored_through"]
-    SH --> SBP
+    SH --> SBP["stores_behind_pointers: compute the effects once from before the instruction"]
 ```

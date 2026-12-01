@@ -96,11 +96,11 @@ use arena::Id;
 use diagnostics::Diagnostic;
 use model::DeclarationCopy;
 use model::mir;
-use model::mir::InstructionKind;
 use rustc_hash::FxHashMap;
 use source::SourceFile;
 
 use crate::Bits;
+use crate::loans::holders::Held;
 use crate::loans::holders::Holders;
 use crate::loans::holders::Lent;
 use crate::loans::two_phase::Reservation;
@@ -287,13 +287,18 @@ fn report_body_loan_errors<'b>(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> LoanSummary {
     let borrows: Vec<Id<mir::Instruction>> = (body.instructions.ids())
-        .filter(|&id| matches!(body.instructions[id].kind, InstructionKind::Borrow { .. }))
+        .filter(|&id| {
+            matches!(
+                body.instructions[id].kind,
+                mir::InstructionKind::Borrow { .. }
+            )
+        })
         .collect();
     // A value stored behind a pointer, by a store or copy here or by a
     // callee through its arguments, may hold a parameter's loan with no
     // borrow here (`Holders::stores_behind_pointers`).
     let stores = (body.instructions.ids()).any(|id| match &body.instructions[id].kind {
-        InstructionKind::Call {
+        mir::InstructionKind::Call {
             callee: mir::Callee::Function(function),
             ..
         } => summary_of(*function).is_some_and(|summary| !summary.stores.is_empty()),
@@ -334,45 +339,9 @@ impl<'b> Loans<'b> {
         let ends = self.live_at_ends();
         let starts = self.held_at_starts(&ends);
         let mut reported = Bits::new(self.holders.loan_count());
-        let mut reported_returns = Bits::new(self.holders.loan_count());
         let mut errors = Vec::new();
-        let mut result = Vec::new(); // the parameter loans returned
         let mut stores = Vec::new(); // the stores through parameters
-        // Every `return` first, so a local whose reference is returned is
-        // reported as that, not also as gone at its end, whatever the order
-        // of the blocks (`broken_loan`).
-        if let Some(returned_words) = body.returned {
-            for (block, start) in body.blocks.ids().zip(&starts) {
-                let (Some(held), Some((returned, span))) =
-                    (start, self.holders.returned_holders(block))
-                else {
-                    continue;
-                };
-                let mut at_return = held.clone();
-                for &id in &self.lines[block.index()] {
-                    self.holders.step_held(&mut at_return, id);
-                }
-                let loans = at_return.loans_of(returned);
-                self.return_errors(
-                    returned_words,
-                    span,
-                    &loans,
-                    &mut reported_returns,
-                    file,
-                    &mut errors,
-                );
-                result.extend(
-                    loans
-                        .iter()
-                        .filter_map(|&loan| match self.holders.lent(loan) {
-                            Lent::Parameter(parameter) => Some(parameter),
-                            Lent::Borrow(_) => None,
-                        }),
-                );
-            }
-        }
-        result.sort_unstable();
-        result.dedup();
+        let (result, reported_returns) = self.report_returns(&starts, file, &mut errors);
         // The reserved loans by the call they wait for, so each call finds
         // its own without a walk over every borrow; those of one call stay
         // in borrow order, so the first that conflicts is the one reported.
@@ -432,8 +401,8 @@ impl<'b> Loans<'b> {
                     let error = self.label_later_use(error, holder, block, position, file);
                     errors.push((body.instructions.span(id).start, error));
                 }
-                self.check_stores(&held, id, file, &mut errors, &mut stores);
-                self.holders.step_held(&mut held, id);
+                let indirect = self.holders.step_held(&mut held, id);
+                self.check_stores(&indirect, id, file, &mut errors, &mut stores);
                 self.holders.keep_used(&mut held, |holder| live.has(holder));
             }
         }
@@ -445,5 +414,52 @@ impl<'b> Loans<'b> {
             result: result.into(),
             stores: stores.into(),
         }
+    }
+
+    fn report_returns(
+        &self,
+        starts: &[Option<Held>],
+        file: &Arc<SourceFile>,
+        errors: &mut Vec<(u32, Diagnostic)>,
+    ) -> (Vec<ParameterLoan>, Bits<Loan>) {
+        let body = self.holders.body;
+        let mut reported_returns = Bits::new(self.holders.loan_count());
+        let mut result = Vec::new(); // the parameter loans returned
+        // Every `return` first, so a local whose reference is returned is
+        // reported as that, not also as gone at its end, whatever the order
+        // of the blocks (`broken_loan`).
+        if let Some(returned_words) = body.returned {
+            for (block, start) in body.blocks.ids().zip(starts) {
+                let (Some(held), Some((returned, span))) =
+                    (start, self.holders.returned_holders(block))
+                else {
+                    continue;
+                };
+                let mut at_return = held.clone();
+                for &id in &self.lines[block.index()] {
+                    self.holders.step_held(&mut at_return, id);
+                }
+                let loans = at_return.loans_of(returned);
+                self.return_errors(
+                    returned_words,
+                    span,
+                    &loans,
+                    &mut reported_returns,
+                    file,
+                    errors,
+                );
+                result.extend(
+                    loans
+                        .iter()
+                        .filter_map(|&loan| match self.holders.lent(loan) {
+                            Lent::Parameter(parameter) => Some(parameter),
+                            Lent::Borrow(_) => None,
+                        }),
+                );
+            }
+        }
+        result.sort_unstable();
+        result.dedup();
+        (result, reported_returns)
     }
 }

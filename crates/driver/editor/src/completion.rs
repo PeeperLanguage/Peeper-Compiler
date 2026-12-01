@@ -33,62 +33,9 @@ impl<'p> Found<'p> {
         let tree = &self.module().ast;
         let file = &tree.file;
         let offset = self.offset;
-        // Only the declaration's text is scanned, as it starts with a token
-        // and holds the place: a long file is not scanned for each request.
         let declaration = tree.declaration(definition.index);
         let declared = tree.decls.span(declaration);
-        let part = Arc::new(SourceFile::new(file.path.as_str(), file.slice(declared)));
-        let (mut tokens, _) = lexer::scan(&part);
-        tokens.retain(|token| token.kind != TokenKind::Eof);
-        for token in &mut tokens {
-            let Span { start, end } = token.span;
-            token.span = Span {
-                start: declared.start + start,
-                end: declared.start + end,
-            };
-        }
-        let is_word = |kind: TokenKind| {
-            kind == TokenKind::Ident
-                || token::KEYWORDS.contains(&kind)
-                || token::NAMES.contains(&kind)
-        };
-        let ended = tokens.partition_point(|token| token.span.end <= offset);
-        let last = ended.checked_sub(1).map(|index| tokens[index]);
-        let word = match (last, tokens.get(ended)) {
-            (_, Some(holding)) if holding.span.start <= offset && is_word(holding.kind) => {
-                holding.span
-            }
-            (_, Some(holding)) if holding.span.start < offset => return None,
-            (Some(last), _) if last.span.end == offset && is_word(last.kind) => last.span,
-            // No name is written inside a literal or a doc comment.
-            (Some(last), _)
-                if last.span.end == offset
-                    && matches!(
-                        last.kind,
-                        TokenKind::Number
-                            | TokenKind::String
-                            | TokenKind::CString
-                            | TokenKind::Char
-                            | TokenKind::ByteChar
-                            | TokenKind::DocComment
-                    ) =>
-            {
-                return None;
-            }
-            _ => {
-                let from = last.map_or(declared.start, |last| last.span.end);
-                if lexer::in_comment(&file.text, from as usize, offset as usize) {
-                    return None;
-                }
-                Span {
-                    start: offset,
-                    end: offset,
-                }
-            }
-        };
-        let before = tokens[..tokens.partition_point(|token| token.span.end <= word.start)]
-            .last()
-            .copied();
+        let (word, before, tokens) = completion_word(file, declared, offset)?;
         let implicit = if include_arguments {
             let after = tokens.partition_point(|token| token.span.start < word.end);
             let next = tokens[after..]
@@ -285,6 +232,66 @@ fn locals_at(body: &thir::Body, at: u32) -> Vec<thir::Local> {
     let mut locals: Vec<thir::Local> = variables.chain(constants).collect();
     locals.sort_by_key(|&local| body.declared_at(local).start);
     locals
+}
+
+/// The whole word replaced by completion, the token before it, and the
+/// declaration's tokens for checking whether a call suffix already exists.
+fn completion_word(
+    file: &SourceFile,
+    declared: Span,
+    offset: u32,
+) -> Option<(Span, Option<Token>, Vec<Token>)> {
+    // Only the declaration's text is scanned, as it starts with a token
+    // and holds the place: a long file is not scanned for each request.
+    let part = Arc::new(SourceFile::new(file.path.as_str(), file.slice(declared)));
+    let (mut tokens, _) = lexer::scan(&part);
+    tokens.retain(|token| token.kind != TokenKind::Eof);
+    for token in &mut tokens {
+        let Span { start, end } = token.span;
+        token.span = Span {
+            start: declared.start + start,
+            end: declared.start + end,
+        };
+    }
+    let is_word = |kind: TokenKind| {
+        kind == TokenKind::Ident || token::KEYWORDS.contains(&kind) || token::NAMES.contains(&kind)
+    };
+    let ended = tokens.partition_point(|token| token.span.end <= offset);
+    let last = ended.checked_sub(1).map(|index| tokens[index]);
+    let word = match (last, tokens.get(ended)) {
+        (_, Some(holding)) if holding.span.start <= offset && is_word(holding.kind) => holding.span,
+        (_, Some(holding)) if holding.span.start < offset => return None,
+        (Some(last), _) if last.span.end == offset && is_word(last.kind) => last.span,
+        // No name is written inside a literal or a doc comment.
+        (Some(last), _)
+            if last.span.end == offset
+                && matches!(
+                    last.kind,
+                    TokenKind::Number
+                        | TokenKind::String
+                        | TokenKind::CString
+                        | TokenKind::Char
+                        | TokenKind::ByteChar
+                        | TokenKind::DocComment
+                ) =>
+        {
+            return None;
+        }
+        _ => {
+            let from = last.map_or(declared.start, |last| last.span.end);
+            if lexer::in_comment(&file.text, from as usize, offset as usize) {
+                return None;
+            }
+            Span {
+                start: offset,
+                end: offset,
+            }
+        }
+    };
+    let before = tokens[..tokens.partition_point(|token| token.span.end <= word.start)]
+        .last()
+        .copied();
+    Some((word, before, tokens))
 }
 
 /// How many arguments the source already supplies when completing a call:

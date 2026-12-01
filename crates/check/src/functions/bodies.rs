@@ -11,7 +11,7 @@ use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
 use model::constant;
-use model::entries::Runs;
+use model::entries;
 use model::layout;
 use model::mir;
 use model::semantic_types;
@@ -163,7 +163,7 @@ impl Checker<'_> {
                 if model::program::entry(self.modules, definition)
                     .function()
                     .runs
-                    != Runs::Body =>
+                    != entries::Runs::Body =>
             {
                 CalleeLoans::Signature
             }
@@ -218,7 +218,6 @@ impl Checker<'_> {
     ) -> Option<constant::Value> {
         let span = body.exprs.span(expression);
         let ty = body.exprs[expression].ty;
-        let is_call = matches!(body.exprs[expression].kind, thir::ExprKind::Call { .. });
         let mut remaining = constant::AGGREGATE_BUDGET + constant::AGGREGATE_VALUE_COST;
         let Ok(result) = constant_shape(
             &self.types,
@@ -271,51 +270,68 @@ impl Checker<'_> {
             Some(Built::Kept(mir)) => mir.as_deref().map(|body| (body, table)),
             None | Some(Built::Reported) => None,
         };
-        // Where the run stopped, and why.
+        match interpreter::run_function(
+            definition,
+            &mir,
+            table,
+            &result,
+            captures.len(),
+            self.target,
+            &mir_of,
+        ) {
+            Ok(value) => value,
+            Err(failure) => {
+                self.report_const_failure(body, expression, captures, table, failure);
+                None
+            }
+        }
+    }
+
+    /// Report a failed run at the demand and the operation that stopped it.
+    fn report_const_failure(
+        &mut self,
+        body: &thir::Body,
+        expression: Id<thir::Expr>,
+        captures: &[Id<thir::Variable>],
+        table: ModuleId,
+        failure: interpreter::Failure,
+    ) {
+        let span = body.exprs.span(expression);
         let (place, message) = 'failed: {
-            let (callee, place) = match interpreter::run_function(
-                definition,
-                &mir,
-                table,
-                &result,
-                captures.len(),
-                self.target,
-                &mir_of,
-            ) {
-                Ok(value) => return value,
-                Err(interpreter::Failure::RuntimeVariable { index }) => {
+            let (callee, place) = match failure {
+                interpreter::Failure::RuntimeVariable { index } => {
                     self.report_runtime_constant_read(body.variables.span(captures[index]), span);
-                    return None;
+                    return;
                 }
-                Err(interpreter::Failure::Stopped {
+                interpreter::Failure::Stopped {
                     message,
                     function,
                     span,
-                }) => {
+                } => {
                     break 'failed ((function, span), message);
                 }
-                Err(interpreter::Failure::NoMir {
+                interpreter::Failure::NoMir {
                     callee,
                     function,
                     span,
-                }) => (callee, (function, span)),
+                } => (callee, (function, span)),
             };
             // Another copy of a function being checked is no cycle.
             if let Some(start) = (self.stack.iter()).position(|frame| frame.is(table, callee)) {
                 self.report_cycle(start, span);
-                return None;
+                return;
             }
             if model::program::entry(self.modules, callee.definition)
                 .function()
                 .runs
-                == Runs::Body
+                == entries::Runs::Body
             {
-                return None; // its error was reported
+                return; // its error was reported
             }
             let message = "an `extern` function cannot run at compile time";
             (place, message.to_string())
         };
-        let complaint = if is_call {
+        let complaint = if matches!(body.exprs[expression].kind, thir::ExprKind::Call { .. }) {
             "this call cannot be evaluated at compile time"
         } else {
             "this expression cannot be evaluated at compile time"
@@ -327,7 +343,6 @@ impl Checker<'_> {
                 .label(&self.module().ast.file, span, "")
                 .label(stopped_file, stopped, message),
         );
-        None
     }
 
     /// Prepare every possible callee for validation and execution, and record

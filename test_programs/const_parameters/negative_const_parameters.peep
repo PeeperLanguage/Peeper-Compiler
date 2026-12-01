@@ -62,7 +62,7 @@ fn main() {
     println(Value(i32));
     let x: i64 = 3; //~ label: `x` gets its value only when the program runs
     println(Scaled(x, 1)); //~ error[T0004]: the value of a constant must be known at compile time
-    Pointed(Point::{ x = 1 }); //~ error[T0004]: aggregate values are not supported as `const` arguments yet
+    Pointed(Point::{ x = 1 }); //~ error[T0043]: aggregate values as `const` arguments are not supported
     // A `const` parameter counts among the arguments.
     println(Scaled()); //~ error[T0006]: `Scaled` takes 2 arguments, but 0 were given
     println(Dead(u8));

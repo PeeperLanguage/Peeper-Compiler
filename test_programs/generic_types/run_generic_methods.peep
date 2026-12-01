@@ -40,6 +40,9 @@ fn Box<T>::tag() -> i32 {
     return 9;
 }
 
+// An alias gives the copy its type's arguments, as writing them does.
+type Small = Box<u8>;
+
 fn print_shown(s: &Show) {
     println(s.show());
 }
@@ -61,4 +64,7 @@ fn main() {
     let small = Box::<u8>::new(255);
     println(small.get().*);
     println(Box::<bool>::tag());
+    println(Small::tag());
+    let made = Small::new(200);
+    println(Small::get(&made).*);
 }

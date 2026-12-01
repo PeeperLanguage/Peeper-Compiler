@@ -169,24 +169,16 @@ impl Checker<'_> {
                     return semantic_types::TypeId::INVALID;
                 }
                 let name = model::program::declared_path(self.modules, copy.definition);
-                let (code, message) = if recursive {
-                    (
-                        diagnostics::CIRCULAR_DEPENDENCY,
-                        format!(
-                            "`{name}` makes a new copy of itself inside each copy, without end: \
-                             copies nest {RECURSIVE_COPY_LIMIT} deep here"
-                        ),
+                let message = if recursive {
+                    format!(
+                        "generic expansion exceeds the compiler limit of {RECURSIVE_COPY_LIMIT} copies of `{name}` on one branch"
                     )
                 } else {
-                    (
-                        diagnostics::NOT_SUPPORTED,
-                        format!(
-                            "generic copy nesting exceeds the compiler limit of {COPY_NESTING_LIMIT} \
-                             while making a copy of `{name}`"
-                        ),
+                    format!(
+                        "generic copy nesting exceeds the compiler limit of {COPY_NESTING_LIMIT} while making a copy of `{name}`"
                     )
                 };
-                return self.error(code, message, used_at);
+                return self.error(diagnostics::NOT_SUPPORTED, message, used_at);
             }
         }
         self.table_work.copies.insert(

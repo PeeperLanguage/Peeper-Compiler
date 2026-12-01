@@ -324,12 +324,12 @@ impl Lowering<'_> {
     /// the order written; or, for a value not in a variable, the memory
     /// its value is computed into. A slice checked here before a later
     /// index's call is held only until this returns, so the caller takes
-    /// the place before running more code, or lends it itself. For a `read`,
-    /// a known projection needs storage only for the part being read.
+    /// the place before running more code, or lends it itself. Only a
+    /// `read_projection` can materialize just the selected constant part.
     pub(super) fn place_of(
         &mut self,
         expression: Id<thir::Expr>,
-        read: bool,
+        read_projection: bool,
     ) -> Option<mir::Place> {
         // From the last step: each one, or the index expression of an element.
         let mut steps = Vec::new();
@@ -378,7 +378,7 @@ impl Lowering<'_> {
                     break mir::Place::whole(temporary);
                 }
                 thir::ExprKind::Constant(constant::Value::Aggregate(_))
-                    if read
+                    if read_projection
                         && let Some(value) = self
                             .thir
                             .constant_value(&self.thir.exprs[expression].kind, self.types) =>

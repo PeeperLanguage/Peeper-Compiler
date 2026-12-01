@@ -1156,13 +1156,25 @@ impl Types {
             }
             Type::Integer(integer) => _ = write!(out, "{integer}"),
             Type::Function {
-                parameters, result, ..
+                parameters,
+                result,
+                variadic,
+                ..
             } => {
                 out.push_str("fn(");
                 for (index, &parameter) in parameters.iter().enumerate() {
                     if index > 0 {
                         out.push_str(", ");
                     }
+                    let parameter = if *variadic
+                        && index + 1 == parameters.len()
+                        && let Type::Slice { mutable, element } = self[parameter]
+                    {
+                        out.push_str(if mutable { "...mut " } else { "..." });
+                        element
+                    } else {
+                        parameter
+                    };
                     self.write_real_text(out, parameter, name_of);
                 }
                 out.push(')');

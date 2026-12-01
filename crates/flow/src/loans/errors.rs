@@ -9,13 +9,6 @@ use arena::Id;
 use diagnostics::Diagnostic;
 use model::DeclarationCopy;
 use model::mir;
-use model::mir::AccessKind;
-use model::mir::InstructionKind;
-use model::mir::Operand;
-use model::mir::PlaceRef;
-use model::mir::REFERENCE_WORDS;
-use model::mir::Root;
-use model::mir::Slot;
 use source::SourceFile;
 use source::Span;
 
@@ -54,7 +47,7 @@ pub(super) fn function_value_errors<'b>(
         if !functions.iter().any(stores) {
             continue;
         }
-        let names = |operand| operand == Operand::Global(index as u32);
+        let names = |operand| operand == mir::Operand::Global(index as u32);
         let used = (body.instructions.ids()).find(|&id| {
             let mut found = false;
             body.instructions[id]
@@ -84,7 +77,7 @@ pub(super) fn function_value_errors<'b>(
 
 /// What an instruction does to a place, as the loan rules see it.
 pub(super) struct Access<'p> {
-    place: PlaceRef<'p>,
+    place: mir::PlaceRef<'p>,
     width: Option<u64>,    // how many bytes from the place; `None`: all there are
     subject: &'static str, // what is done to: "" (the place) or "address of "
     event: &'static str,   // for the message: "changed", "read", ...
@@ -99,7 +92,7 @@ impl<'b> Holders<'b> {
     /// How a message names `slot`: by its name, or, for a hidden one, only
     /// as a temporary, "a temporary value": its code may be long or take
     /// several lines, and the labels show it.
-    fn slot_name(&self, slot: Id<Slot>, file: &SourceFile) -> String {
+    fn slot_name(&self, slot: Id<mir::Slot>, file: &SourceFile) -> String {
         if self.body.slots[slot].hidden {
             return "a temporary value".to_string();
         }
@@ -154,10 +147,10 @@ impl<'b> Loans<'b> {
         let words = match self.holders.holder_of(holder) {
             HolderOf::Slot { slot, index } => body.slots[slot].holders[index].words,
             HolderOf::Value(instruction) => match &body.instructions[instruction].kind {
-                InstructionKind::Borrow { words, .. } => words,
-                _ => &REFERENCE_WORDS,
+                mir::InstructionKind::Borrow { words, .. } => words,
+                _ => &mir::REFERENCE_WORDS,
             },
-            HolderOf::Result | HolderOf::Pointee => &REFERENCE_WORDS,
+            HolderOf::Result | HolderOf::Pointee => &mir::REFERENCE_WORDS,
         };
         let noun = words.noun;
         error.label(file, later, format!("{noun} used later here"))
@@ -234,7 +227,7 @@ impl<'b> Loans<'b> {
     /// points to hold itself (T0007).
     pub(super) fn check_stores(
         &self,
-        held: &Held,
+        indirect: &[StoreBehindPointer],
         id: Id<mir::Instruction>,
         file: &Arc<SourceFile>,
         errors: &mut Vec<(u32, Diagnostic)>,
@@ -242,7 +235,7 @@ impl<'b> Loans<'b> {
     ) {
         let holders = &self.holders;
         let span = holders.body.instructions.span(id);
-        for StoreBehindPointer { reached, loans } in holders.stores_behind_pointers(held, id) {
+        for StoreBehindPointer { reached, loans } in indirect {
             let Some(reached) = reached else {
                 let message = "storing a reference here is not supported";
                 let note = "the loan check follows a store only into a variable of this function or into what a parameter points to";
@@ -253,7 +246,7 @@ impl<'b> Loans<'b> {
                 return;
             };
             for &into in &reached.parameters {
-                for &loan in &loans {
+                for &loan in loans {
                     let error = match holders.lent(loan) {
                         Lent::Parameter(lent)
                             if lent
@@ -315,22 +308,22 @@ impl<'b> Loans<'b> {
                 span,
             };
             let found = match access.kind {
-                AccessKind::Read => on("read", true, false),
-                AccessKind::Write => on("changed", false, true),
-                AccessKind::Move => on("moved", false, false),
-                AccessKind::End => Access {
+                mir::AccessKind::Read => on("read", true, false),
+                mir::AccessKind::Write => on("changed", false, true),
+                mir::AccessKind::Move => on("moved", false, false),
+                mir::AccessKind::End => Access {
                     ends: true,
                     ..on("gone", false, true)
                 },
-                AccessKind::Borrow { mutable: false } => on("borrowed", true, false),
-                AccessKind::Borrow { mutable: true } => {
+                mir::AccessKind::Borrow { mutable: false } => on("borrowed", true, false),
+                mir::AccessKind::Borrow { mutable: true } => {
                     let borrow = self.holders.borrowed(id);
                     let reserves = self.reserved[self.holders.loan(id).index()].is_some();
                     on(borrow.words.mutably_borrowed, reserves, false)
                 }
                 // `@x` can write `x`, so no reference to it may be in use; it
                 // looks like no borrow, so the message names the address.
-                AccessKind::Address => Access {
+                mir::AccessKind::Address => Access {
                     subject: "address of ",
                     event: "being taken",
                     label: "address taken",
@@ -354,20 +347,20 @@ impl<'b> Loans<'b> {
         after: &[Id<mir::Instruction>],
     ) -> Option<Access<'b>> {
         let instructions = &self.holders.body.instructions;
-        let (InstructionKind::Load { place: read, .. } | InstructionKind::Copy { from: read, .. }) =
-            &instructions[id].kind
+        let (mir::InstructionKind::Load { place: read, .. }
+        | mir::InstructionKind::Copy { from: read, .. }) = &instructions[id].kind
         else {
             return None;
         };
         let reads = |id: &&Id<mir::Instruction>| {
             matches!(
                 instructions[**id].kind,
-                InstructionKind::Load { .. } | InstructionKind::Copy { .. }
+                mir::InstructionKind::Load { .. } | mir::InstructionKind::Copy { .. }
             )
         };
         let &next = after.iter().find(|id| !reads(id))?;
         match &instructions[next].kind {
-            InstructionKind::Moved { place, .. } if place.root == read.root => {
+            mir::InstructionKind::Moved { place, .. } if place.root == read.root => {
                 let [moved, None] = self.accesses(next) else {
                     unreachable!("a move accesses one place")
                 };
@@ -389,7 +382,7 @@ impl<'b> Loans<'b> {
         reported: &mut Bits<Loan>,
         file: &Arc<SourceFile>,
     ) -> Option<(Id<Holder>, Diagnostic)> {
-        let Root::Slot(slot) = access.place.root else {
+        let mir::Root::Slot(slot) = access.place.root else {
             return None; // memory no loan names
         };
         let pairs = (held.pairs.iter()).filter(|&&(holder, loan)| {

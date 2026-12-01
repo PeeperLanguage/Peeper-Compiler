@@ -1,10 +1,12 @@
 //! Interface conformance: whether a type has every function an interface
 //! asks for, with the signature it asks for, its receiver the type's own.
 
+use std::fmt::Write;
+
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
-use model::entries::Runs;
+use model::entries;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -85,7 +87,7 @@ impl Checker<'_> {
                     if actual == expected {
                         if matches!(
                             model::program::entry(modules, function).function().runs,
-                            Runs::C { .. }
+                            entries::Runs::C { .. }
                         ) {
                             self.not_supported(span, "C functions as interface methods");
                             return None;
@@ -97,12 +99,7 @@ impl Checker<'_> {
                         }
                         continue;
                     }
-                    format!(
-                        "its `{name}` is `{}`, but `{}` needs `{}`",
-                        self.type_text(actual),
-                        self.type_text(interface),
-                        self.type_text(expected)
-                    )
+                    self.method_mismatch(name, interface, actual, expected)
                 }
                 None => format!("it has no method `{name}`"),
             };
@@ -126,6 +123,53 @@ impl Checker<'_> {
             .interface_conformance
             .insert(pair, implementation);
         Some(implementation)
+    }
+
+    /// Explain mismatches using the signatures themselves, not their text.
+    fn method_mismatch(
+        &self,
+        name: &str,
+        interface: semantic_types::TypeId,
+        actual: semantic_types::TypeId,
+        expected: semantic_types::TypeId,
+    ) -> String {
+        let same_shape = matches!(
+            (&self.types[actual], &self.types[expected]),
+            (
+                semantic_types::Type::Function { parameters, result, variadic, .. },
+                semantic_types::Type::Function {
+                    parameters: required_parameters,
+                    result: required_result,
+                    variadic: required_variadic,
+                    ..
+                },
+            ) if (parameters, result, variadic) == (required_parameters, required_result, required_variadic)
+        );
+        let interface_text = self.type_text(interface);
+        let mut message = String::new();
+        if !same_shape {
+            let (actual_text, expected_text) = self.type_texts(actual, expected);
+            _ = write!(
+                message,
+                "its `{name}` is `{actual_text}`, but `{interface_text}` needs `{expected_text}`"
+            );
+        }
+        let actual_origins = self.types.origins(actual);
+        let expected_origins = self.types.origins(expected);
+        if actual_origins != expected_origins {
+            if !message.is_empty() {
+                message.push_str("; ");
+            }
+            let numbered =
+                |origins: &[u32]| origins.iter().map(|index| index + 1).collect::<Vec<_>>();
+            _ = write!(
+                message,
+                "its `{name}` can return a reference from parameters {:?}, but `{interface_text}` requires {:?} (counting from 1)",
+                numbered(actual_origins),
+                numbered(expected_origins)
+            );
+        }
+        message
     }
 
     /// The function `function` of the type `ty` as it is for `ty`, with its

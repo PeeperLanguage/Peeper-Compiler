@@ -3,6 +3,9 @@ struct Box<T> { value: T }
 iface Pick { fn pick(&self, other: &i32) -> &i32 in self, }
 fn Box<T>::pick(&self, other: &i32) -> &i32 in other { return other; }
 
+iface VariadicPick { fn pick_many(&self, values: ...i32) -> &i32 in values, }
+fn Box<T>::pick_many(&self, values: &[]i32) -> &i32 in self { return &self.value; }
+
 iface Raw { fn raw(&self) -> *i32, }
 fn Box<T>::raw(&self) -> *T in self { return none; } //~ error[T0016]: `in` needs a reference or slice result
 
@@ -15,7 +18,8 @@ fn Box<T>::range_value(&self,
 
 // These method signatures are known even without making a copy of this body.
 fn unused<U>(number: &Box<i32>, flag: &Box<bool>) {
-    let view: &Pick = number; //~ error[T0001]: `Box<i32>` does not implement `Pick`: its `pick` is `fn(&Box<i32>, &i32) -> &i32`, but `Pick` needs `fn(&Box<i32>, &i32) -> &i32`
+    let view: &Pick = number; //~ error[T0001]: `Box<i32>` does not implement `Pick`: its `pick` can return a reference from parameters [2], but `Pick` requires [1] (counting from 1)
+    let variadic: &VariadicPick = number; //~ error[T0001]: `Box<i32>` does not implement `VariadicPick`: its `pick_many` is `fn(&Box<i32>, &[]i32) -> &i32`, but `VariadicPick` needs `fn(&Box<i32>, ...i32) -> &i32`; its `pick_many` can return a reference from parameters [1], but `VariadicPick` requires [2] (counting from 1)
     let raw: &Raw = number; //~ label: in `Box::raw<i32>`, the copy made here
     let numbers: &Range = flag; //~ label: in `Box::range_value<bool>`, the copy made here
 }

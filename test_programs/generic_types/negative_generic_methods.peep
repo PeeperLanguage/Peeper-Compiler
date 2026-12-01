@@ -25,9 +25,17 @@ fn Box<T>::tag() -> i32 {
     return 9;
 }
 
+fn Box<T>::get(&self) -> T {
+    return self.value;
+}
+
+// An alias says what `T` is, as `Box::<i32>` does.
+type IntBox = Box<i32>;
+
 fn main() {
     let c = Box::<bool>::{ value = true };
     c.wide(); //~ label: in `Box::wide<bool>`, the copy made here
     Box::tag(); //~ error[T0004]: the arguments of `Box::tag` do not say what its `T` is: write it at the call, `Box::<...>::tag(...)`
+    IntBox::get(&c); //~ error[T0001]: mismatched types: expected `&Box<i32>`, found `&Box<bool>`
     Box::<i32, bool>::tag(); //~ error[T0006]: `Box` takes 1 type argument, but 2 were given
 }

@@ -11,7 +11,7 @@ use model::Callee;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
-use model::constant::Value;
+use model::constant;
 use model::entries;
 use model::semantic_types;
 use model::thir;
@@ -209,49 +209,16 @@ impl builder::ThirBuilder<'_, '_> {
                 failed = true;
             }
         } else if !names.is_empty() {
-            checked_early.resize(arguments.len(), None);
-            for (&(place, kind), &parameter_type) in written_parameters.iter().zip(&parameter_types)
-            {
-                // The rest are checked as the copy's parameters, so a
-                // literal takes the found type: `Max(small, 1)`.
-                if types_found.iter().all(Option::is_some) {
-                    break;
-                }
-                // shortcut: the arguments of a `...T` do not say what `T` is,
-                // as `check_variadic` checks them; find it from them when a
-                // function needs it.
-                let Some(parameter_type) = parameter_type else {
-                    continue; // a type, `const T: type`
-                };
-                if place >= arguments.len()
-                    || kind == entries::ParameterKind::Variadic
-                    || !(self.checker.types)
-                        .parameters_named(parameter_type, definition, names.len())
-                        .contains(&true)
-                {
-                    continue;
-                }
-                let checked = if kind == entries::ParameterKind::Constant {
-                    self.check_in_constant(|builder| builder.check_expr(arguments[place], None))
-                } else {
-                    self.check_expr(arguments[place], None)
-                };
-                if checked.ty == semantic_types::TypeId::VOID {
-                    let written = self.checker.module().ast.exprs.span(arguments[place]);
-                    let message = "this expression has no value to pass";
-                    self.checker
-                        .error(diagnostics::INVALID_OPERATION, message, written);
-                    failed = true;
-                }
-                failed |= checked.ty == semantic_types::TypeId::INVALID; // reported
-                (self.checker.types).find_parameters(
-                    parameter_type,
-                    checked.ty,
-                    definition,
-                    &mut types_found,
-                );
-                checked_early[place] = Some(checked);
-            }
+            failed |= self.infer_type_arguments(
+                definition,
+                arguments,
+                written_parameters
+                    .iter()
+                    .copied()
+                    .zip(parameter_types.iter().copied()),
+                &mut types_found,
+                checked_early,
+            );
         }
         // A type parameter no parameter's type names, only the call can give.
         let mut named = vec![false; names.len()];
@@ -302,37 +269,14 @@ impl builder::ThirBuilder<'_, '_> {
                 ));
                 continue;
             }
-            // Its type for this call: what the call gives the parameters
-            // before it, each one it may name (`signature_type`).
-            let value_type = parameter_types[place].expect("a `const` value has a type");
-            let mut before = given.clone();
-            before.extend_from_slice(&own[given.len()..]);
-            let before = self.checker.types.const_arguments(&before);
-            let ty = self
-                .checker
-                .types
-                .substitute(value_type, definition, before);
-            let checked = self.check_in_constant(|builder| {
-                match checked_early.get_mut(place).and_then(Option::take) {
-                    Some(checked) => builder.require(checked, argument, ty),
-                    None => builder.check_required(argument, ty),
-                }
-            });
-            let written = self.checker.module().ast.exprs.span(argument);
-            let value = match self.known_constant(checked, written) {
-                Some(semantic_types::CheckedConstant::Known(semantic_types::Constant {
-                    value: Value::Aggregate(_),
-                    ..
-                })) => {
-                    self.checker.error(
-                        diagnostics::INVALID_OPERATION,
-                        "aggregate values are not supported as `const` arguments yet",
-                        written,
-                    );
-                    None
-                }
-                value => value,
-            };
+            let value = self.const_call_argument(
+                definition,
+                argument,
+                parameter_types[place].expect("a `const` value has a type"),
+                &given,
+                &own,
+                checked_early.get_mut(place).and_then(Option::take),
+            );
             // One each copy gives makes the arguments open: no copy is made.
             if let Some(constant) = value {
                 given.push(semantic_types::ConstArgument::Value(constant));
@@ -352,6 +296,105 @@ impl builder::ThirBuilder<'_, '_> {
             .checker
             .function_type_given(copy, span, self.defers_function_copies());
         Some((Callee::Function(copy), ty))
+    }
+
+    /// Infer missing type arguments by checking only the written arguments
+    /// that can give them. Retain those expressions for the rest of the call.
+    fn infer_type_arguments(
+        &mut self,
+        definition: DefId,
+        arguments: &[Id<ast::Expr>],
+        parameters: impl Iterator<
+            Item = (
+                (usize, entries::ParameterKind),
+                Option<semantic_types::TypeId>,
+            ),
+        >,
+        types_found: &mut [Option<semantic_types::TypeId>],
+        checked_early: &mut Vec<Option<thir::Expr>>,
+    ) -> bool {
+        checked_early.resize(arguments.len(), None);
+        let mut failed = false;
+        for ((place, kind), parameter_type) in parameters {
+            // The rest are checked as the copy's parameters, so a
+            // literal takes the found type: `Max(small, 1)`.
+            if types_found.iter().all(Option::is_some) {
+                break;
+            }
+            // shortcut: the arguments of a `...T` do not say what `T` is,
+            // as `check_variadic` checks them; find it from them when a
+            // function needs it.
+            let Some(parameter_type) = parameter_type else {
+                continue; // a type, `const T: type`
+            };
+            if place >= arguments.len()
+                || kind == entries::ParameterKind::Variadic
+                || !(self.checker.types)
+                    .parameters_named(parameter_type, definition, types_found.len())
+                    .contains(&true)
+            {
+                continue;
+            }
+            let checked = if kind == entries::ParameterKind::Constant {
+                self.check_in_constant(|builder| builder.check_expr(arguments[place], None))
+            } else {
+                self.check_expr(arguments[place], None)
+            };
+            if checked.ty == semantic_types::TypeId::VOID {
+                let written = self.checker.module().ast.exprs.span(arguments[place]);
+                let message = "this expression has no value to pass";
+                self.checker
+                    .error(diagnostics::INVALID_OPERATION, message, written);
+                failed = true;
+            }
+            failed |= checked.ty == semantic_types::TypeId::INVALID; // reported
+            (self.checker.types).find_parameters(
+                parameter_type,
+                checked.ty,
+                definition,
+                types_found,
+            );
+            checked_early[place] = Some(checked);
+        }
+        failed
+    }
+
+    /// Check and evaluate a value argument needed while compiling. The
+    /// parameter's type can name only arguments already found.
+    fn const_call_argument(
+        &mut self,
+        definition: DefId,
+        argument: Id<ast::Expr>,
+        value_type: semantic_types::TypeId,
+        given: &[semantic_types::ConstArgument],
+        own: &[semantic_types::ConstArgument],
+        checked_early: Option<thir::Expr>,
+    ) -> Option<semantic_types::CheckedConstant> {
+        // Its type for this call: what the call gives the parameters
+        // before it, each one it may name (`signature_type`).
+        let mut before = given.to_vec();
+        before.extend_from_slice(&own[given.len()..]);
+        let before = self.checker.types.const_arguments(&before);
+        let ty = self
+            .checker
+            .types
+            .substitute(value_type, definition, before);
+        let checked = self.check_in_constant(|builder| match checked_early {
+            Some(checked) => builder.require(checked, argument, ty),
+            None => builder.check_required(argument, ty),
+        });
+        let written = self.checker.module().ast.exprs.span(argument);
+        match self.known_constant(checked, written) {
+            Some(semantic_types::CheckedConstant::Known(semantic_types::Constant {
+                value: constant::Value::Aggregate(_),
+                ..
+            })) => {
+                self.checker
+                    .not_supported(written, "aggregate values as `const` arguments");
+                None
+            }
+            value => value,
+        }
     }
 }
 
