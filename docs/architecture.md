@@ -173,8 +173,8 @@ this rule (#165 came from breaking it).
 | `diagnostics` | one diagnostic value and how it is printed | rewritten small; the old Go emitter and `suggest.go` reviewed |
 | `project` | import resolution from a package map, workers, graph, cycles; `project::manifest` reads `peeper.toml` in one folder (the project name), and `project_in` makes the project from it for the command line and the browser alike | new; ideas from old loader/resolver |
 | `peeper` | the command line: `check`, `fix`, `build`, `run`, `init`, `lsp` | new |
-| `browser` | what a web page runs, built for `wasm32-wasip1`: a project's files in as JSON (its `peeper.toml` and `src`), diagnostics out, for a run what the program printed and its exit code, with no backend, and for a place in a file what hover shows and where the name there is declared | new |
-| `editor` | hover and go to definition for the language server and web page, both from names recorded by the checker at the cursor. Definition reads the declaration's location; only hover formats it and asks for a constant's value for display. Each driver turns the answer into its own format. | split out of `lsp` |
+| `browser` | what a web page runs, built for `wasm32-wasip1`: a project's files in as JSON (its `peeper.toml` and `src`), diagnostics out, for a run what the program printed and its exit code, with no backend, and for a place in a file hover and definition or completion | new |
+| `editor` | hover, definition and completion for the language server and web page, using the checker's knowledge at the cursor. Completion provides names, their replacement span and shared call snippets. Each driver turns the answer into its own protocol format. | split out of `lsp` |
 
 Every item brought back from the old code passes three questions first: is it
 needed now, is it the simplest form, does something else already do it.

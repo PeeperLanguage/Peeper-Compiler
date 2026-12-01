@@ -570,7 +570,7 @@ fn a_place_answers_hover_and_definition() {
         memory::Replace(i32, &mut x, 2);\n}\n";
     let other = "fn Value() -> i32 {\n    return 1;\n}\n";
     let pages = files(&[("main.peep", main), ("other.peep", other)]);
-    let at = |line, column| at_place(pages.clone(), "src/main.peep", line, column);
+    let at = |line, column| at_place(pages.clone(), "src/main.peep", line, column, false);
     let place = |file: &str, line: usize, start: usize, end: usize| {
         let start = json!({ "line": line, "column": start });
         let end = json!({ "line": line, "column": end });

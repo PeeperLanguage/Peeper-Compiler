@@ -12,6 +12,7 @@ mod markdown;
 #[cfg(test)]
 mod tests;
 
+use std::fmt::Write;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -93,7 +94,26 @@ pub struct Completion<'p> {
     pub declared: Option<String>,
     /// The arguments to insert for a call. An empty list inserts `()`;
     /// `None` inserts only the name.
-    pub arguments: Option<Vec<&'p str>>,
+    arguments: Option<Vec<&'p str>>,
+}
+
+impl Completion<'_> {
+    /// A call with editable argument placeholders, in the snippet syntax
+    /// shared by LSP clients and Monaco. None inserts only the name.
+    pub fn snippet(&self) -> Option<String> {
+        let arguments = self.arguments.as_ref()?;
+        let mut snippet = String::from(self.name);
+        snippet.push('(');
+        // Identifier tokens cannot contain snippet metacharacters.
+        for (index, argument) in arguments.iter().enumerate() {
+            if index != 0 {
+                snippet.push_str(", ");
+            }
+            write!(snippet, "${{{}:{argument}}}", index + 1).unwrap();
+        }
+        snippet.push_str(")$0");
+        Some(snippet)
+    }
 }
 
 /// What a name completion offers stands for, as an editor groups names.
