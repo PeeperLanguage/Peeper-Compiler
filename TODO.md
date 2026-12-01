@@ -119,6 +119,21 @@ The next steps of the other work in progress:
 - **`let` shadowing** (owner, 2026-11-23) needs a decision. Today a second
   `let x` in the same block is T0003, and hiding an outer block's name is
   allowed, silent but for W0018 on an outer `mut` local.
+- **Field visibility** (owner, 2026-12-01) is needed. Today a field has
+  none: any module that sees a type reads, writes and fills all its fields,
+  so `data::Counter::{ count = 1 }` sets a lowercase `count`. A declaration
+  is exported by an uppercase first letter (`program::is_exported`). Open:
+  how a literal outside the type's module fills a private field. It may set
+  it, or only a constructor function can, or fields get default values an
+  empty `Type::{}` uses. Today `Counter::{}` is T0029: a literal names every
+  field.
+- **Expressions as constraints** (decided 2026-11-20, not built):
+  `T: Interface` stays the only `:` form, and every other constraint becomes
+  a `bool` expression worked out when compiling, such as `N > 0`,
+  `is_int(T)` or `Sized(T, 8)`; the `T: is_int` and `T: Sized(8)` forms go.
+  Today `where size_of(T) <= 4` is P0002, expected `:`.
+- **Formatter:** none yet. `peeper fmt` is an unknown command, and the
+  language server does no formatting.
 - **Ownership:** drop insertion, for containers, the only owners of heap
   memory: there is no owning pointer type, and `*T` stays raw. Also one function in `check` that answers
   "where can this type appear".
