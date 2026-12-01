@@ -19,6 +19,18 @@ fn bump(n: &mut i32) -> i32 {
 
 fn consume(a: &mut Pair, b: Pair) {}
 
+fn many(
+    a0: &mut i32, a1: &mut i32, a2: &mut i32, a3: &mut i32, a4: &mut i32,
+    a5: &mut i32, a6: &mut i32, a7: &mut i32, a8: &mut i32, a9: &mut i32,
+    a10: &mut i32, a11: &mut i32, a12: &mut i32, a13: &mut i32, a14: &mut i32,
+    a15: &mut i32, a16: &mut i32, a17: &mut i32, a18: &mut i32, a19: &mut i32,
+    a20: &mut i32, a21: &mut i32, a22: &mut i32, a23: &mut i32, a24: &mut i32,
+    a25: &mut i32, a26: &mut i32, a27: &mut i32, a28: &mut i32, a29: &mut i32,
+    a30: &mut i32, a31: &mut i32, a32: &mut i32, a33: &mut i32, a34: &mut i32,
+    a35: &mut i32, a36: &mut i32, a37: &mut i32, a38: &mut i32, a39: &mut i32,
+    last: i32,
+) {}
+
 fn WriteUnderShared() -> i32 {
     let mut x = 1;
     let r = &x; //~ label: reference made here
@@ -119,6 +131,26 @@ fn SameCallTwice() {
 fn NestedMutable() {
     let mut x = 1;
     take(&mut x, bump(&mut x) > 0); //~ error[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
+}
+
+// Every `&mut x` takes hold while the others are reserved, and the first is
+// the one reported. The loans are sorted by their call; with over 32 of them,
+// and `bump`'s after `many`'s though its call comes first, a sort that is not
+// stable put a later one first.
+fn ManyReserved() {
+    let mut x = 1;
+    let mut y = 1;
+    many(
+        &mut x, &mut x, &mut x, &mut x, &mut x, //~ error[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
+        &mut x, &mut x, &mut x, &mut x, &mut x,
+        &mut x, &mut x, &mut x, &mut x, &mut x,
+        &mut x, &mut x, &mut x, &mut x, &mut x,
+        &mut x, &mut x, &mut x, &mut x, &mut x,
+        &mut x, &mut x, &mut x, &mut x, &mut x,
+        &mut x, &mut x, &mut x, &mut x, &mut x,
+        &mut x, &mut x, &mut x, &mut x, &mut x,
+        bump(&mut y),
+    );
 }
 
 // `r` is still in use after the call, so `&mut x` cannot take hold.

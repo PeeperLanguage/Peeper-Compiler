@@ -50,6 +50,10 @@ impl Lowering<'_> {
                 {
                     self.in_temporary(expression, ty, span)?
                 }
+                // shortcut: each use writes the whole aggregate into a
+                // temporary, so `Table[i]` in a loop costs the table's size
+                // each pass; keep the payload once in read-only data, as
+                // strings are, when a program needs big constant tables.
                 thir::ExprKind::Constant(constant::Value::Aggregate(_)) => {
                     self.in_temporary(expression, ty, span)?
                 }

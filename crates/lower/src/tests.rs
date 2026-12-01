@@ -99,6 +99,7 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
         mutable: false,
         initialized: true,
         scope: Id::from_index(3),
+        visible_from: None,
         hidden: false,
     };
     body.add(enclosing, span);

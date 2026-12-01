@@ -105,7 +105,13 @@ The next steps of the other work in progress:
   values and function arguments/results, use the ordinary MIR evaluator.
   Aggregates cannot yet specialize a generic `const` parameter. Shared references
   and slices into known data (such as `const P = &5;`) need read-only storage
-  and symbolic addresses (`docs/ir-design.md`).
+  and symbolic addresses (`docs/ir-design.md`). Each use of an aggregate
+  constant writes all of it into a temporary (`lower/src/expression.rs`), so
+  `Table[i]` in a loop costs the table's size each pass, so the loop grows
+  with the square of the size: 0.17 s for 20,000 elements.
+- **Compound assignment:** `+=`, `-=`, `*=`, `/=` and `%=` are done. `<<=`,
+  `>>=`, `&=`, `|=` and `^=` are not: the lexer has no tokens for them, so
+  each is a syntax error (P0002).
 - **Unit and never types** (owner, 2026-11-23): both are needed. Today a
   function with no result gives the built-in `void`
   (`semantic_types/builtin.rs`), and there is no never type for `panic`,
@@ -116,6 +122,10 @@ The next steps of the other work in progress:
 - **Ownership:** drop insertion, for containers, the only owners of heap
   memory: there is no owning pointer type, and `*T` stays raw. Also one function in `check` that answers
   "where can this type appear".
+- **Generic types of another module:** `data::Box::<i32>::new()` is T0043,
+  "paths with type arguments are not supported", as only a path's first
+  segment may take type arguments (`resolve_path` in `check/src/base/scope.rs`).
+  In the type's own module, `Box::<i32>::new()` works.
 - **Types:** destructuring. Stage 2: each module's MIR lists the types it uses,
   and `Types::extend_from` goes away. Stage 3: stable type keys for incremental
   builds.

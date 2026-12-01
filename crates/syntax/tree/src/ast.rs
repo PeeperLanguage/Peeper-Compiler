@@ -66,6 +66,8 @@ pub struct Tree {
     pub types: Arena<Type>,
     pub stmts: Arena<Stmt>,
     pub blocks: Arena<Block>,
+    /// In the order the parser finished them: each after its parts, so by
+    /// where they end.
     pub exprs: Arena<Expr>,
     pub patterns: Arena<Pattern>,
     pub children: Children,
@@ -135,6 +137,16 @@ impl Tree {
             expr = inner;
         }
         expr
+    }
+
+    /// Whether `expr` was cut short: its text stops where an expression is
+    /// missing (`Expr::Invalid`), as `1 +` does before the end of a line.
+    /// Its parts that end where it ends come right before it (`exprs`).
+    pub fn ends_in_hole(&self, expr: Id<Expr>) -> bool {
+        let end = self.exprs.span(expr).end;
+        let parts = (0..=expr.index()).rev().map(Id::from_index);
+        let mut ending = parts.take_while(|&part| self.exprs.span(part).end == end);
+        ending.any(|part| matches!(self.exprs[part], Expr::Invalid))
     }
 
     /// The parts of `expr`, if it is a written range.

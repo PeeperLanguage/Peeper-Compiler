@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Times the bundled compiler on generated programs of 1,000-line modules, so
-every step of the editor-first work is measured the same way
-(docs/editor-first-design.md, section 7). For each module count given, writes
-target/scale/p<count> if it is missing, then times `peeper check` and an
-editor session on the module in the middle: opening it (a full check), the
-same text again, a body edit, and a new function, which other modules see.
+every step of the editor-first work is measured the same way. For each
+module count given, writes target/scale/p<count> if it is missing, then
+times `peeper check` and an editor session on the module in the middle:
+opening it (a full check), the same text again, a body edit, and a new
+function, which other modules see.
 The server answers messages in order, so a hover sent after a change answers
 once the check of that change is done. Build the bundle first
 (scripts/build.sh).

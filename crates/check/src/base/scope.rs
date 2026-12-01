@@ -12,7 +12,6 @@ use diagnostics::suggest::nearest_name;
 use model::ConstArguments;
 use model::DefId;
 use model::ModuleId;
-use model::entries;
 use model::program::ImportId;
 use model::program::ImportKind;
 use model::semantic_types::ConstArgument;
@@ -350,7 +349,7 @@ fn declared_names(
 /// What `name` of `owner` stands for in `module` of `modules` alone: an
 /// import, then a declaration, of the module's own names; a function of a
 /// type.
-fn name_of(
+pub(super) fn name_of(
     modules: &[model::program::Module],
     module: ModuleId,
     owner: Owner,
@@ -361,7 +360,7 @@ fn name_of(
         return Some(symbol);
     }
     let &index = declared_names(modules, module, owner)?.get(name)?;
-    Some(declared_symbol(modules, DefId { module, index }))
+    Some(Symbol::declared(modules, DefId { module, index }))
 }
 
 /// Every name of `owner` in `module` of `modules` with what it stands for,
@@ -373,7 +372,7 @@ pub(crate) fn names_of(
     owner: Owner,
 ) -> impl Iterator<Item = (&str, Symbol)> {
     let declared = (declared_names(modules, module, owner).into_iter().flatten())
-        .map(move |(name, &index)| (&**name, declared_symbol(modules, DefId { module, index })));
+        .map(move |(name, &index)| (&**name, Symbol::declared(modules, DefId { module, index })));
     imports_of(modules, module, owner).chain(declared)
 }
 
@@ -392,18 +391,6 @@ fn imports_of(
         };
         Some((import.name()?, Symbol::Module(resolved)))
     })
-}
-
-/// What the declaration `definition` of `modules` stands for by its name.
-fn declared_symbol(modules: &[model::program::Module], definition: DefId) -> Symbol {
-    match model::program::entry(modules, definition).kind {
-        entries::EntryKind::Function(_) => Symbol::Function(definition),
-        entries::EntryKind::Constant => Symbol::Constant(definition),
-        entries::EntryKind::Struct { .. }
-        | entries::EntryKind::Interface { .. }
-        | entries::EntryKind::Enum
-        | entries::EntryKind::Alias => Symbol::Type(definition),
-    }
 }
 
 /// Whether every module sees the prelude's `name`, which stands for

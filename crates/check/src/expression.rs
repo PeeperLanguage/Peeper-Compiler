@@ -23,7 +23,7 @@ use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
 
-use crate::base::builder::ThirBuilder;
+use crate::base::builder;
 
 /// The value of a constant as an expression: each copy's, when only its
 /// type is known.
@@ -41,7 +41,7 @@ pub(crate) fn constant_expr(constant: Option<CheckedConstant>) -> Expr {
     }
 }
 
-impl ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_> {
     /// `expression` (`check_expr`), added to the body.
     pub(crate) fn add_expr(
         &mut self,

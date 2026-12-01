@@ -26,7 +26,7 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::base::builder::ThirBuilder;
+use crate::base::builder;
 use crate::base::scope;
 
 /// The most references and slices a struct or an array holds, however deep.
@@ -196,8 +196,8 @@ impl Checker<'_> {
     pub(crate) fn check_constant(&mut self, definition: DefId) -> Option<Constant> {
         let declaration = self.module().ast.declaration(definition.index);
         let mut body = Body::default();
-        let checked =
-            ThirBuilder::new(self, &mut body, TypeId::VOID).check_const_statement(declaration);
+        let checked = builder::ThirBuilder::new(self, &mut body, TypeId::VOID)
+            .check_const_statement(declaration);
         match checked? {
             CheckedConstant::Known(constant) => Some(constant),
             CheckedConstant::PerCopy(_) => {

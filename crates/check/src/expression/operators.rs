@@ -16,10 +16,10 @@ use tree::ast;
 use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
 
-use crate::base::builder::ThirBuilder;
+use crate::base::builder;
 use crate::expression::unsuffixed_literal;
 
-impl ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_> {
     /// The number literal at `number`, or its negation written at `negated`
     /// (`-128`, which fits `i8` where `128` does not). It takes its suffix's
     /// type, else the type `expected` if it can (`takes_type`), else `i32` or

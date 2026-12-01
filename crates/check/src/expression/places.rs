@@ -22,13 +22,13 @@ use tree::ast::Ident;
 use tree::ast::WrittenRange;
 
 use crate::Checker;
-use crate::base::builder::ThirBuilder;
-use crate::base::scope::Owner;
+use crate::base::builder;
+use crate::base::scope;
 use crate::concepts::arrays;
 use crate::concepts::slices;
 use crate::concepts::structs;
 
-impl ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_> {
     /// `value.field`: a field of a struct, or of the struct a reference or
     /// typed raw pointer points to; or `len`, an array's, a slice's or a
     /// `&str`'s, read without going through a reference to it.
@@ -291,7 +291,7 @@ impl<'p> Checker<'p> {
         let mut names: Vec<_> = (0..).zip(members).map(member).collect();
         if let Some(declared_in) = self.functions_of(viewed) {
             let elsewhere = declared_in.module != module;
-            let functions = self.names_in(declared_in.module, Owner::Type(declared_in));
+            let functions = self.names_in(declared_in.module, scope::Owner::Type(declared_in));
             names.extend(
                 functions
                     .filter(|&(name, symbol)| {

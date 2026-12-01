@@ -285,14 +285,9 @@ impl<'p> Found<'p> {
             module: self.module,
             index: index as u32,
         };
-        let symbol = match tree.decls[declaration] {
-            ast::Decl::Function(_) => thir::Symbol::Function(definition),
-            ast::Decl::Const { .. } => thir::Symbol::Constant(definition),
-            ast::Decl::Type(_) | ast::Decl::Alias(_) => thir::Symbol::Type(definition),
-        };
         Some(thir::Fact {
             span: tree.decls[declaration].name().span,
-            kind: thir::FactKind::Name(symbol),
+            kind: thir::FactKind::Name(thir::Symbol::declared(&self.program.modules, definition)),
         })
     }
 
@@ -409,7 +404,7 @@ impl<'p> Found<'p> {
                 Some(self.binding_hover(mutable, span, ty.as_deref()))
             }
             thir::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(constant))) => {
-                let text = match &self.body.constants[constant] {
+                let text = match &self.body.constants[constant].value {
                     Some(semantic_types::CheckedConstant::Known(constant)) => Some(
                         markdown::ConstantText::new(modules, constant, &self.checker.types),
                     ),

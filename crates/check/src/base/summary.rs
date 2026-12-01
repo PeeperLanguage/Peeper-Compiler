@@ -25,8 +25,7 @@ use crate::ModuleChecks;
 use crate::State;
 use crate::SummaryKey;
 use crate::base::scope;
-use crate::base::scope::Owner;
-use crate::base::tables::OwnTable;
+use crate::base::tables;
 
 impl Checker<'_> {
     /// Records that the table in use read the declaration `definition`.
@@ -39,7 +38,7 @@ impl Checker<'_> {
 
     /// Records that the table in use looked up `name` of `owner` in
     /// `module`, found or not.
-    pub(crate) fn read_name(&mut self, module: ModuleId, owner: Owner, name: &str) {
+    pub(crate) fn read_name(&mut self, module: ModuleId, owner: scope::Owner, name: &str) {
         if module != self.table {
             self.read(module, SummaryKey::Name(self.owned(owner, name)));
         }
@@ -47,7 +46,7 @@ impl Checker<'_> {
 
     /// Records that the table in use read every name of `owner` in
     /// `module`, as "did you mean" does.
-    pub(crate) fn read_names(&mut self, module: ModuleId, owner: Owner) {
+    pub(crate) fn read_names(&mut self, module: ModuleId, owner: scope::Owner) {
         if module != self.table {
             self.read(module, SummaryKey::Names(self.owned(owner, "")));
         }
@@ -119,7 +118,7 @@ impl Checker<'_> {
         previous.file = file.clone();
         previous.reused = true;
         if !table_kept {
-            previous.own_table = OwnTable::new(self.modules[index].entries.len());
+            previous.own_table = tables::OwnTable::new(self.modules[index].entries.len());
         }
         self.module_checks[index] = previous;
         self.reuse_table(module);
@@ -136,9 +135,10 @@ impl Checker<'_> {
 
     /// What other modules can read of `module`, each with a fingerprint
     /// that changes when what they read does. Asked once its declarations
-    /// are checked, while its table is in use. A name declared again keeps
-    /// its first meaning, as a lookup finds it; a name of a declaration
-    /// changes with it.
+    /// are checked, while its table is in use. A name stands for what a
+    /// lookup finds (`scope::name_of`); a path declared more than once, an
+    /// error, changes with each of its declarations, so with the one a
+    /// lookup finds; a name of a declaration changes with it.
     fn summary(&self, module: ModuleId) -> FxHashMap<SummaryKey, u64> {
         let modules = self.modules;
         let mut summary = FxHashMap::default();
@@ -148,15 +148,23 @@ impl Checker<'_> {
                 index: index as u32,
             };
             let path = model::program::declared_path(modules, definition);
+            let fingerprint = self.fingerprint(definition);
             (summary.entry(SummaryKey::Declaration(path.into())))
-                .or_insert_with(|| self.fingerprint(definition));
+                .and_modify(|before| {
+                    let mut hasher = DefaultHasher::new();
+                    (*before, fingerprint).hash(&mut hasher);
+                    *before = hasher.finish();
+                })
+                .or_insert(fingerprint);
         }
         let names = &modules[module.index()].names;
-        let types = (names.functions.keys()).map(|&index| Owner::Type(DefId { module, index }));
-        for owner in std::iter::once(Owner::Module).chain(types) {
-            let mut list: Vec<&str> = Vec::new();
+        let types =
+            (names.functions.keys()).map(|&index| scope::Owner::Type(DefId { module, index }));
+        for owner in std::iter::once(scope::Owner::Module).chain(types) {
+            // Each name with what it stands for: a reader of the list may
+            // pick names by kind, as a suggestion of a type does.
+            let mut list: Vec<(&str, u64)> = Vec::new();
             for (name, symbol) in scope::names_of(modules, module, owner) {
-                list.push(name);
                 let mut hasher = DefaultHasher::new();
                 std::mem::discriminant(&symbol).hash(&mut hasher);
                 match symbol {
@@ -174,8 +182,11 @@ impl Checker<'_> {
                     }
                     _ => unreachable!("a module's names stand for modules and declarations"),
                 }
-                (summary.entry(SummaryKey::Name(self.owned(owner, name))))
-                    .or_insert(hasher.finish());
+                let fingerprint = hasher.finish();
+                list.push((name, fingerprint));
+                if scope::name_of(modules, module, owner, name) == Some(symbol) {
+                    summary.insert(SummaryKey::Name(self.owned(owner, name)), fingerprint);
+                }
             }
             list.sort_unstable();
             let mut hasher = DefaultHasher::new();
@@ -187,10 +198,10 @@ impl Checker<'_> {
 
     /// `name` among the names of `owner`, as a key: `name` of a module's
     /// own, `Point::name` of a type's functions.
-    fn owned(&self, owner: Owner, name: &str) -> Box<str> {
+    fn owned(&self, owner: scope::Owner, name: &str) -> Box<str> {
         match owner {
-            Owner::Module => name.into(),
-            Owner::Type(owner) => {
+            scope::Owner::Module => name.into(),
+            scope::Owner::Type(owner) => {
                 let owner = model::program::declared_text(self.modules, owner);
                 format!("{owner}::{name}").into()
             }

@@ -13,13 +13,15 @@ use crate::base::builder;
 
 impl builder::ThirBuilder<'_, '_> {
     /// `let mut name: ty = value;`. The variable is declared after its value is
-    /// checked, so the value cannot use it.
+    /// checked, so the value cannot use it, and is visible from
+    /// `visible_from` (`thir::Variable::visible_from`).
     pub(crate) fn check_let_statement(
         &mut self,
         mutable: bool,
         name: ast::Ident,
         ty: Option<Id<ast::Type>>,
         value: Option<Id<ast::Expr>>,
+        visible_from: Option<u32>,
     ) -> thir::Stmt {
         let declared = ty.map(|ty| self.checker.resolve_value_type(ty));
         let initialized = value.is_some();
@@ -51,6 +53,7 @@ impl builder::ThirBuilder<'_, '_> {
             mutable,
             initialized,
             scope: self.block,
+            visible_from: None,
             hidden: false,
         };
         let text = name.text(&self.checker.module().ast.file);
@@ -86,7 +89,7 @@ impl builder::ThirBuilder<'_, '_> {
         if let Some(value) = value {
             self.body.keep_temporaries(value, variable);
         }
-        self.declare(name, thir::Local::Variable(variable));
+        self.declare(name, thir::Local::Variable(variable), visible_from);
         thir::Stmt::Let { variable, value }
     }
 

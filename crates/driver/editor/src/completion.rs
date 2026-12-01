@@ -60,7 +60,21 @@ impl<'p> Found<'p> {
             }
             (_, Some(holding)) if holding.span.start < offset => return None,
             (Some(last), _) if last.span.end == offset && is_word(last.kind) => last.span,
-            (Some(last), _) if last.span.end == offset && is_literal(last.kind) => return None,
+            // No name is written inside a literal or a doc comment.
+            (Some(last), _)
+                if last.span.end == offset
+                    && matches!(
+                        last.kind,
+                        TokenKind::Number
+                            | TokenKind::String
+                            | TokenKind::CString
+                            | TokenKind::Char
+                            | TokenKind::ByteChar
+                            | TokenKind::DocComment
+                    ) =>
+            {
+                return None;
+            }
             _ => {
                 let from = last.map_or(declared.start, |last| last.span.end);
                 if lexer::in_comment(&file.text, from as usize, offset as usize) {
@@ -125,15 +139,7 @@ impl<'p> Found<'p> {
             }
             _ => {
                 let body = &self.body;
-                let accepted = self.facts.iter().filter_map(|fact| match fact.kind {
-                    thir::FactKind::Name(thir::Symbol::Local(local))
-                        if fact.span == body.declared_at(local) =>
-                    {
-                        Some(local)
-                    }
-                    _ => None,
-                });
-                let locals = (body.locals_at(offset, accepted).into_iter().rev()).map(|local| {
+                let locals = (locals_at(body, word.start).into_iter().rev()).map(|local| {
                     (
                         file.slice(body.declared_at(local)),
                         thir::Symbol::Local(local),
@@ -222,7 +228,7 @@ impl<'p> Found<'p> {
                     (NameKind::Variable, Some(binding))
                 }
                 thir::Symbol::Local(thir::Local::Constant(constant)) => {
-                    let ty = match &self.body.constants[constant] {
+                    let ty = match &self.body.constants[constant].value {
                         Some(semantic_types::CheckedConstant::Known(constant)) => {
                             self.known_type(constant.ty)
                         }
@@ -254,6 +260,31 @@ impl<'p> Found<'p> {
         let head = crate::head(tree, tree.declaration(definition.index));
         crate::one_line(&tree.file, head)
     }
+}
+
+/// The locals `body` can use in a word that starts at `at`, in declaration
+/// order: each from where it is visible to its block's end. A word that
+/// starts where a statement ends is after it; one that starts before, as in
+/// its own value, is not. Locals shadowed by later bindings are included too.
+fn locals_at(body: &thir::Body, at: u32) -> Vec<thir::Local> {
+    let visible = |scope: Id<thir::Block>, from: Option<u32>| {
+        from.is_some_and(|from| from <= at) && at < body.blocks.span(scope).end
+    };
+    let variables = (body.variables.ids())
+        .filter(|&variable| {
+            let declared = &body.variables[variable];
+            visible(declared.scope, declared.visible_from)
+        })
+        .map(thir::Local::Variable);
+    let constants = (body.constants.ids())
+        .filter(|&constant| {
+            let declared = &body.constants[constant];
+            visible(declared.scope, declared.visible_from)
+        })
+        .map(thir::Local::Constant);
+    let mut locals: Vec<thir::Local> = variables.chain(constants).collect();
+    locals.sort_by_key(|&local| body.declared_at(local).start);
+    locals
 }
 
 /// How many arguments the source already supplies when completing a call:
@@ -363,19 +394,5 @@ fn argument_names(
                 Some(name.unwrap_or("argument"))
             })
             .collect(),
-    )
-}
-
-/// Whether a token of `kind` is a literal or a doc comment, inside which no
-/// name is written.
-fn is_literal(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::Number
-            | TokenKind::String
-            | TokenKind::CString
-            | TokenKind::Char
-            | TokenKind::ByteChar
-            | TokenKind::DocComment
     )
 }

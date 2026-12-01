@@ -198,6 +198,7 @@ version = "0.3.1"
 dependencies = [
  "arena",
  "check",
+ "diagnostics",
  "lexer",
  "model",
  "project",

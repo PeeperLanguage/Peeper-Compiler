@@ -1373,6 +1373,29 @@ fn a_prelude_edit_checks_what_it_changes() {
     assert!(messages(&third).is_empty(), "{:?}", messages(&third));
 }
 
+/// What each name stands for is part of a module's list of names: the
+/// suggestion for an unknown type reads only the types in it, so a
+/// function that becomes a type of the same name is suggested after the
+/// edit as by a fresh compile.
+#[test]
+fn a_name_that_changes_kind_changes_the_suggestions() {
+    let full = |results: &Results| -> Vec<String> {
+        results
+            .diagnostics()
+            .map(Diagnostic::full_message)
+            .collect()
+    };
+    let function = ("core:global", "fn Pointy() {}");
+    let main = ("app:main", "fn main() { let p: Pointx = 1; }");
+    let (first, _) = recompile(&[function, main], Results::default());
+    assert_eq!(messages(&first), ["unknown type `Pointx`"]);
+    let type_named = ("core:global", "struct Pointy {}");
+    let (second, _) = recompile(&[type_named, main], first);
+    let (fresh, _) = recompile(&[type_named, main], Results::default());
+    assert!(full(&fresh)[0].contains("`Pointy`"), "{:?}", full(&fresh));
+    assert_eq!(full(&second), full(&fresh));
+}
+
 /// A reused module's kept table names declarations by their places, so one
 /// that moved is not read through it: `maker` is checked again, and
 /// `user`, checked again for its own edit, finds `Point`, not what took
@@ -2026,4 +2049,25 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
     _ = std::fs::remove_dir_all(&projects);
     assert!(edits > 100, "only {edits} edits");
     println!("{edits} edits");
+}
+
+/// An import hides a declaration of its name, so `lib::Thing` is the
+/// import: when it names another module and the declaration stays, `main`
+/// is checked again.
+#[test]
+fn a_name_read_through_an_import_follows_the_import() {
+    let one = ("app:one", "fn Run() {}");
+    let two = ("app:two", "fn Walk() {}");
+    let lib = |text: &'static str| ("app:lib", text);
+    let main = (
+        "app:main",
+        "import \"app:lib\";\nfn main() { lib::Thing::Run(); }",
+    );
+    let before = "import \"app:one\" as Thing;\nimport \"app:two\" as Other;\nfn Thing() {}";
+    let (first, _) = recompile(&[one, two, lib(before), main], Results::default());
+    assert!(messages(&first).is_empty(), "{:?}", messages(&first));
+    // The same modules in the same order, so only the names changed.
+    let after = "import \"app:one\" as Other;\nimport \"app:two\" as Thing;\nfn Thing() {}";
+    let (second, _) = recompile(&[one, two, lib(after), main], first);
+    assert_eq!(messages(&second), ["unknown name `Run` in module `Thing`"]);
 }

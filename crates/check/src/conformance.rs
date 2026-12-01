@@ -11,7 +11,7 @@ use model::thir;
 use source::Span;
 
 use crate::Checker;
-use crate::base::scope::Owner;
+use crate::base::scope;
 
 impl Checker<'_> {
     /// The functions of the type `ty` that are the methods of the interface
@@ -52,7 +52,7 @@ impl Checker<'_> {
             .expect("an interface declaration has methods");
         let mut found = Vec::with_capacity(signatures.len());
         for (name, &signature) in declared.zip(&signatures) {
-            let function = match self.name_in(owner.module, Owner::Type(owner), name) {
+            let function = match self.name_in(owner.module, scope::Owner::Type(owner), name) {
                 Some(thir::Symbol::Function(function)) => Some(function),
                 _ => None,
             };

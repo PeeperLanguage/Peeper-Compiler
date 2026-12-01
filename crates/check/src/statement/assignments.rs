@@ -14,9 +14,9 @@ use source::Span;
 use tree::ast;
 use tree::operators::BinaryOp;
 
-use crate::base::builder::ThirBuilder;
+use crate::base::builder;
 
-impl ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_> {
     /// The value of `return value;`, checked against the function's result.
     pub(super) fn check_return_value(
         &mut self,

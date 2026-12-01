@@ -87,7 +87,7 @@ impl<'m> Job<'m> {
     }
 }
 
-/// How old a file's change time must be before its stamp is trusted: a
+/// How old a file's modified time must be before its stamp is trusted: a
 /// filesystem may keep the time to the second only, so a write within the
 /// same second could leave it as it was.
 const SETTLED: Duration = Duration::from_secs(2);
@@ -291,7 +291,7 @@ impl Loaded {
         }
     }
 }
-/// The stamp of `file` on disk, or `None` while its change time is less
+/// The stamp of `file` on disk, or `None` while its modified time is less
 /// than `SETTLED` old.
 fn stamp_of(file: &Path) -> Option<FileStamp> {
     let metadata = std::fs::metadata(file).ok()?;

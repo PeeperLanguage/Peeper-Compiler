@@ -18,7 +18,7 @@ use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
 
-use crate::base::builder::ThirBuilder;
+use crate::base::builder;
 use crate::expression::unsuffixed_literal;
 
 /// How many values the entries of an array literal give, or one spread
@@ -63,7 +63,7 @@ impl EntryCount {
     }
 }
 
-impl ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_> {
     /// The string literal at `span`, a `&str` or with its `c` a `&cstr` (`ty`):
     /// its bytes.
     pub(crate) fn string_literal(&mut self, span: Span, ty: TypeId) -> Expr {

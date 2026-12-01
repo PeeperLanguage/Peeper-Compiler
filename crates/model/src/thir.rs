@@ -11,6 +11,8 @@ use crate::DeclarationCopy;
 use crate::DefId;
 use crate::constant::MAX_AGGREGATE_DEPTH;
 use crate::constant::Value;
+use crate::entries::EntryKind;
+use crate::program;
 use crate::program::ImportId;
 use crate::semantic_types::CheckedConstant;
 use crate::semantic_types::ImplementationId;
@@ -50,9 +52,9 @@ pub struct Body {
     /// a block comes before the blocks inside it.
     pub blocks: Arena<Block>,
     pub variables: Arena<Variable>, // with the span of each name
-    /// Each `const` of the body, as its check knows it, with the span of its
-    /// name; `None` when its value had an error. Uses of it are folded.
-    pub constants: Arena<Option<CheckedConstant>>,
+    /// Each `const` of the body, with the span of its name. Uses of it are
+    /// folded.
+    pub constants: Arena<LocalConstant>,
     pub children: Children,
     /// Checking it reported an error, or it holds an invalid expression
     /// whose error another body's check reported: later phases would only
@@ -92,6 +94,20 @@ pub enum Symbol {
     TypeArgument { ty: TypeId, declared: Span },
 }
 
+impl Symbol {
+    /// What the declaration `definition` of `modules` stands for by its name.
+    pub fn declared(modules: &[program::Module], definition: DefId) -> Symbol {
+        match program::entry(modules, definition).kind {
+            EntryKind::Function(_) => Symbol::Function(definition),
+            EntryKind::Constant => Symbol::Constant(definition),
+            EntryKind::Struct { .. }
+            | EntryKind::Interface { .. }
+            | EntryKind::Enum
+            | EntryKind::Alias => Symbol::Type(definition),
+        }
+    }
+}
+
 /// A name declared in a body, by its kind: checked in place with the
 /// body, never asked for on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,7 +115,7 @@ pub enum Local {
     /// A parameter or `let`: it holds a value at run time.
     Variable(Id<Variable>),
     /// A `const`, folded where it is used.
-    Constant(Id<Option<CheckedConstant>>),
+    Constant(Id<LocalConstant>),
 }
 
 /// What the checker found about the text at `span` of a module. Recorded
@@ -145,10 +161,25 @@ pub struct Variable {
     /// The block it is declared in, whose end ends its name's scope; the
     /// function's block for a parameter.
     pub scope: Id<Block>,
+    /// Where its name starts to be visible: the end of the statement that
+    /// declares it, or its block's start for a parameter or a loop's
+    /// variable. `None` for a name that is never visible: one the scope
+    /// refused, one of a statement cut short, or none at all (`hidden`).
+    pub visible_from: Option<u32>,
     /// Made by the checker, with no name: its span is the code it was made
     /// for (a `for` loop's array or counter, a temporary's value), not a
     /// name.
     pub hidden: bool,
+}
+
+/// A `const` statement or a `const` parameter of a body.
+pub struct LocalConstant {
+    /// As the check knows it; `None` when its value had an error.
+    pub value: Option<CheckedConstant>,
+    /// As a variable's (`Variable::scope`).
+    pub scope: Id<Block>,
+    /// As a variable's (`Variable::visible_from`).
+    pub visible_from: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -555,50 +586,6 @@ impl Body {
         }
     }
 
-    /// Which of the accepted `locals` the body can use at `offset`, in
-    /// declaration order. A name must be declared before it in a block
-    /// that holds it; a `let` variable is not in scope in its own value.
-    /// A constant's block holds its name, or is the body for a parameter.
-    /// Locals shadowed by later bindings are included too.
-    pub fn locals_at(&self, offset: u32, locals: impl Iterator<Item = Local>) -> Vec<Local> {
-        let holds = |span: Span| span.start < offset && offset < span.end;
-        let in_value: Vec<Id<Variable>> = (self.stmts.ids())
-            .filter_map(|statement| match self.stmts[statement] {
-                Stmt::Let {
-                    variable,
-                    value: Some(value),
-                } => {
-                    let span = self.exprs.span(value);
-                    (span.start <= offset && offset <= span.end).then_some(variable)
-                }
-                _ => None,
-            })
-            .collect();
-        let mut locals: Vec<Local> = locals
-            .filter(|&local| {
-                let name = self.declared_at(local);
-                if name.end > offset {
-                    return false;
-                }
-                match local {
-                    Local::Variable(variable) => {
-                        holds(self.blocks.span(self.variables[variable].scope))
-                            && !in_value.contains(&variable)
-                    }
-                    Local::Constant(_) => {
-                        let mut blocks = self.blocks.ids().map(|block| self.blocks.span(block));
-                        let function = blocks.next();
-                        let innermost = blocks
-                            .filter(|block| block.start <= name.start && name.end <= block.end);
-                        innermost.last().or(function).is_some_and(holds)
-                    }
-                }
-            })
-            .collect();
-        locals.sort_by_key(|&local| self.declared_at(local).start);
-        locals
-    }
-
     /// Where the body declares `local`: its name.
     pub fn declared_at(&self, local: Local) -> Span {
         match local {
@@ -943,6 +930,7 @@ mod tests {
                 mutable: false,
                 initialized: true,
                 scope: Id::from_index(0),
+                visible_from: None,
                 hidden: false,
             },
             span,

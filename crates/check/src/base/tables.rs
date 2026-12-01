@@ -130,7 +130,7 @@ impl Checker<'_> {
 
     /// The type the check of `definition`, of the module whose table is in
     /// use, found; `None` before its check, or for a declaration of none.
-    pub fn checked_type(&self, definition: DefId) -> Option<semantic_types::TypeId> {
+    pub(crate) fn checked_type(&self, definition: DefId) -> Option<semantic_types::TypeId> {
         debug_assert_eq!(
             definition.module, self.table,
             "a result of the table in use"
@@ -144,7 +144,7 @@ impl Checker<'_> {
 
     /// The constant `definition`, of the module whose table is in use, once
     /// checked without an error.
-    pub fn checked_constant(&self, definition: DefId) -> Option<&semantic_types::Constant> {
+    pub(crate) fn checked_constant(&self, definition: DefId) -> Option<&semantic_types::Constant> {
         debug_assert_eq!(
             definition.module, self.table,
             "a result of the table in use"
