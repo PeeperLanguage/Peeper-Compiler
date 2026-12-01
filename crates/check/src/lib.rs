@@ -100,6 +100,9 @@ struct Frame {
 pub struct ModuleChecks {
     /// Its path names the module in the next compile.
     pub file: Arc<SourceFile>,
+    /// Its import path and the source files its imports resolved to.
+    module_path: String,
+    imports: Vec<String>,
     /// Taken from a compile before, not checked in this one.
     pub reused: bool,
     own_table: base::tables::OwnTable,
@@ -151,6 +154,12 @@ impl<'p> Checker<'p> {
                 let declarations = modules[index].entries.len();
                 ModuleChecks {
                     file: modules[index].ast.file.clone(),
+                    module_path: modules[index].path.clone(),
+                    imports: modules[index]
+                        .imports
+                        .iter()
+                        .map(|import| modules[import.module.index()].ast.file.path.clone())
+                        .collect(),
                     reused: false,
                     own_table: base::tables::OwnTable::new(declarations),
                     const_body_dependencies: Vec::new(),

@@ -37,32 +37,26 @@ use tree::ast;
 #[derive(Default)]
 pub struct Results {
     modules: Vec<ModuleChecks>, // in the program's order
-    /// The program's `main` and whether it gives the exit code, found by
-    /// `run` for an entry module with no error in the program.
-    entry_point: Option<(DefId, bool)>,
+    /// Diagnostics of the program as a whole, not kept on recompilation.
+    diagnostics: Vec<Diagnostic>,
 }
 
 impl Results {
     /// Every diagnostic, module by module in the program's order, but one
     /// that a module before reports: a copy of another module's function
-    /// finds again what that function's own body reports there.
+    /// finds again what that function's own body reports there. Program-wide
+    /// diagnostics come last.
     pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
         let modules = self.modules.iter().enumerate();
-        modules.flat_map(move |(index, module)| {
+        let checked = modules.flat_map(move |(index, module)| {
             let reported = move |diagnostic: &Diagnostic| {
                 let earlier = self.modules[..index].iter();
                 let mut earlier = earlier.flat_map(|module| &module.diagnostics);
                 earlier.any(|earlier| earlier.reports_same(diagnostic))
             };
             (module.diagnostics.iter()).filter(move |diagnostic| !reported(diagnostic))
-        })
-    }
-
-    /// The entry module's `main` and whether it returns the program's exit
-    /// code (`fn main() -> i32`), when the compile was given an entry module
-    /// and neither loading nor checking found an error.
-    pub fn entry_point(&self) -> Option<(DefId, bool)> {
-        self.entry_point
+        });
+        checked.chain(&self.diagnostics)
     }
 
     /// The files of the modules this compile reused instead of checking them
@@ -106,18 +100,12 @@ pub fn interpret(
 ) -> (Results, Option<Interpreted>) {
     let modules = program.modules.as_slice();
     let mut bodies = HashMap::new();
-    let results = run(
-        program,
-        target,
-        Results::default(),
-        Options { require_main: true },
-        &mut |checked| {
-            if let Some(body) = checked.mir {
-                bodies.insert((checked.module, checked.function), body);
-            }
-        },
-    );
-    let Some((main, _)) = results.entry_point() else {
+    let mut results = run(program, target, Results::default(), &mut |checked| {
+        if let Some(body) = checked.mir {
+            bodies.insert((checked.module, checked.function), body);
+        }
+    });
+    let Some((main, _)) = hosted_entry(program, &mut results) else {
         return (results, None);
     };
     let main_function = DeclarationCopy {
@@ -175,15 +163,6 @@ pub fn reported<'a>(
     program.diagnostics.iter().chain(checked)
 }
 
-/// What a compile does beyond checking and lowering (`run`).
-#[derive(Default)]
-pub struct Options {
-    /// A program with an entry file and no other error must declare there
-    /// a `main` it can start at (`Results::entry_point`): it is to be built
-    /// or run.
-    pub require_main: bool,
-}
-
 /// Checks every declaration of `program`, lowers each function to MIR and
 /// gives what it found. A module of `previous` (a compile of the same program
 /// for the same `target`, or `Results::default()`) whose text is unchanged
@@ -201,7 +180,6 @@ pub fn run(
     program: &model::program::Program,
     target: &'static Machine,
     previous: Results,
-    options: Options,
     use_output: &mut dyn FnMut(CheckedFunction),
 ) -> Results {
     if !program.checkable {
@@ -211,7 +189,11 @@ pub fn run(
     let mut checker = Checker::new(modules, target, false);
     // A kept type table is good while its module and every module before it
     // keep their places; the rest are found by path.
-    let mut kept_in_place = previous.modules;
+    let mut kept_in_place = if checker.resolution_changed(&previous.modules) {
+        Vec::new()
+    } else {
+        previous.modules
+    };
     let kept_places = (kept_in_place.iter().zip(modules))
         .take_while(|(cached, module)| cached.file.path == module.ast.file.path)
         .count();
@@ -242,29 +224,27 @@ pub fn run(
             checker.finish_module(id);
         }
     }
-    let mut entry_point = None;
-    // A syntax error is the loader's, so the loader's errors count too.
-    if let Some(entry) = program.entry.filter(|_| options.require_main)
-        && !program.diagnostics.iter().any(Diagnostic::is_error)
-        && !(checker.module_checks.iter())
-            .flat_map(|checks| &checks.diagnostics)
-            .any(Diagnostic::is_error)
-    {
-        match find_entry_point(&mut checker, entry) {
-            Ok(found) => entry_point = Some(found),
-            Err(error) => checker.module_checks[entry.index()].diagnostics.push(error),
-        }
-    }
     Results {
         modules: checker.into_module_checks(),
-        entry_point,
+        diagnostics: Vec::new(),
     }
 }
 
-/// The `main` of the module `entry` and whether it returns the exit code, or
-/// the error that it has none a program can start at.
-fn find_entry_point(checker: &mut Checker, entry: ModuleId) -> Result<(DefId, bool), Diagnostic> {
-    let module = &checker.modules[entry.index()];
+/// Validates the startup of a hosted executable after a fresh compile.
+/// Libraries and programs with errors have no entry point to validate.
+/// Reports an invalid entry point with the program-wide diagnostics.
+pub fn hosted_entry(
+    program: &model::program::Program,
+    results: &mut Results,
+) -> Option<(DefId, bool)> {
+    let entry = program.entry?;
+    if !program.checkable
+        || program.diagnostics.iter().any(Diagnostic::is_error)
+        || results.diagnostics().any(Diagnostic::is_error)
+    {
+        return None;
+    }
+    let module = &program.modules[entry.index()];
     let tree = &module.ast;
     let main = tree
         .declarations()
@@ -296,21 +276,24 @@ fn find_entry_point(checker: &mut Checker, entry: ModuleId) -> Result<(DefId, bo
         .label(&tree.file, span, "")
     };
     let Some((main, name, takes_nothing)) = main else {
-        return Err(no_entry_point(Span::at(0)));
+        results.diagnostics.push(no_entry_point(Span::at(0)));
+        return None;
     };
-    checker.use_table(entry);
-    let signature = checker.function_type(main, name);
-    let exit_code = match &checker.types[signature] {
-        Type::Function { result, .. } if takes_nothing => match checker.types.real(*result) {
+    let (types, signature) = results.modules[entry.index()]
+        .declaration_type(main.index)
+        .expect("a fresh compile checked the entry signature");
+    let exit_code = match &types[signature] {
+        Type::Function { result, .. } if takes_nothing => match types.real(*result) {
             TypeId::VOID => Some(false),
             TypeId::I32 => Some(true),
             _ => None,
         },
         _ => None,
     };
-    exit_code
-        .map(|exit_code| (main, exit_code))
-        .ok_or_else(|| no_entry_point(name))
+    if exit_code.is_none() {
+        results.diagnostics.push(no_entry_point(name));
+    }
+    exit_code.map(|exit_code| (main, exit_code))
 }
 
 /// Checks each function and constant of `module` where it is declared, used

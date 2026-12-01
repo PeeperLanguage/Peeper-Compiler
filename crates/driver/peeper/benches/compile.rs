@@ -86,7 +86,6 @@ fn main() {
             0,
             "the program has no errors"
         );
-        assert!(results.entry_point().is_some(), "main.peep declares main");
         let text: usize = ll.iter().map(|module| module.text().len()).sum();
         compile.push(start.elapsed());
         std::hint::black_box(text);

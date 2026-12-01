@@ -171,8 +171,7 @@ impl Server<'_> {
             // that fits it but not a `-target i686-linux` build is reported
             // only by that build; check for a project's target when a project
             // can name one.
-            let options = compile::Options::default();
-            checked.results = compile::run(&program, host(), previous, options, &mut |_| {});
+            checked.results = compile::run(&program, host(), previous, &mut |_| {});
         }
         let all = compile::reported(&program, &checked.results).collect();
         let (published, fix_all) = self.publish(all, &checked.published, file, &project.root)?;

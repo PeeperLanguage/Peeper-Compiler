@@ -53,6 +53,20 @@ impl OwnTable {
     }
 }
 
+impl crate::ModuleChecks {
+    /// A declaration's checked type, in the table it belongs to.
+    /// A reused module whose table was dropped may not have this type.
+    pub fn declaration_type(
+        &self,
+        index: u32,
+    ) -> Option<(&semantic_types::Types, semantic_types::TypeId)> {
+        let State::Done(ty) = self.own_table.declared_types.get(index as usize)? else {
+            return None;
+        };
+        Some((&self.own_table.parked.as_ref()?.types, *ty))
+    }
+}
+
 impl Table {
     /// `types`, with nothing yet kept by their numbers: a new table, or one
     /// kept between compiles, which keep only its types.

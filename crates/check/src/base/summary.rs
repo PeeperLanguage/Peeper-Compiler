@@ -68,6 +68,20 @@ impl Checker<'_> {
             .or_insert_with_key(|key| read.summary.get(key).copied());
     }
 
+    /// A changed resolution can invalidate reads of an unchanged source,
+    /// including reads made by generic copies in other modules' tables.
+    pub fn resolution_changed(&self, previous: &[ModuleChecks]) -> bool {
+        previous.iter().any(|old| {
+            let Some(&module) = self.places.get(old.file.path.as_str()) else {
+                return false;
+            };
+            let new = &self.module_checks[module.index()];
+            old.module_path != new.module_path
+                || (old.imports != new.imports
+                    && (Arc::ptr_eq(&old.file, &new.file) || old.file.text == new.file.text))
+        })
+    }
+
     /// Takes `previous`, the check of `module` in a compile before, in place
     /// of this compile's, when it still holds: the module's text is the
     /// same, each of its reads finds the fingerprint it found, and the
