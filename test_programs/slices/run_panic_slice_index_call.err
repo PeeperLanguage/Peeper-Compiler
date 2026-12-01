@@ -1,2 +1,2 @@
 panic: index out of bounds of the slice
-  --> src/main.peep:15:12
+  - at src/main.peep:15:12

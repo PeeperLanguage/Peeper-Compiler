@@ -16,7 +16,7 @@ pub fn panic_text(root: &Path, file: &SourceFile, message: &[u8], span: Span) ->
     text.extend_from_slice(message);
     let path = Path::new(&file.path);
     let path = path.strip_prefix(root).unwrap_or(path);
-    let place = format!("\n  --> {}:{line}:{column}\n", path.display());
+    let place = format!("\n  - at {}:{line}:{column}\n", path.display());
     text.extend_from_slice(place.as_bytes());
     text
 }

@@ -1,2 +1,2 @@
 panic: odd number	given
-  --> src/main.peep:12:5
+  - at src/main.peep:12:5

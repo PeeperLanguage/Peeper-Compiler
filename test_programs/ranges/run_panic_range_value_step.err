@@ -1,2 +1,2 @@
 panic: range step is zero
-  --> src/main.peep:7:18
+  - at src/main.peep:7:18

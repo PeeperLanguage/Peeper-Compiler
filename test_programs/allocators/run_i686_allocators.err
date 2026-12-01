@@ -1,2 +1,2 @@
 panic: a stack's pieces are freed newest first
-  --> <libraries>/core/src/memory.peep:257:9
+  - at <libraries>/core/src/memory.peep:257:9
