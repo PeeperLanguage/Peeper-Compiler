@@ -32,4 +32,5 @@ fn main() {
     println("alias:", count);
     let row: boxes::Row = [3]i32{ 1, 2, 3 };
     println("row:", row[2], boxes::Width);
+    println("tag:", boxes::Ints::Tag());
 }

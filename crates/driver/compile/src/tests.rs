@@ -9,13 +9,13 @@ use super::reported;
 use super::run;
 use check::ModuleChecks;
 use diagnostics::Diagnostic;
-use model::machine::Machine;
+use model::machine;
 use source::Span;
 use tree::ast;
 
 /// The machine the tests check for, but where they test another.
-fn x86_64() -> &'static Machine {
-    Machine::named("x86_64-linux").unwrap()
+fn x86_64() -> &'static machine::Machine {
+    machine::Machine::named("x86_64-linux").unwrap()
 }
 
 /// The program of `modules`, each an import path and its text, loaded as
@@ -473,7 +473,7 @@ fn slice_ends_fit_the_target_usize() {
     )]);
     let found = run(
         &program,
-        Machine::named("i686-linux").unwrap(),
+        machine::Machine::named("i686-linux").unwrap(),
         Results::default(),
         Options::default(),
         &mut |_| {},
@@ -796,7 +796,7 @@ fn messages(results: &Results) -> Vec<String> {
 /// The messages of a first compile of `program` for the machine named
 /// `target`.
 fn messages_on(program: &model::program::Program, target: &str) -> Vec<String> {
-    let target = Machine::named(target).unwrap();
+    let target = machine::Machine::named(target).unwrap();
     let found = run(
         program,
         target,
@@ -1729,6 +1729,32 @@ fn Unused(const T: type, given: T) -> i32 { return Half(i32) + missing + given; 
         .collect();
     assert_eq!(messages, ["unknown name `missing`"]);
     assert_eq!(built, ["main"]);
+}
+
+#[test]
+fn distinct_generic_copies_have_a_separate_nesting_limit() {
+    use std::fmt::Write;
+
+    let check = |count| {
+        let mut text = "fn main() { step_0(0); }\n".to_string();
+        for step in 0..count - 1 {
+            writeln!(
+                text,
+                "fn step_{step}<T>(value: T) {{ step_{}(value); }}",
+                step + 1
+            )
+            .unwrap();
+        }
+        writeln!(text, "fn step_{}<T>(value: T) {{}}", count - 1).unwrap();
+        diagnostics(&[("app:main", &text)])
+    };
+    let accepted = check(256);
+    assert!(accepted.is_empty(), "{accepted:?}");
+    assert_eq!(check(257), [(
+        "T0043",
+        "generic copy nesting exceeds the compiler limit of 256 while making a copy of `step_256`".into(),
+        "step_256(value)".into(),
+    )]);
 }
 
 /// Each element of an array keeps its own loans: a constant index reads,

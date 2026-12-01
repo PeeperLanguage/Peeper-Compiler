@@ -14,9 +14,8 @@ use model::DefId;
 use model::ModuleId;
 use model::program::ImportId;
 use model::program::ImportKind;
-use model::semantic_types::ConstArgument;
-use model::semantic_types::TypeId;
-use model::thir::FactKind;
+use model::semantic_types;
+use model::thir;
 use model::thir::Symbol;
 use rustc_hash::FxHashMap;
 use source::Span;
@@ -26,21 +25,11 @@ use crate::Checker;
 
 /// Whose name a scope entry is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Owner {
+pub(crate) enum Owner {
     /// The module's own: a top-level declaration or an import.
     Module,
     /// A function of the type that declaration declares (`fn Point::name`).
     Type(DefId),
-}
-
-impl Owner {
-    /// What messages call the place its names are in.
-    pub(crate) fn noun(self) -> &'static str {
-        match self {
-            Owner::Module => "module",
-            Owner::Type(_) => "type",
-        }
-    }
 }
 
 impl<'p> Checker<'p> {
@@ -103,7 +92,8 @@ impl<'p> Checker<'p> {
             .enumerate()
             .find(|(_, parameter)| parameter.is_some_and(|written| file.slice(written) == name));
             if let Some((place, Some(declared))) = found
-                && let ConstArgument::Type(ty) = self.types.arguments(frame.arguments)[place]
+                && let semantic_types::ConstArgument::Type(ty) =
+                    self.types.arguments(frame.arguments)[place]
             {
                 return Some(Symbol::TypeArgument { ty, declared });
             }
@@ -165,12 +155,16 @@ impl<'p> Checker<'p> {
 
     /// What the path written as the type expression `path` stands for:
     /// `module::name`, `Type::name` for a function of `Type`, or
-    /// `module::Type::name`; with the type `Type::<i32>::name` gives the
-    /// function's owner, whose parameters it names first (`copy_called`). A
+    /// `module::Type::name`; with the type written before a type's function,
+    /// `Box::<i32>` or an alias such as `IntBox`, whose arguments give the
+    /// owner's parameters first (`copy_called`). A
     /// path that names nothing or is not supported is reported. Another
     /// module's name is reachable only if it starts with an upper case
     /// letter.
-    pub(crate) fn resolve_path(&mut self, path: Id<ast::Type>) -> Option<(Symbol, Option<TypeId>)> {
+    pub(crate) fn resolve_path(
+        &mut self,
+        path: Id<ast::Type>,
+    ) -> Option<(Symbol, Option<semantic_types::TypeId>)> {
         let tree = &self.module().ast;
         let span = tree.types.span(path);
         // A `Type::Generic` alone, as `Box<T>`, is one segment.
@@ -195,22 +189,23 @@ impl<'p> Checker<'p> {
         // module that declares the type holds under the type's id.
         let mut head_span = given.map_or(tree.types.span(first), |name| name.span);
         let mut head = tree.file.slice(head_span);
-        let written_owner = given.map(|_| self.resolve_value_type(first));
+        let mut given_type = given.map(|_| self.resolve_value_type(first));
         let mut symbol = if given.is_some() {
             self.resolve_global(head)? // an unknown type was reported
         } else if let Some(symbol) = self.resolve_global(head) {
-            self.record(head_span, FactKind::Name(symbol));
+            self.record(head_span, thir::FactKind::Name(symbol));
             symbol
         } else {
             self.report_unknown_name(head, head_span, std::iter::empty());
             return None;
         };
-        let mut given_type = written_owner;
+        let mut owner_type = None;
         for &member in rest {
-            if given_type == Some(TypeId::INVALID) {
+            if given_type == Some(semantic_types::TypeId::INVALID) {
                 return None; // reported
             }
-            let Some((module, owner)) = self.names_after(symbol, given_type.take(), head_span)
+            let Some((module, owner, head_type)) =
+                self.names_after(symbol, given_type.take(), head_span)
             else {
                 let message = match symbol {
                     Symbol::Type(_) | Symbol::Builtin(_) | Symbol::TypeArgument { .. } => {
@@ -224,23 +219,25 @@ impl<'p> Checker<'p> {
             let member_span = tree.types.span(member);
             let found = self.member(module, owner, head, member_span)?;
             (symbol, head, head_span) = (found, tree.file.slice(member_span), member_span);
+            owner_type = head_type;
         }
-        Some((symbol, written_owner))
+        Some((symbol, owner_type))
     }
 
     /// Where the names written after `symbol::`, named at `head_span`, are:
     /// an imported module's own names, or the functions of the type
     /// `symbol` names, `given` when written with its arguments
-    /// (`Box::<i32>::`), which its declaration holds. `None` for any other
+    /// (`Box::<i32>::`), which its declaration holds; with that type, which
+    /// gives an alias's arguments too (`IntBox::`). `None` for any other
     /// name, or a type without functions.
     fn names_after(
         &mut self,
         symbol: Symbol,
-        given: Option<TypeId>,
+        given: Option<semantic_types::TypeId>,
         head_span: Span,
-    ) -> Option<(ModuleId, Owner)> {
+    ) -> Option<(ModuleId, Owner, Option<semantic_types::TypeId>)> {
         if let Symbol::Module(import) = symbol {
-            return Some((import.resolve(self.modules).module, Owner::Module));
+            return Some((import.resolve(self.modules).module, Owner::Module, None));
         }
         let ty = match (symbol, given) {
             (_, Some(ty)) => ty,
@@ -248,7 +245,7 @@ impl<'p> Checker<'p> {
             _ => return None,
         };
         let owner = self.functions_of(self.types.real(ty))?;
-        Some((owner.module, Owner::Type(owner)))
+        Some((owner.module, Owner::Type(owner), Some(ty)))
     }
 
     /// The names that may follow `symbol::`, named at `used_at` in
@@ -261,7 +258,7 @@ impl<'p> Checker<'p> {
         module: ModuleId,
         used_at: Span,
     ) -> Vec<(&'p str, Symbol)> {
-        let Some((holder, owner)) = self.names_after(symbol, None, used_at) else {
+        let Some((holder, owner, _)) = self.names_after(symbol, None, used_at) else {
             return Vec::new();
         };
         let elsewhere = holder != module;
@@ -274,7 +271,7 @@ impl<'p> Checker<'p> {
     /// The declaration whose functions (`fn Point::name`) a value of the type
     /// `ty` has; `None` for a type with none. Calls with a dot, paths and
     /// interfaces all find a type's functions through it.
-    pub(crate) fn functions_of(&self, ty: TypeId) -> Option<DefId> {
+    pub(crate) fn functions_of(&self, ty: semantic_types::TypeId) -> Option<DefId> {
         (self.types[ty].definition())
             .filter(|&owner| model::program::entry(self.modules, owner).is_type())
     }
@@ -301,11 +298,15 @@ impl<'p> Checker<'p> {
                 std::iter::empty(),
                 declared.filter(|declared| !elsewhere || model::program::is_exported(declared)),
             );
-            let message = format!("unknown name `{name}` in {} `{head}`", owner.noun());
+            let kind = match owner {
+                Owner::Module => "module",
+                Owner::Type(_) => "type",
+            };
+            let message = format!("unknown name `{name}` in {kind} `{head}`");
             self.report_unknown(diagnostics::UNDEFINED_NAME, span, message, meant);
             return None;
         };
-        self.record(span, FactKind::Name(found));
+        self.record(span, thir::FactKind::Name(found));
         if elsewhere && !model::program::is_exported(name) {
             self.report(
                 Diagnostic::new(
@@ -359,7 +360,7 @@ impl<'p> Checker<'p> {
         let file = &modules[definition.module.index()].ast.file;
         let entry = model::program::entry(modules, definition);
         let parameters = (entry.copy_parameters.iter().flatten()).map(|&declared| {
-            let ty = TypeId::INVALID;
+            let ty = semantic_types::TypeId::INVALID;
             (file.slice(declared), Symbol::TypeArgument { ty, declared })
         });
         let mut names: Vec<(&'p str, Symbol)> = parameters.collect();

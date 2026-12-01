@@ -22,8 +22,13 @@ iface Shown {
 
 type Count = i64;
 
-// Another module cannot write a type's arguments after its path.
+// Another module cannot write a type's arguments after its path; it
+// names the type's functions through an alias.
 type Ints = Box<i32>;
+
+fn Box<T>::Tag() -> i32 {
+    return 4;
+}
 
 const Width: usize = 3;
 

@@ -5,12 +5,6 @@ use std::ops::Range;
 
 use arena::Id;
 use model::mir;
-use model::mir::AccessKind;
-use model::mir::InstructionKind;
-use model::mir::Operand;
-use model::mir::PlaceRef;
-use model::mir::Root;
-use model::mir::Step;
 
 use crate::Bits;
 use crate::dataflow;
@@ -42,20 +36,20 @@ pub(super) fn sorted_union<T: Copy + Ord>(a: &[T], b: &[T]) -> Vec<T> {
 /// The steps of `place` after the first pointer it goes through: its
 /// root's, for a place at a pointer or in the caller's memory (`Result`);
 /// `None` when it goes through none.
-fn after_first_pointer(place: PlaceRef<'_>) -> Option<&[Step]> {
+fn after_first_pointer(place: mir::PlaceRef<'_>) -> Option<&[mir::Step]> {
     match place.root {
-        Root::At(_) | Root::Result => Some(place.steps),
-        Root::Slot(_) => {
-            let at = place.steps.iter().position(Step::is_through)?;
+        mir::Root::At(_) | mir::Root::Result => Some(place.steps),
+        mir::Root::Slot(_) => {
+            let at = place.steps.iter().position(mir::Step::is_through)?;
             Some(&place.steps[at + 1..])
         }
     }
 }
 
 /// Whether `place` goes through a shared pointer after the first pointer.
-fn passes_shared_pointer(place: PlaceRef) -> bool {
+fn passes_shared_pointer(place: mir::PlaceRef) -> bool {
     after_first_pointer(place).is_some_and(|after| {
-        (after.iter()).any(|step| matches!(step, Step::Through { shared: true }))
+        (after.iter()).any(|step| matches!(step, mir::Step::Through { shared: true }))
     })
 }
 
@@ -64,17 +58,17 @@ fn passes_shared_pointer(place: PlaceRef) -> bool {
 /// the loan check must follow the pointer to see who holds the loan, and
 /// the place's steps after that pointer.
 pub(super) fn loan_stored_behind_pointer(
-    kind: &InstructionKind,
+    kind: &mir::InstructionKind,
     pointer_bytes: u64,
-) -> Option<(PlaceRef<'_>, u64, &[Step])> {
+) -> Option<(mir::PlaceRef<'_>, u64, &[mir::Step])> {
     let (place, width) = match kind {
-        InstructionKind::Store {
+        mir::InstructionKind::Store {
             class,
             place,
             holds_loans: true,
             ..
         } => (place, class.bytes(pointer_bytes)),
-        InstructionKind::Copy {
+        mir::InstructionKind::Copy {
             to,
             size,
             holds_loans: true,
@@ -90,9 +84,9 @@ pub(super) fn loan_stored_behind_pointer(
 /// When a write to `place` lands behind a pointer the loan check must
 /// follow, the place's steps after it: any but the caller's memory for the
 /// result, which no reference here reaches.
-fn behind_followed_pointer(place: PlaceRef<'_>) -> Option<&[Step]> {
+fn behind_followed_pointer(place: mir::PlaceRef<'_>) -> Option<&[mir::Step]> {
     match place.root {
-        Root::Result => None,
+        mir::Root::Result => None,
         _ => after_first_pointer(place),
     }
 }
@@ -128,8 +122,8 @@ impl<'b> Holders<'b> {
         let body = self.body;
         let mut borrowed = Bits::new(body.slots.len());
         for &borrow in &self.borrows {
-            if let InstructionKind::Borrow { place, .. } = &body.instructions[borrow].kind
-                && let Root::Slot(slot) = place.root
+            if let mir::InstructionKind::Borrow { place, .. } = &body.instructions[borrow].kind
+                && let mir::Root::Slot(slot) = place.root
             {
                 borrowed.set(slot);
             }
@@ -137,13 +131,13 @@ impl<'b> Holders<'b> {
         let matters = |id: Id<mir::Instruction>| {
             let kind = &body.instructions[id].kind;
             let gives_or_breaks = match kind {
-                InstructionKind::Borrow { .. } | InstructionKind::Call { .. } => true,
+                mir::InstructionKind::Borrow { .. } | mir::InstructionKind::Call { .. } => true,
                 _ => {
                     let mut found = false;
                     kind.accesses(|access| {
                         let width = access.width(self.pointer_bytes);
-                        found |= matches!(access.place.root, Root::Slot(slot) if borrowed.has(slot))
-                            || (matches!(access.kind, AccessKind::Write)
+                        found |= matches!(access.place.root, mir::Root::Slot(slot) if borrowed.has(slot))
+                            || (matches!(access.kind, mir::AccessKind::Write)
                                 && !self.place_holders(access.place, width).is_empty());
                     });
                     found
@@ -166,12 +160,16 @@ impl<'b> Holders<'b> {
 
     /// `held`, the loans of each holder, after the instruction `id`. What
     /// is not listed gives no value that holds a loan.
-    pub(super) fn step_held(&self, held: &mut Held, id: Id<mir::Instruction>) {
+    pub(super) fn step_held(
+        &self,
+        held: &mut Held,
+        id: Id<mir::Instruction>,
+    ) -> Vec<StoreBehindPointer> {
         let kind = &self.body.instructions[id].kind;
         let target = holder_ids(self.value_holders(id)).next();
         // What a call returns holds what was passed before its stores.
         let returned = match kind {
-            InstructionKind::Call {
+            mir::InstructionKind::Call {
                 callee,
                 signature,
                 arguments,
@@ -182,29 +180,29 @@ impl<'b> Holders<'b> {
             }
             _ => None,
         };
-        // One the loan check cannot follow is reported (`check_stores`).
-        for store in self.stores_behind_pointers(held, id) {
-            if let Some(reached) = store.reached {
+        // Both transfer and diagnostics need the same effects from before `id`.
+        let stores = self.stores_behind_pointers(held, id);
+        for store in &stores {
+            if let Some(reached) = &store.reached {
                 self.add_stored(held, reached, &store.loans);
             }
         }
         match kind {
             // Stored behind a pointer: added above.
-            InstructionKind::Store { place, .. } | InstructionKind::Copy { to: place, .. }
+            mir::InstructionKind::Store { place, .. }
+            | mir::InstructionKind::Copy { to: place, .. }
                 if behind_followed_pointer(place.as_place_ref()).is_some() => {}
-            InstructionKind::Store {
+            mir::InstructionKind::Store {
                 class,
                 place,
                 value,
                 ..
             } => {
-                let given = self.given_loans(*value);
+                let (source, given) = self.store_source(*value);
                 let width = class.bytes(self.pointer_bytes);
-                let sources = [self.operand_holders(*value)];
-                let place = place.as_place_ref();
-                self.step_write(held, place, width, &sources, true, &given);
+                self.step_write(held, place.as_place_ref(), width, &[source], true, &given);
             }
-            InstructionKind::Copy { to, from, size, .. } => {
+            mir::InstructionKind::Copy { to, from, size, .. } => {
                 let (to, from) = (to.as_place_ref(), from.as_place_ref());
                 if from.is_behind_pointer() {
                     let loans = self.read_loans(held, from, *size);
@@ -215,7 +213,7 @@ impl<'b> Holders<'b> {
                     self.step_write(held, to, *size, &sources, paired, &[]);
                 }
             }
-            InstructionKind::Load { class, place } if let Some(target) = target => {
+            mir::InstructionKind::Load { class, place } if let Some(target) = target => {
                 let width = class.bytes(self.pointer_bytes);
                 held.set(target, &self.read_loans(held, place.as_place_ref(), width));
             }
@@ -224,7 +222,7 @@ impl<'b> Holders<'b> {
             // points to cannot change while anything else could reach it,
             // so the pointers before it need not stay borrowed: the new
             // reference needs only what they hold.
-            InstructionKind::Borrow { place, size, .. } => {
+            mir::InstructionKind::Borrow { place, size, .. } => {
                 let place = place.as_place_ref();
                 let mut loans = held.loans_of(self.place_holders(place, *size));
                 if passes_shared_pointer(place) {
@@ -234,7 +232,7 @@ impl<'b> Holders<'b> {
                 held.set(holder, &loans);
                 held.add(holder, self.loan(id));
             }
-            InstructionKind::Call { result, .. } => match (result, target, returned) {
+            mir::InstructionKind::Call { result, .. } => match (result, target, returned) {
                 (Some((place, size)), _, Some(loans)) => {
                     let place = place.as_place_ref();
                     self.step_write(held, place, *size, &[], false, &loans);
@@ -244,6 +242,7 @@ impl<'b> Holders<'b> {
             },
             _ => {}
         }
+        stores
     }
 
     /// `held` after `width` bytes are written to `place` from the holders
@@ -261,7 +260,7 @@ impl<'b> Holders<'b> {
     fn step_write(
         &self,
         held: &mut Held,
-        place: PlaceRef,
+        place: mir::PlaceRef,
         width: u64,
         sources: &[Range<usize>],
         paired: bool,
@@ -274,7 +273,7 @@ impl<'b> Holders<'b> {
         );
         let all = || held.loans_of(sources.iter().cloned().flatten());
         let targets = match place.root {
-            Root::Result => self.result_holders(),
+            mir::Root::Result => self.result_holders(),
             _ => self.place_holders(place, Some(width)),
         };
         let Some(slot) = exactly_named_slot(place) else {
@@ -321,7 +320,7 @@ impl<'b> Holders<'b> {
     /// of its holders, of any of several elements it may have come from;
     /// from behind a pointer, only what was stored there held
     /// (`pointee_loans`).
-    fn read_loans(&self, held: &Held, place: PlaceRef, width: u64) -> Vec<Id<Loan>> {
+    fn read_loans(&self, held: &Held, place: mir::PlaceRef, width: u64) -> Vec<Id<Loan>> {
         let loans = held.loans_of(self.place_holders(place, Some(width)));
         if place.is_behind_pointer() {
             self.pointee_loans(held, loans)
@@ -336,7 +335,7 @@ impl<'b> Holders<'b> {
     /// borrowed places, and what a parameter points to, whose caller adds
     /// them to its own (`ParameterStore`); or, for a call, each its
     /// callee's summary makes through an argument (`LoanSummary::stores`).
-    pub(super) fn stores_behind_pointers(
+    fn stores_behind_pointers(
         &self,
         held: &Held,
         id: Id<mir::Instruction>,
@@ -344,12 +343,13 @@ impl<'b> Holders<'b> {
         let kind = &self.body.instructions[id].kind;
         if let Some((place, width, after)) = loan_stored_behind_pointer(kind, self.pointer_bytes) {
             let loans = match kind {
-                InstructionKind::Store { value, .. } => {
-                    let mut loans = held.loans_of(self.operand_holders(*value));
-                    loans.extend(self.given_loans(*value));
+                mir::InstructionKind::Store { value, .. } => {
+                    let (source, given) = self.store_source(*value);
+                    let mut loans = held.loans_of(source);
+                    loans.extend(given);
                     loans
                 }
-                InstructionKind::Copy { from, size, .. } => {
+                mir::InstructionKind::Copy { from, size, .. } => {
                     self.read_loans(held, from.as_place_ref(), *size)
                 }
                 _ => unreachable!("only a store or a copy stores behind a pointer"),
@@ -358,7 +358,7 @@ impl<'b> Holders<'b> {
             let reached = self.stored_through(held, pointer, after, Some(width));
             return vec![StoreBehindPointer { reached, loans }];
         }
-        let InstructionKind::Call {
+        let mir::InstructionKind::Call {
             callee, arguments, ..
         } = kind
         else {
@@ -392,10 +392,10 @@ impl<'b> Holders<'b> {
         &self,
         held: &Held,
         pointer: Range<usize>,
-        after: &[Step],
+        after: &[mir::Step],
         width: Option<u64>,
     ) -> Option<Reached> {
-        if after.iter().any(Step::is_through) {
+        if after.iter().any(mir::Step::is_through) {
             return None;
         }
         let loans = held.loans_of(pointer.clone());
@@ -426,11 +426,11 @@ impl<'b> Holders<'b> {
                 }
                 Lent::Parameter(parameter) => reached.parameters.push(parameter.of),
                 Lent::Borrow(borrowed) if borrowed.place.is_behind_pointer() => {
-                    let pointers = usize::from(matches!(borrowed.place.root, Root::At(_)))
+                    let pointers = usize::from(matches!(borrowed.place.root, mir::Root::At(_)))
                         + (borrowed.place.steps.iter())
                             .filter(|step| step.is_through())
                             .count();
-                    if pointers != 1 || borrowed.place.root == Root::Result {
+                    if pointers != 1 || borrowed.place.root == mir::Root::Result {
                         return None;
                     }
                 }
@@ -439,10 +439,10 @@ impl<'b> Holders<'b> {
                 }
                 // Past the arms above: a borrow of a variable's own storage.
                 Lent::Borrow(borrowed) => {
-                    let steps: Vec<Step> = (borrowed.place.steps.iter().chain(after))
+                    let steps: Vec<mir::Step> = (borrowed.place.steps.iter().chain(after))
                         .copied()
                         .collect();
-                    let written = PlaceRef {
+                    let written = mir::PlaceRef {
                         root: borrowed.place.root,
                         steps: &steps,
                     };
@@ -488,7 +488,7 @@ impl<'b> Holders<'b> {
     fn passed_loans(
         &self,
         held: &Held,
-        arguments: &[Operand],
+        arguments: &[mir::Operand],
         parameter: ParameterLoan,
     ) -> Vec<Id<Loan>> {
         let passed = held
@@ -509,7 +509,7 @@ impl<'b> Holders<'b> {
         held: &Held,
         summary: Option<&LoanSummary>,
         signature: u32,
-        arguments: &[Operand],
+        arguments: &[mir::Operand],
     ) -> Vec<Id<Loan>> {
         let Some(summary) = summary else {
             let sources = self.origin_holders(signature, arguments);
@@ -524,9 +524,11 @@ impl<'b> Holders<'b> {
     }
 
     /// `held` after `loans` are stored where `reached` says a write lands.
-    fn add_stored(&self, held: &mut Held, reached: Reached, loans: &[Id<Loan>]) {
+    fn add_stored(&self, held: &mut Held, reached: &Reached, loans: &[Id<Loan>]) {
         let pointees = (reached.parameters.iter()).map(|&of| self.pointee_holder(of).index());
-        let holders = (std::iter::once(reached.pointer).chain(reached.variables))
+        let holders = std::iter::once(&reached.pointer)
+            .chain(&reached.variables)
+            .cloned()
             .flat_map(holder_ids)
             .chain(pointees.map(Id::from_index));
         for holder in holders {
@@ -536,17 +538,18 @@ impl<'b> Holders<'b> {
         }
     }
 
-    /// The loans a store of `value` gives besides its holders': for a
-    /// parameter in a register, whose one holder is its slot's, its own.
-    fn given_loans(&self, value: Operand) -> Vec<Id<Loan>> {
-        match value {
-            Operand::Parameter(index) => {
+    /// The operand's holders and the direct loans of a register parameter,
+    /// which do not come from the current held state.
+    fn store_source(&self, value: mir::Operand) -> (Range<usize>, Vec<Id<Loan>>) {
+        let given = match value {
+            mir::Operand::Parameter(index) => {
                 holder_ids(self.holders_of_slot(Id::from_index(index as usize)))
                     .flat_map(|holder| self.parameter_loans(holder))
                     .collect()
             }
             _ => Vec::new(),
-        }
+        };
+        (self.operand_holders(value), given)
     }
 
     /// Keeps in `held` only the loans of holders `is_live` says are used

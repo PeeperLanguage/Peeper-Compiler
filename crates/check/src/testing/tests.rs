@@ -2,97 +2,28 @@
 //! one importing the other, written in Peeper and run through the checker's
 //! public calls.
 
-use std::sync::Arc;
-
-use check::Checker;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
-use model::machine::Machine;
-use model::program::Import;
-use model::program::ImportKind;
-use model::semantic_types::Type;
-use model::semantic_types::TypeId;
-use model::semantic_types::Types;
-use model::thir::Body;
-use source::SourceFile;
+use model::machine;
+use model::program;
+use model::semantic_types;
+use model::thir;
 use tree::ast;
 
-/// The module `path`, written as `text`, with `imports`; its text must parse
-/// without errors.
-fn module(path: &str, text: &str, imports: Vec<Import>) -> model::program::Module {
-    let file = Arc::new(SourceFile::new("main.peep", text));
-    let (ast, parse) = parser::parse(&file);
-    assert!(parse.is_empty(), "{parse:?}");
-    let entries = project::entries::module_entries(&ast);
-    let (names, name_errors) = project::names::module_names(&ast, &entries);
-    assert!(name_errors.is_empty(), "{name_errors:?}");
-    model::program::Module {
-        path: path.to_string(),
-        names: Arc::new(names),
-        stamp: None,
-        entries: entries.into(),
-        ast: Arc::new(ast),
-        imports,
-    }
-}
-
-/// A diagnostic as its code, message and the text of its first label.
-type Reported = (&'static str, String, String);
-
-/// Runs `work` on a checker of the module `app:main` written as `text`, given
-/// its id, which imports `app:utils` as `utils` (an import added after
-/// `text`, so the places in `text` stay as written), which declares `Shown`
-/// and the private `hidden`. Gives what `work` gives, the types of `main`'s
-/// table and the diagnostics.
-fn with_checker<T>(
-    text: &str,
-    work: impl FnOnce(&mut Checker, ModuleId) -> T,
-) -> (T, Types, Vec<Reported>) {
-    let (utils_id, main_id) = (ModuleId::from_index(0), ModuleId::from_index(1));
-    let imports = vec![Import {
-        kind: ImportKind::Declared {
-            index: 0,
-            name: "utils".into(),
-        },
-        module: utils_id,
-    }];
-    let text = format!("{text}\nimport \"app:utils\";\n");
-    let modules = [
-        module("app:utils", "fn Shown() {}\nfn hidden() {}", Vec::new()),
-        module("app:main", &text, imports),
-    ];
-    let file = modules[1].ast.file.clone();
-    let mut checker = Checker::new(&modules, Machine::named("x86_64-linux").unwrap(), false);
-    checker.use_table(main_id);
-    let result = work(&mut checker, main_id);
-    let reported = checker
-        .module_checks
-        .iter()
-        .flat_map(|module| &module.diagnostics)
-        .map(|diagnostic| {
-            let text = file.slice(diagnostic.labels[0].span).to_string();
-            (diagnostic.code.id, diagnostic.message.clone(), text)
-        })
-        .collect();
-    (result, checker.types, reported)
-}
-
-/// `expected` as `Reported`s, to compare with what was reported.
-fn reported(expected: &[(&'static str, &str, &str)]) -> Vec<Reported> {
-    let owned = |&(code, message, text): &(&'static str, &str, &str)| {
-        (code, message.to_string(), text.to_string())
-    };
-    expected.iter().map(owned).collect()
-}
+use super::Reported;
+use super::module;
+use super::reported;
+use super::with_checker;
+use crate::Checker;
 
 /// The type of every function and type declaration of `text`, as type
 /// text, and the diagnostics.
 fn declared_types(text: &str) -> (Vec<String>, Vec<Reported>) {
     let (found, types, reported) = with_checker(text, |checker, main| {
         let tree = &checker.modules[main.index()].ast;
-        let found: Vec<TypeId> = tree
+        let found: Vec<semantic_types::TypeId> = tree
             .declarations()
             .enumerate()
             .map(|(index, declaration)| {
@@ -111,8 +42,8 @@ fn declared_types(text: &str) -> (Vec<String>, Vec<Reported>) {
             .collect();
         found
     });
-    let text_of = |ty: TypeId| match &types[ty] {
-        Type::Function {
+    let text_of = |ty: semantic_types::TypeId| match &types[ty] {
+        semantic_types::Type::Function {
             parameters, result, ..
         } => format!("fn{parameters:?} -> {result:?}"),
         other => format!("{other:?}"),
@@ -147,10 +78,10 @@ fn errors_are_located() {
         ("P0005", "`self` must be the first parameter", "self"),
     ]);
     assert_eq!(found_reported, expected);
-    let invalid = format!("{:?}", TypeId::INVALID);
+    let invalid = format!("{:?}", semantic_types::TypeId::INVALID);
     assert_eq!(
         found[0],
-        format!("fn[{invalid}] -> {:?}", TypeId::VOID),
+        format!("fn[{invalid}] -> {:?}", semantic_types::TypeId::VOID),
         "an error stays inside the signature"
     );
     assert_eq!(found[3], "Invalid");
@@ -219,7 +150,7 @@ fn body_reports(text: &str) -> Vec<Reported> {
                     arguments: ConstArguments::NONE,
                 },
                 function.name.span,
-                &mut Body::default(),
+                &mut thir::Body::default(),
                 true,
             );
         }
@@ -260,8 +191,8 @@ fn a_type_named_before_its_check_is_brought_in_whole() {
 fn Square::Area(&self) -> i32 { return self.side; }
 fn main() { let square = Square::{ side = 2 }; utils::Show(&square); }
 import \"app:utils\";";
-    let imports = vec![Import {
-        kind: ImportKind::Declared {
+    let imports = vec![program::Import {
+        kind: program::ImportKind::Declared {
             index: 0,
             name: "utils".into(),
         },
@@ -271,7 +202,11 @@ import \"app:utils\";";
         module("app:utils", utils, Vec::new()),
         module("app:main", main, imports),
     ];
-    let mut checker = Checker::new(&modules, Machine::named("x86_64-linux").unwrap(), false);
+    let mut checker = Checker::new(
+        &modules,
+        machine::Machine::named("x86_64-linux").unwrap(),
+        false,
+    );
     let main = ModuleId::from_index(1);
     checker.use_table(main);
     let function = DeclarationCopy {
@@ -283,7 +218,7 @@ import \"app:utils\";";
     };
     let tree = &modules[1].ast;
     let name = tree.decls[tree.declaration(2)].name().span;
-    assert!(checker.check_body(function, name, &mut Body::default(), false));
+    assert!(checker.check_body(function, name, &mut thir::Body::default(), false));
     let reported: Vec<&str> = (checker.module_checks.iter())
         .flat_map(|module| &module.diagnostics)
         .map(|diagnostic| diagnostic.message.as_str())
