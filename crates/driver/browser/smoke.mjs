@@ -85,7 +85,7 @@ assert.deepEqual(run, {
 });
 const stopped = await execute({ "main.peep": 'fn main() {\n    panic "stop";\n}\n' });
 assert.equal(stopped.run.exit_code, 101);
-assert.deepEqual(stopped.run.output, [{ stream: "stderr", text: "panic: stop\n  --> src/main.peep:2:5\n" }]);
+assert.deepEqual(stopped.run.output, [{ stream: "stderr", text: "panic: stop\n  - at src/main.peep:2:5\n" }]);
 const failed = await execute({ "main.peep": "fn main() {\n    let x: i32 = true;\n}\n" });
 assert.match(failed.diagnostics, /\[T0001\]/);
 assert.match(failed.diagnostics, /src\/main\.peep:2:18/);

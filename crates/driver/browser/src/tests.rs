@@ -249,7 +249,8 @@ fn test_programs_run_here_as_expected() {
         ran += 1;
         let stdout = String::from_utf8_lossy(&written(&interpreted, Stream::Stdout)).into_owned();
         let stderr = written(&interpreted, Stream::Stderr);
-        let stderr = String::from_utf8_lossy(&stderr).replace("--> /", "--> <libraries>/");
+        let stderr =
+            String::from_utf8_lossy(&stderr).replace("\n  - at /", "\n  - at <libraries>/");
         if interpreted.exit_code != program.exit_code {
             failures.push(format!(
                 "{name}: exit code {}\n{stderr}",
@@ -339,7 +340,7 @@ fn a_program_that_prints_forever_stops_with_what_it_printed() {
     );
     let stderr = String::from_utf8_lossy(&written(&run, Stream::Stderr)).into_owned();
     assert!(
-        stderr.starts_with("panic: this printed more than 1048576 bytes\n  --> src/main.peep:3:9"),
+        stderr.starts_with("panic: this printed more than 1048576 bytes\n  - at src/main.peep:3:9"),
         "{stderr}"
     );
 }
@@ -481,7 +482,7 @@ fn a_run_gives_what_a_program_printed_or_why_it_did_not_start() {
     assert_eq!(panicked["run"]["exit_code"], 101);
     assert_eq!(
         panicked["run"]["output"],
-        json!([{ "stream": "stderr", "text": "panic: stop\n  --> src/main.peep:2:5\n" }])
+        json!([{ "stream": "stderr", "text": "panic: stop\n  - at src/main.peep:2:5\n" }])
     );
 }
 

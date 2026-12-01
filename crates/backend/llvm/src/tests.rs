@@ -108,9 +108,9 @@ fn traps_continue_in_a_new_block() {
         "%i9.d = select i1 %i9.m, i32 1, i32 %i6",
         "%i9 = select i1 %i9.m, i32 %i9.n, i32 %i9.q",
         "store i8 %i10, ptr %s2, !dbg !10\n  br label %bb2",
-        "call i32 @\"peeper_rt_v1_write\"(i32 2, ptr @.str.0, i32 49)",
+        "call i32 @\"peeper_rt_v1_write\"(i32 2, ptr @.str.0, i32 50)",
         "call void @\"peeper_rt_v1_exit\"(i32 101)",
-        "[49 x i8] c\"panic: division by zero\\0A  --> src/main.peep:1:51\\0A\"",
+        "[50 x i8] c\"panic: division by zero\\0A  - at src/main.peep:1:51\\0A\"",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
     }
@@ -130,9 +130,9 @@ fn panics_name_files_from_the_project_folder() {
         "x86_64-linux",
     );
     let (main, library) = (&text["app:main"], &text["lib:half"]);
-    assert!(main.contains("--> src/main.peep:1:"), "{main}");
+    assert!(main.contains("  - at src/main.peep:1:"), "{main}");
     assert!(
-        library.contains("--> /peeper-llvm-libs/lib/half.peep:1:"),
+        library.contains("  - at /peeper-llvm-libs/lib/half.peep:1:"),
         "{library}"
     );
 }

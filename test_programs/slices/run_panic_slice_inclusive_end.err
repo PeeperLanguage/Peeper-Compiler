@@ -1,2 +1,2 @@
 panic: slice out of bounds
-  --> src/main.peep:9:28
+  - at src/main.peep:9:28

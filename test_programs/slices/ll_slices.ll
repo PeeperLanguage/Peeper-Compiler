@@ -1,7 +1,7 @@
 source_filename = "<fixture>/src/main.peep"
 
-@.str.0 = private unnamed_addr constant [65 x i8] c"panic: index out of bounds of the slice\0A  --> src/main.peep:8:12\0A"
-@.str.1 = private unnamed_addr constant [65 x i8] c"panic: index out of bounds of the slice\0A  --> src/main.peep:12:5\0A"
+@.str.0 = private unnamed_addr constant [66 x i8] c"panic: index out of bounds of the slice\0A  - at src/main.peep:8:12\0A"
+@.str.1 = private unnamed_addr constant [66 x i8] c"panic: index out of bounds of the slice\0A  - at src/main.peep:12:5\0A"
 
 define i32 @"ll_slices:main.get"(ptr %a0, i64 %a1) !dbg !12 {
 entry:
@@ -26,7 +26,7 @@ bb0.1:
   %i8 = add i32 %i5, %i7, !dbg !18
   ret i32 %i8, !dbg !20
 bb0.1.panic:
-  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.0, i32 65), !dbg !18
+  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.0, i32 66), !dbg !18
   call void @"peeper_rt_v1_exit"(i32 101), !dbg !18
   unreachable
 }
@@ -45,7 +45,7 @@ bb0.1:
   store i32 1, ptr %i3, !dbg !32
   ret void, !dbg !33
 bb0.1.panic:
-  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.1, i32 65), !dbg !32
+  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.1, i32 66), !dbg !32
   call void @"peeper_rt_v1_exit"(i32 101), !dbg !32
   unreachable
 }

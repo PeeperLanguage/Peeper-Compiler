@@ -845,7 +845,7 @@ classes, sizes, how each value is passed and the debug types lowering made.
   constant other than -1.
 - A panic, a failed check or a written `panic "message"`, writes one string
   constant made at compile time (`panic: division by zero` or `panic:
-  message`, then `  --> file:line:column`) through the prelude's `write` to the
+  message`, then `  - at file:line:column`) through the prelude's `write` to the
   standard error and calls its `exit` with 101: no runtime function of its own.
 - Values are bytes. A place is a root (a slot or an address) and steps: an
   offset, a load of an address held there, or an index times a size. Offsets
