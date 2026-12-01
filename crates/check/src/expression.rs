@@ -24,6 +24,7 @@ use tree::ast;
 use tree::operators::Precedence;
 
 use crate::base::builder;
+use crate::conformance::Conformance;
 
 /// The value of a constant as an expression: each copy's, when only its
 /// type is known.
@@ -152,57 +153,70 @@ impl builder::ThirBuilder<'_, '_> {
             },
             Conversion::Undecided => ExprKind::Convert(self.body.add(expr, span)),
             Conversion::Reborrow => return Some(self.reborrow(expr, span, to)),
-            Conversion::ToInterface if let Type::Interface { .. } = self.checker.types[to] => {
-                return Some(self.owned_interface(expr, span, to));
-            }
-            Conversion::ToInterface => {
-                let types = &self.checker.types;
-                let (
-                    &Type::Reference {
-                        mutable: from_mutable,
-                        target,
-                    },
-                    &Type::InterfaceReference { mutable, interface },
-                ) = (&types[expr.ty], &types[to])
-                else {
-                    unreachable!("a reference converts to an interface reference")
-                };
-                let Some(implementation) = self.checker.implementation(target, interface, span)
-                else {
-                    return Some(Expr::INVALID); // reported
-                };
-                // A `&mut T` made a `&I` is lent as `&T`, so it can be lent twice.
-                let reference = if from_mutable && !mutable {
-                    let shared = self.checker.types.intern(Type::Reference {
-                        mutable: false,
-                        target,
-                    });
-                    let expr = self.reborrow(expr, span, shared);
-                    self.body.add(expr, span)
-                } else {
-                    let reference = self.body.add(expr, span);
-                    self.reborrow_in_place(reference);
-                    reference
-                };
-                ExprKind::ToInterface {
-                    reference,
-                    implementation,
-                }
-            }
+            Conversion::ToInterface => return Some(self.interface_conversion(expr, span, to)),
             Conversion::Never => return None,
         };
         Some(Expr { ty: to, kind })
     }
 
-    /// The struct `expr`, written at `span`, as the owned interface `to`:
-    /// moved into a hidden variable, which the interface views as a `&mut`
-    /// reference would, so it lives as long as that variable (a `let` or an
-    /// assignment keeps it as long as the variable it sets).
-    fn owned_interface(&mut self, expr: Expr, span: Span, to: TypeId) -> Expr {
-        let target = expr.ty;
-        let Some(implementation) = self.checker.implementation(target, to, span) else {
-            return Expr::INVALID; // reported
+    /// Check conformance for either interface conversion. An own check has
+    /// no method table when it only checked signatures, and is not lowered.
+    fn interface_conversion(&mut self, expr: Expr, span: Span, to: TypeId) -> Expr {
+        let types = &self.checker.types;
+        let (target, interface, share_mutable) = match (&types[expr.ty], &types[to]) {
+            (_, Type::Interface { .. }) => (expr.ty, to, false),
+            (
+                &Type::Reference {
+                    mutable: from_mutable,
+                    target,
+                },
+                &Type::InterfaceReference { mutable, interface },
+            ) => (target, interface, from_mutable && !mutable),
+            _ => unreachable!("a reference converts to an interface reference"),
         };
+        let implementation = match self.checker.interface_conformance(
+            target,
+            interface,
+            span,
+            self.defers_function_copies(),
+        ) {
+            None => return Expr::INVALID, // reported
+            Some(Conformance::SignatureOnly) => {
+                return Expr {
+                    ty: to,
+                    kind: ExprKind::Undecided,
+                };
+            }
+            Some(Conformance::Implemented(id)) => id,
+        };
+        let reference = if to == interface {
+            self.owned_interface_reference(expr, span)
+        } else if share_mutable {
+            // A `&mut T` made a `&I` is lent as `&T`, so it can be lent twice.
+            let shared = self.checker.types.intern(Type::Reference {
+                mutable: false,
+                target,
+            });
+            let expr = self.reborrow(expr, span, shared);
+            self.body.add(expr, span)
+        } else {
+            let reference = self.body.add(expr, span);
+            self.reborrow_in_place(reference);
+            reference
+        };
+        Expr {
+            ty: to,
+            kind: ExprKind::ToInterface {
+                reference,
+                implementation,
+            },
+        }
+    }
+
+    /// Move a struct into the hidden place an owned interface views through
+    /// a `&mut` reference. A binding or assignment can extend that place.
+    fn owned_interface_reference(&mut self, expr: Expr, span: Span) -> Id<Expr> {
+        let target = expr.ty;
         let variable = self.add_hidden_variable(target, true, span);
         let value = self.body.add(expr, span);
         let kind = ExprKind::Temporary {
@@ -219,11 +233,7 @@ impl builder::ThirBuilder<'_, '_> {
             ty,
             kind: ExprKind::Borrow(stored),
         };
-        let kind = ExprKind::ToInterface {
-            reference: self.body.add(reference, span),
-            implementation,
-        };
-        Expr { ty: to, kind }
+        self.body.add(reference, span)
     }
 
     /// The THIR of `expression`, as a value of the type `ty`, or that

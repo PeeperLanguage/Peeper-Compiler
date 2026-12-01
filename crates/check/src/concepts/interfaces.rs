@@ -71,7 +71,7 @@ pub(crate) fn declare_interface_type(
             continue;
         }
         let kind = &functions::FunctionKind::INTERFACE_METHOD;
-        methods.push(checker.signature_type(method.name, method.signature, true, kind));
+        methods.push(checker.signature_type(method.name, method.signature, true, kind, true));
     }
     let invalid = |ty: semantic_types::TypeId| match &checker.types[ty] {
         semantic_types::Type::Function {

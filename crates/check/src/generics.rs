@@ -51,6 +51,12 @@ impl Checker<'_> {
 }
 
 impl builder::ThirBuilder<'_, '_> {
+    /// A generic body checked on its own is never lowered. Only uses
+    /// evaluated at compile time need a function copy during that check.
+    pub(crate) fn defers_function_copies(&self) -> bool {
+        !self.in_constant && self.checker.in_own_check()
+    }
+
     /// The type `argument`, written in the body for a type (a `const T:
     /// type` argument, a constraint's subject), names. A local of its name
     /// is a value, reported; a type of its name elsewhere is still the type.
@@ -306,10 +312,12 @@ impl builder::ThirBuilder<'_, '_> {
                 .checker
                 .types
                 .substitute(value_type, definition, before);
-            let checked = match checked_early.get_mut(place).and_then(Option::take) {
-                Some(checked) => self.require(checked, argument, ty),
-                None => self.check_in_constant(|builder| builder.check_required(argument, ty)),
-            };
+            let checked = self.check_in_constant(|builder| {
+                match checked_early.get_mut(place).and_then(Option::take) {
+                    Some(checked) => builder.require(checked, argument, ty),
+                    None => builder.check_required(argument, ty),
+                }
+            });
             let written = self.checker.module().ast.exprs.span(argument);
             let value = match self.known_constant(checked, written) {
                 Some(semantic_types::CheckedConstant::Known(semantic_types::Constant {
@@ -340,17 +348,9 @@ impl builder::ThirBuilder<'_, '_> {
             definition,
             arguments: self.checker.types.const_arguments(&given),
         };
-        // Given an open type, as in a generic body's own check, no copy is
-        // made: the call is of the function's own type, given what it gives.
-        // Nor is one in an own check, which is never lowered, for a call run
-        // only when the program runs; one run at compile time is made, to run.
-        let ty = if self.checker.types.arguments_open(copy.arguments)
-            || (!self.in_constant && self.checker.in_own_check())
-        {
-            (self.checker.types).substitute(pattern, definition, copy.arguments)
-        } else {
-            self.checker.copy_type(copy, span)
-        };
+        let ty = self
+            .checker
+            .function_type_given(copy, span, self.defers_function_copies());
         Some((Callee::Function(copy), ty))
     }
 }

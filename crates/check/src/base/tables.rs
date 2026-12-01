@@ -108,7 +108,7 @@ impl Checker<'_> {
             used_at,
             |own| &mut own.declared_types,
             semantic_types::TypeId::INVALID,
-            Checker::check_function,
+            |checker, definition| checker.check_function(definition, true),
         )
     }
 

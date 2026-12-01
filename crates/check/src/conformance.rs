@@ -1,6 +1,5 @@
 //! Interface conformance: whether a type has every function an interface
-//! asks for, with the signature it asks for, its receiver the type's own;
-//! each answer is kept as an `ImplementationId`.
+//! asks for, with the signature it asks for, its receiver the type's own.
 
 use model::ConstArguments;
 use model::DeclarationCopy;
@@ -13,21 +12,32 @@ use source::Span;
 use crate::Checker;
 use crate::base::scope;
 
+/// A cached conformance either proves the signatures match or also supplies
+/// the method table used by lowering. Only the latter has checked `where`.
+#[derive(Clone, Copy)]
+pub(crate) enum Conformance {
+    SignatureOnly,
+    Implemented(semantic_types::ImplementationId),
+}
+
 impl Checker<'_> {
     /// The functions of the type `ty` that are the methods of the interface
     /// `interface`, for a value of `ty` used as one of the interface at
     /// `span`: for each method, `ty`'s function of its name and type, `self`
-    /// being `ty`; looked up once for the pair. `None` after reporting the
-    /// first method `ty` lacks or has with another type, or when the
-    /// interface's error was reported; such a pair is reported at each
-    /// conversion.
-    pub(crate) fn implementation(
+    /// being `ty`. A runtime use in a generic body's own check can reuse
+    /// conformance without making method copies. Other uses need a method
+    /// table. `None` after reporting a failed check.
+    pub(crate) fn interface_conformance(
         &mut self,
         ty: semantic_types::TypeId,
         interface: semantic_types::TypeId,
         span: Span,
-    ) -> Option<semantic_types::ImplementationId> {
-        if let Some(&found) = self.table_work.known_implementations.get(&(ty, interface)) {
+        defer_copies: bool,
+    ) -> Option<Conformance> {
+        let pair = (ty, interface);
+        if let Some(&found) = self.table_work.interface_conformance.get(&pair)
+            && (defer_copies || matches!(found, Conformance::Implemented(_)))
+        {
             return Some(found);
         }
         let modules = self.modules;
@@ -50,7 +60,7 @@ impl Checker<'_> {
         let signatures = methods.clone();
         let declared = model::program::method_names(modules, definition)
             .expect("an interface declaration has methods");
-        let mut found = Vec::with_capacity(signatures.len());
+        let mut found = Some(Vec::with_capacity(signatures.len()));
         for (name, &signature) in declared.zip(&signatures) {
             let function = match self.name_in(owner.module, scope::Owner::Type(owner), name) {
                 Some(thir::Symbol::Function(function)) => Some(function),
@@ -71,27 +81,28 @@ impl Checker<'_> {
                     )
                 }
                 Some(function) => {
-                    let copy = self.function_copy(function, ty, span);
-                    match copy {
-                        None => return None, // reported
-                        Some((copy, ty)) if ty == expected => {
-                            if matches!(
-                                model::program::entry(modules, function).function().runs,
-                                Runs::C { .. }
-                            ) {
-                                self.not_supported(span, "C functions as interface methods");
-                                return None;
-                            }
-                            found.push(copy);
-                            continue;
+                    let (copy, actual) = self.function_copy(function, ty, span, defer_copies)?;
+                    if actual == expected {
+                        if matches!(
+                            model::program::entry(modules, function).function().runs,
+                            Runs::C { .. }
+                        ) {
+                            self.not_supported(span, "C functions as interface methods");
+                            return None;
                         }
-                        Some((_, ty)) => format!(
-                            "its `{name}` is `{}`, but `{}` needs `{}`",
-                            self.type_text(ty),
-                            self.type_text(interface),
-                            self.type_text(expected)
-                        ),
+                        if defer_copies && copy.arguments != ConstArguments::NONE {
+                            found = None;
+                        } else if let Some(found) = &mut found {
+                            found.push(copy);
+                        }
+                        continue;
                     }
+                    format!(
+                        "its `{name}` is `{}`, but `{}` needs `{}`",
+                        self.type_text(actual),
+                        self.type_text(interface),
+                        self.type_text(expected)
+                    )
                 }
                 None => format!("it has no method `{name}`"),
             };
@@ -100,11 +111,21 @@ impl Checker<'_> {
             self.error(diagnostics::TYPE_MISMATCH, message, span);
             return None;
         }
-        let id = self.types.add_implementation(found.into());
+        let Some(methods) = found else {
+            return Some(
+                *self
+                    .table_work
+                    .interface_conformance
+                    .entry(pair)
+                    .or_insert(Conformance::SignatureOnly),
+            );
+        };
+        let implementation =
+            Conformance::Implemented(self.types.add_implementation(methods.into()));
         self.table_work
-            .known_implementations
-            .insert((ty, interface), id);
-        Some(id)
+            .interface_conformance
+            .insert(pair, implementation);
+        Some(implementation)
     }
 
     /// The function `function` of the type `ty` as it is for `ty`, with its
@@ -116,6 +137,7 @@ impl Checker<'_> {
         function: DefId,
         ty: semantic_types::TypeId,
         span: Span,
+        defer_copies: bool,
     ) -> Option<(DeclarationCopy, semantic_types::TypeId)> {
         let owner_parameters = model::program::entry(self.modules, function)
             .function()
@@ -130,15 +152,7 @@ impl Checker<'_> {
             definition: function,
             arguments,
         };
-        let ty = if arguments == ConstArguments::NONE {
-            self.function_type(function, span)
-        } else if self.types.arguments_open(arguments) {
-            // A generic body's own check: no copy is made for open types.
-            let pattern = self.function_type(function, span);
-            self.types.substitute(pattern, function, arguments)
-        } else {
-            self.copy_type(copy, span)
-        };
+        let ty = self.function_type_given(copy, span, defer_copies);
         (ty != semantic_types::TypeId::INVALID).then_some((copy, ty))
     }
 
@@ -173,5 +187,74 @@ impl Checker<'_> {
             origins,
             variadic,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use model::ConstArguments;
+    use model::DeclarationCopy;
+    use model::thir::Body;
+    use model::thir::ExprKind;
+
+    use super::Conformance;
+    use crate::testing::with_functions;
+
+    #[test]
+    fn signature_only_conformance_does_not_supply_a_method_table() {
+        let ((), reported) = with_functions(
+            "struct Box<T> { value: T }
+             struct Plain { value: i32 }
+             iface Shown { fn show(&self) -> i32, }
+             fn Box<T>::show(&self) -> i32 { return 1; }
+             fn Plain::show(&self) -> i32 { return self.value; }
+             fn generic<T>(box: &Box<i32>, plain: &Plain) {
+                 let a: &Shown = box; let b: &Shown = box;
+                 let c: &Shown = plain; let d: &Shown = plain;
+             }
+             fn concrete(box: &Box<i32>) { let shown: &Shown = box; }",
+            |checker, functions| {
+                let [method, _, generic, concrete] = functions else {
+                    panic!("expected the two methods and two conversion functions");
+                };
+                for (&(definition, span), materialized) in [(generic, false), (concrete, true)] {
+                    let copy = DeclarationCopy {
+                        definition,
+                        arguments: ConstArguments::NONE,
+                    };
+                    let mut body = Body::default();
+                    assert!(checker.check_body(copy, span, &mut body, false));
+                    assert!(!body.has_errors);
+                    let cache = &checker.table_work.interface_conformance;
+                    assert_eq!(cache.len(), 2);
+                    let ready = cache
+                        .values()
+                        .filter(|entry| matches!(entry, Conformance::Implemented(_)))
+                        .count();
+                    assert_eq!(ready, if materialized { 2 } else { 1 });
+                    let tables: Vec<_> = body
+                        .exprs
+                        .ids()
+                        .filter_map(|id| match body.exprs[id].kind {
+                            ExprKind::ToInterface { implementation, .. } => Some(implementation),
+                            _ => None,
+                        })
+                        .collect();
+                    if materialized {
+                        assert_eq!(tables.len(), 1);
+                    } else {
+                        let [first, second] = tables.as_slice() else {
+                            panic!("only the two ordinary conversions supply tables");
+                        };
+                        assert_eq!(first, second);
+                    }
+                    assert_eq!(
+                        checker.next_copy().map(|copy| copy.definition),
+                        materialized.then_some(method.0)
+                    );
+                }
+            },
+        );
+        assert!(reported.is_empty(), "{reported:?}");
     }
 }

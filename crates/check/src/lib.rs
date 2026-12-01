@@ -27,7 +27,7 @@ use model::DefId;
 use model::ModuleId;
 use model::machine::Machine;
 use model::mir;
-use model::semantic_types::ImplementationId;
+
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
 use model::thir::Fact;
@@ -62,11 +62,13 @@ pub struct Checker<'p> {
 /// What checking keeps by the type numbers of one table.
 #[derive(Default)]
 struct TableWork {
-    known_implementations: FxHashMap<(TypeId, TypeId), ImplementationId>,
+    interface_conformance: FxHashMap<(TypeId, TypeId), conformance::Conformance>,
     /// Keyed by the type's own module and its number there.
     brought: FxHashMap<(ModuleId, TypeId), TypeId>,
     built_bodies: FxHashMap<DeclarationCopy, bodies::Built>,
     copies: FxHashMap<DeclarationCopy, generics::copies::Copied>,
+    /// Exact types without a checked `where` or a scheduled body.
+    deferred_signatures: FxHashMap<DeclarationCopy, TypeId>,
     /// Not built yet, in the order made.
     copies_to_build: Vec<DeclarationCopy>,
     /// A struct given an open type has no copy to hold its field types.

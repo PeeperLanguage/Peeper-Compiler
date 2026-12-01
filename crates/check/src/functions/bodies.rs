@@ -81,8 +81,13 @@ impl Checker<'_> {
     /// was made (`Copied::reported_in`), a function's where they are.
     fn report_from_body(&mut self, copy: DeclarationCopy, reported: usize) {
         if copy.arguments != ConstArguments::NONE {
-            let into = self.table_work.copies[&copy].reported_in;
-            self.report_from_copy(copy, reported, into);
+            let copied = &self.table_work.copies[&copy];
+            self.report_from_copy(
+                copy,
+                reported,
+                (copied.used_in, copied.used_at),
+                copied.reported_in,
+            );
         }
     }
 

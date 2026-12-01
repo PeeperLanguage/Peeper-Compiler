@@ -33,6 +33,8 @@ pub(crate) struct Copied {
     /// The copies it is made inside, each in the one before, counting
     /// itself: 1 for one a declaration given nothing makes.
     depth: u32,
+    /// The enclosing copy when this one was first requested, if any.
+    parent: Option<DeclarationCopy>,
     /// The copy at depth 1 it grew from: itself, or the root of the one
     /// it is made inside.
     root: DeclarationCopy,
@@ -47,21 +49,78 @@ pub(crate) struct Copied {
     pub(crate) loan_summary: State<Option<LoanSummary>>,
 }
 
-/// How deep copies may be made inside each other (`Copied::depth`): a
-/// function whose copy calls a copy for a new type each time would make
-/// copies without end. A type cannot: one that holds a new copy of itself,
-/// `struct S<T> { next: S<[2]T> }`, holds itself, found in its own check
-/// (`open_struct`).
-const COPY_DEPTH_LIMIT: u32 = 64;
+/// A declaration that keeps making new copies of itself, even indirectly,
+/// is cut off after this many copies on one branch.
+const RECURSIVE_COPY_LIMIT: u32 = 64;
+/// Bound nesting even when no one declaration repeats enough to hit the
+/// recursive limit. Hitting this bound does not imply recursion.
+const COPY_NESTING_LIMIT: u32 = 256;
 
 impl Checker<'_> {
+    /// The signature a call or interface method uses for `copy`. Only open
+    /// arguments need a projected signature. For closed runtime uses in a
+    /// generic own check, check the exact signature but not its `where`.
+    /// Other closed uses check the constraints and schedule the body.
+    pub(crate) fn function_type_given(
+        &mut self,
+        copy: DeclarationCopy,
+        used_at: Span,
+        defer_copies: bool,
+    ) -> semantic_types::TypeId {
+        if copy.arguments == ConstArguments::NONE {
+            return self.function_type(copy.definition, used_at);
+        }
+        if self.types.arguments_open(copy.arguments) {
+            let pattern = self.function_type(copy.definition, used_at);
+            return self
+                .types
+                .substitute(pattern, copy.definition, copy.arguments);
+        }
+        if !defer_copies {
+            return self.copy_type(copy, used_at);
+        }
+        if let Some(&ty) = self.table_work.deferred_signatures.get(&copy) {
+            return ty;
+        }
+        if let Some(&Copied { ty: Some(ty), .. }) = self.table_work.copies.get(&copy) {
+            return ty;
+        }
+        let own = self.function_type(copy.definition, used_at);
+        if own == semantic_types::TypeId::INVALID {
+            return own;
+        }
+        if let Some(start) = self
+            .stack
+            .iter()
+            .position(|frame| frame.is(self.table, copy))
+        {
+            self.report_cycle(start, used_at);
+            return semantic_types::TypeId::INVALID;
+        }
+        let user = self.current_module();
+        let reported = self.module_checks[copy.definition.module.index()]
+            .diagnostics
+            .len();
+        let frame = self.frame(copy.definition, copy.arguments, used_at, false);
+        let ty = source::grow_stack(|| {
+            self.in_frame(frame, |checker| {
+                checker.check_function(copy.definition, false)
+            })
+        });
+        self.report_from_copy(copy, reported, (user, used_at), user);
+        if ty != semantic_types::TypeId::INVALID {
+            self.table_work.deferred_signatures.insert(copy, ty);
+        }
+        ty
+    }
+
     /// The type of `copy`, asked for at `used_at`: given nothing, its
     /// declaration's own (`function_type`, `declared_type`); else the type
     /// of its copy for what it is given, made the first time it is asked
     /// for, and for a function kept for the compile to build its body
     /// (`next_copy`). Invalid when the declaration's own check, or the
-    /// copy's, has an error, or when copies are made inside each other too
-    /// deep (`COPY_DEPTH_LIMIT`), reported at `used_at`. A copy is made only
+    /// copy's, has an error, or when a copy limit is reached, reported at
+    /// `used_at`. A copy is made only
     /// for known types: one given an open type is not (`open_struct`,
     /// `Types::substitute`).
     pub fn copy_type(&mut self, copy: DeclarationCopy, used_at: Span) -> semantic_types::TypeId {
@@ -71,7 +130,9 @@ impl Checker<'_> {
         );
         let (own, check): (_, fn(&mut Self, DefId) -> semantic_types::TypeId) = if has_body {
             let own = self.function_type(copy.definition, used_at);
-            (own, Checker::check_function)
+            (own, |checker, definition| {
+                checker.check_function(definition, true)
+            })
         } else {
             let own = self.declared_type(copy.definition, used_at);
             (own, Checker::check_type_declaration)
@@ -91,28 +152,49 @@ impl Checker<'_> {
             });
         }
         let made_inside = self.stack.last().expect("a use is being checked").copy();
-        let (depth, root, reported_in) = match self.table_work.copies.get(&made_inside) {
-            Some(inside) => (inside.depth + 1, inside.root, inside.reported_in),
-            None => (1, copy, self.current_module()),
+        let (depth, parent, root, reported_in) = match self.table_work.copies.get(&made_inside) {
+            Some(inside) => (
+                inside.depth + 1,
+                Some(made_inside),
+                inside.root,
+                inside.reported_in,
+            ),
+            None => (1, None, copy, self.current_module()),
         };
-        if depth > COPY_DEPTH_LIMIT {
-            // Reported once for each root: the declaration that made the
-            // copy has the error.
-            if !self.table_work.roots_too_deep.insert(root) {
-                return semantic_types::TypeId::INVALID;
+        if depth > RECURSIVE_COPY_LIMIT {
+            let recursive = self.repeats_copy_definition(copy.definition, parent, root, depth);
+            if recursive || depth > COPY_NESTING_LIMIT {
+                // Report once at the use that exceeded a limit, then stop this root.
+                if !self.table_work.roots_too_deep.insert(root) {
+                    return semantic_types::TypeId::INVALID;
+                }
+                let name = model::program::declared_path(self.modules, copy.definition);
+                let (code, message) = if recursive {
+                    (
+                        diagnostics::CIRCULAR_DEPENDENCY,
+                        format!(
+                            "`{name}` makes a new copy of itself inside each copy, without end: \
+                             copies nest {RECURSIVE_COPY_LIMIT} deep here"
+                        ),
+                    )
+                } else {
+                    (
+                        diagnostics::NOT_SUPPORTED,
+                        format!(
+                            "generic copy nesting exceeds the compiler limit of {COPY_NESTING_LIMIT} \
+                             while making a copy of `{name}`"
+                        ),
+                    )
+                };
+                return self.error(code, message, used_at);
             }
-            let name = model::program::declared_path(self.modules, copy.definition);
-            let message = format!(
-                "`{name}` makes a new copy of itself inside each copy, without end: \
-                 copies nest {COPY_DEPTH_LIMIT} deep here"
-            );
-            return self.error(diagnostics::CIRCULAR_DEPENDENCY, message, used_at);
         }
         self.table_work.copies.insert(
             copy,
             Copied {
                 ty: None,
                 depth,
+                parent,
                 root,
                 reported_in,
                 used_in: self.current_module(),
@@ -127,7 +209,7 @@ impl Checker<'_> {
         let ty =
             source::grow_stack(|| self.in_frame(frame, |checker| check(checker, copy.definition)));
         let user = self.current_module();
-        self.report_from_copy(copy, reported, user);
+        self.report_from_copy(copy, reported, (user, used_at), user);
         if ty == semantic_types::TypeId::INVALID {
             // Not kept: another use that asks for it is told why as well.
             self.table_work.copies.remove(&copy);
@@ -136,9 +218,41 @@ impl Checker<'_> {
         let copied = (self.table_work.copies.get_mut(&copy)).expect("the copy was just made");
         copied.ty = Some(ty);
         if has_body {
+            self.table_work.deferred_signatures.remove(&copy);
             self.table_work.copies_to_build.push(copy);
         }
         ty
+    }
+
+    /// Tests whether this branch already has `RECURSIVE_COPY_LIMIT` copies
+    /// of `definition`. Cached uses do not add links, only new copies do.
+    fn repeats_copy_definition(
+        &self,
+        definition: DefId,
+        mut parent: Option<DeclarationCopy>,
+        root: DeclarationCopy,
+        depth: u32,
+    ) -> bool {
+        let mut repeated = 0;
+        for ancestor_depth in (1..depth).rev() {
+            let Some(ancestor) = parent else { break };
+            // A failed signature may have removed an ancestor. Don't follow
+            // a copy remade at a different place in the expansion.
+            let Some(copied) = self.table_work.copies.get(&ancestor) else {
+                break;
+            };
+            if copied.depth != ancestor_depth || copied.root != root {
+                break;
+            }
+            if ancestor.definition == definition {
+                repeated += 1;
+                if repeated == RECURSIVE_COPY_LIMIT {
+                    return true;
+                }
+            }
+            parent = copied.parent;
+        }
+        false
     }
 
     /// `named`, the struct `definition` given the open `arguments`
@@ -171,7 +285,7 @@ impl Checker<'_> {
 
     /// A copy of a function whose body the compile has not built
     /// (`build_function`), the newest first; building one may make more.
-    /// One grown from a root whose copies nested too deep is skipped.
+    /// One grown from a root that hit a copy limit is skipped.
     pub fn next_copy(&mut self) -> Option<DeclarationCopy> {
         while let Some(copy) = self.table_work.copies_to_build.pop() {
             if !self.grew_too_deep(copy) {
@@ -181,8 +295,8 @@ impl Checker<'_> {
         None
     }
 
-    /// Whether `copy` grew from a root whose copies nested too deep
-    /// (`COPY_DEPTH_LIMIT`), reported: its body is not built.
+    /// Whether `copy` grew from a root that already hit a copy limit:
+    /// its body is not built.
     pub(crate) fn grew_too_deep(&self, copy: DeclarationCopy) -> bool {
         (self.table_work.copies.get(&copy))
             .is_some_and(|copied| self.table_work.roots_too_deep.contains(&copied.root))
@@ -268,6 +382,7 @@ impl Checker<'_> {
         &mut self,
         copy: DeclarationCopy,
         reported: usize,
+        (used_in, used_at): (ModuleId, Span),
         into: ModuleId,
     ) {
         let modules = self.modules;
@@ -277,9 +392,7 @@ impl Checker<'_> {
             return;
         }
         let found: Vec<Diagnostic> = found.drain(reported..).collect();
-        let Copied {
-            used_in, used_at, ..
-        } = self.table_work.copies[&copy];
+
         let name = model::program::copy_name(modules, &self.types, copy);
         let file = &modules[used_in.index()].ast.file;
         let into = &mut self.module_checks[into.index()].diagnostics;
