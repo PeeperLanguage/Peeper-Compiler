@@ -134,37 +134,63 @@ fn a_where_of_a_signature_with_an_error_has_no_local() {
     assert!(positive.is_some_and(|hover| hover.contains("fn Positive")));
 }
 
+/// Going to a constant named in a bad bound finds it without evaluating
+/// it: the check `definition` reads evaluates nothing, so a constant whose
+/// evaluation fails reports nothing there.
 #[test]
 fn definition_does_not_evaluate_a_constant_for_hover() {
-    let text = "const Answer = Twice(21);\nfn Twice(n: i32) -> i32 { return n * 2; }\nfn Keep(n: i32)\nwhere\n    n: Answer\n{}";
+    let text = "const Answer = Twice(21);
+fn Twice(n: i32) -> i32 {
+    if n > 20 {
+        panic \"too big\";
+    }
+    return n * 2;
+}
+fn Keep(n: i32)
+where
+    n: Answer
+{}";
     let program = load(text, &[]);
     let target = Machine::named("x86_64-linux").unwrap();
     let file = Path::new(MAIN);
-    let checks: Vec<_> = super::checks_at(&[&program], file, 5, 8, target).collect();
+    let checks: Vec<_> = super::checks_at(&[&program], file, 10, 8, target).collect();
     let (index, fact) = super::name_at(&checks).expect("the invalid bound still names Answer");
     let found = &checks[index];
-    let super::thir::FactKind::Name(super::thir::Symbol::Constant(answer)) = fact.kind else {
+    let super::thir::FactKind::Name(super::thir::Symbol::Constant(_)) = fact.kind else {
         panic!("expected a constant, got {fact:?}");
     };
-    assert!(found.checker.checked_constant(answer).is_none());
+    let module_checks = found.checker.module_checks.iter();
+    let mut reported = module_checks.flat_map(|checks| &checks.diagnostics);
+    assert!(!reported.any(|diagnostic| diagnostic.code == diagnostics::EVALUATION_FAILED));
     let (source, span) = found.definition_of(fact).expect("Answer has a definition");
     assert_eq!(
-        super::definition(&[&program], file, 5, 8, target).map(|(file, span)| (&file.path, span)),
+        super::definition(&[&program], file, 10, 8, target).map(|(file, span)| (&file.path, span)),
         Some((&source.path, span))
     );
     assert_eq!(Path::new(&source.path), file);
     assert_eq!(source.utf16_position(span.start as usize), (1, 7));
     assert_eq!(source.slice(span), "Answer");
-    assert!(found.checker.checked_constant(answer).is_none());
+}
 
-    let hover = super::hover(&[&program], file, 5, 8, target).expect("Answer has hover text");
+/// Hover on a constant named in a bad bound shows its value.
+#[test]
+fn hover_evaluates_a_constant_named_in_a_bad_bound() {
+    let text = "const Answer = Twice(21);
+fn Twice(n: i32) -> i32 {
+    return n * 2;
+}
+fn Keep(n: i32)
+where
+    n: Answer
+{}";
+    let program = load(text, &[]);
+    let target = Machine::named("x86_64-linux").unwrap();
+    let hover =
+        (super::hover(&[&program], Path::new(MAIN), 7, 8, target)).expect("Answer has hover text");
     assert!(hover.contains("const Answer: i32 = 42"), "{hover}");
     assert!(hover.contains("// from\nTwice(21)"), "{hover}");
 }
 
-/// A program that cannot be checked, by an import cycle or a missing
-/// module, shows a constant as written: evaluating it would read a module
-/// the cycle puts after its own, or give a value the compile never would.
 #[test]
 fn hover_shows_a_constant_of_an_unchecked_program_as_written() {
     let cycle = (
@@ -221,6 +247,37 @@ fn main(input: bool, parameter: bool, parameter: i64) {
         assert_eq!(item.kind, kind, "{name}");
         assert_eq!(item.declared.as_deref(), detail, "{name}");
         assert!(found.next().is_none(), "duplicate `{name}`");
+    }
+}
+
+/// A local is offered once its statement ends: not in its own value, and
+/// not after a statement cut short, whose value ends where one is missing.
+#[test]
+fn completion_offers_a_local_once_its_statement_ends() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    let file = Path::new(MAIN);
+    // Each place is after `place`, the first of its text in the body.
+    for (body, place, name, offered) in [
+        ("const Size = 1 + Si;", "+ Si", "Size", false),
+        ("let total = 5 + to;", "+ to", "total", false),
+        ("let total = ", "= ", "total", false),
+        ("let total = 5 + ", "+ ", "total", false),
+        ("const Size = 1 + ", "+ ", "Size", false),
+        ("let a = 1;", ";", "a", true),
+        ("let a = 1;\n    let b = ;", "b = ", "a", true),
+        ("const A = 1;\n    let b = ;", "b = ", "A", true),
+        // A hole that does not end the statement does not cut it short.
+        ("let x = (1 + ) * 2;\n    let b = ;", "b = ", "x", true),
+    ] {
+        let text = format!("fn main() {{\n    {body}\n}}");
+        let program = load(&text, &[]);
+        let source = &program.module_of(file).unwrap().ast.file;
+        let (line, column) = source.utf16_position(text.find(place).unwrap() + place.len());
+        let names = super::completion(&[&program], file, line, column, target, false)
+            .unwrap()
+            .items;
+        let found = names.iter().any(|item| item.name == name);
+        assert_eq!(found, offered, "`{name}` in `{body}`");
     }
 }
 

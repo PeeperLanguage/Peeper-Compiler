@@ -17,7 +17,6 @@ use tree::ast;
 
 use crate::base::builder;
 use crate::base::scope;
-use crate::base::scope::Owner;
 
 impl builder::ThirBuilder<'_, '_> {
     /// `callee(arguments)`, written at `span`; a pipe gives its value as the
@@ -44,7 +43,7 @@ impl builder::ThirBuilder<'_, '_> {
                 let symbol = match self.resolve(callee_span) {
                     // Their errors were reported.
                     Some(thir::Symbol::Local(thir::Local::Constant(constant)))
-                        if self.body.constants[constant].is_none() =>
+                        if self.body.constants[constant].value.is_none() =>
                     {
                         None
                     }
@@ -343,7 +342,7 @@ impl builder::ThirBuilder<'_, '_> {
             && let Some(definition) = self.checker.types[interface].definition()
             && let text = name.text(&self.checker.module().ast.file)
             && (self.checker)
-                .name_in(definition.module, Owner::Type(definition), text)
+                .name_in(definition.module, scope::Owner::Type(definition), text)
                 .is_none()
         {
             return self.interface_method(value, interface, name).map(Some);
@@ -362,8 +361,12 @@ impl builder::ThirBuilder<'_, '_> {
             return None;
         };
         let head = self.checker.type_text(ty);
-        let symbol =
-            (self.checker).member(definition.module, Owner::Type(definition), &head, name.span)?;
+        let symbol = (self.checker).member(
+            definition.module,
+            scope::Owner::Type(definition),
+            &head,
+            name.span,
+        )?;
         let (callee, signature) = self.function_called(Some(symbol), span)?;
         let Callee::Function(function) = callee else {
             unreachable!("a type's member is a function")
@@ -402,7 +405,7 @@ impl builder::ThirBuilder<'_, '_> {
             // Another module's private ones cannot be called from here.
             let elsewhere = definition.module != self.checker.current_module();
             let functions = (self.checker)
-                .names_in(definition.module, Owner::Type(definition))
+                .names_in(definition.module, scope::Owner::Type(definition))
                 .map(|(function, _)| function)
                 .filter(|function| !elsewhere || model::program::is_exported(function));
             let meant = scope::nearest(text, names(), functions);

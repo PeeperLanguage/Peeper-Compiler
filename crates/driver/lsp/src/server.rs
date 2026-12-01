@@ -23,7 +23,7 @@ pub(crate) struct Server<'s> {
     open_files: HashMap<PathBuf, OpenFile>,
     /// Whether the editor takes versioned edits (`workspace_edit`).
     versioned_edits: bool,
-    pub(super) snippet_support: bool,
+    snippet_support: bool,
     pub(crate) checked: HashMap<PathBuf, Checked>, // by its project's folder, or a lone file (`project_of`)
     /// Files changed and not checked yet; their programs are checked once
     /// `deadline` passes.
@@ -36,13 +36,14 @@ impl<'s> Server<'s> {
         connection: &'s Connection,
         libraries: &'s Path,
         versioned_edits: bool,
+        snippet_support: bool,
     ) -> Server<'s> {
         Server {
             connection,
             libraries,
             open_files: HashMap::new(),
             versioned_edits,
-            snippet_support: false,
+            snippet_support,
             checked: HashMap::new(),
             pending: HashSet::new(),
             deadline: None,

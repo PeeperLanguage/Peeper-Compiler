@@ -142,21 +142,17 @@ pub struct Slot {
     pub align: u64,
     /// The pointers in it that may hold a loan.
     pub holders: Box<[Holder]>,
-    /// What a debugger shows it as; `None` for a slot made for a value, not
-    /// written, whose span is not a name.
+    /// What a debugger shows it as; `None` for a hidden one, and in a
+    /// constant, which only runs while compiling.
     pub debug_type: Option<DebugTypeId>,
     pub debug_scope: Id<DebugScope>, // the block it is declared in
     pub mutable: bool,
     /// Set where declared; false for a `let` without a value, whose first
     /// store sets it.
     pub initialized: bool,
-}
-
-impl Slot {
-    /// Whether it was made for a value, not written: it has no name.
-    pub fn is_temporary(&self) -> bool {
-        self.debug_type.is_none()
-    }
+    /// Made for a value, not written: its span is the code it was made for,
+    /// not a name.
+    pub hidden: bool,
 }
 
 /// A pointer in a slot that may hold a loan: a reference's, a slice's, an
@@ -1394,7 +1390,7 @@ impl Printer<'_> {
 
     /// A slot as its name and index, `sum.2`; a temporary has no name.
     fn write_slot(&mut self, slot: Id<Slot>) {
-        if !self.body.slots[slot].is_temporary() {
+        if !self.body.slots[slot].hidden {
             self.out
                 .push_str(self.file.slice(self.body.slots.span(slot)));
         }

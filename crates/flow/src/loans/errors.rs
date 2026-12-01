@@ -96,11 +96,11 @@ pub(super) struct Access<'p> {
 }
 
 impl<'b> Holders<'b> {
-    /// How a message names `slot`: by its name, or, for one made for a value
-    /// (no debug type), only as a temporary, "a temporary value": its code
-    /// may be long or take several lines, and the labels show it.
+    /// How a message names `slot`: by its name, or, for a hidden one, only
+    /// as a temporary, "a temporary value": its code may be long or take
+    /// several lines, and the labels show it.
     fn slot_name(&self, slot: Id<Slot>, file: &SourceFile) -> String {
-        if self.body.slots[slot].is_temporary() {
+        if self.body.slots[slot].hidden {
             return "a temporary value".to_string();
         }
         format!("`{}`", file.slice(self.body.slots.span(slot)))
@@ -438,7 +438,7 @@ impl<'b> Loans<'b> {
                     format!("{noun} made here"),
                 );
             // How long a temporary lasts is not written in the code.
-            if self.holders.body.slots[slot].is_temporary() {
+            if self.holders.body.slots[slot].hidden {
                 let help = "a temporary lasts until its statement ends, \
                             or as long as the variable a `let` or `=` gives it to";
                 error = error.help(help, Vec::new());

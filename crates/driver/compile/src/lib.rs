@@ -66,7 +66,8 @@ impl Results {
     }
 
     /// The files of the modules this compile reused instead of checking them
-    /// again.
+    /// again. Only tests read it: it is how a test outside this crate sees
+    /// that an edit leaves the modules it does not touch unchecked.
     pub fn reused(&self) -> impl Iterator<Item = &SourceFile> {
         let reused = self.modules.iter().filter(|module| module.reused);
         reused.map(|module| &*module.file)

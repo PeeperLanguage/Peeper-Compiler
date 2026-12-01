@@ -253,4 +253,7 @@ fn tells_a_place_in_a_comment() {
     assert!(in_comment(at("d")));
     assert!(!in_comment(at(" e")));
     assert!(in_comment(text.len()));
+    // A line comment ends at a `\r` too, as the scan ends it.
+    let text = "// g\r h";
+    assert!(!super::in_comment(text, 0, text.find(" h").unwrap()));
 }

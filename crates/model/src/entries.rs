@@ -152,30 +152,44 @@ impl Entry {
     }
 
     /// Feeds what it holds to `hasher` by its text in `file`, not by its
-    /// places, which an edit before it moves.
+    /// places, which an edit before it moves. Every field is named, so a new
+    /// one is fed or left out on purpose.
     pub fn hash_text<H: Hasher>(&self, file: &SourceFile, hasher: &mut H) {
         let text = |names: &[Ident], hasher: &mut H| {
             for name in names {
                 name.text(file).hash(hasher);
             }
         };
-        self.name.text(file).hash(hasher);
-        let parameters = self.copy_parameters.iter();
-        parameters
+        let Entry {
+            name,
+            declaration: _, // a place
+            copy_parameters,
+            kind,
+        } = self;
+        name.text(file).hash(hasher);
+        (copy_parameters.iter())
             .map(|place| place.map(|span| file.slice(span)))
-            .for_each(|name| name.hash(hasher));
-        std::mem::discriminant(&self.kind).hash(hasher);
-        match &self.kind {
-            EntryKind::Function(function) => {
-                function.owner.map(|owner| owner.text(file)).hash(hasher);
-                std::mem::discriminant(&function.runs).hash(hasher);
-                if let Runs::C { symbol } = &function.runs {
-                    symbol.as_ref().ok().hash(hasher);
+            .for_each(|written| written.hash(hasher));
+        std::mem::discriminant(kind).hash(hasher);
+        match kind {
+            EntryKind::Function(FunctionEntry {
+                owner,
+                runs,
+                takes_self,
+                parameters,
+                owner_parameters,
+                type_parameters,
+            }) => {
+                owner.map(|ident| ident.text(file)).hash(hasher);
+                std::mem::discriminant(runs).hash(hasher);
+                match runs {
+                    Runs::C { symbol } => symbol.as_ref().ok().hash(hasher),
+                    Runs::Builtin | Runs::Body | Runs::Nothing => {}
                 }
-                function.takes_self.hash(hasher);
-                function.parameters.hash(hasher);
-                function.owner_parameters.hash(hasher);
-                function.type_parameters.hash(hasher);
+                takes_self.hash(hasher);
+                parameters.hash(hasher);
+                owner_parameters.hash(hasher);
+                type_parameters.hash(hasher);
             }
             EntryKind::Struct { fields } => text(fields, hasher),
             EntryKind::Interface { methods } => text(methods, hasher),

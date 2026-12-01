@@ -16,6 +16,7 @@ token.workspace = true
 tree.workspace = true
 
 [dev-dependencies]
+diagnostics.workspace = true
 project.workspace = true
 
 [lints]

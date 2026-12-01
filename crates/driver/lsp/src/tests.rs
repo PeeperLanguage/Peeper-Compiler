@@ -144,7 +144,7 @@ fn help_fixes_become_quick_fixes() {
         "context": { "diagnostics": [published] },
     });
     let (connection, _client) = Connection::memory();
-    let server = Server::new(&connection, Path::new("no-libraries"), true);
+    let server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let Response { result, error, .. } =
         server.answer_code_actions(RequestId::from(1), params.clone());
     assert!(error.is_none(), "{error:?}");
@@ -164,7 +164,7 @@ fn help_fixes_become_quick_fixes() {
     );
     // An editor that takes no versioned edits gets none for text not
     // checked, as this file is not; else it gets them in `changes`.
-    let unchecked = Server::new(&connection, Path::new("no-libraries"), false);
+    let unchecked = Server::new(&connection, Path::new("no-libraries"), false, false);
     let refused = unchecked.answer_code_actions(RequestId::from(2), params);
     assert_eq!(refused.result, Some(json!([])));
     let unversioned = lsp_diagnostics(&diagnostic, &open_files, false).remove(0);
@@ -274,7 +274,7 @@ fn fixes_all_sure_problems() {
     std::fs::write(&file, text).unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 3, "text": text });
     let open = json!({ "textDocument": document });
     let open = Notification::new("textDocument/didOpen".to_string(), open);
@@ -319,7 +319,7 @@ fn a_save_checks_at_once() {
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let change = json!({
         "textDocument": { "uri": uri, "version": 2 },
         "contentChanges": [{ "text": "fn main() { a $ b; }\n" }],
@@ -375,7 +375,7 @@ fn a_save_verifies_closed_dependencies() {
     settled(&stable, "const Stable: i32 = 10;\n");
     let uri = Url::from_file_path(&main).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let notify = |server: &mut Server, method: &str, params: serde_json::Value| {
         server
             .apply_notification(Notification::new(method.to_string(), params))
@@ -438,7 +438,7 @@ fn hover_reads_text_not_checked_yet() {
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": "fn main() {}\n" } });
     let open = Notification::new("textDocument/didOpen".to_string(), open);
     server.apply_notification(open).unwrap();
@@ -476,7 +476,7 @@ fn answers_definition_and_hover() {
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let text = "type Meters = i64;\nfn main() {\n    let total: Meters = 1;\n    let more = total;\n}\n// let me\nstruct Run {\n    length: Meters,\n}\nfn ops(a: i32, x: f64) -> f64 {\n    let q = a/2;\n    const C = -(7 / 2);\n    return x - -1.0;\n}\nfn refs(m: i32) -> i32 {\n    let r = &m;\n    let both = m & 3;\n    let mut x = 1;\n    let p = @x;\n    let s = [2]i32{1, 2};\n    return r.* + s[0];\n}\nconst SMALL: u8 = 200;\nfn literals(n: u8) -> u8 {\n    let wide: f32 = 2;\n    let low: i8 = -128;\n    println(\"hi\", c\"x\");\n    let big: u8 = 300;\n    return n * 3;\n}\nfn walks(r: range[i32]) {}\n#[extern(\"cap\")]\nfn cap() -> u8;\nfn many(values: ...i32) -> &[]i32 in values {\n    return values;\n}\n";
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
     let open = Notification::new(
@@ -668,7 +668,7 @@ fn P::half(&self) -> i32 {
     std::fs::write(&file, text).unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
     let open = Notification::new(
         "textDocument/didOpen".to_string(),
@@ -756,7 +756,7 @@ const NAME: &str = \"Ada\";
     std::fs::write(&main_file, main).unwrap();
     std::fs::write(&utils_file, utils).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let notify = |server: &mut Server, method: &str, params: serde_json::Value| {
         server
             .apply_notification(Notification::new(method.to_string(), params))
@@ -989,7 +989,7 @@ fn main() {
     std::fs::write(&main_file, main).unwrap();
     std::fs::write(&utils_file, utils).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let notify = |server: &mut Server, method: &str, file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -1131,7 +1131,7 @@ fn checks_an_open_file_nothing_imports() {
     std::fs::write(&unused, text).unwrap();
     let uri = Url::from_file_path(&unused).unwrap();
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
     let open = Notification::new(
         "textDocument/didOpen".to_string(),
@@ -1172,7 +1172,7 @@ fn checks_a_library_by_its_folder() {
     let wrong = folder.join("src/wrong.peep");
     std::fs::write(&wrong, "fn Wrong() -> i32 { return true; }\n").unwrap();
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let text = std::fs::read_to_string(&used).unwrap();
     let uri = Url::from_file_path(&used).unwrap();
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -1240,7 +1240,7 @@ fn answers_only_from_the_current_text() {
     };
     let (first, second) = (project("first"), project("second"));
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, &libraries, true);
+    let mut server = Server::new(&connection, &libraries, true, false);
     let notify = |server: &mut Server, method: &str, file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -1432,7 +1432,7 @@ fn main() {
     std::fs::write(&file, text).unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
     let open = Notification::new(
         "textDocument/didOpen".to_string(),
@@ -1554,7 +1554,7 @@ fn checks_and_hovers_every_test_program() {
         let folder = projects.join(&program.name);
         program.write_project(&folder);
         let check = || {
-            let mut server = Server::new(&connection, &libraries, true);
+            let mut server = Server::new(&connection, &libraries, true, false);
             for (file, text) in &program.sources {
                 let uri = Url::from_file_path(folder.join("src").join(file)).unwrap();
                 let document =
@@ -1616,7 +1616,7 @@ fn names_after_where_are_of_their_own_function() {
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let text = "fn Positive(const N: i32) -> bool { return N > 0; }
 fn main() {
     const Ratio = 1.5;
@@ -1708,7 +1708,7 @@ fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot) {{
     std::fs::write(&file, program("")).unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": program("") } });
     server
         .apply_notification(Notification::new("textDocument/didOpen".to_string(), open))

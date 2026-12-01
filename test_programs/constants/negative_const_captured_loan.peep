@@ -1,0 +1,11 @@
+// A constant's value that lends a local of its function names that local
+// in a loan error, as the function's own code would.
+fn pair(a: &mut i32, b: &i32) -> i32 {
+    return 1;
+}
+
+fn main() {
+    let mut x = 1;
+    const C = pair(&mut x, &x); //~ error[T0037]: `x` is borrowed as `&mut` while a reference to it is still in use
+    println(C);
+}

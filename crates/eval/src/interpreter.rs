@@ -1087,6 +1087,7 @@ mod tests {
             debug_scope,
             mutable: false,
             initialized: true,
+            hidden: true,
         };
         let passing = Passing::Register {
             class: Class::I8,

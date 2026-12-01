@@ -729,7 +729,7 @@ fn keeps_the_trees_of_unchanged_files() {
 }
 
 /// A file whose stamp is the same is not read again, so a write that keeps
-/// its size and change time goes unseen; while that time is recent, a write
+/// its size and modified time goes unseen; while that time is recent, a write
 /// within the same tick of the clock could keep it, so the file is read.
 #[test]
 fn a_file_with_the_same_stamp_is_not_read_again() {

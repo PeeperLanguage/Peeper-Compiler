@@ -23,7 +23,7 @@ impl builder::ThirBuilder<'_, '_> {
                 };
             }
             Some(thir::Symbol::Local(thir::Local::Constant(constant))) => {
-                return super::constant_expr(self.body.constants[constant].clone());
+                return super::constant_expr(self.body.constants[constant].value.clone());
             }
             Some(thir::Symbol::Constant(constant)) => {
                 let constant = self.checker.constant(constant, span);

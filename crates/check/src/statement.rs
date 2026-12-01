@@ -16,6 +16,7 @@ use model::semantic_types::CheckedConstant;
 use model::semantic_types::ConstArgument;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
+use model::thir;
 use model::thir::Block;
 use model::thir::Body;
 use model::thir::ExprKind;
@@ -29,8 +30,7 @@ use tree::ast;
 use tree::ast::Ident;
 
 use crate::Checker;
-use crate::base::builder::Declared;
-use crate::base::builder::ThirBuilder;
+use crate::base::builder;
 
 impl Checker<'_> {
     /// Puts in `body` the THIR of the body of the function `copy`,
@@ -75,7 +75,7 @@ impl Checker<'_> {
             };
             let tree = &checker.module().ast;
             body.clear();
-            let mut builder = ThirBuilder::new(checker, body, result);
+            let mut builder = builder::ThirBuilder::new(checker, body, result);
             let outermost = builder.body.add(
                 Block {
                     parent: None,
@@ -122,7 +122,7 @@ impl Checker<'_> {
     }
 }
 
-impl<'a, 'p> ThirBuilder<'a, 'p> {
+impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
     /// Links signature facts to the parameters that actually bound in the
     /// body, in source order, and records accepted `const` value parameters
     /// that had no signature fact. Rejected parameters remain signature facts.
@@ -179,6 +179,7 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
         // The type parameters come first (`copy_parameters`).
         let mut given = given.into_iter().skip(signature.type_parameter_count());
         let mut types = types.iter();
+        let visible_from = Some(self.body.blocks.span(scope).start);
         for (place, parameter) in tree.children.lists.items(signature.parameters).enumerate() {
             let parameter = tree.children.params[parameter];
             let name = parameter.name.unwrap_or_default();
@@ -192,11 +193,13 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                         mutable: parameter.mutable,
                         initialized: true,
                         scope,
+                        visible_from: None,
                         hidden: false,
                     },
                     name.span,
                 );
-                self.bind(name, Local::Variable(variable), "parameter list");
+                let local = Local::Variable(variable);
+                self.bind(name, local, "parameter list", visible_from);
                 continue;
             }
             let given = given.next();
@@ -212,8 +215,14 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                     let ty = self.checker.const_value_type(definition, place, used_at);
                     CheckedConstant::PerCopy(ty)
                 };
-                let constant = self.body.constants.push(Some(constant), name.span);
-                self.bind(name, Local::Constant(constant), "parameter list");
+                let constant = thir::LocalConstant {
+                    value: Some(constant),
+                    scope,
+                    visible_from: None,
+                };
+                let constant = self.body.constants.push(constant, name.span);
+                let local = Local::Constant(constant);
+                self.bind(name, local, "parameter list", visible_from);
             }
         }
     }
@@ -349,15 +358,16 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
             mutable,
             initialized: true,
             scope: self.block,
+            visible_from: None,
             hidden: true,
         };
         self.body.add(variable, span)
     }
 
-    /// Declares `name` in the current block as `local` (`bind`), recorded
-    /// as what it is where it is declared.
-    pub(crate) fn declare(&mut self, name: Ident, local: Local) {
-        if self.bind(name, local, "block") {
+    /// Declares `name` in the current block as `local`, visible from
+    /// `visible_from` (`bind`), recorded as what it is where it is declared.
+    pub(crate) fn declare(&mut self, name: Ident, local: Local, visible_from: Option<u32>) {
+        if self.bind(name, local, "block", visible_from) {
             self.checker
                 .record(name.span, FactKind::Name(Symbol::Local(local)));
         }
@@ -365,12 +375,13 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
 
     /// Brings `name` into the current scope as `local`, the `place` messages
     /// name: a block, or the parameter list, a scope of its own around the
-    /// body's (`check_body`); whether it did. It may shadow a name of an
+    /// body's (`check_body`); whether it did. Then `local` is visible from
+    /// `visible_from` (`Variable::visible_from`). It may shadow a name of an
     /// outer scope until the scope ends. A name the scope already declares is
     /// reported and keeps its first meaning. A type's name, built-in or
     /// declared, is reported and stays the type's: a value never hides a
     /// type.
-    fn bind(&mut self, name: Ident, local: Local, place: &str) -> bool {
+    fn bind(&mut self, name: Ident, local: Local, place: &str, visible_from: Option<u32>) -> bool {
         let text = name.text(&self.checker.module().ast.file);
         if text.is_empty() {
             return false; // missing after a syntax error
@@ -395,11 +406,19 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
             Some(Symbol::Type(definition)) => Some(definition),
             _ => {
                 let hides = self.innermost.insert(text, self.names.len());
-                self.names.push(Declared {
+                self.names.push(builder::Declared {
                     name: text,
                     local,
                     hides,
                 });
+                match local {
+                    Local::Variable(variable) => {
+                        self.body.variables[variable].visible_from = visible_from;
+                    }
+                    Local::Constant(constant) => {
+                        self.body.constants[constant].visible_from = visible_from;
+                    }
+                }
                 return true;
             }
         };
@@ -450,6 +469,11 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
         source::grow_stack(|| {
             let tree = &self.checker.module().ast;
             let span = tree.stmts.span(statement);
+            // A statement cut short makes no name visible.
+            let visible_after = |value: Option<Id<ast::Expr>>| {
+                let cut_short = value.is_some_and(|value| tree.ends_in_hole(value));
+                (!cut_short).then_some(span.end)
+            };
             let checked = match tree.stmts[statement] {
                 ast::Stmt::Block(block) => Stmt::Block(self.check_block(block)),
                 ast::Stmt::Let {
@@ -457,14 +481,24 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                     name,
                     ty,
                     value,
-                } => self.check_let_statement(mutable, name, ty, value),
+                } => self.check_let_statement(mutable, name, ty, value, visible_after(value)),
                 ast::Stmt::Const(declaration) => {
                     let value = self.check_const_statement(declaration);
-                    let ast::Decl::Const { name, .. } = tree.decls[declaration] else {
+                    let ast::Decl::Const {
+                        name,
+                        value: written,
+                        ..
+                    } = tree.decls[declaration]
+                    else {
                         unreachable!("a const statement holds a const declaration")
                     };
-                    let constant = self.body.constants.push(value, name.span);
-                    self.declare(name, Local::Constant(constant));
+                    let constant = thir::LocalConstant {
+                        value,
+                        scope: self.block,
+                        visible_from: None,
+                    };
+                    let constant = self.body.constants.push(constant, name.span);
+                    self.declare(name, Local::Constant(constant), visible_after(written));
                     return None;
                 }
                 ast::Stmt::Return(value) => Stmt::Return(self.check_return_value(span, value)),
@@ -519,10 +553,11 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                                 mutable: true,
                                 initialized: true,
                                 scope: self.block,
+                                visible_from: None,
                                 hidden: false,
                             };
                             let variable = self.body.add(unknown, name.span);
-                            self.declare(name, Local::Variable(variable));
+                            self.declare(name, Local::Variable(variable), Some(span.end));
                         }
                     }
                     return None;
