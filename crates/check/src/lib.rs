@@ -100,6 +100,8 @@ struct Frame {
 pub struct ModuleChecks {
     /// Its path names the module in the next compile.
     pub file: Arc<SourceFile>,
+    /// Set when this check is finished for reuse.
+    resolution: Option<ModuleResolution>,
     /// Taken from a compile before, not checked in this one.
     pub reused: bool,
     own_table: base::tables::OwnTable,
@@ -115,6 +117,12 @@ pub struct ModuleChecks {
     /// By declaration place; `Done(None)` when no summary will come (no
     /// body, or an error first).
     loan_summaries: Vec<State<Option<LoanSummary>>>,
+}
+
+/// Stable identities of a module and the files its imports resolved to.
+struct ModuleResolution {
+    path: String,
+    imports: Box<[String]>,
 }
 
 /// What a module's check can read of another module, named so that it
@@ -151,6 +159,7 @@ impl<'p> Checker<'p> {
                 let declarations = modules[index].entries.len();
                 ModuleChecks {
                     file: modules[index].ast.file.clone(),
+                    resolution: None,
                     reused: false,
                     own_table: base::tables::OwnTable::new(declarations),
                     const_body_dependencies: Vec::new(),

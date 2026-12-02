@@ -37,32 +37,41 @@ use tree::ast;
 #[derive(Default)]
 pub struct Results {
     modules: Vec<ModuleChecks>, // in the program's order
-    /// The program's `main` and whether it gives the exit code, found by
-    /// `run` for an entry module with no error in the program.
-    entry_point: Option<(DefId, bool)>,
+    /// Hosted entry validation belongs to this compile, not a cached module.
+    /// On success, the program's `main` and whether it gives the exit code.
+    entry_point: Option<Result<(DefId, bool), Diagnostic>>,
 }
 
 impl Results {
     /// Every diagnostic, module by module in the program's order, but one
     /// that a module before reports: a copy of another module's function
-    /// finds again what that function's own body reports there.
+    /// finds again what that function's own body reports there. The entry
+    /// point's error, if any, comes last.
     pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
         let modules = self.modules.iter().enumerate();
-        modules.flat_map(move |(index, module)| {
+        let checked = modules.flat_map(move |(index, module)| {
             let reported = move |diagnostic: &Diagnostic| {
                 let earlier = self.modules[..index].iter();
                 let mut earlier = earlier.flat_map(|module| &module.diagnostics);
                 earlier.any(|earlier| earlier.reports_same(diagnostic))
             };
             (module.diagnostics.iter()).filter(move |diagnostic| !reported(diagnostic))
-        })
+        });
+        checked.chain(
+            self.entry_point
+                .iter()
+                .filter_map(|entry| entry.as_ref().err()),
+        )
     }
 
     /// The entry module's `main` and whether it returns the program's exit
     /// code (`fn main() -> i32`), when the compile was given an entry module
     /// and neither loading nor checking found an error.
     pub fn entry_point(&self) -> Option<(DefId, bool)> {
-        self.entry_point
+        match self.entry_point {
+            Some(Ok(entry)) => Some(entry),
+            _ => None,
+        }
     }
 
     /// The files of the modules this compile reused instead of checking them
@@ -212,6 +221,9 @@ pub fn run(
     // A kept type table is good while its module and every module before it
     // keep their places; the rest are found by path.
     let mut kept_in_place = previous.modules;
+    if checker.resolution_changed(&kept_in_place) {
+        kept_in_place.clear();
+    }
     let kept_places = (kept_in_place.iter().zip(modules))
         .take_while(|(cached, module)| cached.file.path == module.ast.file.path)
         .count();
@@ -242,19 +254,17 @@ pub fn run(
             checker.finish_module(id);
         }
     }
-    let mut entry_point = None;
     // A syntax error is the loader's, so the loader's errors count too.
-    if let Some(entry) = program.entry.filter(|_| options.require_main)
+    let entry_point = if let Some(entry) = program.entry.filter(|_| options.require_main)
         && !program.diagnostics.iter().any(Diagnostic::is_error)
         && !(checker.module_checks.iter())
             .flat_map(|checks| &checks.diagnostics)
             .any(Diagnostic::is_error)
     {
-        match find_entry_point(&mut checker, entry) {
-            Ok(found) => entry_point = Some(found),
-            Err(error) => checker.module_checks[entry.index()].diagnostics.push(error),
-        }
-    }
+        Some(find_entry_point(&mut checker, entry))
+    } else {
+        None
+    };
     Results {
         modules: checker.into_module_checks(),
         entry_point,

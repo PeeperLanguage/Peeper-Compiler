@@ -15,6 +15,7 @@ use std::sync::Arc;
 use model::DefId;
 use model::ModuleId;
 use model::entries;
+use model::program::Module;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Symbol;
@@ -22,10 +23,18 @@ use rustc_hash::FxHashMap;
 
 use crate::Checker;
 use crate::ModuleChecks;
+use crate::ModuleResolution;
 use crate::State;
 use crate::SummaryKey;
 use crate::base::scope;
 use crate::base::tables;
+
+fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item = &str> {
+    modules[module.index()]
+        .imports
+        .iter()
+        .map(|import| modules[import.module.index()].ast.file.path.as_str())
+}
 
 impl Checker<'_> {
     /// Records that the table in use read the declaration `definition`.
@@ -66,6 +75,27 @@ impl Checker<'_> {
         let keys = reads.get_mut(path).expect("inserted above");
         keys.entry(key)
             .or_insert_with_key(|key| read.summary.get(key).copied());
+    }
+
+    /// Whether to discard old checks before reusing any module. The same
+    /// text can acquire new imports, and another module's table may hold
+    /// copies checked using the old resolution.
+    pub fn resolution_changed(&self, previous: &[ModuleChecks]) -> bool {
+        previous.iter().any(|old| {
+            let Some(&module) = self.places.get(old.file.path.as_str()) else {
+                return false;
+            };
+            let resolution = old.resolution.as_ref().expect("a cached check is finished");
+            let new = &self.modules[module.index()];
+            resolution.path != new.path
+                || (resolution
+                    .imports
+                    .iter()
+                    .map(String::as_str)
+                    .ne(resolved_imports(self.modules, module))
+                    && (Arc::ptr_eq(&old.file, &new.ast.file)
+                        || old.file.text == new.ast.file.text))
+        })
     }
 
     /// Takes `previous`, the check of `module` in a compile before, in place
@@ -131,6 +161,12 @@ impl Checker<'_> {
     /// depends on nothing another module found.
     pub fn finish_module(&mut self, module: ModuleId) {
         self.module_checks[module.index()].summary = self.summary(module);
+        self.module_checks[module.index()].resolution = Some(ModuleResolution {
+            path: self.modules[module.index()].path.clone(),
+            imports: resolved_imports(self.modules, module)
+                .map(str::to_owned)
+                .collect(),
+        });
     }
 
     /// What other modules can read of `module`, each with a fingerprint

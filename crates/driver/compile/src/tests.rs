@@ -522,6 +522,37 @@ fn the_entry_module_needs_a_main_to_start() {
     assert!(found.is_none() && !codes.is_empty() && !codes.contains(&"M0006"));
 }
 
+#[test]
+fn incremental_check_does_not_reuse_a_hosted_entry_error() {
+    let program = load(&[("app:main", "fn helper() {}")]);
+    let first = run(
+        &program,
+        x86_64(),
+        Results::default(),
+        Options { require_main: true },
+        &mut |_| {},
+    );
+    assert_eq!(
+        first.diagnostics().map(|d| d.code.id).collect::<Vec<_>>(),
+        ["M0006"]
+    );
+    let second = run(&program, x86_64(), first, Options::default(), &mut |_| {});
+    assert_eq!(second.reused().count(), 1);
+    assert!(messages(&second).is_empty(), "{:?}", messages(&second));
+    let third = run(
+        &program,
+        x86_64(),
+        second,
+        Options { require_main: true },
+        &mut |_| {},
+    );
+    assert_eq!(third.reused().count(), 1);
+    assert_eq!(
+        third.diagnostics().map(|d| d.code.id).collect::<Vec<_>>(),
+        ["M0006"]
+    );
+}
+
 /// A syntax error the parser read past is the loader's, not the checker's,
 /// and still leaves the program with no entry point.
 #[test]
@@ -2120,4 +2151,62 @@ fn a_moved_reused_module_reports_its_type_parameters_once() {
     );
     let (fresh, _) = recompile(&program, Results::default());
     assert_eq!(messages(&second), messages(&fresh));
+}
+
+#[test]
+fn incremental_check_follows_remapped_packages() {
+    let root = PathBuf::from("/peeper-build-test/remapping");
+    let app = root.join("app");
+    let first_dep = root.join("first");
+    let second_dep = root.join("second");
+    let main = app.join("main.peep");
+    let open = HashMap::from([
+        (
+            main.clone(),
+            "import \"dep:api\"; fn main() { api::Stay(); api::Run(); }",
+        ),
+        (first_dep.join("api.peep"), "fn Stay() {} fn Run() {}"),
+        (second_dep.join("api.peep"), "fn Stay() {}"),
+    ]);
+    let mut project = project::Project {
+        packages: HashMap::from([
+            ("workspace".to_string(), app),
+            ("dep".to_string(), first_dep.clone()),
+        ]),
+        entry: Some(main),
+        root,
+        name: "workspace".to_string(),
+    };
+    let compile =
+        |program, previous| run(program, x86_64(), previous, Options::default(), &mut |_| {});
+    let before = project::load(&project, &open, project::Load::Fresh);
+    assert!(before.checkable);
+    let first = compile(&before, Results::default());
+    assert!(messages(&first).is_empty(), "{:?}", messages(&first));
+
+    // `old:api` sorts before `workspace:main`, so it can still satisfy old reads.
+    project.packages.insert("old".to_string(), first_dep);
+    project.packages.insert("dep".to_string(), second_dep);
+    let after = project::load(&project, &open, project::Load::Reuse(&before));
+    assert!(after.checkable);
+    let old = after
+        .modules
+        .iter()
+        .position(|module| module.path == "old:api");
+    assert!(old.unwrap() < after.entry.unwrap().index());
+    let incremental = compile(&after, first);
+    let fresh = compile(&after, Results::default());
+    assert_eq!(messages(&fresh), ["unknown name `Run` in module `api`"]);
+    assert_eq!(messages(&incremental), messages(&fresh));
+}
+
+#[test]
+fn incremental_check_uses_a_new_prelude() {
+    let main = ("app:main", "fn main() { Run(); }");
+    let (first, _) = recompile(&[main], Results::default());
+    assert_eq!(messages(&first), ["unknown name `Run`"]);
+    let (second, _) = recompile(&[main, ("core:global", "fn Run() {}")], first);
+    assert!(messages(&second).is_empty(), "{:?}", messages(&second));
+    let (third, _) = recompile(&[main], second);
+    assert_eq!(messages(&third), ["unknown name `Run`"]);
 }
