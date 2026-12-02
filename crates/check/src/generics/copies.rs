@@ -14,6 +14,7 @@ use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
+use model::editor_facts;
 use model::entries;
 use model::semantic_types;
 use model::thir;
@@ -423,7 +424,7 @@ impl Checker<'_> {
             return;
         }
         let definition = frame.definition;
-        let names_it = |kind| matches!(kind, thir::FactKind::Name(thir::Symbol::Function(named)) if named == copy.definition);
+        let names_it = |kind| matches!(kind, editor_facts::FactKind::Name(thir::Symbol::Function(named)) if named == copy.definition);
         let facts = self.facts.as_mut();
         let Some(facts) = facts.and_then(|facts| facts.get_mut(&definition)) else {
             return; // none are recorded
@@ -431,7 +432,7 @@ impl Checker<'_> {
         let mut facts = facts.iter_mut().rev();
         // The facts of the call's arguments were recorded after its name's.
         if let Some(fact) = facts.find(|fact| fact.span.end == name_end && names_it(fact.kind)) {
-            fact.kind = thir::FactKind::Copy { function: copy, ty };
+            fact.kind = editor_facts::FactKind::Copy { function: copy, ty };
         }
     }
 }

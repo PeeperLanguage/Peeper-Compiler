@@ -10,9 +10,9 @@ use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
+use model::editor_facts::FactKind;
 use model::entries;
 use model::semantic_types;
-use model::thir::FactKind;
 use model::thir::Symbol;
 use source::Span;
 

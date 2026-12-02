@@ -9,6 +9,7 @@ pub(crate) mod calls;
 use arena::Id;
 use diagnostics::Diagnostic;
 use model::DefId;
+use model::editor_facts;
 use model::entries::Runs;
 use model::semantic_types;
 use model::thir;
@@ -98,7 +99,7 @@ impl Checker<'_> {
             && let Some(owner) = self.owner_named(written.text(&tree.file))
         {
             let symbol = thir::Symbol::Type(owner);
-            self.record(written.span, thir::FactKind::Name(symbol));
+            self.record(written.span, editor_facts::FactKind::Name(symbol));
             let count = model::program::entry(self.modules, owner)
                 .copy_parameters
                 .len();
@@ -317,7 +318,7 @@ impl Checker<'_> {
             variadic |= is_variadic;
             let ty = self.resolve_signature_type(parameter.ty, kind.c_types);
             if let Some(name) = parameter.name {
-                let fact = thir::FactKind::Parameter {
+                let fact = editor_facts::FactKind::Parameter {
                     ty,
                     mutable: parameter.mutable,
                 };

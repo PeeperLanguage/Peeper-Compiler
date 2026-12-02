@@ -7,8 +7,8 @@
 use crate::functions;
 use diagnostics::Diagnostic;
 use model::DefId;
+use model::editor_facts;
 use model::semantic_types;
-use model::thir;
 use source::Span;
 use tree::ast;
 
@@ -48,7 +48,7 @@ pub(crate) fn declare_interface_type(
         .collect();
     let mut methods = Vec::with_capacity(declared.len());
     for (index, method) in declared.iter().enumerate() {
-        let member = thir::FactKind::Member {
+        let member = editor_facts::FactKind::Member {
             owner: definition,
             place: index as u32,
         };

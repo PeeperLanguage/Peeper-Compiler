@@ -4,13 +4,13 @@
 use arena::Id;
 use bigint::Limbs;
 use model::constant::Value;
+use model::editor_facts::FactKind;
 use model::semantic_types::Conversion;
 use model::semantic_types::Float;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Expr;
 use model::thir::ExprKind;
-use model::thir::FactKind;
 use source::Span;
 use tree::ast;
 use tree::operators::BinaryOp;

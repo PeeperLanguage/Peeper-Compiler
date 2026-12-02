@@ -28,9 +28,9 @@ use model::ModuleId;
 use model::machine::Machine;
 use model::mir;
 
+use model::editor_facts::Fact;
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
-use model::thir::Fact;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 use source::SourceFile;

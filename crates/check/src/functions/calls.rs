@@ -10,6 +10,7 @@ use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::constant;
+use model::editor_facts;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -414,7 +415,7 @@ impl builder::ThirBuilder<'_, '_> {
                 .report_unknown(diagnostics::UNDEFINED_NAME, name.span, message, meant);
             return None;
         };
-        let member = thir::FactKind::Member {
+        let member = editor_facts::FactKind::Member {
             owner: definition,
             place: slot as u32,
         };

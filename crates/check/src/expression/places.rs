@@ -8,12 +8,9 @@
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use model::ModuleId;
-use model::entries;
 use model::semantic_types::Integer;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
-use model::thir;
 use model::thir::Expr;
 use model::thir::ExprKind;
 use source::Span;
@@ -21,9 +18,7 @@ use tree::ast;
 use tree::ast::Ident;
 use tree::ast::WrittenRange;
 
-use crate::Checker;
 use crate::base::builder;
-use crate::base::scope;
 use crate::concepts::arrays;
 use crate::concepts::slices;
 use crate::concepts::structs;
@@ -252,60 +247,5 @@ impl builder::ThirBuilder<'_, '_> {
             ty,
             kind: ExprKind::Dereference(reference),
         }
-    }
-}
-
-impl<'p> Checker<'p> {
-    /// The names that may follow `.` on a value of the type `ty`, of the
-    /// table in use, written in `module`, with what each stands for: what
-    /// `check_field` reads, `len` of an array, a slice or `&str`, which no
-    /// declaration declares, a struct's fields; then what a call with a dot
-    /// finds (`method`), the functions taking `self` of the type the value
-    /// is or points to, another module's only when exported, and an
-    /// interface's methods. None for any other type, an open one included.
-    pub fn member_names(
-        &mut self,
-        ty: TypeId,
-        module: ModuleId,
-    ) -> Vec<(&'p str, Option<thir::FactKind>)> {
-        let viewed = self.types[ty].pointee().unwrap_or(ty);
-        if self.types[viewed].elements().is_some() || self.types[viewed].is_slice_shaped() {
-            return vec![("len", None)];
-        }
-        let Some(owner) = self.types[viewed].definition() else {
-            return Vec::new();
-        };
-        let modules = self.modules;
-        // Its members, in order.
-        let members: Vec<&'p str> = match model::program::entry(modules, owner).kind {
-            entries::EntryKind::Struct { .. } => {
-                model::program::field_names(modules, owner).collect()
-            }
-            entries::EntryKind::Interface { .. } => (model::program::method_names(modules, owner)
-                .into_iter()
-                .flatten())
-            .collect(),
-            _ => Vec::new(),
-        };
-        let member = |(place, name)| (name, Some(thir::FactKind::Member { owner, place }));
-        let mut names: Vec<_> = (0..).zip(members).map(member).collect();
-        if let Some(declared_in) = self.functions_of(viewed) {
-            let elsewhere = declared_in.module != module;
-            let functions = self.names_in(declared_in.module, scope::Owner::Type(declared_in));
-            names.extend(
-                functions
-                    .filter(|&(name, symbol)| {
-                        let thir::Symbol::Function(function) = symbol else {
-                            return false;
-                        };
-                        let takes_self = model::program::entry(modules, function)
-                            .function()
-                            .takes_self;
-                        takes_self && (!elsewhere || model::program::is_exported(name))
-                    })
-                    .map(|(name, symbol)| (name, Some(thir::FactKind::Name(symbol)))),
-            );
-        }
-        names
     }
 }

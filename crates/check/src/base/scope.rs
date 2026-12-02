@@ -6,16 +6,18 @@
 //! (`core:global`) are not copied in; a lookup that misses goes on to the
 //! prelude's exported names.
 
+mod editor;
+
 use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
 use model::ConstArguments;
 use model::DefId;
 use model::ModuleId;
+use model::editor_facts;
 use model::program::ImportId;
 use model::program::ImportKind;
 use model::semantic_types;
-use model::thir;
 use model::thir::Symbol;
 use rustc_hash::FxHashMap;
 use source::Span;
@@ -191,12 +193,12 @@ impl<'p> Checker<'p> {
         let mut head = tree.file.slice(head_span);
         let mut given_type = given.map(|_| self.resolve_value_type(first));
         if let Some(ty) = given_type.filter(|&ty| ty != semantic_types::TypeId::INVALID) {
-            self.record(tree.types.span(first), thir::FactKind::PathType(ty));
+            self.record(tree.types.span(first), editor_facts::FactKind::PathType(ty));
         }
         let mut symbol = if given.is_some() {
             self.resolve_global(head)? // an unknown type was reported
         } else if let Some(symbol) = self.resolve_global(head) {
-            self.record(head_span, thir::FactKind::Name(symbol));
+            self.record(head_span, editor_facts::FactKind::Name(symbol));
             symbol
         } else {
             self.report_unknown_name(head, head_span, std::iter::empty());
@@ -251,28 +253,6 @@ impl<'p> Checker<'p> {
         Some((owner.module, Owner::Type(owner), Some(ty)))
     }
 
-    /// The names that may follow a path head, and its resolved owner type,
-    /// as `resolve_path` finds them. Only exported names cross modules.
-    pub fn path_names(
-        &mut self,
-        head: thir::Fact,
-        module: ModuleId,
-    ) -> (Vec<(&'p str, Symbol)>, Option<semantic_types::TypeId>) {
-        let (symbol, given) = match head.kind {
-            thir::FactKind::Name(symbol) => (Some(symbol), None),
-            thir::FactKind::PathType(ty) => (None, Some(ty)),
-            _ => return (Vec::new(), None),
-        };
-        let Some((holder, owner, ty)) = self.names_after(symbol, given, head.span) else {
-            return (Vec::new(), None);
-        };
-        let names = self
-            .names_in(holder, owner)
-            .filter(|&(name, _)| holder == module || model::program::is_exported(name))
-            .collect();
-        (names, ty)
-    }
-
     /// The declaration whose functions (`fn Point::name`) a value of the type
     /// `ty` has; `None` for a type with none. Calls with a dot, paths and
     /// interfaces all find a type's functions through it.
@@ -311,7 +291,7 @@ impl<'p> Checker<'p> {
             self.report_unknown(diagnostics::UNDEFINED_NAME, span, message, meant);
             return None;
         };
-        self.record(span, thir::FactKind::Name(found));
+        self.record(span, editor_facts::FactKind::Name(found));
         if elsewhere && !model::program::is_exported(name) {
             self.report(
                 Diagnostic::new(
@@ -354,30 +334,6 @@ impl<'p> Checker<'p> {
         let exported = (prelude.into_iter().flatten())
             .filter(move |&(name, symbol)| prelude_shares(modules, name, symbol));
         (self.names_in(module, Owner::Module)).chain(exported)
-    }
-
-    /// The names `resolve_global` finds in `definition`, with what each
-    /// stands for, nearest first: its type
-    /// parameters, of no type in its own check, then the built-in types,
-    /// then what its module sees (`visible_symbols`).
-    pub fn global_names(&mut self, definition: DefId) -> Vec<(&'p str, Symbol)> {
-        let modules = self.modules;
-        let file = &modules[definition.module.index()].ast.file;
-        let entry = model::program::entry(modules, definition);
-        let parameters = (entry.copy_parameters.iter().flatten()).map(|&declared| {
-            let ty = semantic_types::TypeId::INVALID;
-            (file.slice(declared), Symbol::TypeArgument { ty, declared })
-        });
-        let mut names: Vec<(&'p str, Symbol)> = parameters.collect();
-        for name in model::semantic_types::builtin::builtin_names() {
-            let ty = self
-                .types
-                .builtin(name)
-                .expect("a built-in name names a type");
-            names.push((name, Symbol::Builtin(ty)));
-        }
-        names.extend(self.visible_symbols(definition.module));
-        names
     }
 }
 

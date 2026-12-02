@@ -34,7 +34,7 @@ check "runtime clippy" clippy-driver --edition=2024 -Cpanic=abort --crate-type=s
 # whole program, so they may.
 # shortcut: this is a grep; a crate of its own for MIR would let Cargo
 # check it.
-before_mir='semantic_types|thir|program|layout'
+before_mir='semantic_types|thir|editor_facts|program|layout'
 check "MIR readers read only MIR" bash -c "
     ! grep -rnE 'crate::($before_mir)' crates/model/src/{mir,machine,constant}.rs &&
     ! grep -nE '^use crate::' crates/model/src/lib.rs &&

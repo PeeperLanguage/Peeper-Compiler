@@ -1,14 +1,14 @@
 //! What an editor is told about the text: each name's meaning and each
-//! expression's type (`thir::Fact`), recorded while an editor's checker
+//! expression's type (`editor_facts::Fact`), recorded while an editor's checker
 //! (`Checker::new`) checks.
 
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
+use model::editor_facts::Fact;
+use model::editor_facts::FactKind;
 use model::program::ImportId;
-use model::thir::Fact;
-use model::thir::FactKind;
 use model::thir::Symbol;
 use source::Span;
 

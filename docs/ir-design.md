@@ -374,7 +374,7 @@ once. Saving verifies closed dependencies on disk even when their stamps match.
 
 Go to definition and hover (owner's choice, 2026-10-18: the checker records
 names, not a second resolver). While checking a body, the checker appends a
-`thir::Fact` for each name written in it (in `declare`, `resolve`, which
+`editor_facts::Fact` for each name written in it (in `declare`, `resolve`, which
 looks every written name up, and module paths), and for each number or string
 literal, with the type it got. A name's `Symbol` is what the
 checker resolved, not a copy: a local or body `const` by its id (the body's

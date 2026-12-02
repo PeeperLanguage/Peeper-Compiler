@@ -13,6 +13,7 @@ use diagnostics::suggest::nearest_name;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
+use model::editor_facts;
 
 use model::layout;
 use model::semantic_types;
@@ -44,7 +45,7 @@ pub(crate) fn declare_struct_type(
     let name_of = |field: Id<ast::Field>| tree.children.fields[field].name;
     for (index, field) in tree.children.lists.items(fields).enumerate() {
         let ast::Field { name, ty } = tree.children.fields[field];
-        let member = thir::FactKind::Member {
+        let member = editor_facts::FactKind::Member {
             owner: definition,
             place: index as u32,
         };
@@ -255,7 +256,7 @@ fn field_index(
             .report_unknown(diagnostics::UNKNOWN_FIELD, name.span, message, meant);
         return None;
     };
-    let member = thir::FactKind::Member {
+    let member = editor_facts::FactKind::Member {
         owner: definition,
         place: index as u32,
     };

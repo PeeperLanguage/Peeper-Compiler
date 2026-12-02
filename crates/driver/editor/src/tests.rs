@@ -156,7 +156,7 @@ where
     let checks: Vec<_> = super::checks_at(&[&program], file, 10, 8, target).collect();
     let (index, fact) = super::name_at(&checks).expect("the invalid bound still names Answer");
     let found = &checks[index];
-    let super::thir::FactKind::Name(super::thir::Symbol::Constant(_)) = fact.kind else {
+    let model::editor_facts::FactKind::Name(super::thir::Symbol::Constant(_)) = fact.kind else {
         panic!("expected a constant, got {fact:?}");
     };
     let module_checks = found.checker.module_checks.iter();

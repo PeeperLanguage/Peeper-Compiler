@@ -5,6 +5,7 @@
 //! docs/ir-design.md.
 
 pub mod constant;
+pub mod editor_facts;
 pub mod entries;
 pub mod layout;
 pub mod machine;

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use arena::Arena;
 use arena::Id;
 use model::DefId;
+use model::editor_facts;
 use model::entries;
 use model::semantic_types;
 use model::thir;
@@ -71,7 +72,7 @@ impl<'p> Found<'p> {
         } else {
             None
         };
-        let named = |(name, symbol)| (name, Some(thir::FactKind::Name(symbol)));
+        let named = |(name, symbol)| (name, Some(editor_facts::FactKind::Name(symbol)));
         let receiver = before.is_some_and(|token| token.kind == TokenKind::Dot);
         let (names, owner_type, separator) = match before.map(|token| (token.kind, token.span)) {
             Some((TokenKind::Dot, dot)) => {
@@ -95,7 +96,7 @@ impl<'p> Found<'p> {
                     fact.span.end == owner_end
                         && matches!(
                             fact.kind,
-                            thir::FactKind::Name(_) | thir::FactKind::PathType(_)
+                            editor_facts::FactKind::Name(_) | editor_facts::FactKind::PathType(_)
                         )
                 })?;
                 let (names, owner) = self.checker.path_names(head, self.module);
@@ -145,14 +146,14 @@ impl<'p> Found<'p> {
     fn described(
         &mut self,
         name: &'p str,
-        stands_for: Option<thir::FactKind>,
+        stands_for: Option<editor_facts::FactKind>,
         site: Option<CallSite<'p>>,
     ) -> Completion<'p> {
         let modules = self.program.modules.as_slice();
         let mut snippet = None;
         let (kind, declared) = match stands_for {
             None => (NameKind::Field, None),
-            Some(thir::FactKind::Member { owner, place }) => {
+            Some(editor_facts::FactKind::Member { owner, place }) => {
                 let tree = &modules[owner.module.index()].ast;
                 match crate::member(tree, owner, place) {
                     Some(Member::Field(field)) => {
@@ -167,7 +168,7 @@ impl<'p> Found<'p> {
                     None => unreachable!("a member's place is among its owner's members"),
                 }
             }
-            Some(thir::FactKind::Name(symbol)) => match symbol {
+            Some(editor_facts::FactKind::Name(symbol)) => match symbol {
                 thir::Symbol::Function(function) => {
                     let takes_self = model::program::entry(modules, function)
                         .function()
