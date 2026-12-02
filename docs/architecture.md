@@ -137,6 +137,11 @@ Each `Module` carries the diagnostics its worker produced. Printing sorts module
 by path and prints each one's list. There is no shared bag and no lock. Later
 phases follow the same rule: a phase returns its diagnostics with its result.
 
+`compile::run` checks and lowers modules without requiring `main`. The native
+executable writer and interpreter call `compile::run_hosted`, which compiles
+all bodies before validating the checked `main` signature. Startup errors stay
+outside the reusable module checks.
+
 ### LSP and incremental reuse
 
 Each compile loads the whole program again, taking an open file's text from

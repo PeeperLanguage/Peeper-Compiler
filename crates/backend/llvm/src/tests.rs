@@ -58,7 +58,6 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
                 &program,
                 target,
                 compile::Results::default(),
-                compile::Options::default(),
                 &mut |checked| {
                     queue.add(
                         checked.module,

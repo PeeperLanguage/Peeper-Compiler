@@ -272,7 +272,6 @@ fn compile<'p>(
             program,
             target,
             compile::Results::default(),
-            compile::Options::default(),
             &mut |checked| {
                 if let Some(mir) = &checked.mir {
                     dumped.add(checked.function, checked.thir, mir, checked.types);

@@ -51,6 +51,25 @@ impl OwnTable {
             constants: vec![State::NotStarted; declarations],
         }
     }
+
+    fn checked_type(&self, index: u32) -> Option<semantic_types::TypeId> {
+        match self.declared_types[index as usize] {
+            State::Done(ty) => Some(ty),
+            State::NotStarted => None,
+        }
+    }
+}
+
+impl crate::ModuleChecks {
+    /// A declaration's checked type and the table that owns it. Reuse may
+    /// discard that table and its checked declarations when a module moves.
+    pub fn declaration_type(
+        &self,
+        index: u32,
+    ) -> Option<(&semantic_types::Types, semantic_types::TypeId)> {
+        let table = self.own_table.parked.as_ref()?;
+        Some((&table.types, self.own_table.checked_type(index)?))
+    }
 }
 
 impl Table {
@@ -135,11 +154,9 @@ impl Checker<'_> {
             definition.module, self.table,
             "a result of the table in use"
         );
-        let own = &self.module_checks[definition.module.index()].own_table;
-        match own.declared_types[definition.index as usize] {
-            State::Done(ty) => Some(ty),
-            State::NotStarted => None,
-        }
+        self.module_checks[definition.module.index()]
+            .own_table
+            .checked_type(definition.index)
     }
 
     /// The constant `definition`, of the module whose table is in use, once

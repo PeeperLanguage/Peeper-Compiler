@@ -3,7 +3,6 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use super::CheckedFunction;
-use super::Options;
 use super::Results;
 use super::reported;
 use super::run;
@@ -70,13 +69,7 @@ const PRINTING: (&str, &str) = (
 /// Checks the program of `modules` (see `load`) and gives each
 /// diagnostic as its code, message and the text of its first label.
 fn diagnostics(modules: &[(&str, &str)]) -> Vec<(&'static str, String, String)> {
-    let found = run(
-        &load(modules),
-        x86_64(),
-        Results::default(),
-        Options::default(),
-        &mut |_| {},
-    );
+    let found = run(&load(modules), x86_64(), Results::default(), &mut |_| {});
     found
         .diagnostics()
         .map(|diagnostic| {
@@ -475,7 +468,6 @@ fn slice_ends_fit_the_target_usize() {
         &program,
         machine::Machine::named("i686-linux").unwrap(),
         Results::default(),
-        Options::default(),
         &mut |_| {},
     );
     let messages: Vec<&str> = (found.diagnostics())
@@ -494,19 +486,17 @@ fn slice_ends_fit_the_target_usize() {
 fn the_entry_module_needs_a_main_to_start() {
     let entry_point = |text: &str| {
         let program = load(&[("app:main", text)]);
-        let found = run(
-            &program,
-            x86_64(),
-            Results::default(),
-            Options { require_main: true },
-            &mut |_| {},
-        );
+        let (found, entry) = super::run_hosted(&program, x86_64(), &mut |_| {});
         let codes: Vec<&str> = found.diagnostics().map(|d| d.code.id).collect();
-        (found.entry_point().map(|(_, exit_code)| exit_code), codes)
+        (entry.map(|(_, exit_code)| exit_code), codes)
     };
     assert_eq!(entry_point("fn main() {}"), (Some(false), vec![]));
     assert_eq!(
         entry_point("fn main() -> i32 { return 0; }"),
+        (Some(true), vec![])
+    );
+    assert_eq!(
+        entry_point("type ExitCode = i32; fn main() -> ExitCode { return 0; }"),
         (Some(true), vec![])
     );
     for text in [
@@ -523,34 +513,52 @@ fn the_entry_module_needs_a_main_to_start() {
 }
 
 #[test]
-fn incremental_check_does_not_reuse_a_hosted_entry_error() {
-    let program = load(&[("app:main", "fn helper() {}")]);
-    let first = run(
-        &program,
-        x86_64(),
-        Results::default(),
-        Options { require_main: true },
-        &mut |_| {},
-    );
+fn hosted_entry_validation_is_separate_from_lowering_and_reuse() {
+    let mut program = load(&[("app:main", "fn helper() {}")]);
+    let mut lowered = 0;
+    let (first, entry) = super::run_hosted(&program, x86_64(), &mut |checked| {
+        lowered += usize::from(checked.mir.is_some());
+    });
+    assert_eq!(lowered, 1);
+    assert!(entry.is_none());
     assert_eq!(
         first.diagnostics().map(|d| d.code.id).collect::<Vec<_>>(),
         ["M0006"]
     );
-    let second = run(&program, x86_64(), first, Options::default(), &mut |_| {});
+    program.entry = None;
+    let second = run(&program, x86_64(), first, &mut |_| {});
     assert_eq!(second.reused().count(), 1);
-    assert!(messages(&second).is_empty(), "{:?}", messages(&second));
-    let third = run(
-        &program,
-        x86_64(),
-        second,
-        Options { require_main: true },
-        &mut |_| {},
+    assert!(messages(&second).is_empty());
+    let (library, entry) = super::run_hosted(&program, x86_64(), &mut |_| {});
+    assert!(entry.is_none());
+    assert!(messages(&library).is_empty());
+}
+
+#[test]
+fn hosted_compile_builds_main_after_its_module_moves() {
+    let main = ("app:main", "fn main() -> i32 { return 7; }");
+    let before = load(&[main]);
+    let previous = run(&before, x86_64(), Results::default(), &mut |_| {});
+    let program = load(&[("app:aaa", "fn Extra() {}"), main]);
+    assert_ne!(program.entry, before.entry);
+    let incremental = run(&program, x86_64(), previous, &mut |_| {});
+    assert!(
+        incremental
+            .reused()
+            .any(|file| file.path.ends_with("/main.peep"))
     );
-    assert_eq!(third.reused().count(), 1);
-    assert_eq!(
-        third.diagnostics().map(|d| d.code.id).collect::<Vec<_>>(),
-        ["M0006"]
-    );
+    assert!(messages(&incremental).is_empty());
+
+    let mut lowered_main = None;
+    let (hosted, entry) = super::run_hosted(&program, x86_64(), &mut |checked| {
+        if Some(checked.module) == program.entry && checked.mir.is_some() {
+            lowered_main = Some(checked.function.definition);
+        }
+    });
+    assert!(messages(&hosted).is_empty());
+    let (definition, exit_code) = entry.expect("the hosted build found main");
+    assert_eq!(Some(definition), lowered_main);
+    assert!(exit_code);
 }
 
 /// A syntax error the parser read past is the loader's, not the checker's,
@@ -559,15 +567,9 @@ fn incremental_check_does_not_reuse_a_hosted_entry_error() {
 fn a_loading_error_leaves_no_entry_point() {
     let program = load(&[("app:main", "fn main() {\n    let x: i32 = 1\n}")]);
     assert!(program.diagnostics.iter().any(Diagnostic::is_error));
-    let found = run(
-        &program,
-        x86_64(),
-        Results::default(),
-        Options { require_main: true },
-        &mut |_| {},
-    );
+    let (found, entry) = super::run_hosted(&program, x86_64(), &mut |_| {});
     assert_eq!(found.diagnostics().count(), 0, "the checker found nothing");
-    assert!(found.entry_point().is_none());
+    assert!(entry.is_none());
 }
 
 #[test]
@@ -583,13 +585,9 @@ fn a_function_whose_path_checks_fail_gives_no_mir() {
         fn main() {}",
     )]);
     let mut lowered = Vec::new();
-    let results = run(
-        &program,
-        x86_64(),
-        Results::default(),
-        Options::default(),
-        &mut |checked| lowered.push(checked.mir.is_some()),
-    );
+    let results = run(&program, x86_64(), Results::default(), &mut |checked| {
+        lowered.push(checked.mir.is_some());
+    });
     assert_eq!(messages(&results).len(), 1, "{:?}", messages(&results));
     lowered.sort();
     assert_eq!(lowered, [false, true]); // `broken` has none, `main` has one
@@ -610,13 +608,7 @@ fn a_cycle_is_reported_once_with_its_path() {
             fn Point::E() -> i32 { return E; }
             fn main() { let x = A + B + E; }",
     )]);
-    let found = run(
-        &program,
-        x86_64(),
-        Results::default(),
-        Options::default(),
-        &mut |_| {},
-    );
+    let found = run(&program, x86_64(), Results::default(), &mut |_| {});
     let errors: Vec<(String, Vec<(String, String)>)> = found
         .diagnostics()
         .map(|diagnostic| {
@@ -685,13 +677,7 @@ fn module_constants_cannot_be_assigned() {
         ),
     ];
     // Each constant is shown where it is declared, in its own module.
-    let found = run(
-        &load(&modules),
-        x86_64(),
-        Results::default(),
-        Options::default(),
-        &mut |_| {},
-    );
+    let found = run(&load(&modules), x86_64(), Results::default(), &mut |_| {});
     let declared: Vec<(&str, &str)> = found
         .diagnostics()
         .filter_map(|diagnostic| diagnostic.labels.get(1))
@@ -785,13 +771,9 @@ fn an_invalid_declaration_lowers_nothing_using_it() {
             fn main() {}",
     )]);
     let mut lowered = 0;
-    let found = run(
-        &program,
-        x86_64(),
-        Results::default(),
-        Options::default(),
-        &mut |checked| lowered += usize::from(checked.mir.is_some()),
-    );
+    let found = run(&program, x86_64(), Results::default(), &mut |checked| {
+        lowered += usize::from(checked.mir.is_some());
+    });
     let extern_shape = "write `#[extern(\"name\")]` once, with the C function's name";
     assert_eq!(messages(&found), ["unknown type `Missing`", extern_shape]);
     assert_eq!(lowered, 1, "only `main` is lowered");
@@ -807,7 +789,6 @@ fn recompile(modules: &[(&str, &str)], previous: Results) -> (Results, Vec<Strin
         &loaded,
         x86_64(),
         previous,
-        Options::default(),
         &mut |CheckedFunction { module, .. }| {
             let path = &loaded.modules[module.index()].path;
             if !checked.contains(path) {
@@ -828,13 +809,7 @@ fn messages(results: &Results) -> Vec<String> {
 /// `target`.
 fn messages_on(program: &model::program::Program, target: &str) -> Vec<String> {
     let target = machine::Machine::named(target).unwrap();
-    let found = run(
-        program,
-        target,
-        Results::default(),
-        Options::default(),
-        &mut |_| {},
-    );
+    let found = run(program, target, Results::default(), &mut |_| {});
     messages(&found)
 }
 
@@ -1169,22 +1144,15 @@ fn an_edited_callee_changes_the_runtime_value_of_an_aggregate_constant() {
     let compile_and_run = |provider, previous| {
         let program = load(&[provider, main]);
         let mut mir = None;
-        let results = run(
-            &program,
-            x86_64(),
-            previous,
-            Options { require_main: true },
-            &mut |checked| {
-                if model::program::declared_path(&program.modules, checked.function.definition)
-                    == "main"
-                {
-                    mir = checked.mir;
-                }
-            },
-        );
+        let results = run(&program, x86_64(), previous, &mut |checked| {
+            if model::program::declared_path(&program.modules, checked.function.definition)
+                == "main"
+            {
+                mir = checked.mir.map(|body| (checked.function.definition, body));
+            }
+        });
         assert!(messages(&results).is_empty(), "{:?}", messages(&results));
-        let (definition, _) = results.entry_point().expect("the program has a main");
-        let mir = mir.expect("the changed constant invalidates main's MIR");
+        let (definition, mir) = mir.expect("the changed constant invalidates main's MIR");
         let outcome = eval::interpreter::program::run(definition, &mir, x86_64(), &|_, _| None);
         (
             results,
@@ -1552,13 +1520,7 @@ fn copies_report_once_to_the_calling_module() {
             fn main() { let own: bool = 1; list::Twice(i32, 1); list::Twice(bool, true); list::Twice(i64, 2); }",
         ),
     ]);
-    let results = run(
-        &program,
-        x86_64(),
-        Results::default(),
-        Options::default(),
-        &mut |_| {},
-    );
+    let results = run(&program, x86_64(), Results::default(), &mut |_| {});
     let found = |diagnostics: &mut dyn Iterator<Item = &Diagnostic>| {
         let labels = |diagnostic: &Diagnostic| {
             let label = |label: &diagnostics::Label| {
@@ -1673,13 +1635,7 @@ fn a_false_constraint_is_reported_at_each_call() {
             fn main() { list::Largest(true, false); list::Largest(1, 2); list::Largest(false, true); }",
         ),
     ]);
-    let results = run(
-        &program,
-        x86_64(),
-        Results::default(),
-        Options::default(),
-        &mut |_| {},
-    );
+    let results = run(&program, x86_64(), Results::default(), &mut |_| {});
     let found = |module: &ModuleChecks| -> Vec<(String, Vec<String>)> {
         let label = |label: &diagnostics::Label| {
             let module = label.file.path.rsplit('/').next().unwrap_or_default();
@@ -1747,7 +1703,6 @@ fn Unused(const T: type, given: T) -> i32 { return Half(i32) + missing + given; 
         &program,
         x86_64(),
         Results::default(),
-        Options::default(),
         &mut |CheckedFunction { function, .. }| {
             built.push(model::program::declared_path(
                 &program.modules,
@@ -1919,13 +1874,7 @@ fn a_move_that_never_runs_is_not_named() {
         }
         fn main() {}",
     )]);
-    let found = run(
-        &program,
-        x86_64(),
-        Results::default(),
-        Options::default(),
-        &mut |_| {},
-    );
+    let found = run(&program, x86_64(), Results::default(), &mut |_| {});
     let moved: Vec<&Diagnostic> = found
         .diagnostics()
         .filter(|diagnostic| diagnostic.message == "`p` is used after it was moved")
@@ -1965,13 +1914,7 @@ fn only_a_move_from_a_loop_pass_says_so() {
         }
         fn main() {}",
     )]);
-    let found = run(
-        &program,
-        x86_64(),
-        Results::default(),
-        Options::default(),
-        &mut |_| {},
-    );
+    let found = run(&program, x86_64(), Results::default(), &mut |_| {});
     let loop_notes: Vec<(&str, bool)> = found
         .diagnostics()
         .map(|diagnostic| {
@@ -2030,7 +1973,7 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
     let none = HashMap::<PathBuf, String>::new();
     let compile = |program: &model::program::Program, previous: Results| {
-        run(program, x86_64(), previous, Options::default(), &mut |_| {})
+        run(program, x86_64(), previous, &mut |_| {})
     };
     // Each diagnostic with every place it points at.
     let shown = |program: &model::program::Program, results: &Results| {
@@ -2177,8 +2120,7 @@ fn incremental_check_follows_remapped_packages() {
         root,
         name: "workspace".to_string(),
     };
-    let compile =
-        |program, previous| run(program, x86_64(), previous, Options::default(), &mut |_| {});
+    let compile = |program, previous| run(program, x86_64(), previous, &mut |_| {});
     let before = project::load(&project, &open, project::Load::Fresh);
     assert!(before.checkable);
     let first = compile(&before, Results::default());

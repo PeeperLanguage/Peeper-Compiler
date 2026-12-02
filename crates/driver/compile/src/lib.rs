@@ -37,9 +37,8 @@ use tree::ast;
 #[derive(Default)]
 pub struct Results {
     modules: Vec<ModuleChecks>, // in the program's order
-    /// Hosted entry validation belongs to this compile, not a cached module.
-    /// On success, the program's `main` and whether it gives the exit code.
-    entry_point: Option<Result<(DefId, bool), Diagnostic>>,
+    /// A startup error from `run_hosted`, outside the reusable modules.
+    entry_error: Option<Diagnostic>,
 }
 
 impl Results {
@@ -57,21 +56,7 @@ impl Results {
             };
             (module.diagnostics.iter()).filter(move |diagnostic| !reported(diagnostic))
         });
-        checked.chain(
-            self.entry_point
-                .iter()
-                .filter_map(|entry| entry.as_ref().err()),
-        )
-    }
-
-    /// The entry module's `main` and whether it returns the program's exit
-    /// code (`fn main() -> i32`), when the compile was given an entry module
-    /// and neither loading nor checking found an error.
-    pub fn entry_point(&self) -> Option<(DefId, bool)> {
-        match self.entry_point {
-            Some(Ok(entry)) => Some(entry),
-            _ => None,
-        }
+        checked.chain(&self.entry_error)
     }
 
     /// The files of the modules this compile reused instead of checking them
@@ -115,18 +100,12 @@ pub fn interpret(
 ) -> (Results, Option<Interpreted>) {
     let modules = program.modules.as_slice();
     let mut bodies = HashMap::new();
-    let results = run(
-        program,
-        target,
-        Results::default(),
-        Options { require_main: true },
-        &mut |checked| {
-            if let Some(body) = checked.mir {
-                bodies.insert((checked.module, checked.function), body);
-            }
-        },
-    );
-    let Some((main, _)) = results.entry_point() else {
+    let (results, entry) = run_hosted(program, target, &mut |checked| {
+        if let Some(body) = checked.mir {
+            bodies.insert((checked.module, checked.function), body);
+        }
+    });
+    let Some((main, _)) = entry else {
         return (results, None);
     };
     let main_function = DeclarationCopy {
@@ -184,15 +163,6 @@ pub fn reported<'a>(
     program.diagnostics.iter().chain(checked)
 }
 
-/// What a compile does beyond checking and lowering (`run`).
-#[derive(Default)]
-pub struct Options {
-    /// A program with an entry file and no other error must declare there
-    /// a `main` it can start at (`Results::entry_point`): it is to be built
-    /// or run.
-    pub require_main: bool,
-}
-
 /// Checks every declaration of `program`, lowers each function to MIR and
 /// gives what it found. A module of `previous` (a compile of the same program
 /// for the same `target`, or `Results::default()`) whose text is unchanged
@@ -210,7 +180,6 @@ pub fn run(
     program: &model::program::Program,
     target: &'static Machine,
     previous: Results,
-    options: Options,
     use_output: &mut dyn FnMut(CheckedFunction),
 ) -> Results {
     if !program.checkable {
@@ -254,27 +223,42 @@ pub fn run(
             checker.finish_module(id);
         }
     }
-    // A syntax error is the loader's, so the loader's errors count too.
-    let entry_point = if let Some(entry) = program.entry.filter(|_| options.require_main)
-        && !program.diagnostics.iter().any(Diagnostic::is_error)
-        && !(checker.module_checks.iter())
-            .flat_map(|checks| &checks.diagnostics)
-            .any(Diagnostic::is_error)
-    {
-        Some(find_entry_point(&mut checker, entry))
-    } else {
-        None
-    };
     Results {
         modules: checker.into_module_checks(),
-        entry_point,
+        entry_error: None,
     }
 }
 
-/// The `main` of the module `entry` and whether it returns the exit code, or
-/// the error that it has none a program can start at.
-fn find_entry_point(checker: &mut Checker, entry: ModuleId) -> Result<(DefId, bool), Diagnostic> {
-    let module = &checker.modules[entry.index()];
+/// Compiles every body for a hosted executable and validates startup.
+/// Gives `main` and whether it returns an exit code when the program can
+/// start. A library has no entry module, and a program with errors cannot
+/// start. Reports an invalid `main` outside the reusable module checks.
+pub fn run_hosted(
+    program: &model::program::Program,
+    target: &'static Machine,
+    use_output: &mut dyn FnMut(CheckedFunction),
+) -> (Results, Option<(DefId, bool)>) {
+    let mut results = run(program, target, Results::default(), use_output);
+    let entry = hosted_entry(program, &mut results);
+    (results, entry)
+}
+
+fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Option<(DefId, bool)> {
+    let entry = program.entry?;
+    let checked = results
+        .modules
+        .iter()
+        .flat_map(|checks| &checks.diagnostics);
+    if !program.checkable
+        || program
+            .diagnostics
+            .iter()
+            .chain(checked)
+            .any(Diagnostic::is_error)
+    {
+        return None;
+    }
+    let module = &program.modules[entry.index()];
     let tree = &module.ast;
     let main = tree
         .declarations()
@@ -306,21 +290,24 @@ fn find_entry_point(checker: &mut Checker, entry: ModuleId) -> Result<(DefId, bo
         .label(&tree.file, span, "")
     };
     let Some((main, name, takes_nothing)) = main else {
-        return Err(no_entry_point(Span::at(0)));
+        results.entry_error = Some(no_entry_point(Span::at(0)));
+        return None;
     };
-    checker.use_table(entry);
-    let signature = checker.function_type(main, name);
-    let exit_code = match &checker.types[signature] {
-        Type::Function { result, .. } if takes_nothing => match checker.types.real(*result) {
+    let (types, signature) = results.modules[entry.index()]
+        .declaration_type(main.index)
+        .expect("a fresh compile checked the entry signature");
+    let exit_code = match &types[signature] {
+        Type::Function { result, .. } if takes_nothing => match types.real(*result) {
             TypeId::VOID => Some(false),
             TypeId::I32 => Some(true),
             _ => None,
         },
         _ => None,
     };
-    exit_code
-        .map(|exit_code| (main, exit_code))
-        .ok_or_else(|| no_entry_point(name))
+    if exit_code.is_none() {
+        results.entry_error = Some(no_entry_point(name));
+    }
+    exit_code.map(|exit_code| (main, exit_code))
 }
 
 /// Checks each function and constant of `module` where it is declared, used
