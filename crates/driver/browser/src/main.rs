@@ -252,7 +252,16 @@ fn completion_json(found: editor::Completions<'_>) -> Value {
                 editor::NameKind::Module => "Module",
                 editor::NameKind::TypeParameter => "TypeParameter",
             };
-            json!({ "name": item.name, "kind": kind, "detail": item.declared, "snippet": item.snippet() })
+            let snippet = item.snippet.as_ref();
+            let mut answer = json!({
+                "name": item.name, "kind": kind, "detail": item.declared,
+                "snippet": snippet.map(|snippet| &snippet.text),
+            });
+            if let Some((start, filter)) = snippet.and_then(|snippet| snippet.prefix.as_ref()) {
+                answer["startColumn"] = json!(found.file.utf16_position(*start as usize).1);
+                answer["filterText"] = json!(filter);
+            }
+            answer
         })
         .collect();
     json!({

@@ -12,7 +12,6 @@ mod markdown;
 #[cfg(test)]
 mod tests;
 
-use std::fmt::Write;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -92,28 +91,14 @@ pub struct Completion<'p> {
     /// `fn Add(a: i32) -> i32`, `mut total: i64`, `struct Spot`. `None`
     /// for a name no declaration declares, as `len` or `i32`.
     pub declared: Option<String>,
-    /// The arguments to insert for a call. An empty list inserts `()`;
-    /// `None` inserts only the name.
-    arguments: Option<Vec<&'p str>>,
+    pub snippet: Option<CallSnippet>,
 }
 
-impl Completion<'_> {
-    /// A call with editable argument placeholders, in the snippet syntax
-    /// shared by LSP clients and Monaco. None inserts only the name.
-    pub fn snippet(&self) -> Option<String> {
-        let arguments = self.arguments.as_ref()?;
-        let mut snippet = String::from(self.name);
-        snippet.push('(');
-        // Identifier tokens cannot contain snippet metacharacters.
-        for (index, argument) in arguments.iter().enumerate() {
-            if index != 0 {
-                snippet.push_str(", ");
-            }
-            write!(snippet, "${{{}:{argument}}}", index + 1).unwrap();
-        }
-        snippet.push_str(")$0");
-        Some(snippet)
-    }
+/// An editable call in the snippet syntax shared by LSP clients and Monaco.
+pub struct CallSnippet {
+    pub text: String,
+    /// Earlier start and matching filter text when replacing the separator too.
+    pub prefix: Option<(u32, String)>,
 }
 
 /// What a name completion offers stands for, as an editor groups names.
@@ -285,8 +270,12 @@ impl<'p> Found<'p> {
     /// use giving the local where it is declared; else the name of one of
     /// the module's declarations.
     fn name_holding(&self, holds: impl Fn(Span) -> bool) -> Option<thir::Fact> {
-        let mut names = (self.facts.iter())
-            .filter(|fact| !matches!(fact.kind, thir::FactKind::Literal(_)) && holds(fact.span));
+        let mut names = (self.facts.iter()).filter(|fact| {
+            !matches!(
+                fact.kind,
+                thir::FactKind::Literal(_) | thir::FactKind::PathType(_)
+            ) && holds(fact.span)
+        });
         if let Some(name) = names.next() {
             let span = match name.kind {
                 thir::FactKind::Name(thir::Symbol::Local(local)) => self.body.declared_at(local),
@@ -404,7 +393,9 @@ impl<'p> Found<'p> {
                 ))
             }
             thir::FactKind::Name(thir::Symbol::Builtin(_)) => None,
-            thir::FactKind::Literal(_) => unreachable!("`name_at` gives no literal"),
+            thir::FactKind::Literal(_) | thir::FactKind::PathType(_) => {
+                unreachable!("`name_at` gives only names")
+            }
         }
     }
 
@@ -491,7 +482,9 @@ impl<'p> Found<'p> {
             thir::FactKind::Name(thir::Symbol::Builtin(_)) => {
                 unreachable!("`hover` answers a built-in name from its docs")
             }
-            thir::FactKind::Literal(_) => unreachable!("`name_at` gives no literal"),
+            thir::FactKind::Literal(_) | thir::FactKind::PathType(_) => {
+                unreachable!("`name_at` gives only names")
+            }
         }
     }
 

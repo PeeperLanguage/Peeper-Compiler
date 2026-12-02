@@ -282,6 +282,62 @@ fn completion_offers_a_local_once_its_statement_ends() {
 }
 
 #[test]
+fn completion_keeps_plain_call_snippets_with_a_missing_import() {
+    let text = "import \"app:missing\";
+fn Help(x: i32) -> i32 { return x; }
+fn Pick<T>(x: i32) -> i32 { return x; }
+fn main() { He; }";
+    let program = load_any(text, &[]);
+    assert!(!program.checkable);
+    let target = Machine::named("x86_64-linux").unwrap();
+    let file = Path::new(MAIN);
+    let source = &program.module_of(file).unwrap().ast.file;
+    let (line, column) = source.utf16_position(text.rfind("He;").unwrap() + 2);
+    let result = super::completion(&[&program], file, line, column, target, true).unwrap();
+    for (name, expected) in [("Pick", None), ("Help", Some("Help(${1:x})$0"))] {
+        let item = result.items.iter().find(|item| item.name == name).unwrap();
+        assert_eq!(
+            item.snippet.as_ref().map(|snippet| snippet.text.as_str()),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn completion_finds_path_owners_across_spaces_and_comments() {
+    let text = "struct Box<T> { value: T }
+fn Box<T>::Tag() -> i32 { return 9; }
+fn main() { Box ::Ta; Box::<u8> /* owner */ ::Ta; Missing /* owner */ ::Ta; }";
+    let program = load(text, &[]);
+    let target = Machine::named("x86_64-linux").unwrap();
+    let file = Path::new(MAIN);
+    let source = &program.module_of(file).unwrap().ast.file;
+    for (typed, expected) in [
+        ("Box ::Ta", Some(("::<${1:T}>::Tag()$0", Some(4)))),
+        ("Box::<u8> /* owner */ ::Ta", Some(("Tag()$0", None))),
+        ("Missing /* owner */ ::Ta", None),
+    ] {
+        let offset = text.find(typed).unwrap();
+        let (line, column) = source.utf16_position(offset + typed.len());
+        let result = super::completion(&[&program], file, line, column, target, true);
+        let Some((expected, start)) = expected else {
+            assert!(result.is_none(), "{typed}");
+            continue;
+        };
+        let result = result.unwrap_or_else(|| panic!("no completion at `{typed}`"));
+        let item = result.items.iter().find(|item| item.name == "Tag").unwrap();
+        let snippet = item.snippet.as_ref().unwrap();
+        assert_eq!(snippet.text, expected, "{typed}");
+        assert_eq!(
+            snippet.prefix,
+            start.map(|start| ((offset + start) as u32, "::Tag".into())),
+            "{typed}"
+        );
+    }
+}
+
+#[test]
 fn completion_formats_module_constants_without_checking_initializers() {
     let text = "const Unknown = 42;
 const Written: u8 = 200;

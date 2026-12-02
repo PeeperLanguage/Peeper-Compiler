@@ -1884,7 +1884,10 @@ fn main(scale: &Scale) {
     let inferred = Ke;
     let piped = 1 |> p.mo;
     let nested = 1 |> Add(Ad);
+    let owner = Box::Ta;
 }
+struct Box<T> { value: T }
+fn Box<T>::Tag() -> i32 { return 9; }
 fn after() { let done = Keep::<i32>(1); }
 ";
     std::fs::write(&file, text).unwrap();
@@ -1933,7 +1936,13 @@ fn after() { let done = Keep::<i32>(1); }
         ),
         ("Keep:̲:<i32>", "Keep", None, None),
         ("Ad ̲/// keep", "Add", None, None),
-        ("Ma;̲", "Make", None, None),
+        ("Ma;̲", "Make", Some(("Make::<${1:T}>()$0", 18, 20)), None),
+        (
+            "Box::Ta;̲",
+            "Tag",
+            Some(("::<${1:T}>::Tag()$0", 19, 23)),
+            None,
+        ),
         ("Ke;̲", "Keep", Some(("Keep(${1:value})$0", 19, 21)), None),
         ("|> p.mo;̲", "more", Some(("more()$0", 23, 25)), None),
         ("(Ad)̲;", "Add", Some((add_snippet, 26, 28)), None),
@@ -2017,6 +2026,8 @@ fn after() { let done = Keep::<i32>(1); }
             let snippet = snippet.filter(|_| snippet_support);
             let format = snippet.map(|_| json!(2));
             assert_eq!(item.get("insertTextFormat"), format.as_ref(), "{context}");
+            let filter = (snippet_support && label == "Tag").then(|| json!("::Tag"));
+            assert_eq!(item.get("filterText"), filter.as_ref(), "{context}");
             let expected = snippet.or_else(|| plain_range.map(|(start, end)| (label, start, end)));
             let edit = expected.map(|(new_text, start, end)| {
                 json!({

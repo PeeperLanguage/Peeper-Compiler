@@ -48,6 +48,109 @@ impl Checker<'_> {
         }
         ty
     }
+
+    /// Whether the owner and callable each need an explicit list, assuming
+    /// the argument slots are filled with matching values.
+    pub fn needs_type_arguments(
+        &mut self,
+        definition: DefId,
+        owner_type: Option<semantic_types::TypeId>,
+        first: usize,
+        span: Span,
+    ) -> Option<[bool; 2]> {
+        let function = model::program::entry(self.modules, definition).function();
+        let owner_count = function.owner_parameters;
+        let mut found = vec![None; owner_count + function.type_parameters];
+        self.find_owner_arguments(owner_type, &mut found[..owner_count]);
+        let owner_supplied = found[..owner_count].iter().all(Option::is_some);
+        if owner_supplied && function.type_parameters == 0 {
+            return Some([false, false]);
+        }
+        let parameters = &function.parameters[first..];
+        if !parameters.is_empty() {
+            let signature = self.function_type(definition, span);
+            if signature == semantic_types::TypeId::INVALID {
+                return None;
+            }
+            let types = self.call_parameter_types(definition, signature, first, span);
+            for (_, _, pattern) in inference_inputs(parameters, &types) {
+                self.types
+                    .find_parameters(pattern, pattern, definition, &mut found);
+                if found.iter().all(Option::is_some) {
+                    return Some([false, false]);
+                }
+            }
+        }
+        let (owner, callable) = found.split_at(owner_count);
+        let callable = callable.iter().any(Option::is_none);
+        // Writing the callable's list disables inference for the owner too.
+        Some([
+            !owner_supplied && (callable || owner.iter().any(Option::is_none)),
+            callable,
+        ])
+    }
+
+    /// The types of the written parameters in the function's own check,
+    /// including `const` values. A `const T: type` takes a type, not a value.
+    fn call_parameter_types(
+        &mut self,
+        definition: DefId,
+        signature: semantic_types::TypeId,
+        first: usize,
+        span: Span,
+    ) -> Vec<Option<semantic_types::TypeId>> {
+        let semantic_types::Type::Function { parameters, .. } = &self.types[signature] else {
+            unreachable!("a function's type is a function type")
+        };
+        let mut patterns = parameters.clone().into_iter().skip(first);
+        let function = model::program::entry(self.modules, definition).function();
+        function.parameters[first..]
+            .iter()
+            .enumerate()
+            .map(|(place, kind)| match kind {
+                entries::ParameterKind::Value | entries::ParameterKind::Variadic => patterns.next(),
+                entries::ParameterKind::Type => None,
+                entries::ParameterKind::Constant => {
+                    Some(self.const_value_type(definition, first + place, span))
+                }
+            })
+            .collect()
+    }
+
+    /// The receiver or written owner supplies its own already-bound types.
+    fn find_owner_arguments(
+        &self,
+        owner_type: Option<semantic_types::TypeId>,
+        found: &mut [Option<semantic_types::TypeId>],
+    ) {
+        if let Some(owner_type) = owner_type
+            && !found.is_empty()
+        {
+            let arguments = self.types[self.types.real(owner_type)].arguments();
+            for (found, given) in found.iter_mut().zip(self.types.arguments(arguments)) {
+                if let semantic_types::ConstArgument::Type(ty) = *given {
+                    *found = Some(ty);
+                }
+            }
+        }
+    }
+}
+
+/// Written value arguments a call can use for inference. Variadic arguments
+/// are checked separately and don't participate.
+fn inference_inputs<'a>(
+    parameters: &'a [entries::ParameterKind],
+    types: &'a [Option<semantic_types::TypeId>],
+) -> impl Iterator<Item = (usize, entries::ParameterKind, semantic_types::TypeId)> + 'a {
+    parameters
+        .iter()
+        .copied()
+        .zip(types.iter().copied())
+        .enumerate()
+        .filter_map(|(place, (kind, ty))| {
+            let ty = ty?;
+            (kind != entries::ParameterKind::Variadic).then_some((place, kind, ty))
+        })
 }
 
 impl builder::ThirBuilder<'_, '_> {
@@ -108,12 +211,8 @@ impl builder::ThirBuilder<'_, '_> {
         let modules = self.checker.modules;
         let entry = model::program::entry(modules, definition);
         let function_entry = entry.function();
-        // The parameters past the receiver, each with its written argument's place.
-        let written_parameters: Vec<(usize, entries::ParameterKind)> =
-            (function_entry.parameters[first..].iter().copied())
-                .enumerate()
-                .collect();
-        let const_parameters = (written_parameters.iter().copied())
+        let written_parameters = &function_entry.parameters[first..];
+        let const_parameters = (written_parameters.iter().copied().enumerate())
             .filter(|(_, kind)| {
                 matches!(
                     kind,
@@ -128,7 +227,7 @@ impl builder::ThirBuilder<'_, '_> {
         }
         // Too few arguments: `check_call` reports it, by the function's own type.
         let required = (written_parameters.iter())
-            .filter(|&&(_, kind)| kind != entries::ParameterKind::Variadic)
+            .filter(|&&kind| kind != entries::ParameterKind::Variadic)
             .count();
         if arguments.len() < required {
             let function = DeclarationCopy {
@@ -137,30 +236,9 @@ impl builder::ThirBuilder<'_, '_> {
             };
             return Some((Callee::Function(function), pattern));
         }
-        // Each written parameter's type in the function's own type, a
-        // `const` value's too (`const_value_type`); `None` for a type, `const
-        // T: type`.
-        let semantic_types::Type::Function {
-            parameters: pattern_parameters,
-            ..
-        } = &self.checker.types[pattern]
-        else {
-            unreachable!("a function's type is a function type")
-        };
-        let mut pattern_parameters = pattern_parameters.clone().into_iter().skip(first);
-        let parameter_types: Vec<Option<semantic_types::TypeId>> = (written_parameters.iter())
-            .map(|&(place, kind)| match kind {
-                entries::ParameterKind::Value | entries::ParameterKind::Variadic => {
-                    pattern_parameters.next()
-                }
-                entries::ParameterKind::Type => None,
-                entries::ParameterKind::Constant => Some(self.checker.const_value_type(
-                    definition,
-                    first + place,
-                    span,
-                )),
-            })
-            .collect();
+        let parameter_types = self
+            .checker
+            .call_parameter_types(definition, pattern, first, span);
         // Its type parameters, its owner's (`fn Box<T>::name`) then its own (`<T>`),
         // which take no argument of their own. The receiver gives its
         // type's; the types written at the call, or else those found from
@@ -177,18 +255,8 @@ impl builder::ThirBuilder<'_, '_> {
         let function = model::program::declared_path(modules, definition);
         let mut failed = false;
         let mut types_found = vec![None; names.len()];
-        if let Some(owner_type) = owner_type
-            && owner_count > 0
-        {
-            let arguments = self.checker.types[self.checker.types.real(owner_type)].arguments();
-            let given = self.checker.types.arguments(arguments);
-            // None from a type that is not a copy, such as a reference.
-            for (found, given) in types_found[..owner_count].iter_mut().zip(given) {
-                if let semantic_types::ConstArgument::Type(ty) = *given {
-                    *found = Some(ty);
-                }
-            }
-        }
+        self.checker
+            .find_owner_arguments(owner_type, &mut types_found[..owner_count]);
         if !written_types.is_empty() {
             let own = &mut types_found[owner_count..];
             if written_types.len() == own.len() {
@@ -212,10 +280,7 @@ impl builder::ThirBuilder<'_, '_> {
             failed |= self.infer_type_arguments(
                 definition,
                 arguments,
-                written_parameters
-                    .iter()
-                    .copied()
-                    .zip(parameter_types.iter().copied()),
+                inference_inputs(written_parameters, &parameter_types),
                 &mut types_found,
                 checked_early,
             );
@@ -304,31 +369,19 @@ impl builder::ThirBuilder<'_, '_> {
         &mut self,
         definition: DefId,
         arguments: &[Id<ast::Expr>],
-        parameters: impl Iterator<
-            Item = (
-                (usize, entries::ParameterKind),
-                Option<semantic_types::TypeId>,
-            ),
-        >,
+        parameters: impl Iterator<Item = (usize, entries::ParameterKind, semantic_types::TypeId)>,
         types_found: &mut [Option<semantic_types::TypeId>],
         checked_early: &mut Vec<Option<thir::Expr>>,
     ) -> bool {
         checked_early.resize(arguments.len(), None);
         let mut failed = false;
-        for ((place, kind), parameter_type) in parameters {
+        for (place, kind, parameter_type) in parameters {
             // The rest are checked as the copy's parameters, so a
             // literal takes the found type: `Max(small, 1)`.
             if types_found.iter().all(Option::is_some) {
                 break;
             }
-            // shortcut: the arguments of a `...T` do not say what `T` is,
-            // as `check_variadic` checks them; find it from them when a
-            // function needs it.
-            let Some(parameter_type) = parameter_type else {
-                continue; // a type, `const T: type`
-            };
             if place >= arguments.len()
-                || kind == entries::ParameterKind::Variadic
                 || !(self.checker.types)
                     .parameters_named(parameter_type, definition, types_found.len())
                     .contains(&true)

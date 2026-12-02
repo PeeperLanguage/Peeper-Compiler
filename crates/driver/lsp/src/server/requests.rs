@@ -196,18 +196,31 @@ fn completion_items(result: editor::Completions<'_>, cursor: Position) -> Vec<Co
                 editor::NameKind::TypeParameter => CompletionItemKind::TYPE_PARAMETER,
             };
             let label = name.name.to_string();
-            let snippet = name.snippet();
-            let insert_text_format = snippet.as_ref().map(|_| InsertTextFormat::SNIPPET);
-            let text_edit = snippet
-                .or_else(|| (cursor < range.end).then(|| label.clone()))
-                .map(|new_text| CompletionTextEdit::Edit(TextEdit { range, new_text }));
+            let (insert_text_format, filter_text, edit) = if let Some(snippet) = name.snippet {
+                let mut edit = TextEdit {
+                    range,
+                    new_text: snippet.text,
+                };
+                let filter = snippet.prefix.map(|(start, filter)| {
+                    edit.range.start = crate::convert::position(result.file, start as usize);
+                    filter
+                });
+                (Some(InsertTextFormat::SNIPPET), filter, Some(edit))
+            } else {
+                let edit = (cursor < range.end).then(|| TextEdit {
+                    range,
+                    new_text: label.clone(),
+                });
+                (None, None, edit)
+            };
             CompletionItem {
                 label,
                 kind: Some(kind),
                 detail: name.declared,
                 sort_text: Some(format!("{index:05}")),
                 insert_text_format,
-                text_edit,
+                filter_text,
+                text_edit: edit.map(CompletionTextEdit::Edit),
                 ..CompletionItem::default()
             }
         })

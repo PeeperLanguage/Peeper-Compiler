@@ -143,4 +143,45 @@ assert.deepEqual(await send({
     files: {}, place: { file: "src/main.peep", line: 1, column: 1, completion: true },
 }), { completion: null });
 
+const generic = async (typed, name) => {
+    const result = await send({
+        place: { file: "src/main.peep", line: 9, column: 5 + typed.length, completion: true },
+        files: project({ "main.peep": `struct Box<T> { value: T }
+type Small = Box<u8>;
+fn Keep<T>(x: T) -> T { return x; }
+fn Pick<T>(x: i32) -> i32 { return x; }
+fn Mixed<T, U>(x: T) -> T { return x; }
+fn Box<T>::Tag() -> i32 { return 9; }
+fn Box<T>::Choose<U>(x: T) -> T { return x; }
+fn main() {
+    ${typed};
+}
+fn Box<T>::New(x: T) -> Box<T> { return .{ value = x }; }
+fn Box<T>::Inferred<U>(&self, x: U) -> T { return self.value; }
+fn Box<T>::Explicit<U>(&self, x: i32) -> T { return self.value; }
+fn Tail<T>(items: ...T) -> i32 { return 0; }
+fn Const<T>(const x: T) -> T { return x; }
+` }),
+    });
+    const item = result.completion.items.find((item) => item.name === name);
+    assert.ok(item, `${typed}: no completion for ${name}`);
+    return item;
+};
+assert.equal((await generic("Ke", "Keep")).snippet, "Keep(${1:x})$0");
+assert.equal((await generic("Pi", "Pick")).snippet, "Pick::<${1:T}>(${2:x})$0");
+assert.equal((await generic("Mi", "Mixed")).snippet, "Mixed::<${1:T}, ${2:U}>(${3:x})$0");
+const tag = await generic("Box::Ta", "Tag");
+assert.equal(tag.snippet, "::<${1:T}>::Tag()$0");
+assert.equal(tag.startColumn, 8);
+assert.equal(tag.filterText, "::Tag");
+assert.equal((await generic("Small::Ta", "Tag")).snippet, "Tag()$0");
+assert.equal((await generic("Box::<u8>::Ta", "Tag")).snippet, "Tag()$0");
+assert.equal((await generic("Box::Ch", "Choose")).snippet, "::<${1:T}>::Choose::<${2:U}>(${3:x})$0");
+assert.equal((await generic("Small::Ch", "Choose")).snippet, "Choose::<${1:U}>(${2:x})$0");
+assert.equal((await generic("7 |> Ke", "Keep")).snippet, "Keep()$0");
+assert.equal((await generic("Ta", "Tail")).snippet, "Tail::<${1:T}>()$0");
+assert.equal((await generic("Co", "Const")).snippet, "Const(${1:x})$0");
+assert.equal((await generic("let b = Small::New(7); b.In", "Inferred")).snippet, "Inferred(${1:x})$0");
+assert.equal((await generic("let b = Small::New(7); b.Ex", "Explicit")).snippet, null);
+
 console.log("the wasm checker found every error, ran the programs and answered editor queries");

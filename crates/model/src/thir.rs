@@ -133,6 +133,8 @@ pub enum FactKind {
     Name(Symbol),
     /// A number or string literal: the type it got.
     Literal(TypeId),
+    /// A qualified path's explicit owner, including its type arguments.
+    PathType(TypeId),
     /// The name of a function with type or `const` parameters, where it is
     /// called: the copy the call made, and that copy's function type.
     Copy {

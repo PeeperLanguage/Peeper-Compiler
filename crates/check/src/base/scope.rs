@@ -190,6 +190,9 @@ impl<'p> Checker<'p> {
         let mut head_span = given.map_or(tree.types.span(first), |name| name.span);
         let mut head = tree.file.slice(head_span);
         let mut given_type = given.map(|_| self.resolve_value_type(first));
+        if let Some(ty) = given_type.filter(|&ty| ty != semantic_types::TypeId::INVALID) {
+            self.record(tree.types.span(first), thir::FactKind::PathType(ty));
+        }
         let mut symbol = if given.is_some() {
             self.resolve_global(head)? // an unknown type was reported
         } else if let Some(symbol) = self.resolve_global(head) {
@@ -205,7 +208,7 @@ impl<'p> Checker<'p> {
                 return None; // reported
             }
             let Some((module, owner, head_type)) =
-                self.names_after(symbol, given_type.take(), head_span)
+                self.names_after(Some(symbol), given_type.take(), head_span)
             else {
                 let message = match symbol {
                     Symbol::Type(_) | Symbol::Builtin(_) | Symbol::TypeArgument { .. } => {
@@ -232,40 +235,42 @@ impl<'p> Checker<'p> {
     /// name, or a type without functions.
     fn names_after(
         &mut self,
-        symbol: Symbol,
+        symbol: Option<Symbol>,
         given: Option<semantic_types::TypeId>,
         head_span: Span,
     ) -> Option<(ModuleId, Owner, Option<semantic_types::TypeId>)> {
-        if let Symbol::Module(import) = symbol {
+        if let Some(Symbol::Module(import)) = symbol {
             return Some((import.resolve(self.modules).module, Owner::Module, None));
         }
         let ty = match (symbol, given) {
             (_, Some(ty)) => ty,
-            (Symbol::Type(definition), None) => self.named_type(definition, head_span),
+            (Some(Symbol::Type(definition)), None) => self.named_type(definition, head_span),
             _ => return None,
         };
         let owner = self.functions_of(self.types.real(ty))?;
         Some((owner.module, Owner::Type(owner), Some(ty)))
     }
 
-    /// The names that may follow `symbol::`, named at `used_at` in
-    /// `module`, as `resolve_path` finds them (`names_after`), with what each
-    /// stands for: another module's only when exported (`member`). None
-    /// after a name that holds none.
+    /// The names that may follow a path head, and its resolved owner type,
+    /// as `resolve_path` finds them. Only exported names cross modules.
     pub fn path_names(
         &mut self,
-        symbol: Symbol,
+        head: thir::Fact,
         module: ModuleId,
-        used_at: Span,
-    ) -> Vec<(&'p str, Symbol)> {
-        let Some((holder, owner, _)) = self.names_after(symbol, None, used_at) else {
-            return Vec::new();
+    ) -> (Vec<(&'p str, Symbol)>, Option<semantic_types::TypeId>) {
+        let (symbol, given) = match head.kind {
+            thir::FactKind::Name(symbol) => (Some(symbol), None),
+            thir::FactKind::PathType(ty) => (None, Some(ty)),
+            _ => return (Vec::new(), None),
         };
-        let elsewhere = holder != module;
-        let names = self.names_in(holder, owner);
-        names
-            .filter(|&(name, _)| !elsewhere || model::program::is_exported(name))
-            .collect()
+        let Some((holder, owner, ty)) = self.names_after(symbol, given, head.span) else {
+            return (Vec::new(), None);
+        };
+        let names = self
+            .names_in(holder, owner)
+            .filter(|&(name, _)| holder == module || model::program::is_exported(name))
+            .collect();
+        (names, ty)
     }
 
     /// The declaration whose functions (`fn Point::name`) a value of the type

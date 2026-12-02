@@ -1,6 +1,7 @@
 //! Which names may be written at a place: what completion offers.
 
 use std::collections::HashSet;
+use std::fmt::Write;
 use std::sync::Arc;
 
 use arena::Arena;
@@ -15,11 +16,21 @@ use token::Token;
 use token::TokenKind;
 use tree::ast;
 
+use crate::CallSnippet;
 use crate::Completion;
 use crate::Completions;
 use crate::Found;
 use crate::Member;
 use crate::NameKind;
+
+#[derive(Clone, Copy)]
+struct CallSite<'p> {
+    word: Span,
+    implicit: usize,
+    receiver: bool,
+    owner_type: Option<semantic_types::TypeId>,
+    separator: Option<&'p str>,
+}
 
 impl<'p> Found<'p> {
     /// The names that may be written at the place, in a word ending at or
@@ -61,28 +72,42 @@ impl<'p> Found<'p> {
             None
         };
         let named = |(name, symbol)| (name, Some(thir::FactKind::Name(symbol)));
-        let names = match before.map(|token| (token.kind, token.span)) {
+        let receiver = before.is_some_and(|token| token.kind == TokenKind::Dot);
+        let (names, owner_type, separator) = match before.map(|token| (token.kind, token.span)) {
             Some((TokenKind::Dot, dot)) => {
                 let exprs = &self.body.exprs;
                 let ending = exprs
                     .ids()
                     .filter(|&expr| exprs.span(expr).end == dot.start);
                 let receiver = ending.min_by_key(|&expr| exprs.span(expr).start)?;
-                self.checker.member_names(exprs[receiver].ty, self.module)
+                let ty = exprs[receiver].ty;
+                let owner = self.checker.types[ty].pointee().unwrap_or(ty);
+                (
+                    self.checker.member_names(ty, self.module),
+                    Some(owner),
+                    None,
+                )
             }
             Some((TokenKind::ColonColon, colons)) => {
-                let head = self
-                    .facts
-                    .iter()
-                    .find(|fact| fact.span.end == colons.start)?;
-                let thir::FactKind::Name(symbol) = head.kind else {
-                    return None;
-                };
-                self.checker
-                    .path_names(symbol, self.module, head.span)
-                    .into_iter()
-                    .map(named)
-                    .collect()
+                let preceding = tokens.partition_point(|token| token.span.end <= colons.start);
+                let owner_end = tokens[..preceding].last()?.span.end;
+                let head = self.facts.iter().copied().find(|fact| {
+                    fact.span.end == owner_end
+                        && matches!(
+                            fact.kind,
+                            thir::FactKind::Name(_) | thir::FactKind::PathType(_)
+                        )
+                })?;
+                let (names, owner) = self.checker.path_names(head, self.module);
+                let left = tokens.partition_point(|token| token.span.end <= head.span.start);
+                // Only the first path segment accepts owner type arguments.
+                let first = left == 0 || tokens[left - 1].kind != TokenKind::ColonColon;
+                let separator = file.slice(Span {
+                    start: colons.start,
+                    end: word.start,
+                });
+                let separator = (first && !separator.contains(['\n', '\r'])).then_some(separator);
+                (names.into_iter().map(named).collect(), owner, separator)
             }
             _ => {
                 let body = &self.body;
@@ -92,17 +117,25 @@ impl<'p> Found<'p> {
                         thir::Symbol::Local(local),
                     )
                 });
-                locals
+                let names = locals
                     .chain(self.checker.global_names(definition))
                     .map(named)
-                    .collect()
+                    .collect();
+                (names, None, None)
             }
         };
+        let site = implicit.map(|implicit| CallSite {
+            word,
+            implicit,
+            receiver,
+            owner_type,
+            separator,
+        });
         let mut seen = HashSet::new();
         let items = names
             .into_iter()
             .filter(|&(name, _)| seen.insert(name))
-            .map(|(name, stands_for)| self.described(name, stands_for, implicit))
+            .map(|(name, stands_for)| self.described(name, stands_for, site))
             .collect();
         Some(Completions { file, word, items })
     }
@@ -110,13 +143,13 @@ impl<'p> Found<'p> {
     /// The name `name` that completion offers, with what it is and how it
     /// is declared, from what it `stands_for`: `None` for `len`.
     fn described(
-        &self,
+        &mut self,
         name: &'p str,
         stands_for: Option<thir::FactKind>,
-        implicit: Option<usize>,
+        site: Option<CallSite<'p>>,
     ) -> Completion<'p> {
         let modules = self.program.modules.as_slice();
-        let mut arguments = None;
+        let mut snippet = None;
         let (kind, declared) = match stands_for {
             None => (NameKind::Field, None),
             Some(thir::FactKind::Member { owner, place }) => {
@@ -127,7 +160,7 @@ impl<'p> Found<'p> {
                         (NameKind::Field, Some(crate::one_line(&tree.file, declared)))
                     }
                     Some(Member::Method(method)) => {
-                        arguments = implicit.and_then(|skip| argument_names(tree, method, skip));
+                        snippet = self.call_snippet(name, tree, method, site, None);
                         let head = crate::head(tree, method);
                         (NameKind::Method, Some(crate::one_line(&tree.file, head)))
                     }
@@ -146,7 +179,7 @@ impl<'p> Found<'p> {
                     };
                     let tree = &modules[function.module.index()].ast;
                     let declaration = tree.declaration(function.index);
-                    arguments = implicit.and_then(|skip| argument_names(tree, declaration, skip));
+                    snippet = self.call_snippet(name, tree, declaration, site, Some(function));
                     (
                         kind,
                         Some(crate::one_line(&tree.file, crate::head(tree, declaration))),
@@ -193,12 +226,101 @@ impl<'p> Found<'p> {
             },
             Some(_) => unreachable!("completion offers only names and members"),
         };
+
         Completion {
             name,
             kind,
             declared,
-            arguments,
+            snippet,
         }
+    }
+
+    /// Format only the lists the checker says are needed. If the site cannot
+    /// express one, the completion inserts only the name.
+    fn call_snippet(
+        &mut self,
+        name: &str,
+        tree: &ast::Tree,
+        declaration: Id<ast::Decl>,
+        site: Option<CallSite<'_>>,
+        definition: Option<DefId>,
+    ) -> Option<CallSnippet> {
+        let site = site?;
+        let ast::Decl::Function(function) = tree.decls[declaration] else {
+            unreachable!("a callable completion names a function")
+        };
+        let signature = function.signature;
+        if site.implicit > signature.parameters.len() {
+            return None;
+        }
+        let [owner, callable] = match definition {
+            Some(definition) if self.program.checkable => self.checker.needs_type_arguments(
+                definition,
+                site.owner_type,
+                usize::from(site.receiver),
+                site.word,
+            )?,
+            // A broken import blocks inference, not syntax-only snippets.
+            Some(_)
+                if !signature.owner_parameters.is_empty()
+                    || !signature.type_parameters.is_empty() =>
+            {
+                return None;
+            }
+            _ => [false, false],
+        };
+        if site.receiver && callable {
+            return None;
+        }
+        let separator = if owner { site.separator? } else { "" };
+        let mut text = String::new();
+        let mut tab = 0;
+        let mut type_list = |text: &mut String, parameters| {
+            text.push_str("::<");
+            let names = tree
+                .children
+                .lists
+                .items(parameters)
+                .map(|parameter| tree.file.slice(tree.children.names.span(parameter)));
+            write_placeholders(text, &mut tab, names);
+            text.push('>');
+        };
+        if owner {
+            type_list(&mut text, signature.owner_parameters);
+            for ch in separator.chars() {
+                if matches!(ch, '$' | '}' | '\\') {
+                    text.push('\\');
+                }
+                text.push(ch);
+            }
+        }
+        text.push_str(name);
+        if callable {
+            type_list(&mut text, signature.type_parameters);
+        }
+        let arguments = tree
+            .children
+            .lists
+            .items(signature.parameters)
+            .skip(site.implicit)
+            .filter_map(|id| {
+                let parameter = tree.children.params[id];
+                if matches!(tree.types[parameter.ty], ast::Type::Variadic { .. }) {
+                    return None;
+                }
+                let name = parameter.name.map(|name| name.text(&tree.file));
+                Some(name.filter(|name| !name.is_empty()).unwrap_or("argument"))
+            });
+        text.push('(');
+        write_placeholders(&mut text, &mut tab, arguments);
+        text.push_str(")$0");
+        let prefix = owner.then(|| {
+            (
+                site.word.start - separator.len() as u32,
+                format!("{separator}{name}"),
+            )
+        });
+        Some(CallSnippet { text, prefix })
     }
 
     /// The head of the declaration `definition` on one line (`crate::head`).
@@ -367,39 +489,16 @@ fn declaration_nodes<T>(arena: &Arena<T>, declared: Span) -> impl Iterator<Item 
         .take_while(move |&id| arena.span(id).end <= declared.end)
 }
 
-/// The written parameters still needed at this call site. The variadic tail
-/// can be empty; an unnamed parameter still needs an argument.
-fn argument_names(
-    tree: &ast::Tree,
-    declaration: Id<ast::Decl>,
-    implicit: usize,
-) -> Option<Vec<&str>> {
-    let ast::Decl::Function(function) = tree.decls[declaration] else {
-        unreachable!("a callable completion names a function")
-    };
-    let parameters = function.signature.parameters;
-    if implicit > parameters.len()
-        || (parameters.is_empty() && !function.signature.type_parameters.is_empty())
-    {
-        // A generic with no parameters needs `::<...>` before `()`.
-        return None;
+fn write_placeholders<'a>(
+    text: &mut String,
+    tab: &mut usize,
+    names: impl Iterator<Item = &'a str>,
+) {
+    for (index, argument) in names.enumerate() {
+        if index != 0 {
+            text.push_str(", ");
+        }
+        *tab += 1;
+        write!(text, "${{{tab}:{argument}}}").unwrap();
     }
-    Some(
-        tree.children
-            .lists
-            .items(parameters)
-            .skip(implicit)
-            .filter_map(|id| {
-                let param = tree.children.params[id];
-                if matches!(tree.types[param.ty], ast::Type::Variadic { .. }) {
-                    return None;
-                }
-                let name = param
-                    .name
-                    .map(|name| name.text(&tree.file))
-                    .filter(|name| !name.is_empty());
-                Some(name.unwrap_or("argument"))
-            })
-            .collect(),
-    )
 }
