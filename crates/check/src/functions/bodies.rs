@@ -34,12 +34,10 @@ pub(crate) enum Built {
 
 impl Checker<'_> {
     /// Builds the body of the function `copy`, asked for at `used_at`, into
-    /// `thir`, recording its facts when `records_facts` (not when it is
-    /// built only to run at compile time, `evaluate_constant`): checks it
-    /// (`check_body`), lowers it to MIR and runs the path checks. `None` when
-    /// it has no body or its signature had an error; else its MIR, `None`
-    /// when it had an error, naming the debug types of the table in use
-    /// (`debug_types`). What it finds is reported by its first build only:
+    /// `thir`, lowers it to MIR and runs the path checks. Returns `None`
+    /// when there is no body or the signature had an error. Otherwise the
+    /// result holds the MIR, if valid, using this table's debug types.
+    /// What it finds is reported by its first build only:
     /// a later one (the compile's, after a run at compile time, or the other
     /// way round) finds the same and drops it.
     pub fn build_function(
@@ -47,18 +45,17 @@ impl Checker<'_> {
         copy: DeclarationCopy,
         used_at: Span,
         thir: &mut thir::Body,
-        records_facts: bool,
     ) -> Option<Option<mir::Body>> {
         let module = copy.definition.module.index();
-        let ty = self.copy_type(copy, used_at);
+        let signature = self.copy_type(copy, used_at);
         // Decided now: a run at compile time inside this build builds it too.
         let first = !self.table_work.built_bodies.contains_key(&copy);
         if first {
             self.table_work.built_bodies.insert(copy, Built::Reported);
         }
         let reported = self.module_checks[module].diagnostics.len();
-        let checked = self.check_body(copy, used_at, thir, records_facts);
-        let mir = checked.then(|| self.lower_function(copy.definition, ty, thir));
+        let checked = self.check_body(copy, signature, used_at, thir, false);
+        let mir = checked.then(|| self.lower_function(copy.definition, signature, thir));
         // A later build finds what the first did: a summary, or a wait.
         if first {
             match &mir {
@@ -366,7 +363,7 @@ impl Checker<'_> {
                     continue;
                 }
                 let mut thir = thir::Body::default();
-                let body = self.build_function(next, span, &mut thir, false).flatten();
+                let body = self.build_function(next, span, &mut thir).flatten();
                 self.table_work
                     .built_bodies
                     .insert(next, Built::Kept(body.map(Box::new)));

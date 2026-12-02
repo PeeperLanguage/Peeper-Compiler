@@ -334,12 +334,12 @@ fn compile_module(
                 if check::generics::first_copy_parameter(tree, function.signature).is_some() =>
             {
                 let name = function.name.span;
-                checker.function_type(definition, name);
+                let signature = checker.function_type(definition, name);
                 let function = DeclarationCopy {
                     definition,
                     arguments: ConstArguments::NONE,
                 };
-                checker.check_body(function, name, thir, true);
+                checker.check_body(function, signature, name, thir, false);
             }
             ast::Decl::Function(_) => {
                 let function = DeclarationCopy {
@@ -372,7 +372,7 @@ fn build_function(
     let span = model::program::declared_name(checker.modules, function.definition)
         .0
         .span;
-    let Some(mir) = checker.build_function(function, span, thir, true) else {
+    let Some(mir) = checker.build_function(function, span, thir) else {
         return;
     };
     use_output(CheckedFunction {

@@ -267,7 +267,8 @@ mod tests {
                         arguments: ConstArguments::NONE,
                     };
                     let mut body = Body::default();
-                    assert!(checker.check_body(copy, span, &mut body, false));
+                    let signature = checker.function_type(definition, span);
+                    assert!(checker.check_body(copy, signature, span, &mut body, false));
                     assert!(!body.has_errors);
                     let cache = &checker.table_work.interface_conformance;
                     assert_eq!(cache.len(), 2);

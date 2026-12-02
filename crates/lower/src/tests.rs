@@ -66,7 +66,7 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
     };
     let ty = checker.copy_type(main, name);
     let mut body = thir::Body::default();
-    assert!(checker.check_body(main, name, &mut body, true));
+    assert!(checker.check_body(main, ty, name, &mut body, true));
     let reported: Vec<String> = (checker.module_checks.iter())
         .flat_map(|module| &module.diagnostics)
         .map(|diagnostic| diagnostic.message.clone())

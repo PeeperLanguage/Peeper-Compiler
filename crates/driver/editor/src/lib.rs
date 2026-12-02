@@ -224,10 +224,10 @@ impl<'p> Found<'p> {
                             definition,
                             arguments: ConstArguments::NONE,
                         };
-                        checker.function_type(definition, name);
+                        let signature = checker.function_type(definition, name);
                         // Without a checked body, no local its names stand
                         // for is declared (`other_facts`).
-                        if checker.check_body(function, name, &mut body, true) {
+                        if checker.check_body(function, signature, name, &mut body, true) {
                             checker.function_facts(function)
                         } else {
                             checker.other_facts(module)

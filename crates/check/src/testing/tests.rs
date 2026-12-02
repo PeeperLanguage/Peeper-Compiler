@@ -144,11 +144,13 @@ fn body_reports(text: &str) -> Vec<Reported> {
                 module: main,
                 index: index as u32,
             };
+            let signature = checker.function_type(definition, function.name.span);
             checker.check_body(
                 DeclarationCopy {
                     definition,
                     arguments: ConstArguments::NONE,
                 },
+                signature,
                 function.name.span,
                 &mut thir::Body::default(),
                 true,
@@ -218,7 +220,8 @@ import \"app:utils\";";
     };
     let tree = &modules[1].ast;
     let name = tree.decls[tree.declaration(2)].name().span;
-    assert!(checker.check_body(function, name, &mut thir::Body::default(), false));
+    let signature = checker.function_type(function.definition, name);
+    assert!(checker.check_body(function, signature, name, &mut thir::Body::default(), false));
     let reported: Vec<&str> = (checker.module_checks.iter())
         .flat_map(|module| &module.diagnostics)
         .map(|diagnostic| diagnostic.message.as_str())

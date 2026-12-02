@@ -153,7 +153,8 @@ pub(crate) fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
                     arguments: ConstArguments::NONE,
                 };
                 let mut body = thir::Body::default();
-                assert!(checker.check_body(copy, span, &mut body, true));
+                let signature = checker.function_type(definition, span);
+                assert!(checker.check_body(copy, signature, span, &mut body, true));
                 body.text(&checker.types, &file, name)
             })
             .collect()

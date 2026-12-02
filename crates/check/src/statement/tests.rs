@@ -27,11 +27,13 @@ fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
                 index: index as u32,
             };
             let mut body = Body::default();
+            let signature = checker.function_type(definition, function.name.span);
             let checked = checker.check_body(
                 DeclarationCopy {
                     definition,
                     arguments: ConstArguments::NONE,
                 },
+                signature,
                 function.name.span,
                 &mut body,
                 true,
@@ -378,11 +380,13 @@ fn notes(text: &str) -> Vec<(String, Option<String>)> {
             module: main,
             index: 0,
         };
+        let signature = checker.function_type(definition, function.name.span);
         checker.check_body(
             DeclarationCopy {
                 definition,
                 arguments: ConstArguments::NONE,
             },
+            signature,
             function.name.span,
             &mut Body::default(),
             true,

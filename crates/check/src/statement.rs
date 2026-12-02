@@ -33,9 +33,9 @@ use crate::Checker;
 use crate::base::builder;
 
 impl Checker<'_> {
-    /// Puts in `body` the THIR of the body of the function `copy`,
-    /// asked for at `used_at`, recording its facts when `records_facts`
-    /// (`Frame`), with `has_errors` set when it has an error (`Body`);
+    /// Puts in `body` the THIR of the function `copy`, given its checked
+    /// `signature` and use at `used_at`. Records facts when `records_facts`
+    /// (`Frame`) and sets `has_errors` when the body has an error (`Body`);
     /// what `body` held is dropped, its memory kept. False, with `body`
     /// untouched, for a function without a body or whose signature had
     /// an error. A function a copy is made for, given nothing, is checked
@@ -45,6 +45,7 @@ impl Checker<'_> {
     pub fn check_body(
         &mut self,
         copy: DeclarationCopy,
+        signature: TypeId,
         used_at: Span,
         body: &mut Body,
         records_facts: bool,
@@ -53,12 +54,11 @@ impl Checker<'_> {
             definition,
             arguments,
         } = copy;
-        let ty = self.copy_type(copy, used_at);
         let module = definition.module.index();
         let reported = self.module_checks[module].diagnostics.len();
         let Type::Function {
             parameters, result, ..
-        } = &self.types[ty]
+        } = &self.types[signature]
         else {
             return false; // the signature's error was reported
         };
