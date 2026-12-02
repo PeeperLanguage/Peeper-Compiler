@@ -1,0 +1,13 @@
+// `in` on a result of an open type is checked by each copy: a copy whose
+// result holds no reference cannot have one.
+
+struct Box<T> { value: T }
+
+fn Boxed<T>(value: T, other: &i32) -> Box<T> in value { //~ error[T0016]: `in` needs a reference or slice result
+    return Box::<T>::{ value = value };
+}
+
+fn main() {
+    let x = 1;
+    let boxed = Boxed(5, &x); //~ label: in `Boxed<i32>`, the copy made here
+}

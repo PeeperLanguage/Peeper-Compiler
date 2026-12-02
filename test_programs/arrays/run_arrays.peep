@@ -54,8 +54,8 @@ fn main() -> i32 {
     let row: u8 = 1;
     println("nested:", grid[row][2], grid[0][0] - 1, grid[1][0]);
 
-    let mut shapes = Grid.{
-        cells = [2]Point{Point.{ x = 1, y = 2 }, Point.{ x = 3, y = 4 }},
+    let mut shapes = Grid::{
+        cells = [2]Point{Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }},
         sizes = [3]u8{5, 6, 7},
     };
     shapes.cells[1].x = 30;
@@ -95,7 +95,7 @@ fn main() -> i32 {
     let longest: &f64 = &lengths[1];
     println("aliased:", plain[0], longest.*);
 
-    let mut holder = Holder.{ tokens = [3]i32{0, 0, 0} };
+    let mut holder = Holder::{ tokens = [3]i32{0, 0, 0} };
     let at: usize = 1;
     let token = slot(&mut holder, at);
     token.* = 5;

@@ -1,7 +1,7 @@
 //! Interfaces: the type an interface declaration makes, and the
 //! implementations of it that interface references carry.
 
-use crate::DefId;
+use crate::DeclarationCopy;
 
 use super::ImplementationId;
 use super::Type;
@@ -40,14 +40,15 @@ impl Types {
     }
 
     /// Adds the implementation whose functions are `methods`, in its
-    /// interface's order.
-    pub fn add_implementation(&mut self, methods: Box<[DefId]>) -> ImplementationId {
+    /// interface's order: a generic type's copy's are copies too
+    /// (`fn Box<T>::name`).
+    pub fn add_implementation(&mut self, methods: Box<[DeclarationCopy]>) -> ImplementationId {
         self.implementations.push(methods);
         ImplementationId::from_index(self.implementations.len() - 1)
     }
 
     /// The functions of the implementation `id`, in its interface's order.
-    pub fn implementation(&self, id: ImplementationId) -> &[DefId] {
+    pub fn implementation(&self, id: ImplementationId) -> &[DeclarationCopy] {
         &self.implementations[id.index()]
     }
 }

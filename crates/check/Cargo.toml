@@ -20,6 +20,7 @@ literal.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
+project.workspace = true
 llvm.workspace = true
 parser.workspace = true
 runtime_abi.workspace = true

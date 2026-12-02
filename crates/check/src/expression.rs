@@ -12,6 +12,8 @@ use diagnostics::Code;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
 use model::constant::Value;
+use model::semantic_types::CheckedConstant;
+use model::semantic_types::Constant;
 use model::semantic_types::Conversion;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
@@ -21,9 +23,26 @@ use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
 
-use crate::builder::ThirBuilder;
+use crate::base::builder;
+use crate::conformance::Conformance;
 
-impl ThirBuilder<'_, '_> {
+/// The value of a constant as an expression: each copy's, when only its
+/// type is known.
+pub(crate) fn constant_expr(constant: Option<CheckedConstant>) -> Expr {
+    match constant {
+        Some(CheckedConstant::Known(Constant { ty, value })) => Expr {
+            ty,
+            kind: ExprKind::Constant(value),
+        },
+        Some(CheckedConstant::PerCopy(ty)) => Expr {
+            ty,
+            kind: ExprKind::Undecided,
+        },
+        None => Expr::INVALID,
+    }
+}
+
+impl builder::ThirBuilder<'_, '_> {
     /// `expression` (`check_expr`), added to the body.
     pub(crate) fn add_expr(
         &mut self,
@@ -134,57 +153,70 @@ impl ThirBuilder<'_, '_> {
             },
             Conversion::Undecided => ExprKind::Convert(self.body.add(expr, span)),
             Conversion::Reborrow => return Some(self.reborrow(expr, span, to)),
-            Conversion::ToInterface if let Type::Interface { .. } = self.checker.types[to] => {
-                return Some(self.owned_interface(expr, span, to));
-            }
-            Conversion::ToInterface => {
-                let types = &self.checker.types;
-                let (
-                    &Type::Reference {
-                        mutable: from_mutable,
-                        target,
-                    },
-                    &Type::InterfaceReference { mutable, interface },
-                ) = (&types[expr.ty], &types[to])
-                else {
-                    unreachable!("a reference converts to an interface reference")
-                };
-                let Some(implementation) = self.checker.implementation(target, interface, span)
-                else {
-                    return Some(Expr::INVALID); // reported
-                };
-                // A `&mut T` made a `&I` is lent as `&T`, so it can be lent twice.
-                let reference = if from_mutable && !mutable {
-                    let shared = self.checker.types.intern(Type::Reference {
-                        mutable: false,
-                        target,
-                    });
-                    let expr = self.reborrow(expr, span, shared);
-                    self.body.add(expr, span)
-                } else {
-                    let reference = self.body.add(expr, span);
-                    self.reborrow_in_place(reference);
-                    reference
-                };
-                ExprKind::ToInterface {
-                    reference,
-                    implementation,
-                }
-            }
+            Conversion::ToInterface => return Some(self.interface_conversion(expr, span, to)),
             Conversion::Never => return None,
         };
         Some(Expr { ty: to, kind })
     }
 
-    /// The struct `expr`, written at `span`, as the owned interface `to`:
-    /// moved into a hidden variable, which the interface views as a `&mut`
-    /// reference would, so it lives as long as that variable (a `let` or an
-    /// assignment keeps it as long as the variable it sets).
-    fn owned_interface(&mut self, expr: Expr, span: Span, to: TypeId) -> Expr {
-        let target = expr.ty;
-        let Some(implementation) = self.checker.implementation(target, to, span) else {
-            return Expr::INVALID; // reported
+    /// Check conformance for either interface conversion. An own check has
+    /// no method table when it only checked signatures, and is not lowered.
+    fn interface_conversion(&mut self, expr: Expr, span: Span, to: TypeId) -> Expr {
+        let types = &self.checker.types;
+        let (target, interface, share_mutable) = match (&types[expr.ty], &types[to]) {
+            (_, Type::Interface { .. }) => (expr.ty, to, false),
+            (
+                &Type::Reference {
+                    mutable: from_mutable,
+                    target,
+                },
+                &Type::InterfaceReference { mutable, interface },
+            ) => (target, interface, from_mutable && !mutable),
+            _ => unreachable!("a reference converts to an interface reference"),
         };
+        let implementation = match self.checker.interface_conformance(
+            target,
+            interface,
+            span,
+            self.defers_function_copies(),
+        ) {
+            None => return Expr::INVALID, // reported
+            Some(Conformance::SignatureOnly) => {
+                return Expr {
+                    ty: to,
+                    kind: ExprKind::Undecided,
+                };
+            }
+            Some(Conformance::Implemented(id)) => id,
+        };
+        let reference = if to == interface {
+            self.owned_interface_reference(expr, span)
+        } else if share_mutable {
+            // A `&mut T` made a `&I` is lent as `&T`, so it can be lent twice.
+            let shared = self.checker.types.intern(Type::Reference {
+                mutable: false,
+                target,
+            });
+            let expr = self.reborrow(expr, span, shared);
+            self.body.add(expr, span)
+        } else {
+            let reference = self.body.add(expr, span);
+            self.reborrow_in_place(reference);
+            reference
+        };
+        Expr {
+            ty: to,
+            kind: ExprKind::ToInterface {
+                reference,
+                implementation,
+            },
+        }
+    }
+
+    /// Move a struct into the hidden place an owned interface views through
+    /// a `&mut` reference. A binding or assignment can extend that place.
+    fn owned_interface_reference(&mut self, expr: Expr, span: Span) -> Id<Expr> {
+        let target = expr.ty;
         let variable = self.add_hidden_variable(target, true, span);
         let value = self.body.add(expr, span);
         let kind = ExprKind::Temporary {
@@ -201,11 +233,7 @@ impl ThirBuilder<'_, '_> {
             ty,
             kind: ExprKind::Borrow(stored),
         };
-        let kind = ExprKind::ToInterface {
-            reference: self.body.add(reference, span),
-            implementation,
-        };
-        Expr { ty: to, kind }
+        self.body.add(reference, span)
     }
 
     /// The THIR of `expression`, as a value of the type `ty`, or that
@@ -234,27 +262,29 @@ impl ThirBuilder<'_, '_> {
             let span = tree.exprs.span(expression);
             match tree.exprs[expression] {
                 ast::Expr::ArrayLiteral { ty, entries } => {
-                    crate::arrays::check_array_literal(self, ty, entries, span)
+                    crate::concepts::arrays::check_array_literal(self, ty, entries, span)
                 }
-                ast::Expr::CaseTest { .. } => crate::enums::check_case_test(self, span),
-                ast::Expr::Char { .. } => crate::chars::check_char_literal(self, span),
-                ast::Expr::OrElse { .. } => crate::optionals::check_or_else(self, span),
+                ast::Expr::CaseTest { .. } => crate::concepts::enums::check_case_test(self, span),
+                ast::Expr::Char { .. } => crate::concepts::chars::check_char_literal(self, span),
+                ast::Expr::OrElse { .. } => crate::concepts::optionals::check_or_else(self, span),
                 ast::Expr::Pipe { value, target } => {
-                    crate::pipes::check_pipe(self, value, target, span)
+                    crate::concepts::pipes::check_pipe(self, value, target, span)
                 }
                 ast::Expr::Print { newline, values } => {
-                    crate::printing::check_print(self, newline, values, span)
+                    crate::concepts::printing::check_print(self, newline, values, span)
                 }
                 ast::Expr::Range(written) => {
-                    crate::ranges::check_range(self, written, span, expected)
+                    crate::concepts::ranges::check_range(self, written, span, expected)
                 }
                 ast::Expr::RawAddress(place) => {
-                    crate::raw_pointers::check_raw_address(self, place, span)
+                    crate::concepts::raw_pointers::check_raw_address(self, place, span)
                 }
                 ast::Expr::StructLiteral { ty, fields } => {
-                    crate::structs::check_struct_literal(self, ty, fields, span, expected)
+                    crate::concepts::structs::check_struct_literal(self, ty, fields, span, expected)
                 }
-                ast::Expr::VariantLiteral { .. } => crate::enums::check_variant_literal(self, span),
+                ast::Expr::VariantLiteral { .. } => {
+                    crate::concepts::enums::check_variant_literal(self, span)
+                }
                 ast::Expr::Name => {
                     let symbol = self.resolve(span);
                     self.check_symbol_value(symbol, span)
@@ -287,7 +317,9 @@ impl ThirBuilder<'_, '_> {
                     Expr::INVALID
                 }
                 ast::Expr::Path(path) => {
-                    let symbol = self.checker.resolve_path(path);
+                    // A function as a value is refused, so a type's
+                    // arguments before it are not needed.
+                    let symbol = self.checker.resolve_path(path).map(|(symbol, _)| symbol);
                     self.check_symbol_value(symbol, span)
                 }
                 ast::Expr::Call {

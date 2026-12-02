@@ -32,7 +32,7 @@ fn Nest<T>(value: T) -> Box<Box<T>> {
 fn main() {
     // The type comes from where the value goes, or is written after `::`.
     let a: Box<i32> = .{ value = 1 };
-    let b = Box::<f64>.{ value = 2.5 };
+    let b = Box::<f64>::{ value = 2.5 };
     let nested: Box<Box<u8>> = .{ value = .{ value = 7 } };
     let pair: Pair<bool, i64> = .{ first = true, second = 9 };
     println(a.value, b.value, nested.value.value, pair.first, pair.second);

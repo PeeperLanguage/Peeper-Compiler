@@ -1,0 +1,16 @@
+//@ run
+//@ exit-code: 37
+
+struct Inner { value: i32 }
+struct Outer { prefix: i32, part: Inner }
+
+fn Make() -> Outer { return .{ prefix = 0, part = .{ value = 37 } }; }
+fn Take(x: Inner) -> i32 { return x.value; }
+
+fn main() -> i32 {
+    // Neither local belongs to the const expression's MIR.
+    let first = 0;
+    let second = 1;
+    const V = Take(Make().part);
+    return V;
+}

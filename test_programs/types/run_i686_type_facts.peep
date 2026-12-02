@@ -73,5 +73,5 @@ fn main() {
     Put(bool, true);
     Put(*Node, none);
     Put(rawptr, none);
-    Put(Node, Node.{ value = 1 });
+    Put(Node, Node::{ value = 1 });
 }

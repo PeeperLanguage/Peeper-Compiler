@@ -8,7 +8,7 @@ fn main() {
     //~ label: `q` is not set yet here
     let mut s: Point;
     if true {
-        s = Point.{ x = 1, y = 2 };
+        s = Point::{ x = 1, y = 2 };
     }
     s.x = 2; //~ error[T0039]: cannot set a field of `s` before `s` is set
     //~ label: `s` is not set on every path to here

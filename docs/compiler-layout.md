@@ -21,8 +21,9 @@ and inside a phase one list, one dispatch and one file per concept.
    `scripts/check.sh` fails on a source file no `mod` names, which Rust
    would skip without a word.
 3. **One file per concept, same name in every phase.** Pipes are
-   `parser/src/pipes.rs` and `check/src/pipes.rs`; to read how pipes
-   work, open those two files. The dispatch files share names too:
+   `parser/src/concepts/pipes.rs` and `check/src/concepts/pipes.rs`; to
+   read how pipes work, open those two files. A concept file uses its
+   phase's engine, never another concept file. The dispatch files share names too:
    `expression.rs` (with `expression/literals.rs`), `statement.rs` and
    `declaration.rs` in both.
 4. **Each fact about a type has one exhaustive function.** A question
@@ -58,10 +59,12 @@ syntax/tree         the `tree` crate. ast.rs: the list of nodes;
                     operators.rs: the precedence ladder
 syntax/parser       lib.rs engine; RULES (token → parse function, built once);
                     expression.rs, statement.rs, declaration.rs, types.rs:
-                    the rules; one file per concept (arrays.rs, pipes.rs, ...)
-check               lib.rs engine (Checker, scopes, reports); expression.rs,
-                    statement.rs, declaration.rs: the dispatch; one file
-                    per concept, as in the parser
+                    the rules; concepts/: one file per concept (arrays.rs,
+                    pipes.rs, ...)
+check               lib.rs the Checker; base/: what every part uses (scopes,
+                    type tables, reports); expression.rs, statement.rs,
+                    declaration.rs: the dispatch; concepts/: one file per
+                    concept, as in the parser
 model               the data between phases: semantic_types (list, table,
                     facts), thir, mir, layout (size, alignment, how a value
                     is held), machine, constant, program.

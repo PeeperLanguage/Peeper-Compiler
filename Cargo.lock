@@ -49,11 +49,13 @@ version = "0.3.1"
 dependencies = [
  "compile",
  "diagnostics",
+ "editor",
  "eval",
  "lexer",
  "model",
  "project",
  "serde_json",
+ "source",
  "test_programs",
 ]
 
@@ -87,6 +89,7 @@ dependencies = [
  "lower",
  "model",
  "parser",
+ "project",
  "runtime_abi",
  "rustc-hash",
  "source",
@@ -107,6 +110,7 @@ dependencies = [
  "project",
  "runtime_abi",
  "source",
+ "test_programs",
  "tree",
 ]
 
@@ -189,6 +193,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "editor"
+version = "0.3.1"
+dependencies = [
+ "arena",
+ "check",
+ "diagnostics",
+ "lexer",
+ "model",
+ "project",
+ "source",
+ "token",
+ "tree",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -240,6 +259,7 @@ dependencies = [
  "arena",
  "diagnostics",
  "model",
+ "rustc-hash",
  "source",
 ]
 
@@ -457,6 +477,7 @@ dependencies = [
  "arena",
  "compile",
  "diagnostics",
+ "editor",
  "lexer",
  "lsp-server",
  "lsp-types",
@@ -465,6 +486,7 @@ dependencies = [
  "serde_json",
  "source",
  "test_programs",
+ "token",
  "tree",
 ]
 
@@ -589,11 +611,13 @@ dependencies = [
 name = "project"
 version = "0.3.1"
 dependencies = [
+ "arena",
  "diagnostics",
  "literal",
  "model",
  "parser",
  "source",
+ "test_programs",
  "toml_edit",
  "tree",
 ]

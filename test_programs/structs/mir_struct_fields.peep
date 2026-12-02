@@ -14,8 +14,8 @@ struct Segment {
 }
 
 fn main() {
-    let p = Point.{ y = 2, x = 1 };
-    let s = Segment.{ start = p, end = .{ x = 3, y = 4 } };
+    let p = Point::{ y = 2, x = 1 };
+    let s = Segment::{ start = p, end = .{ x = 3, y = 4 } };
     let x = s.end.x;
-    let y = Point.{ x = 5, y = 6 }.y;
+    let y = Point::{ x = 5, y = 6 }.y;
 }

@@ -1,0 +1,65 @@
+//@ run
+//@ target: i686-linux
+
+// Functions of a generic type: `fn Box<T>::name` names the type's
+// parameters, and each call makes the copy the receiver's type gives, or
+// the type written before the function: `Box::<u8>::new(7)`.
+
+struct Box<T> { value: T }
+
+struct Pair<A, B> { first: A, second: B }
+
+iface Show {
+    fn show(&self) -> i32,
+}
+
+fn Box<T>::get(&self) -> &T in self {
+    return &self.value;
+}
+
+fn Box<T>::set(&mut self, value: T) {
+    self.value = value;
+}
+
+fn Box<T>::new(value: T) -> Box<T> {
+    return .{ value = value };
+}
+
+fn Box<T>::joined<U>(&self, other: U) -> Pair<T, U> {
+    return .{ first = self.value, second = other };
+}
+
+fn Pair<A, B>::swapped(self) -> Pair<B, A> {
+    return .{ first = self.second, second = self.first };
+}
+
+fn Box<T>::show(&self) -> i32 {
+    return 2;
+}
+
+fn Box<T>::tag() -> i32 {
+    return 9;
+}
+
+fn print_shown(s: &Show) {
+    println(s.show());
+}
+
+fn main() {
+    let mut b = Box::new(20);
+    b.set(21);
+    println(b.get().*);
+    let f = Box::<f64>::{ value = 1.5 };
+    println(f.get().*);
+    println(Box::get(&b).*);
+    let p = b.joined(true);
+    let s = p.swapped();
+    println(s.first, s.second);
+    let q = f.joined(7 as u8);
+    println(q.second);
+    print_shown(&b);
+    print_shown(&f);
+    let small = Box::<u8>::new(255);
+    println(small.get().*);
+    println(Box::<bool>::tag());
+}

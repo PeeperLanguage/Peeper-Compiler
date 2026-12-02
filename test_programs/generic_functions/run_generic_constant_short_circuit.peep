@@ -1,0 +1,23 @@
+//@ run
+//@ exit-code: 37
+
+fn Wide(bytes: usize) -> bool { return bytes > 1; }
+
+fn Skip<T>(given: bool) -> bool {
+    // Even in a copy, the condition is a call the interpreter must run.
+    const And = Wide(size_of(T)) && given;
+    const Or = !Wide(size_of(T)) || given;
+    return !And && Or;
+}
+
+fn SkipNested(const RUN: bool, given: bool) -> bool {
+    const Nested = false || (RUN && given);
+    return !Nested;
+}
+
+fn main() -> i32 {
+    if Skip::<u8>(true) && SkipNested(false, true) {
+        return 37;
+    }
+    return 1;
+}

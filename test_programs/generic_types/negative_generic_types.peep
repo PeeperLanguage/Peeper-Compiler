@@ -30,7 +30,7 @@ struct Wrong<T> {
     other: Missing, //~ error[T0002]: unknown type `Missing`
 }
 
-fn Box::Get(&self) -> T { //~ error[T0043]: functions of generic types are not supported yet
+fn Box::Get(&self) -> T { //~ error[T0006]: `Box` takes 1 type argument, but 0 were given
     return self.value;
 }
 
@@ -54,14 +54,14 @@ fn Take<T>(b: Box<T>) -> T {
 // wrong whatever `T` is, is reported once, with no call.
 fn Sum<T>(items: T) -> i32 {
     let mut sum = 0;
-    for item in items { //~ error[T0043]: `for` over values other than ranges, arrays and slices are not supported yet
+    for item in items { //~ error[T0043]: `for` over values other than ranges, arrays and slices are not supported
         sum = sum + item;
     }
     return sum;
 }
 
 fn Make<T>() -> T {
-    let made: T = .{ x = 7 }; //~ error[P0007]: this struct literal needs its type: write it before `.{`
+    let made: T = .{ x = 7 }; //~ error[P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
     return made;
 }
 
@@ -74,7 +74,7 @@ fn Backward<T>(items: &T) {
 }
 
 fn main() {
-    Sum(Plain.{ x = 1 }); //~ label: in `Sum<Plain>`, the copy made here
+    Sum(Plain::{ x = 1 }); //~ label: in `Sum<Plain>`, the copy made here
     Make::<i32>(); //~ label: in `Make<i32>`, the copy made here
     First(true); //~ label: in `First<bool>`, the copy made here
     let b: Box<i32> = .{ value = true }; //~ error[T0001]: mismatched types: expected `i32`, found `bool`

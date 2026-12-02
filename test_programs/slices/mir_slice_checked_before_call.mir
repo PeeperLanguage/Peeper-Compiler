@@ -1,0 +1,22 @@
+fn Two:
+  bb0:
+    return 2
+  bb1:
+    fall off at `}`
+fn Pick:
+  bb0:
+    %0 = borrow 16 rows.0 as reference
+    %1 = load i64 rows.0[+8]
+    %2 = ule i64 %1, 1
+    check %2, "index out of bounds of the slice"
+    %4 = call Two()
+    %5 = load i64 rows.0[*, 1 * 16, +8]
+    %6 = ule i64 %5, %4
+    check %6, "index out of bounds of the slice"
+    hold %0
+    %9 = load i32 rows.0[*, 1 * 16, *, %4 * 4]
+    dead rows.0
+    return %9
+  bb1:
+    dead rows.0
+    fall off at `}`

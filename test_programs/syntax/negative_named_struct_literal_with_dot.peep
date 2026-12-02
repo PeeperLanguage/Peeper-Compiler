@@ -1,0 +1,6 @@
+struct Point { x: i32 }
+
+fn main() {
+    let current = Point::{ x = 1 };
+    let old = Point.{ x = 1 }; //~ error[P0002]: expected `identifier`, found `{`
+}

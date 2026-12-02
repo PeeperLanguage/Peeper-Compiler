@@ -1,0 +1,23 @@
+[package]
+name = "editor"
+description = "What an editor asks of a check, for the language server and the web page: hover and go to definition"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+arena.workspace = true
+check.workspace = true
+lexer.workspace = true
+model.workspace = true
+source.workspace = true
+token.workspace = true
+tree.workspace = true
+
+[dev-dependencies]
+diagnostics.workspace = true
+project.workspace = true
+
+[lints]
+workspace = true

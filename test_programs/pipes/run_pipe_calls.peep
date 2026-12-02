@@ -24,7 +24,7 @@ fn main() {
     println(3 |> double());
     println(3 |> add(4) |> double());
     println(1 + 2 |> double());
-    let mut counter = Counter.{ total = 0 };
+    let mut counter = Counter::{ total = 0 };
     5 |> counter.add();
     2 |> double() |> counter.add();
     println(counter.total);

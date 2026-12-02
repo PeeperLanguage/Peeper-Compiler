@@ -3,30 +3,34 @@
 
 use std::ops::Range;
 
+use arena::Id;
 use model::mir::Operand;
 use model::mir::PlaceRef;
 use model::mir::Root;
+use model::mir::Slot;
 use model::mir::Step;
 
-use crate::loans::Holders;
+use crate::loans::holders::Holders;
 
 /// Whether the steps name their bytes exactly up to the first `Through`:
 /// each index is known while compiling.
 pub(super) fn known_until_through(steps: &[Step]) -> bool {
-    (steps.iter().take_while(|&&step| step != Step::Through)).all(|step| match step {
+    (steps.iter().take_while(|step| !step.is_through())).all(|step| match step {
         Step::Index { index, .. } => matches!(index, Operand::Constant { .. }),
-        Step::Offset(_) | Step::Through => true,
+        Step::Offset(_) | Step::Through { .. } => true,
     })
 }
 
-/// Whether `place` names its holders one by one, so a write gives each a
-/// new value and a read copies each: it is in a slot's own storage, and
-/// each index is known while compiling. An index known only when the
-/// program runs may be any element.
-pub(super) fn names_exactly(place: PlaceRef) -> bool {
-    matches!(place.root, Root::Slot(_))
-        && !place.steps.contains(&Step::Through)
-        && known_until_through(place.steps)
+/// The slot of `place` when the place names its holders one by one, so a
+/// write gives each a new value and a read copies each: it is in the
+/// slot's own storage, and each index is known while compiling. An index
+/// known only when the program runs may be any element.
+pub(super) fn exactly_named_slot(place: PlaceRef) -> Option<Id<Slot>> {
+    let Root::Slot(slot) = place.root else {
+        return None;
+    };
+    let exact = !place.steps.iter().any(Step::is_through) && known_until_through(place.steps);
+    exact.then_some(slot)
 }
 
 /// The bytes a place covers at one level: `count` runs of `width` bytes,
@@ -114,7 +118,7 @@ impl<'b> Holders<'b> {
             let mut to_the_end = false; // a second index the program picks
             for &step in steps.by_ref() {
                 match step {
-                    Step::Through => {
+                    Step::Through { .. } => {
                         if !to_the_end {
                             bytes.width = pointer_bytes;
                         }

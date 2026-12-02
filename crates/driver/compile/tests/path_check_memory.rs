@@ -36,7 +36,11 @@ fn compile_growth_kb(text: String) -> u64 {
     };
     std::fs::write("/proc/self/clear_refs", "5").unwrap(); // resets `VmHWM`
     let before = status_kb("VmRSS:");
-    let program = project::load(&project, &HashMap::from([(main, text)]));
+    let program = project::load(
+        &project,
+        &HashMap::from([(main, text)]),
+        project::Load::Fresh,
+    );
     assert!(program.checkable);
     let target = model::machine::Machine::named("x86_64-linux").unwrap();
     let results = compile::run(
@@ -66,7 +70,7 @@ fn main() {
             text,
             "    let mut a{group} = {group};
     let b{group} = 1;
-    let h{group} = Holder.{{ value = &a{group}, other = &b{group} }};
+    let h{group} = Holder::{{ value = &a{group}, other = &b{group} }};
     total = total + use_it(&h{group});
     if total > 1000 {{ total = 0; }}
     a{group} = 2;

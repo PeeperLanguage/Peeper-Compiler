@@ -29,7 +29,7 @@ fn SharedAllowsReads() -> i32 {
 
 // Fields are borrowed apart from each other.
 fn OtherField() -> i32 {
-    let mut pair = Pair.{ left = 1, right = 2 };
+    let mut pair = Pair::{ left = 1, right = 2 };
     let left = &mut pair.left;
     pair.right = 7;
     left.* = 3;
@@ -165,10 +165,10 @@ fn apply(edit: Edit, value: i32) {}
 // A `&mut` passed in memory, as an interface reference or in a struct,
 // takes hold only when the call starts, as one passed alone does.
 fn ArgumentsInMemoryRead() {
-    let mut square = Square.{ side = 1 };
+    let mut square = Square::{ side = 1 };
     resize(&mut square, measure(&square));
     let mut x = 1;
-    apply(Edit.{ target = &mut x }, read(&x));
+    apply(Edit::{ target = &mut x }, read(&x));
 }
 
 // A spread of known length puts each part in its own element.

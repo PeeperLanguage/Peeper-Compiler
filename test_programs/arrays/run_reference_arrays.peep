@@ -43,8 +43,8 @@ fn first_of(view: &&[]i32) -> i32 {
 }
 
 fn Shapes() {
-    let square = Square.{ side = 2.0 };
-    let circle = Circle.{ radius = 1.0 };
+    let square = Square::{ side = 2.0 };
+    let circle = Circle::{ radius = 1.0 };
     let shapes = [2]&Shape{ &square, &circle };
     println(total(&shapes), shapes[1].Area());
 }
@@ -81,7 +81,7 @@ fn Pairs() {
     let mut a = 1;
     let b = 2;
     let c = 3;
-    let mut pairs = [2]Pair{ Pair.{ first = &c, second = &b }, Pair.{ first = &b, second = &a } };
+    let mut pairs = [2]Pair{ Pair::{ first = &c, second = &b }, Pair::{ first = &b, second = &a } };
     pairs[1].second = &c;
     a = 4;
     let all: &[]Pair = &pairs;

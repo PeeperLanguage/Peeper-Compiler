@@ -19,6 +19,15 @@ fn Entry();
 #[extern("llvm.trap")] //~ error[P0005]: write `#[extern("name")]` once, with the C function's name
 fn Trap(n: i32) -> i32;
 
+// A second `extern` is the error; a malformed first one is, before it.
+#[extern("puts")]
+#[extern("putchar")] //~ error[P0005]: write `#[extern("name")]` once, with the C function's name
+fn Twice(code: i32) -> i32;
+
+#[extern(7)] //~ error[P0005]: write `#[extern("name")]` once, with the C function's name
+#[extern("putchar")]
+fn Both(code: i32) -> i32;
+
 #[extern("limit")] //~ error[P0005]: `extern` names a C function, so only a function has it
 const Limit: i32 = 1;
 

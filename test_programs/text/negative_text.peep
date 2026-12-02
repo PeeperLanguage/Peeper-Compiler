@@ -1,7 +1,7 @@
-// What a `&str` cannot do yet: compare, index, add, pass to C, or stand in
-// for a `&cstr` or a `&[]u8`; and owned `string` text does not exist yet.
+// What a `&str` cannot do: compare, index, add, pass to C, or stand in
+// for a `&cstr` or a `&[]u8`; and no type is named `string`.
 #[extern("puts")]
-fn puts(text: &str) -> i32; //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported yet
+fn puts(text: &str) -> i32; //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
 
 fn main() {
     let s = "ab";
@@ -12,5 +12,5 @@ fn main() {
     let c_text: &cstr = "x"; //~ error[T0001]: mismatched types: expected `&cstr`, found `&str`
     let viewed: &str = c"x"; //~ error[T0001]: mismatched types: expected `&str`, found `&cstr`
     let bytes: &[]u8 = s; //~ error[T0001]: mismatched types: expected `&[]u8`, found `&str`
-    let owned: string = "x"; //~ error[T0043]: string types are not supported yet
+    let owned: string = "x"; //~ error[T0002]: unknown type `string`
 }

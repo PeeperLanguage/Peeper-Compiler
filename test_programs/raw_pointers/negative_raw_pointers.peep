@@ -24,12 +24,12 @@ fn none_number() { let x: i32 = none; } //~ error[T0001]: mismatched types: expe
 fn untyped_none() { let p = none; } //~ error[P0007]: `none` needs its type from where it is used: write `let p: *T = none`
 
 // No loan follows a reference behind a raw pointer.
-fn reference_target(r: &i32) { let mut s = r; let p = @s; } //~ error[T0043]: raw pointers to references are not supported yet
+fn reference_target(r: &i32) { let mut s = r; let p = @s; } //~ error[T0043]: raw pointers to references are not supported
 
 // Nor a slice, taken or written.
-fn slice_target(s: &[]i32) { let mut t = s; let p = @t; } //~ error[T0043]: raw pointers to slices are not supported yet
+fn slice_target(s: &[]i32) { let mut t = s; let p = @t; } //~ error[T0043]: raw pointers to slices are not supported
 
-fn slice_pointer(p: *&[]i32) {} //~ error[T0043]: raw pointers to slices are not supported yet
+fn slice_pointer(p: *&[]i32) {} //~ error[T0043]: raw pointers to slices are not supported
 
 // `@x` can write `x`, so no reference to it may be in use then.
 fn while_lent(r: &mut [3]i32) {
@@ -47,13 +47,13 @@ fn while_shared() -> i32 {
 }
 
 fn escape() -> *i32 {
-    let mut local = 1; //~ label: `local` is gone once the function returns
-    return @local; //~ error[T0036]: cannot return pointer to local storage
+    let mut local = 1; //~ label: declared here
+    return @local; //~ error[T0036]: returns a pointer to `local`, which is gone once the function returns
 }
 
 fn untyped_escape() -> rawptr {
-    let mut kept = 1; //~ label: `kept` is gone once the function returns
-    return @kept; //~ error[T0036]: cannot return pointer to local storage
+    let mut kept = 1; //~ label: declared here
+    return @kept; //~ error[T0036]: returns a pointer to `kept`, which is gone once the function returns
 }
 
 fn main() {}

@@ -9,8 +9,11 @@ use std::fmt::Write;
 use crate::Callee;
 use crate::DeclarationCopy;
 use crate::DefId;
-use crate::ModuleId;
+use crate::constant::MAX_AGGREGATE_DEPTH;
 use crate::constant::Value;
+use crate::entries::EntryKind;
+use crate::program;
+use crate::program::ImportId;
 use crate::semantic_types::CheckedConstant;
 use crate::semantic_types::ImplementationId;
 use crate::semantic_types::Naming;
@@ -49,9 +52,9 @@ pub struct Body {
     /// a block comes before the blocks inside it.
     pub blocks: Arena<Block>,
     pub variables: Arena<Variable>, // with the span of each name
-    /// Each `const` of the body, as its check knows it, with the span of its
-    /// name; `None` when its value had an error. Uses of it are folded.
-    pub constants: Arena<Option<CheckedConstant>>,
+    /// Each `const` of the body, with the span of its name. Uses of it are
+    /// folded.
+    pub constants: Arena<LocalConstant>,
     pub children: Children,
     /// Checking it reported an error, or it holds an invalid expression
     /// whose error another body's check reported: later phases would only
@@ -71,8 +74,8 @@ pub struct Children {
 /// module's scope holds the declared ones but `Local`; a body adds its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Symbol {
-    /// An imported module.
-    Module(ModuleId),
+    /// An imported module, by the import that declares the name.
+    Module(ImportId),
     /// A function or method.
     Function(DefId),
     /// A `const` declared at module scope. One declared in a body is
@@ -86,9 +89,23 @@ pub enum Symbol {
     Builtin(TypeId),
     /// A type parameter, `<T>` or `const T: type`, of the function being
     /// checked: the type its copy is given, invalid in the function's own
-    /// check, and its name where declared. It hides a built-in type of its
-    /// name.
+    /// check, and its name where declared. No type's name is one
+    /// (`Checker::report_type_named_parameters`).
     TypeArgument { ty: TypeId, declared: Span },
+}
+
+impl Symbol {
+    /// What the declaration `definition` of `modules` stands for by its name.
+    pub fn declared(modules: &[program::Module], definition: DefId) -> Symbol {
+        match program::entry(modules, definition).kind {
+            EntryKind::Function(_) => Symbol::Function(definition),
+            EntryKind::Constant => Symbol::Constant(definition),
+            EntryKind::Struct { .. }
+            | EntryKind::Interface { .. }
+            | EntryKind::Enum
+            | EntryKind::Alias => Symbol::Type(definition),
+        }
+    }
 }
 
 /// A name declared in a body, by its kind: checked in place with the
@@ -98,7 +115,7 @@ pub enum Local {
     /// A parameter or `let`: it holds a value at run time.
     Variable(Id<Variable>),
     /// A `const`, folded where it is used.
-    Constant(Id<Option<CheckedConstant>>),
+    Constant(Id<LocalConstant>),
 }
 
 /// What the checker found about the text at `span` of a module. Recorded
@@ -116,12 +133,23 @@ pub enum FactKind {
     Name(Symbol),
     /// A number or string literal: the type it got.
     Literal(TypeId),
+    /// A qualified path's explicit owner, including its type arguments.
+    PathType(TypeId),
     /// The name of a function with type or `const` parameters, where it is
     /// called: the copy the call made, and that copy's function type.
     Copy {
         function: DeclarationCopy,
         ty: TypeId,
     },
+    /// A field of a struct or a method of an interface, where it is
+    /// declared or used: the type declaration `owner`, and its place among
+    /// the fields or methods.
+    Member { owner: DefId, place: u32 },
+    /// A parameter that is not `const`, where it is declared, with or
+    /// without a body: its type in the function's signature, invalid after
+    /// an error, and whether it is written `mut`. A body's uses of it name
+    /// the variable the body makes for it (`Symbol::Local`).
+    Parameter { ty: TypeId, mutable: bool },
 }
 
 /// A parameter or a `let` binding, or one the checker makes.
@@ -135,10 +163,25 @@ pub struct Variable {
     /// The block it is declared in, whose end ends its name's scope; the
     /// function's block for a parameter.
     pub scope: Id<Block>,
+    /// Where its name starts to be visible: the end of the statement that
+    /// declares it, or its block's start for a parameter or a loop's
+    /// variable. `None` for a name that is never visible: one the scope
+    /// refused, one of a statement cut short, or none at all (`hidden`).
+    pub visible_from: Option<u32>,
     /// Made by the checker, with no name: its span is the code it was made
     /// for (a `for` loop's array or counter, a temporary's value), not a
     /// name.
     pub hidden: bool,
+}
+
+/// A `const` statement or a `const` parameter of a body.
+pub struct LocalConstant {
+    /// As the check knows it; `None` when its value had an error.
+    pub value: Option<CheckedConstant>,
+    /// As a variable's (`Variable::scope`).
+    pub scope: Id<Block>,
+    /// As a variable's (`Variable::visible_from`).
+    pub visible_from: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -228,8 +271,8 @@ pub enum ExprKind {
     /// `@place`: the place's address as a raw pointer, which no loan
     /// follows; the place is as a `Borrow`'s.
     Address(Id<Expr>),
-    /// The reference to a struct as the interface reference `ty`, with the
-    /// struct's functions that are the interface's methods.
+    /// The reference to a value as the interface reference `ty`, with its
+    /// type's functions that are the interface's methods.
     ToInterface {
         reference: Id<Expr>,
         implementation: ImplementationId,
@@ -296,10 +339,10 @@ pub enum Stmt {
         variable: Id<Variable>,
         value: Option<Id<Expr>>,
     },
-    /// `target = value`; the target is a place: a `Variable`, a
-    /// `Dereference`, or a `Field` or `Index` of a place.
+    /// Assignment to a place. With `op`, read the place after evaluating `value`.
     Assign {
         target: Id<Expr>,
+        op: Option<BinaryOp>,
         value: Id<Expr>,
     },
     Expression(Id<Expr>),
@@ -373,6 +416,42 @@ impl Body {
         T::arena(self).push(node, span)
     }
 
+    /// A known value or a field/index read from one, without computing a place.
+    /// A temporary, dereference or runtime index needs ordinary lowering.
+    pub fn constant_value<'a>(&'a self, kind: &'a ExprKind, types: &Types) -> Option<&'a Value> {
+        fn project<'a>(
+            body: &'a Body,
+            kind: &'a ExprKind,
+            types: &Types,
+            depth: usize,
+        ) -> Option<&'a Value> {
+            let (base, index) = match kind {
+                ExprKind::Constant(value) => return Some(value),
+                ExprKind::Field { value, index } => (*value, *index as usize),
+                ExprKind::Index { array, index } => {
+                    let Expr { ty, kind } = &body.exprs[*index];
+                    let (ExprKind::Constant(Value::Integer(value)), Type::Integer(integer)) =
+                        (kind, &types[*ty])
+                    else {
+                        return None;
+                    };
+                    let index = bigint::to_u64(integer.bits, integer.signed, value)?;
+                    (*array, usize::try_from(index).ok()?)
+                }
+                _ => return None,
+            };
+            let Value::Aggregate(parts) =
+                project(body, &body.exprs[base].kind, types, depth.checked_sub(1)?)?
+            else {
+                return None;
+            };
+            parts.get(index)
+        }
+
+        // A longer place cannot be read entirely from a constant payload.
+        project(self, kind, types, MAX_AGGREGATE_DEPTH)
+    }
+
     /// Whether computing `expression` calls a function, which could change
     /// a value read before it; a block's statements are not looked into,
     /// so it counts as one that does.
@@ -397,25 +476,54 @@ impl Body {
         }
     }
 
-    /// The first variable with a name that `kind` reads, going through its
-    /// parts and not `exprs`, which also holds what folding left behind: the
-    /// `array` of an array's `.len`, the right side of `false && right`.
-    pub fn first_named_variable(&self, kind: &ExprKind) -> Option<Id<Variable>> {
-        if let ExprKind::Variable(variable) = *kind
-            && !self.variables[variable].hidden
-        {
-            return Some(variable);
+    /// The captures and temporaries reachable from a checked const expression,
+    /// each sorted and deduplicated. An open check can exclude conditional
+    /// operands; lowering needs both branches. Arena order cannot identify
+    /// the slots: checking other arguments can allocate slots in between.
+    pub fn expression_variables(
+        &self,
+        kind: &ExprKind,
+        include_conditional: bool,
+    ) -> (Vec<Id<Variable>>, Vec<Id<Variable>>) {
+        let mut pending = Vec::new();
+        let mut captures = Vec::new();
+        let mut temporaries = Vec::new();
+        let mut kind = kind;
+        loop {
+            match *kind {
+                ExprKind::Variable(variable) => captures.push(variable),
+                ExprKind::Temporary { variable, .. } => temporaries.push(variable),
+                _ => {}
+            }
+            // Const checking has already folded a known left operand that
+            // skips the right. A surviving known left requires the right.
+            if !include_conditional
+                && let ExprKind::Binary {
+                    op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
+                    left,
+                    ..
+                } = *kind
+                && !matches!(self.exprs[left].kind, ExprKind::Constant(Value::Bool(_)))
+            {
+                pending.push(left);
+            } else {
+                self.any_part(kind, |part| {
+                    pending.push(part);
+                    false
+                });
+            }
+            let Some(next) = pending.pop() else { break };
+            kind = &self.exprs[next].kind;
         }
-        let mut found = None;
-        self.any_part(kind, |part| {
-            found = self.first_named_variable(&self.exprs[part].kind);
-            found.is_some()
-        });
-        found
+        temporaries.sort_unstable();
+        temporaries.dedup();
+        captures.sort_unstable();
+        captures.dedup();
+        captures.retain(|id| temporaries.binary_search(id).is_err());
+        (captures, temporaries)
     }
 
-    /// Whether `kind` or a part of it, going through its parts as
-    /// `first_named_variable` does, is one each copy computes
+    /// Whether `kind` or a part of it is one each copy computes
     /// (`ExprKind::Undecided`), as `size_of(T) + 1` in a generic body.
     pub fn holds_undecided(&self, kind: &ExprKind) -> bool {
         matches!(kind, ExprKind::Undecided)
@@ -546,9 +654,13 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                     self.write_expr(value);
                 }
             }
-            Stmt::Assign { target, value } => {
+            Stmt::Assign { target, op, value } => {
                 self.write_expr(target);
-                self.out.push_str(" = ");
+                self.out.push(' ');
+                if let Some(op) = op {
+                    self.out.push_str(op.symbol());
+                }
+                self.out.push_str("= ");
                 self.write_expr(value);
             }
             Stmt::Expression(value) => match self.body.exprs[value].kind {
@@ -748,11 +860,9 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.out.push_str("interface(");
                 self.write_expr(*reference);
                 for &method in self.types.implementation(*implementation) {
-                    _ = write!(
-                        self.out,
-                        ", {}",
-                        (self.name_of)(Naming::Declaration(method))
-                    );
+                    let name = (self.name_of)(Naming::Declaration(method.definition)).to_string();
+                    let copy = self.types.copy_text(name, method.arguments, self.name_of);
+                    _ = write!(self.out, ", {copy}");
                 }
                 _ = write!(self.out, "):{}", self.types.text(*ty, self.name_of));
             }
@@ -804,6 +914,50 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
             }
             ExprKind::Undecided => self.out.push_str("undecided"),
             ExprKind::Invalid => self.out.push_str("invalid"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_const_slot_walk_distinguishes_conditional_and_required_operands() {
+        let mut body = Body::default();
+        let span = Span::at(0);
+        let capture = body.add(
+            Variable {
+                ty: TypeId::BOOL,
+                mutable: false,
+                initialized: true,
+                scope: Id::from_index(0),
+                visible_from: None,
+                hidden: false,
+            },
+            span,
+        );
+        let left = body.add(
+            Expr {
+                ty: TypeId::BOOL,
+                kind: ExprKind::Undecided,
+            },
+            span,
+        );
+        let right = body.add(
+            Expr {
+                ty: TypeId::BOOL,
+                kind: ExprKind::Variable(capture),
+            },
+            span,
+        );
+        for (op, continues) in [(BinaryOp::LogicalAnd, true), (BinaryOp::LogicalOr, false)] {
+            let kind = ExprKind::Binary { op, left, right };
+            body.exprs[left].kind = ExprKind::Undecided;
+            assert!(body.expression_variables(&kind, false).0.is_empty());
+            assert_eq!(body.expression_variables(&kind, true).0, [capture]);
+            body.exprs[left].kind = ExprKind::Constant(Value::Bool(continues));
+            assert_eq!(body.expression_variables(&kind, false).0, [capture]);
         }
     }
 }

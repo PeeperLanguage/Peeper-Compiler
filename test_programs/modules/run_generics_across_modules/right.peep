@@ -1,0 +1,15 @@
+// Makes the same copies as `left`, each in its own module.
+import "run_generics_across_modules:boxes";
+
+fn Right() -> i32 {
+    // Made first, so this module numbers its copies otherwise than `left`.
+    let flag = boxes::Wrap(true);
+    println("flag:", flag.Get().*);
+    let b = boxes::Wrap(30000);
+    boxes::Print(&b);
+    return b.Get().*;
+}
+
+fn Made() -> boxes::Ints {
+    return boxes::Wrap(400000);
+}

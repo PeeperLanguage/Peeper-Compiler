@@ -1,0 +1,627 @@
+//! What an editor asks of a program, answered the same way for the language
+//! server and for the web page: what hover shows at a place, where the name
+//! there is declared, and which names may be written there. Each answer
+//! checks the declaration at the place, recording what each of its names
+//! stands for, and reads that check; what
+//! else it needs, such as another module's constant, the checker works out
+//! when asked. Each driver gives the programs that hold the file asked about
+//! and turns the answer into its own format.
+
+mod completion;
+mod markdown;
+#[cfg(test)]
+mod tests;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use arena::Id;
+use check::Checker;
+use model::ConstArguments;
+use model::DeclarationCopy;
+use model::DefId;
+use model::ModuleId;
+use model::machine::Machine;
+use model::program::ImportId;
+use model::program::Module;
+use model::program::Program;
+use model::semantic_types;
+use model::thir;
+use source::SourceFile;
+use source::Span;
+use token::TokenKind;
+use tree::ast;
+
+/// What hover shows at the 1-based `line` and UTF-16 `column` of `file`, in
+/// Markdown, from a check of the declaration there in each of `programs`
+/// that holds the file, in that order, for `target`: what the keyword,
+/// operator or literal there is, else what the name there stands for
+/// (`name_at`).
+pub fn hover(
+    programs: &[&Program],
+    file: &Path,
+    line: usize,
+    column: usize,
+    target: &'static Machine,
+) -> Option<String> {
+    let mut checks: Vec<Found> = checks_at(programs, file, line, column, target).collect();
+    // A keyword, an operator or a literal is a token, not a name: asked
+    // first, so `/` in `a/2` is not read as the end of `a`.
+    if let Some(hover) = checks.first()?.token_doc() {
+        return Some(hover);
+    }
+    let (index, fact) = name_at(&checks)?;
+    let found = &mut checks[index];
+    if let thir::FactKind::Name(thir::Symbol::Builtin(_)) = fact.kind {
+        let written = found.module().ast.file.slice(fact.span);
+        let doc = semantic_types::builtin::builtin_doc(written, target.pointer_bits)?;
+        return Some(markdown::doc_hover(written, &doc));
+    }
+    found.name_hover(fact)
+}
+
+/// The file and span where the name at the 1-based `line` and UTF-16
+/// `column` of `file` is declared, from a check of the declaration there in
+/// each of `programs` that holds the file (`name_at`), for `target`. A
+/// built-in name is declared nowhere.
+pub fn definition<'p>(
+    programs: &[&'p Program],
+    file: &Path,
+    line: usize,
+    column: usize,
+    target: &'static Machine,
+) -> Option<(&'p Arc<SourceFile>, Span)> {
+    let checks: Vec<Found> = checks_at(programs, file, line, column, target).collect();
+    let (index, fact) = name_at(&checks)?;
+    checks[index].definition_of(fact)
+}
+
+/// Suggestions at one source position and the text they replace.
+pub struct Completions<'p> {
+    pub file: &'p SourceFile,
+    pub word: Span,
+    pub items: Vec<Completion<'p>>,
+}
+
+/// A name completion offers, with what it is.
+pub struct Completion<'p> {
+    pub name: &'p str,
+    pub kind: NameKind,
+    /// How it is declared, on one line, as Peeper text holding the name:
+    /// `fn Add(a: i32) -> i32`, `mut total: i64`, `struct Spot`. `None`
+    /// for a name no declaration declares, as `len` or `i32`.
+    pub declared: Option<String>,
+    pub snippet: Option<CallSnippet>,
+}
+
+/// An editable call in the snippet syntax shared by LSP clients and Monaco.
+pub struct CallSnippet {
+    pub text: String,
+    /// Earlier start and matching filter text when replacing the separator too.
+    pub prefix: Option<(u32, String)>,
+}
+
+/// What a name completion offers stands for, as an editor groups names.
+/// Worked out only in `Found::described`, from what the compiler records
+/// (`thir::FactKind`, `entries::EntryKind`); a driver renames it to its
+/// protocol's kind and decides nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameKind {
+    Function,
+    Method, // a function taking `self`
+    Field,
+    Variable,
+    Constant,
+    Type, // a struct, an alias or a built-in type
+    Interface,
+    Enum,
+    Module,
+    TypeParameter,
+}
+
+/// The names that may be written at the 1-based `line` and UTF-16 `column`
+/// of `file` (`Found::completion`), from a check of the declaration there in
+/// the first of `programs` that holds the file, for `target`.
+pub fn completion<'p>(
+    programs: &[&'p Program],
+    file: &Path,
+    line: usize,
+    column: usize,
+    target: &'static Machine,
+    include_arguments: bool,
+) -> Option<Completions<'p>> {
+    checks_at(programs, file, line, column, target)
+        .next()?
+        .completion(include_arguments)
+}
+
+/// What the check of the declaration at a place in one program found.
+struct Found<'p> {
+    program: &'p Program,
+    module: ModuleId,
+    offset: u32,                // the place, in the module's text
+    declaration: Option<DefId>, // the one holding the place, checked
+    checker: Checker<'p>,
+    body: thir::Body, // the checked function's; empty for another declaration
+    facts: Vec<thir::Fact>,
+}
+
+/// The check of the declaration at the 1-based `line` and UTF-16 `column`
+/// of `file` in each of `programs` that holds it, in that order, each made
+/// when asked for.
+fn checks_at<'a, 'p>(
+    programs: &'a [&'p Program],
+    file: &'a Path,
+    line: usize,
+    column: usize,
+    target: &'static Machine,
+) -> impl Iterator<Item = Found<'p>> + 'a {
+    programs.iter().filter_map(move |program| {
+        let modules = program.modules.as_slice();
+        let index = (modules.iter()).position(|module| Path::new(&module.ast.file.path) == file)?;
+        let module = ModuleId::from_index(index);
+        let file = &modules[index].ast.file;
+        let offset = file.utf16_offset(line, column) as u32;
+        Some(Found::check(program, module, offset, target))
+    })
+}
+
+/// The name at the place each of `checks` was made for, and what it stands
+/// for: a name its check recorded, a local's use giving the local where it
+/// is declared; else the name of one of the module's declarations. A name
+/// holds the bytes of its span, and else one ending at the place is taken,
+/// as a cursor right after a word is on it; each rule is tried in every
+/// check before the next.
+fn name_at(checks: &[Found<'_>]) -> Option<(usize, thir::Fact)> {
+    let holds: [fn(Span, u32) -> bool; 2] = [
+        |span, offset| span.start <= offset && offset < span.end,
+        |span, offset| span.end == offset,
+    ];
+    holds.into_iter().find_map(|holds| {
+        checks.iter().enumerate().find_map(|(index, found)| {
+            let fact = found.name_holding(|span| holds(span, found.offset))?;
+            Some((index, fact))
+        })
+    })
+}
+
+impl<'p> Found<'p> {
+    /// Checks the declaration of `module` that holds `offset`, or a place
+    /// right after it, with a fresh checker that records what each name
+    /// stands for. Between declarations only an import's alias has a
+    /// meaning. A program that cannot be checked (`Program::checkable`)
+    /// gives none.
+    fn check(
+        program: &'p Program,
+        module: ModuleId,
+        offset: u32,
+        target: &'static Machine,
+    ) -> Found<'p> {
+        let modules = program.modules.as_slice();
+        let tree = &modules[module.index()].ast;
+        let mut checker = Checker::new(modules, target, true);
+        checker.use_table(module);
+        if program.checkable {
+            checker.declare_types(module);
+        }
+        let mut body = thir::Body::default();
+        let declared = tree.declarations().enumerate().find(|&(_, declaration)| {
+            let span = tree.decls.span(declaration);
+            span.start <= offset && offset <= span.end
+        });
+        let declaration = declared.map(|(index, _)| DefId {
+            module,
+            index: index as u32,
+        });
+        let facts = match declared.zip(declaration) {
+            _ if !program.checkable => Vec::new(),
+            Some(((_, declaration), definition)) => {
+                let name = tree.decls[declaration].name().span;
+                match tree.decls[declaration] {
+                    ast::Decl::Function(_) => {
+                        let function = DeclarationCopy {
+                            definition,
+                            arguments: ConstArguments::NONE,
+                        };
+                        checker.function_type(definition, name);
+                        // Without a checked body, no local its names stand
+                        // for is declared (`other_facts`).
+                        if checker.check_body(function, name, &mut body, true) {
+                            checker.function_facts(function)
+                        } else {
+                            checker.other_facts(module)
+                        }
+                    }
+                    ast::Decl::Const { .. } => {
+                        checker.constant(definition, name);
+                        checker.other_facts(module)
+                    }
+                    ast::Decl::Type(_) | ast::Decl::Alias(_) => {
+                        checker.declared_type(definition, name);
+                        checker.other_facts(module)
+                    }
+                }
+            }
+            None => checker.other_facts(module),
+        };
+        Found {
+            program,
+            module,
+            offset,
+            declaration,
+            checker,
+            body,
+            facts,
+        }
+    }
+
+    fn module(&self) -> &'p Module {
+        &self.program.modules[self.module.index()]
+    }
+
+    /// The text of `ty`, a type of the module's table; `None` for one the
+    /// check did not find, as after an error.
+    fn known_type(&self, ty: semantic_types::TypeId) -> Option<String> {
+        (ty != semantic_types::TypeId::INVALID)
+            .then(|| model::program::type_text(&self.program.modules, &self.checker.types, ty))
+    }
+
+    /// The first name whose span `holds`, with what it stands for, a local's
+    /// use giving the local where it is declared; else the name of one of
+    /// the module's declarations.
+    fn name_holding(&self, holds: impl Fn(Span) -> bool) -> Option<thir::Fact> {
+        let mut names = (self.facts.iter()).filter(|fact| {
+            !matches!(
+                fact.kind,
+                thir::FactKind::Literal(_) | thir::FactKind::PathType(_)
+            ) && holds(fact.span)
+        });
+        if let Some(name) = names.next() {
+            let span = match name.kind {
+                thir::FactKind::Name(thir::Symbol::Local(local)) => self.body.declared_at(local),
+                _ => name.span,
+            };
+            return Some(thir::Fact {
+                span,
+                kind: name.kind,
+            });
+        }
+        let tree = &self.module().ast;
+        let mut declarations = tree.declarations().enumerate();
+        let (index, declaration) =
+            declarations.find(|&(_, declaration)| holds(tree.decls[declaration].name().span))?;
+        let definition = DefId {
+            module: self.module,
+            index: index as u32,
+        };
+        Some(thir::Fact {
+            span: tree.decls[declaration].name().span,
+            kind: thir::FactKind::Name(thir::Symbol::declared(&self.program.modules, definition)),
+        })
+    }
+
+    /// What hover shows for the keyword, operator or literal at the place,
+    /// if one is there: its text, or a literal's type, as a Peeper block,
+    /// then what it is.
+    fn token_doc(&self) -> Option<String> {
+        let tree = &self.module().ast;
+        let offset = self.offset;
+        // Only the lexer tells a keyword from the same word in a comment or
+        // a string.
+        let (tokens, _) = lexer::scan(&tree.file);
+        let mut tokens = tokens.iter();
+        let token = tokens.find(|token| token.span.start <= offset && offset < token.span.end)?;
+        // Which operator a token is (`-` subtracts or negates) the tree
+        // tells: a binary one sits between its operands, a unary one starts
+        // its expression. It wins over the token's own doc, which is for its
+        // other uses (`&` is a bit-and or a reference).
+        let (start, end) = (token.span.start, token.span.end);
+        let operator = |expression| match tree.exprs[expression] {
+            ast::Expr::Binary { op, left, right }
+                if tree.exprs.span(left).end <= start && end <= tree.exprs.span(right).start =>
+            {
+                Some((op.symbol(), op.doc()))
+            }
+            ast::Expr::Unary { op, .. } if tree.exprs.span(expression).start == start => {
+                Some((op.symbol(), op.doc()))
+            }
+            _ => None,
+        };
+        let mut operators = tree.exprs.ids().filter_map(operator);
+        if let Some((shown, doc)) = operators.find(|&(symbol, _)| symbol == token.kind.text()) {
+            return Some(markdown::doc_hover(shown, doc));
+        }
+        let doc = token.kind.doc()?;
+        // A literal shows the type its check gave it; `self`, which is a
+        // variable, its binding.
+        let fact = self.facts.iter().find(|fact| fact.span == token.span);
+        let text = token.kind.text();
+        let shown = match fact.map(|fact| fact.kind) {
+            Some(thir::FactKind::Literal(ty)) => {
+                model::program::type_text(&self.program.modules, &self.checker.types, ty)
+            }
+            Some(thir::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable)))) => {
+                let variable = self.body.variables[variable];
+                binding(
+                    variable.mutable,
+                    text,
+                    self.known_type(variable.ty).as_deref(),
+                )
+            }
+            Some(thir::FactKind::Parameter { ty, mutable }) => {
+                binding(mutable, text, self.known_type(ty).as_deref())
+            }
+            _ => text.to_string(),
+        };
+        Some(markdown::doc_hover(&shown, doc))
+    }
+
+    /// Where the resolved name is declared, without asking for its value or type.
+    fn definition_of(&self, fact: thir::Fact) -> Option<(&'p Arc<SourceFile>, Span)> {
+        match fact.kind {
+            thir::FactKind::Name(thir::Symbol::Local(_)) | thir::FactKind::Parameter { .. } => {
+                Some((&self.module().ast.file, fact.span))
+            }
+            thir::FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
+                Some((&self.module().ast.file, declared))
+            }
+            thir::FactKind::Name(
+                thir::Symbol::Function(definition)
+                | thir::Symbol::Constant(definition)
+                | thir::Symbol::Type(definition),
+            )
+            | thir::FactKind::Copy {
+                function: DeclarationCopy { definition, .. },
+                ..
+            } => {
+                let (name, file) = model::program::declared_name(&self.program.modules, definition);
+                Some((file, name.span))
+            }
+            thir::FactKind::Member { owner, place } => {
+                let tree = &self.program.modules[owner.module.index()].ast;
+                let name = match member(tree, owner, place)? {
+                    Member::Field(field) => tree.children.fields[field].name,
+                    Member::Method(method) => tree.decls[method].name(),
+                };
+                Some((&tree.file, name.span))
+            }
+            thir::FactKind::Name(thir::Symbol::Module(import)) => {
+                let imported = import.resolve(&self.program.modules).module;
+                Some((
+                    &self.program.modules[imported.index()].ast.file,
+                    Span::at(0),
+                ))
+            }
+            thir::FactKind::Name(thir::Symbol::Builtin(_)) => None,
+            thir::FactKind::Literal(_) | thir::FactKind::PathType(_) => {
+                unreachable!("`name_at` gives only names")
+            }
+        }
+    }
+
+    /// Hover details for a resolved name, including a constant's value when known.
+    fn name_hover(&mut self, fact: thir::Fact) -> Option<String> {
+        let thir::Fact { span, kind } = fact;
+        let modules = self.program.modules.as_slice();
+        let module = self.module();
+        match kind {
+            thir::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable))) => {
+                let variable = self.body.variables[variable];
+                let ty = self.known_type(variable.ty);
+                Some(self.binding_hover(variable.mutable, span, ty.as_deref()))
+            }
+            thir::FactKind::Parameter { ty, mutable } => {
+                let ty = self.known_type(ty);
+                Some(self.binding_hover(mutable, span, ty.as_deref()))
+            }
+            thir::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(constant))) => {
+                let text = match &self.body.constants[constant].value {
+                    Some(semantic_types::CheckedConstant::Known(constant)) => Some(
+                        markdown::ConstantText::new(modules, constant, &self.checker.types),
+                    ),
+                    // Each copy gives the value.
+                    Some(semantic_types::CheckedConstant::PerCopy(_)) | None => None,
+                };
+                let tree = &module.ast;
+                let mut declarations = tree.decls.ids();
+                let declaration =
+                    declarations.find(|&declaration| tree.decls[declaration].name().span == span);
+                let hover = if let Some(declaration) = declaration {
+                    markdown::declaration_hover(
+                        tree,
+                        declaration,
+                        &module.path,
+                        text.as_ref(),
+                        None,
+                        false,
+                    )
+                } else {
+                    // A `const` parameter, as written: only a copy knows its value.
+                    let params = &tree.children.params;
+                    let parameter = (params.ids()).find(|&parameter| {
+                        params[parameter].name.is_some_and(|name| name.span == span)
+                    })?;
+                    let written = tree.file.slice(params.span(parameter));
+                    markdown::hover_text(&tree.file, &module.path, span, written, None, None)
+                };
+                Some(hover)
+            }
+            thir::FactKind::Member { owner, place } => {
+                let declared_in = &modules[owner.module.index()];
+                let tree = &declared_in.ast;
+                let path = &declared_in.path;
+                Some(match member(tree, owner, place)? {
+                    Member::Field(field) => {
+                        let declared = tree.children.fields[field].name.span;
+                        let shown = tree.file.slice(tree.children.fields.span(field));
+                        markdown::hover_text(&tree.file, path, declared, shown, None, None)
+                    }
+                    Member::Method(method) => {
+                        let elsewhere = declared_in.path != module.path;
+                        markdown::declaration_hover(tree, method, path, None, None, elsewhere)
+                    }
+                })
+            }
+            thir::FactKind::Name(
+                thir::Symbol::Function(definition)
+                | thir::Symbol::Constant(definition)
+                | thir::Symbol::Type(definition),
+            ) => Some(self.declared_hover(definition, None)),
+            thir::FactKind::Copy { function, ty } => {
+                let copy = markdown::copy_signature(modules, function, ty, &self.checker.types);
+                Some(self.declared_hover(function.definition, Some(&copy)))
+            }
+            thir::FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
+                // Only a copy knows its type.
+                Some(self.binding_hover(false, declared, Some("type")))
+            }
+            thir::FactKind::Name(thir::Symbol::Module(import)) => {
+                let written = self.written_import(import);
+                Some(format!("```peeper\n{written}\n```\n"))
+            }
+            thir::FactKind::Name(thir::Symbol::Builtin(_)) => {
+                unreachable!("`hover` answers a built-in name from its docs")
+            }
+            thir::FactKind::Literal(_) | thir::FactKind::PathType(_) => {
+                unreachable!("`name_at` gives only names")
+            }
+        }
+    }
+
+    /// The resolved import as written, on one line: `import "app:utils" as u`.
+    fn written_import(&self, import: ImportId) -> String {
+        let tree = &self.program.modules[import.importer.index()].ast;
+        let written = import
+            .resolve(&self.program.modules)
+            .kind
+            .declaration(tree)
+            .expect("a module's name is brought in by a written import");
+        one_line(&tree.file, written.span)
+    }
+
+    /// Hover for a binding declared at `declared` in the current module.
+    fn binding_hover(&self, mutable: bool, declared: Span, ty: Option<&str>) -> String {
+        let module = self.module();
+        let file = &module.ast.file;
+        let binding = binding(mutable, file.slice(declared), ty);
+        markdown::hover_text(file, &module.path, declared, &binding, None, None)
+    }
+
+    /// Hover for a module declaration, with a constant's evaluated value
+    /// or the specialized signature at a call site when available. A
+    /// program that cannot be checked evaluates nothing: in an import
+    /// cycle a constant would read a module its own is not after.
+    fn declared_hover(&mut self, definition: DefId, copy: Option<&str>) -> String {
+        let modules = self.program.modules.as_slice();
+        let declared_in = &modules[definition.module.index()];
+        let tree = &declared_in.ast;
+        let declaration = tree.declaration(definition.index);
+        let declared = tree.decls[declaration].name().span;
+        let constant = match tree.decls[declaration] {
+            ast::Decl::Const { .. } if self.program.checkable => {
+                self.checker.constant(definition, declared)
+            }
+            _ => None,
+        };
+        let constant = (constant.as_ref())
+            .map(|constant| markdown::ConstantText::new(modules, constant, &self.checker.types));
+        let elsewhere = declared_in.path != self.module().path;
+        markdown::declaration_hover(
+            tree,
+            declaration,
+            &declared_in.path,
+            constant.as_ref(),
+            copy,
+            elsewhere,
+        )
+    }
+}
+
+/// A member of a type declaration, as `tree` writes it.
+enum Member {
+    Field(Id<ast::Field>),
+    Method(Id<ast::Decl>), // of an interface
+}
+
+/// The member at `place` of the type declaration `owner`, written in `tree`
+/// (`thir::FactKind::Member`); `None` past its last.
+fn member(tree: &ast::Tree, owner: DefId, place: u32) -> Option<Member> {
+    let &ast::Decl::Type(written) = &tree.decls[tree.declaration(owner.index)] else {
+        unreachable!("a member's owner is a type declaration")
+    };
+    let lists = &tree.children.lists;
+    match tree.types[written.ty] {
+        ast::Type::Struct { fields } => lists.items(fields).nth(place as usize).map(Member::Field),
+        ast::Type::Interface { methods } => {
+            lists.items(methods).nth(place as usize).map(Member::Method)
+        }
+        _ => unreachable!("only a struct or an interface has members"),
+    }
+}
+
+/// The part of `declaration` of `tree` that names it and gives its type,
+/// as hover and completion show it: a function up to its body, a constant
+/// up to its value, a type up to its members; else all of it.
+fn head(tree: &ast::Tree, declaration: Id<ast::Decl>) -> Span {
+    let span = tree.decls.span(declaration);
+    let end = match tree.decls[declaration] {
+        ast::Decl::Function(function) => function
+            .body
+            .map_or(span.end, |body| tree.blocks.span(body).start),
+        ast::Decl::Const {
+            value: Some(value), ..
+        } => tree.exprs.span(value).start,
+        ast::Decl::Type(declared) => tree.types.span(declared.ty).start,
+        _ => span.end,
+    };
+    Span {
+        start: span.start,
+        end,
+    }
+}
+
+/// What `file` holds at `span`, on one line, from its tokens: one space
+/// where white space or a comment parts two, but none after `(` or before
+/// `)`; a `,` before `)` and a last `;` or `=` are left out.
+fn one_line(file: &SourceFile, span: Span) -> String {
+    let part = Arc::new(SourceFile::new(file.path.as_str(), file.slice(span)));
+    let (mut tokens, _) = lexer::scan(&part);
+    tokens.retain(|token| !matches!(token.kind, TokenKind::Eof | TokenKind::DocComment));
+    let ending = tokens.last().map(|last| last.kind);
+    if matches!(ending, Some(TokenKind::Semicolon | TokenKind::Assign)) {
+        tokens.pop();
+    }
+    let mut line = String::new();
+    let mut previous: Option<token::Token> = None;
+    for (index, &token) in tokens.iter().enumerate() {
+        let next = tokens.get(index + 1).map(|next| next.kind);
+        if token.kind == TokenKind::Comma && next == Some(TokenKind::RightParen) {
+            continue;
+        }
+        if let Some(previous) = previous
+            && previous.span.end < token.span.start
+            && previous.kind != TokenKind::LeftParen
+            && token.kind != TokenKind::RightParen
+        {
+            line.push(' ');
+        }
+        line.push_str(part.slice(token.span));
+        previous = Some(token);
+    }
+    line
+}
+
+/// A variable as hover shows it: `name: ty`, or `mut name: ty`; its name
+/// alone when its type is not known.
+fn binding(mutable: bool, name: &str, ty: Option<&str>) -> String {
+    let mut binding = String::new();
+    if mutable {
+        binding.push_str("mut ");
+    }
+    binding.push_str(name);
+    if let Some(ty) = ty {
+        binding.push_str(": ");
+        binding.push_str(ty);
+    }
+    binding
+}

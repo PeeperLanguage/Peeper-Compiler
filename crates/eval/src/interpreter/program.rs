@@ -34,6 +34,7 @@ use super::Failure;
 use super::Halt;
 use super::INVALID_ACCESS;
 use super::Interpreter;
+use super::MirOf;
 use super::memory::Memory;
 use crate::operations::mask;
 
@@ -65,17 +66,13 @@ pub struct Outcome {
     pub ending: Result<i32, Failure>,
 }
 
-/// Runs the program that starts at `main`, whose MIR is `body`, for
-/// `target`. A function it calls has the MIR `mir_of` gives, or is a C
-/// function outside the program, named by its call's C signature.
-pub fn run<'b>(
-    main: DefId,
-    body: &'b Body,
-    target: &Machine,
-    mir_of: &dyn Fn(DeclarationCopy) -> Option<&'b Body>,
-) -> Outcome {
+/// Runs the program that starts at `main`, whose MIR is `body`, of its
+/// module's type table, for `target`. A function it calls has the MIR
+/// `mir_of` gives (`MirOf`), or is a C function outside the program, named
+/// by its call's C signature.
+pub fn run<'b>(main: DefId, body: &'b Body, target: &Machine, mir_of: MirOf<'_, 'b>) -> Outcome {
     let mut run = Interpreter::new(target, mir_of, Memory::for_program());
-    let ending = match run.run_from(main, body) {
+    let ending = match run.run_from(main, body, main.module) {
         Ok((Some(code), _)) => Ok(code as u32 as i32),
         Ok(_) => Ok(0),
         Err(Halt::Exited(code)) => Ok(code),

@@ -1,0 +1,36 @@
+//@ run
+
+// Two modules each make the same copies of another module's generic
+// function and type, and one's copy is passed to the other's function.
+import "run_generics_across_modules:boxes";
+import "run_generics_across_modules:left";
+import "run_generics_across_modules:right";
+
+const Twice: i32 = boxes::Double(21);
+
+const Made: i32 = boxes::Times(2, 21);
+
+fn main() {
+    println("left:", left::Left());
+    println("right:", right::Right());
+    println("passed:", left::Take(right::Made()));
+    let mut last = boxes::Node::{ next = none, value = 9 };
+    let first = boxes::Node::{ next = @last, value = 1 };
+    println("node:", boxes::Next(&first));
+    // Two modules' bodies make the table of a function given nothing.
+    left::ShowNode(&first);
+    boxes::Print(&first);
+    // The copy first: its field's struct points back to it.
+    let mut pair = boxes::MakePair(8);
+    let mut holder = boxes::Holder::{ pair = none, tag = 6 };
+    pair.holder = @holder;
+    println("pair:", pair.value, pair.holder.*.tag);
+    println("constant:", Twice, Made);
+    println("nested:", boxes::Nested(5).value.value, boxes::Times(3, 7));
+    println("echo:", left::Echo(9000000000 as i64));
+    let count: boxes::Count = 5;
+    println("alias:", count);
+    let row: boxes::Row = [3]i32{ 1, 2, 3 };
+    println("row:", row[2], boxes::Width);
+    println("tag:", boxes::Ints::Tag());
+}

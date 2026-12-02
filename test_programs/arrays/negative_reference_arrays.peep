@@ -64,7 +64,13 @@ fn OnePath(flag: bool) {
 // The caller's slice would outlive `a` unseen.
 fn ThroughSlice(values: &mut []&i32) {
     let a = 1;
-    values[0] = &a; //~ error[T0043]: assignments of references through a reference are not supported yet
+    values[0] = &a; //~ error[T0036]: stores a reference to `a` in what `values` points to, which outlives it
+}
+
+// A slice of `a` stored there would outlive it the same way.
+fn SliceThroughSlice(values: &mut []&[]i32) {
+    let a = [2]i32{1, 2};
+    values[0] = &a[0..1]; //~ error[T0036]: stores a slice of `a` in what `values` points to, which outlives it
 }
 
 fn MoveOut() {
@@ -87,14 +93,14 @@ fn TwoMuts() {
 
 // Nothing follows a raw pointer to say what it may point into.
 fn Pointer(p: *[2]&i32) {
-    println(p.*[0].*); //~ error[T0043]: raw pointers to arrays holding references are not supported yet
+    println(p.*[0].*); //~ error[T0043]: raw pointers to arrays holding references are not supported
 }
 
-fn PointerToReference(p: *&i32) {} //~ error[T0043]: raw pointers to references are not supported yet
+fn PointerToReference(p: *&i32) {} //~ error[T0043]: raw pointers to references are not supported
 
 // An interface reference prints nothing of its own yet.
 fn PrintShapes() {
-    let square = Square.{ side = 2.0 };
+    let square = Square::{ side = 2.0 };
     let shapes = [1]&Shape{ &square };
     println(shapes); //~ error[T0004]: `[1]&Shape` cannot be printed
 }
@@ -103,18 +109,12 @@ fn PrintShapes() {
 fn TooMany(refs: &[4097]&i32) {} //~ error[P0011]: `[4097]&i32` holds more than 4096 references and slices
 
 #[extern("takes")]
-fn takes(refs: &[2]&i32); //~ error[T0043]: references to arrays holding references in `extern` functions are not supported yet
+fn takes(refs: &[2]&i32); //~ error[T0043]: references to arrays holding references in `extern` functions are not supported
 
 fn ImmutableView() {
     let numbers = [1]i32{ 1 };
     let view: &[]i32 = &numbers;
     let place = &mut view; //~ error[T0007]: cannot mutably borrow immutable `view`
-}
-
-// A slice repointed while its index is worked out would be read past the
-// length checked before.
-fn Repoint(view: &mut &[]i32, other: &[]i32) {
-    view.* = other; //~ error[T0043]: assignments of references through a reference are not supported yet
 }
 
 // The same constant index twice is one place.

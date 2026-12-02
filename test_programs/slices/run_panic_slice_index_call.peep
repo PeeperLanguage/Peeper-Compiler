@@ -1,0 +1,16 @@
+//@ run
+//@ exit-code: 101
+
+// One index is computed before the slice's length is read, so a call in it
+// that shortens the slice is checked against the new length.
+fn Shorten(view: &mut &[]i32, other: &[]i32) -> usize {
+    view.* = other;
+    return 2;
+}
+
+fn main() -> i32 {
+    let long = [3]i32{ 1, 2, 3 };
+    let short = [1]i32{ 9 };
+    let mut s: &[]i32 = &long[..];
+    return s[Shorten(&mut s, &short[..])];
+}

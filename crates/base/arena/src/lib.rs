@@ -108,7 +108,7 @@ impl<T> std::fmt::Debug for List<T> {
 }
 
 /// The items of every list of one tree or graph, each list's items together.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Lists {
     items: Vec<NonZeroU32>,
 }
@@ -157,6 +157,7 @@ impl Lists {
 }
 
 /// The nodes of one category and their spans.
+#[derive(Clone)]
 pub struct Arena<T> {
     nodes: Vec<T>,
     spans: Vec<Span>,

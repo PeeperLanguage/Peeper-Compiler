@@ -2,8 +2,10 @@
 //! and orders the modules so each comes after the modules it imports. `find`
 //! gives the packages and entry file of a project folder or a single file.
 
+pub mod entries;
 mod loading;
 pub mod manifest;
+pub mod names;
 mod order;
 mod packages;
 
@@ -245,6 +247,13 @@ pub fn library_packages(
     Ok(found)
 }
 
+/// How a load may reuse the preceding program of the same project.
+pub enum Load<'a> {
+    Fresh,
+    Reuse(&'a Program),      // trust matching settled stamps for closed files
+    VerifyDisk(&'a Program), // read closed files even when their stamps match
+}
+
 /// Reads `project`'s entry, or each source file of a library, and every
 /// module they import, directly or not. Files
 /// are read and parsed by a pool of worker threads, or by this thread on wasm,
@@ -257,7 +266,19 @@ pub fn library_packages(
 /// keys, like `project`'s paths, are spelled as `canonical_path` spells them.
 /// Each `.peep` file of a package in it is loaded too, imported or not, so an
 /// editor checks the file it has open.
-pub fn load(project: &Project, open_files: &HashMap<PathBuf, impl AsRef<str> + Sync>) -> Program {
+///
+/// A file still holding the text it had in the preceding program takes its
+/// tree from there instead of being parsed again.
+pub fn load(
+    project: &Project,
+    open_files: &HashMap<PathBuf, impl AsRef<str> + Sync>,
+    load: Load<'_>,
+) -> Program {
+    let (previous, verify_disk) = match load {
+        Load::Fresh => (None, false),
+        Load::Reuse(previous) => (Some(previous), false),
+        Load::VerifyDisk(previous) => (Some(previous), true),
+    };
     let with_prelude = file_of(&project.packages, PRELUDE_PATH)
         .is_some_and(|file| file.is_file() || open_files.contains_key(&file));
     let workers = if cfg!(target_family = "wasm") {
@@ -288,12 +309,29 @@ pub fn load(project: &Project, open_files: &HashMap<PathBuf, impl AsRef<str> + S
     };
     let entry_path =
         (project.entry.as_ref()).map(|entry| import_path_of(&project.packages, entry).0);
+    // A file that gave a diagnostic is parsed again, which gives it again; an
+    // unreadable file's has no place, but its tree is not complete.
+    let unchanged: HashMap<&str, &model::program::Module> =
+        previous.map_or_else(HashMap::new, |previous| {
+            let labels = previous
+                .diagnostics
+                .iter()
+                .flat_map(|diagnostic| &diagnostic.labels);
+            let reported: HashSet<&str> = labels.map(|label| label.file.path.as_str()).collect();
+            (previous.modules.iter())
+                .filter(|module| {
+                    module.ast.complete && !reported.contains(module.ast.file.path.as_str())
+                })
+                .map(|module| (module.ast.file.path.as_str(), module))
+                .collect()
+        });
+    let unchanged = &unchanged;
     let mut modules = HashMap::new();
     let (send_job, jobs) = mpsc::channel::<Job>();
     let jobs = Mutex::new(jobs);
     let (send_module, done) = mpsc::channel();
     std::thread::scope(|scope| {
-        for _ in 0..workers {
+        let start_worker = || {
             let send_module = send_module.clone();
             let jobs = &jobs;
             scope.spawn(move || {
@@ -307,22 +345,29 @@ pub fn load(project: &Project, open_files: &HashMap<PathBuf, impl AsRef<str> + S
                     // A panic goes to the main thread, which would
                     // otherwise wait for this module forever.
                     let loaded = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                        load_module(&project.packages, open_files, job, with_prelude)
+                        load_module(
+                            &project.packages,
+                            open_files,
+                            job,
+                            with_prelude,
+                            verify_disk,
+                        )
                     }));
                     _ = send_module.send(loaded);
                 }
             });
-        }
+        };
+        // One worker starts for each job given out, up to `workers`, so a
+        // load that reads few files starts few threads.
+        let mut started = 0;
 
         let mut seen = HashSet::new();
+        // The jobs found and not yet given out.
+        let mut found = Vec::new();
         for file in starts {
             let (path, in_package) = import_path_of(&project.packages, &file);
             if seen.insert(path.clone()) {
-                _ = send_job.send(Job {
-                    path,
-                    file,
-                    standalone: !in_package,
-                });
+                found.push(Job::new(path, file, !in_package, open_files, unchanged));
             }
         }
         // A module of the project that an editor has open is checked even
@@ -330,19 +375,37 @@ pub fn load(project: &Project, open_files: &HashMap<PathBuf, impl AsRef<str> + S
         for file in open_files.keys().filter(|file| is_source_file(file)) {
             let (path, in_package) = import_path_of(&project.packages, file);
             if in_package && seen.insert(path.clone()) {
-                _ = send_job.send(Job {
-                    path,
-                    file: file.clone(),
-                    standalone: false,
-                });
+                found.push(Job::new(path, file.clone(), false, open_files, unchanged));
             }
         }
+        // The jobs done on this thread: with no workers, every one; else a
+        // module whose file is as it was, which is not read, so loading it
+        // costs less than handing it to a worker and back.
+        let mut here = Vec::new();
         // Each path enters `seen` once, and `modules` when it is loaded.
-        while modules.len() < seen.len() {
-            let loaded = if workers == 0 {
-                let job = jobs.lock().expect("no worker holds the lock").try_recv();
-                let job = job.expect("each pending module has a job");
-                load_module(&project.packages, open_files, job, with_prelude)
+        loop {
+            for job in found.drain(..) {
+                if workers == 0 || job.same_on_disk(verify_disk).is_some() {
+                    here.push(job);
+                } else {
+                    _ = send_job.send(job);
+                    if started < workers {
+                        started += 1;
+                        start_worker();
+                    }
+                }
+            }
+            if modules.len() == seen.len() {
+                break;
+            }
+            let loaded = if let Some(job) = here.pop() {
+                load_module(
+                    &project.packages,
+                    open_files,
+                    job,
+                    with_prelude,
+                    verify_disk,
+                )
             } else {
                 // This thread holds `send_module`, so a receive always ends.
                 let loaded = done.recv().expect("this thread holds a sender");
@@ -353,11 +416,7 @@ pub fn load(project: &Project, open_files: &HashMap<PathBuf, impl AsRef<str> + S
                 if seen.insert(path.clone()) {
                     let file =
                         file_of(&project.packages, path).expect("an import's package is known");
-                    _ = send_job.send(Job {
-                        path: path.clone(),
-                        file,
-                        standalone: false,
-                    });
+                    found.push(Job::new(path.clone(), file, false, open_files, unchanged));
                 }
             }
             modules.insert(loaded.path.clone(), loaded);
@@ -380,7 +439,7 @@ pub fn load(project: &Project, open_files: &HashMap<PathBuf, impl AsRef<str> + S
         .iter()
         .filter_map(|path| modules.remove(path))
         .map(|mut loaded| {
-            checkable &= loaded.ast.complete && loaded.imports_complete;
+            checkable &= loaded.imports_complete;
             diagnostics.append(&mut loaded.diagnostics);
             loaded.into_module(&ids)
         })

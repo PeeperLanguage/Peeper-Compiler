@@ -1,6 +1,6 @@
-//! Lowering a function's THIR into the MIR of core concepts
+//! Lowering checked THIR into the MIR of core concepts
 //! (`model::mir`, docs/feature-free-mir.md): the only phase after
-//! checking that reads the program's types. Every language feature is
+//! checking that reads the checker's types. Every language feature is
 //! written here as bytes, offsets, loads, stores and calls; nothing after
 //! it names one.
 
@@ -26,129 +26,70 @@ use model::thir;
 use rustc_hash::FxHashMap;
 use source::Span;
 
-/// The debug types made so far for the program's bodies, and the language
-/// type each was made for, so each is made once.
+/// The debug types made so far for the bodies of one type table, and the
+/// language type each was made for, so each is made once.
 #[derive(Default)]
-pub struct ProgramDebugTypes {
+pub struct TableDebugTypes {
     pub table: mir::DebugTypes,
     of_type: FxHashMap<semantic_types::TypeId, mir::DebugTypeId>,
 }
 
-/// The MIR of the checked body `body` of a function of the type
-/// `function`, for `target`. `None` when checking it reported an error
-/// (`has_errors`) or left it incomplete. `modules` names types for a
-/// debugger (`debug_types`, shared by the program's bodies).
-pub fn lower(
+/// Which slot holds each THIR variable the lowered code uses.
+enum SlotOrder<'a> {
+    /// A function's: slot `i` holds variable `i`.
+    Function,
+    /// A constant's: the sorted groups from
+    /// `thir::Body::expression_variables`. Captures come before temporaries
+    /// so the interpreter can reject an executed capture access.
+    Constant {
+        captures: &'a [Id<thir::Variable>],
+        temporaries: &'a [Id<thir::Variable>],
+    },
+}
+
+/// Lowers the body of the function of the type `function` for `target`;
+/// `None` for a body with errors. `modules` names types for a debugger
+/// (`debug_types`, shared by the bodies of `types`).
+pub fn lower_function(
     body: &thir::Body,
     function: semantic_types::TypeId,
     types: &semantic_types::Types,
     target: &'static machine::Machine,
     modules: &[program::Module],
-    debug_types: &mut ProgramDebugTypes,
+    debug_types: &mut TableDebugTypes,
 ) -> Option<mir::Body> {
     if body.has_errors {
         return None;
     }
-    let semantic_types::Type::Function {
-        parameters, result, ..
-    } = &types[function]
-    else {
-        unreachable!("a body is a function's")
+    let semantic_types::Type::Function { result, .. } = types[function] else {
+        unreachable!("a function body has a function type")
     };
-    let mut lowering = Lowering {
-        thir: body,
+    let function_block = Id::from_index(0);
+    let span = body.blocks.span(function_block);
+    let mut lowering = Lowering::new(
+        body,
+        SlotOrder::Function,
+        result,
         types,
         target,
         modules,
         debug_types,
-        mir: mir::Body {
-            blocks: Arena::default(),
-            instructions: Arena::default(),
-            slots: Arena::default(),
-            signature: mir::Signature {
-                parameters: Box::default(), // below, once passing can be asked
-                result: None,
-                c: None,
-                origins: Box::default(),
-            },
-            returned: match &types[*result] {
-                semantic_types::Type::Interface { .. } => Some("an interface holding"),
-                semantic_types::Type::Slice { .. } => Some("a slice of"),
-                _ if types.holds_loans(*result).is_some() => Some("a reference into"),
-                _ => None,
-            },
-            debug_scopes: Arena::default(),
-            result_debug_type: None, // below, once a debug type can be made
-            globals: Vec::new(),
-            signatures: Vec::new(),
-            lists: Lists::default(),
-        },
-        block: Id::from_index(0),
-        instructions: Vec::new(),
-        debug_scope: Id::from_index(0),
-        loops: Vec::new(),
-        declared: Vec::new(),
-        kept: vec![Vec::new(); body.variables.len()],
-        usize: mir::Class::integer(target.pointer_bits),
-    };
+    );
     lowering.mir.signature = lowering.signature(function);
-    lowering.mir.result_debug_type = (types.real(*result) != semantic_types::TypeId::VOID)
-        .then(|| lowering.debug_type(*result, 0));
-    // One debug scope per block and one slot per THIR variable, in order:
-    // block `i` is debug scope `i`, and the ids of variables match.
-    for block in body.blocks.ids() {
-        let parent = body.blocks[block]
-            .parent
-            .map(|parent| Id::from_index(parent.index()));
-        let span = body.blocks.span(block);
-        lowering
-            .mir
-            .debug_scopes
-            .push(mir::DebugScope { parent }, span);
-    }
-    for id in body.variables.ids() {
-        let variable = body.variables[id];
-        if variable.ty == semantic_types::TypeId::INVALID {
-            return None;
-        }
-        let ty = types.real(variable.ty);
-        let (size, align) = layout::layout(types, ty, target);
-        let debug_type = (!variable.hidden).then(|| lowering.debug_type(ty, 0));
-        lowering.mir.slots.push(
-            mir::Slot {
-                size,
-                align,
-                holders: lowering.holders(ty).into(),
-                debug_type,
-                debug_scope: Id::from_index(variable.scope.index()),
-                mutable: variable.mutable,
-                initialized: variable.initialized,
-            },
-            body.variables.span(id),
-        );
-    }
-    for id in body.exprs.ids() {
-        if let thir::ExprKind::Temporary {
-            variable,
-            kept_by: Some(kept_by),
-            ..
-        } = body.exprs[id].kind
-        {
-            lowering.kept[kept_by.index()].push(slot_of(variable));
-        }
-    }
-    let function_block = Id::from_index(0);
-    let span = body.blocks.span(function_block);
+    lowering.mir.result_debug_type = (types.real(result) != semantic_types::TypeId::VOID)
+        .then(|| lowering.debug_type(result, 0));
+    lowering.add_scopes_and_slots()?;
     lowering.block = lowering.new_block(span);
     // A parameter passed in memory is the caller's copy already
     // (`Body::parameter_in_memory`).
-    for index in 0..parameters.len() {
+    for index in 0..lowering.mir.signature.parameters.len() {
         let slot = Id::from_index(index);
         if let mir::Passing::Register { class, .. } = lowering.mir.signature.parameters[index] {
             let kind = mir::InstructionKind::Store {
                 class,
                 place: mir::Place::whole(slot),
                 value: mir::Operand::Parameter(index as u32),
+                holds_loans: !lowering.mir.slots[slot].holders.is_empty(),
             };
             lowering.emit(kind, lowering.mir.slots.span(slot));
         }
@@ -160,9 +101,58 @@ pub fn lower(
     Some(lowering.mir)
 }
 
-/// The slot of the THIR variable `variable`: their ids match (`lower`).
-fn slot_of(variable: Id<thir::Variable>) -> Id<mir::Slot> {
-    Id::from_index(variable.index())
+/// Lowers the checked value expression `expression` of `body` for `target`,
+/// with no complete body around it: its `captures` and `temporaries`
+/// (`SlotOrder::Constant`) are all its slots. `None` when its type is
+/// invalid. `modules` and `debug_types` as for `lower_function`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one input of the lowering"
+)]
+pub fn lower_constant(
+    body: &thir::Body,
+    expression: Id<thir::Expr>,
+    captures: &[Id<thir::Variable>],
+    temporaries: &[Id<thir::Variable>],
+    types: &semantic_types::Types,
+    target: &'static machine::Machine,
+    modules: &[program::Module],
+    debug_types: &mut TableDebugTypes,
+) -> Option<mir::Body> {
+    let result = body.exprs[expression].ty;
+    if result == semantic_types::TypeId::INVALID {
+        return None;
+    }
+    let span = body.exprs.span(expression);
+    let slot_order = SlotOrder::Constant {
+        captures,
+        temporaries,
+    };
+    let mut lowering = Lowering::new(
+        body,
+        slot_order,
+        result,
+        types,
+        target,
+        modules,
+        debug_types,
+    );
+    lowering.mir.signature.result = lowering.result_passing(result);
+    lowering
+        .mir
+        .debug_scopes
+        .push(mir::DebugScope { parent: None }, span);
+    for (index, &id) in captures.iter().chain(temporaries).enumerate() {
+        let mut slot = lowering.variable_slot(body.variables[id])?;
+        // Evaluation rejects capture access only if it actually executes.
+        slot.initialized |= index < captures.len();
+        lowering.mir.slots.push(slot, body.variables.span(id));
+    }
+    lowering.variable_slots = lowering.mir.slots.len();
+    lowering.block = lowering.new_block(span);
+    let terminator = lowering.lower_return(Some(expression), span)?;
+    lowering.finish(terminator);
+    Some(lowering.mir)
 }
 
 struct Lowering<'t> {
@@ -170,18 +160,22 @@ struct Lowering<'t> {
     types: &'t semantic_types::Types,
     target: &'static machine::Machine,
     modules: &'t [program::Module],
-    debug_types: &'t mut ProgramDebugTypes,
+    debug_types: &'t mut TableDebugTypes,
     mir: mir::Body,
     block: Id<mir::Block>,            // the block being filled
     instructions: Vec<NonZeroU32>,    // that block's instructions so far
     debug_scope: Id<mir::DebugScope>, // the one new instructions are written in
-    loops: Vec<Loop>,                 // the loops being lowered, innermost last
+    slot_order: SlotOrder<'t>,
+    /// The prefix allocated from THIR variables; later slots are lowering's temporaries.
+    variable_slots: usize,
+    loops: Vec<Loop>, // the loops being lowered, innermost last
     /// The slots in scope, in the order declared: those of a block, from
     /// where it starts (`lower_block`), are the last.
     declared: Vec<Id<mir::Slot>>,
-    /// The temporaries each variable keeps (THIR's `kept_by`), found before
-    /// any code: each joins `declared` just before its variable (`declare`),
-    /// so it ends with it on every path.
+    /// In function bodies, the temporaries each variable keeps (THIR's
+    /// `kept_by`): each joins `declared` just before its variable (`declare`),
+    /// so it ends with it on every path. Const value expressions have no
+    /// enclosing `let` or assignment that could keep their temporaries.
     kept: Vec<Vec<Id<mir::Slot>>>,
     usize: mir::Class, // the class of a pointer-wide integer
 }
@@ -231,7 +225,137 @@ impl Value {
 /// clang runs out of stack on debug types tens of thousands of nodes deep.
 const DEEPEST_DEBUG_TYPE: u32 = 5_000;
 
-impl Lowering<'_> {
+impl<'t> Lowering<'t> {
+    /// The lowering of `body`, whose value is of the type `result`, with
+    /// no slots, scopes or blocks yet: `lower_function` and `lower_constant`
+    /// each add their own.
+    fn new(
+        thir: &'t thir::Body,
+        slot_order: SlotOrder<'t>,
+        result: semantic_types::TypeId,
+        types: &'t semantic_types::Types,
+        target: &'static machine::Machine,
+        modules: &'t [program::Module],
+        debug_types: &'t mut TableDebugTypes,
+    ) -> Lowering<'t> {
+        Lowering {
+            thir,
+            types,
+            target,
+            modules,
+            debug_types,
+            mir: mir::Body {
+                blocks: Arena::default(),
+                instructions: Arena::default(),
+                slots: Arena::default(),
+                signature: mir::Signature {
+                    parameters: Box::default(), // set by a function, once passing can be asked
+                    result: None,
+                    c: None,
+                    origins: Box::default(),
+                },
+                returned: match &types[result] {
+                    semantic_types::Type::Interface { .. } => Some("an interface holding"),
+                    semantic_types::Type::Slice { .. } => Some("a slice of"),
+                    _ if types.holds_loans(result).is_some() => Some("a reference into"),
+                    _ => None,
+                },
+                debug_scopes: Arena::default(),
+                result_debug_type: None, // set by a function, once a debug type can be made
+                globals: Vec::new(),
+                signatures: Vec::new(),
+                lists: Lists::default(),
+            },
+            block: Id::from_index(0),
+            instructions: Vec::new(),
+            debug_scope: Id::from_index(0),
+            slot_order,
+            variable_slots: 0,
+            loops: Vec::new(),
+            declared: Vec::new(),
+            kept: Vec::new(),
+            usize: mir::Class::integer(target.pointer_bits),
+        }
+    }
+
+    /// A function body's debug scopes and slots: debug scope `i` for THIR
+    /// block `i`, and slot `i` for THIR variable `i`, in its block's scope
+    /// and with its debug type unless hidden; with the temporaries each
+    /// variable keeps (`kept`). `None` for a variable whose type is invalid.
+    fn add_scopes_and_slots(&mut self) -> Option<()> {
+        let body = self.thir;
+        for block in body.blocks.ids() {
+            let parent = body.blocks[block]
+                .parent
+                .map(|parent| Id::from_index(parent.index()));
+            self.mir
+                .debug_scopes
+                .push(mir::DebugScope { parent }, body.blocks.span(block));
+        }
+        for id in body.variables.ids() {
+            let variable = body.variables[id];
+            let mut slot = self.variable_slot(variable)?;
+            if !variable.hidden {
+                slot.debug_type = Some(self.debug_type(self.types.real(variable.ty), 0));
+            }
+            slot.debug_scope = Id::from_index(variable.scope.index());
+            self.mir.slots.push(slot, body.variables.span(id));
+        }
+        self.variable_slots = self.mir.slots.len();
+        self.kept = vec![Vec::new(); body.variables.len()];
+        for id in body.exprs.ids() {
+            if let thir::ExprKind::Temporary {
+                variable,
+                kept_by: Some(kept_by),
+                ..
+            } = body.exprs[id].kind
+            {
+                self.kept[kept_by.index()].push(Id::from_index(variable.index()));
+            }
+        }
+        Some(())
+    }
+
+    /// The slot of `variable`, in the first debug scope and without a debug
+    /// type, which a function's slots then get; `None` for a variable whose
+    /// type is invalid.
+    fn variable_slot(&mut self, variable: thir::Variable) -> Option<mir::Slot> {
+        if variable.ty == semantic_types::TypeId::INVALID {
+            return None;
+        }
+        let ty = self.types.real(variable.ty);
+        let (size, align) = layout::layout(self.types, ty, self.target);
+        Some(mir::Slot {
+            size,
+            align,
+            holders: self.holders(ty).into(),
+            debug_type: None,
+            debug_scope: self.debug_scope,
+            mutable: variable.mutable,
+            initialized: variable.initialized,
+            hidden: variable.hidden,
+        })
+    }
+
+    fn slot_of(&self, variable: Id<thir::Variable>) -> Id<mir::Slot> {
+        let index = match self.slot_order {
+            SlotOrder::Function => variable.index(),
+            SlotOrder::Constant {
+                captures,
+                temporaries,
+            } => match captures.binary_search(&variable) {
+                Ok(index) => index,
+                Err(_) => {
+                    captures.len()
+                        + temporaries
+                            .binary_search(&variable)
+                            .expect("a variable used by the expression has a slot")
+                }
+            },
+        };
+        Id::from_index(index)
+    }
+
     /// A new block starting at `span`; `finish` gives it its instructions and
     /// terminator.
     fn new_block(&mut self, span: Span) -> Id<mir::Block> {
@@ -351,11 +475,26 @@ impl Lowering<'_> {
         self.emit(mir::InstructionKind::Load { class, place }, span)
     }
 
+    /// Stores `value`, which holds no loan: a number, a flag, a length, a
+    /// method table or a raw pointer.
     fn store(&mut self, class: mir::Class, place: mir::Place, value: mir::Operand, span: Span) {
         let kind = mir::InstructionKind::Store {
             class,
             place,
             value,
+            holds_loans: false,
+        };
+        self.emit(kind, span);
+    }
+
+    /// Stores `value`, a reference or the address word of a slice or
+    /// interface, whose loan the loan check follows.
+    fn store_reference(&mut self, place: mir::Place, value: mir::Operand, span: Span) {
+        let kind = mir::InstructionKind::Store {
+            class: mir::Class::Pointer,
+            place,
+            value,
+            holds_loans: true,
         };
         self.emit(kind, span);
     }
@@ -366,8 +505,12 @@ impl Lowering<'_> {
     fn put(&mut self, place: mir::Place, value: Value, ty: semantic_types::TypeId, span: Span) {
         let (from, moved_at) = match value {
             Value::Register(value) => {
-                let class = self.class(ty).expect("a register has a class");
-                self.store(class, place, value, span);
+                if self.types.holds_loans(ty).is_some() {
+                    self.store_reference(place, value, span);
+                } else {
+                    let class = self.class(ty).expect("a register has a class");
+                    self.store(class, place, value, span);
+                }
                 return;
             }
             Value::Memory(from) => (from, None),
@@ -382,6 +525,7 @@ impl Lowering<'_> {
             to: place,
             from: from.clone(),
             size,
+            holds_loans: self.types.holds_loans(ty).is_some(),
         };
         self.emit(kind, span);
         if let Some(read) = moved_at {
@@ -417,7 +561,7 @@ impl Lowering<'_> {
     fn read(&mut self, place: mir::Place, ty: semantic_types::TypeId, span: Span) -> Value {
         let temporary = matches!(
             place.root,
-            mir::Root::Slot(slot) if slot.index() >= self.thir.variables.len()
+            mir::Root::Slot(slot) if slot.index() >= self.variable_slots
         );
         let moves = !self.types.is_copy(ty) && !temporary;
         let Some(class) = self.class(ty) else {
@@ -490,6 +634,7 @@ impl Lowering<'_> {
                 debug_scope: self.debug_scope,
                 mutable: true,
                 initialized: true,
+                hidden: true,
             },
             span,
         )
@@ -555,7 +700,7 @@ impl Lowering<'_> {
 
     /// The pointers in a value of the type `ty` that may hold a loan, with
     /// the words a message names each by: a reference, a slice, an
-    /// interface reference or an owned interface (on the struct it took) is
+    /// interface reference or an owned interface (on the value it took) is
     /// one, at its start; a struct's fields' and an array's elements' are
     /// each at theirs.
     fn holders(&self, ty: semantic_types::TypeId) -> Vec<mir::Holder> {

@@ -1,4 +1,5 @@
 //@ dump: ll
+//@ target: x86_64-linux
 //@ release
 
 // Each type or value a `const` parameter is given makes one copy of the

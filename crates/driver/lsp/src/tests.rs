@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,15 +22,16 @@ use lsp_types::Url;
 use serde_json::json;
 use source::SourceFile;
 use source::Span;
+use token::TokenKind;
+use tree::ast;
 use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
 
 use crate::DEBOUNCE;
 use crate::OpenFile;
-use crate::checked::CachedKind;
 use crate::convert::lsp_diagnostics;
-use crate::convert::offset;
 use crate::convert::position;
+use crate::host;
 use crate::serve_connection;
 use crate::server::Server;
 
@@ -58,36 +60,12 @@ const MAIN_FILE: &str = "/app/main.peep";
 #[cfg(windows)]
 const MAIN_FILE: &str = "C:/app/main.peep";
 
+/// LSP counts lines and columns from 0, the compiler from 1.
 #[test]
-fn positions_count_utf16_units() {
-    // Line 2 is "çd𝄞x": `ç` is 2 bytes and 1 unit, `𝄞` 4 bytes and 2 units.
-    let file = SourceFile::new("t.peep", "a\nçd𝄞x\r\nlast");
-    for (offset, line, character) in [
-        (0, 0, 0),
-        (2, 1, 0),
-        (4, 1, 1),
-        (5, 1, 2),
-        (7, 1, 2), // inside `𝄞`: counted up to its start
-        (9, 1, 4),
-        (10, 1, 5),
-        (12, 2, 0),
-        (16, 2, 4),
-    ] {
-        assert_eq!(
-            position(&file, offset),
-            Position::new(line, character),
-            "offset {offset}"
-        );
-        if offset != 7 {
-            let back = crate::convert::offset(&file, Position::new(line, character));
-            assert_eq!(back, offset, "back from {line}:{character}");
-        }
-    }
-    assert_eq!(
-        offset(&file, Position::new(1, 99)),
-        10,
-        "past the line's end"
-    );
+fn positions_count_from_zero() {
+    let file = SourceFile::new("t.peep", "a\nçd𝄞x");
+    assert_eq!(position(&file, 0), Position::new(0, 0));
+    assert_eq!(position(&file, 9), Position::new(1, 4));
 }
 
 #[test]
@@ -166,7 +144,7 @@ fn help_fixes_become_quick_fixes() {
         "context": { "diagnostics": [published] },
     });
     let (connection, _client) = Connection::memory();
-    let server = Server::new(&connection, Path::new("no-libraries"), true);
+    let server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let Response { result, error, .. } =
         server.answer_code_actions(RequestId::from(1), params.clone());
     assert!(error.is_none(), "{error:?}");
@@ -186,7 +164,7 @@ fn help_fixes_become_quick_fixes() {
     );
     // An editor that takes no versioned edits gets none for text not
     // checked, as this file is not; else it gets them in `changes`.
-    let unchecked = Server::new(&connection, Path::new("no-libraries"), false);
+    let unchecked = Server::new(&connection, Path::new("no-libraries"), false, false);
     let refused = unchecked.answer_code_actions(RequestId::from(2), params);
     assert_eq!(refused.result, Some(json!([])));
     let unversioned = lsp_diagnostics(&diagnostic, &open_files, false).remove(0);
@@ -296,7 +274,7 @@ fn fixes_all_sure_problems() {
     std::fs::write(&file, text).unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 3, "text": text });
     let open = json!({ "textDocument": document });
     let open = Notification::new("textDocument/didOpen".to_string(), open);
@@ -341,7 +319,7 @@ fn a_save_checks_at_once() {
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let change = json!({
         "textDocument": { "uri": uri, "version": 2 },
         "contentChanges": [{ "text": "fn main() { a $ b; }\n" }],
@@ -368,6 +346,124 @@ fn a_save_checks_at_once() {
     );
     assert!(server.pending.is_empty());
 }
+
+/// Saving the caller verifies a closed dependency even when an atomic
+/// replacement keeps its settled stamp. Unchanged dependencies keep their trees.
+#[test]
+fn a_save_verifies_closed_dependencies() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-refresh-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    let src = folder.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        folder.join("peeper.toml"),
+        "name = \"app\"\nbuild = \"program\"\n",
+    )
+    .unwrap();
+    let main = src.join("main.peep");
+    let answer = src.join("answer.peep");
+    let stable = src.join("stable.peep");
+    let text = "import \"app:answer\";\nimport \"app:stable\";\nfn main() { let a = answer::Answer; let b = stable::Stable; }\n";
+    std::fs::write(&main, text).unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(60);
+    let settled = |file: &Path, text: &str| {
+        let mut file = std::fs::File::create(file).unwrap();
+        std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+        file.set_modified(old).unwrap();
+    };
+    settled(&answer, "const Answer: i32 = 42;\n");
+    settled(&stable, "const Stable: i32 = 10;\n");
+    let uri = Url::from_file_path(&main).unwrap();
+    let (connection, _client) = Connection::memory();
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let notify = |server: &mut Server, method: &str, params: serde_json::Value| {
+        server
+            .apply_notification(Notification::new(method.to_string(), params))
+            .unwrap();
+    };
+    let hover = |server: &Server, needle: &str, expected: &str| {
+        let params = place(&uri, text, needle, 0);
+        let request = Request::new(RequestId::from(1), "textDocument/hover".to_string(), params);
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        let shown = result.unwrap();
+        let shown = shown["contents"]["value"].as_str().unwrap();
+        assert!(shown.contains(expected), "{shown}");
+    };
+    let stable_tree = |server: &Server| {
+        let program = server.checked[&folder].program.as_ref().unwrap();
+        Arc::clone(&program.module_of(&stable).unwrap().ast)
+    };
+    let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": text } });
+    notify(&mut server, "textDocument/didOpen", open);
+    hover(&server, "Answer", "const Answer: i32 = 42");
+    let original = stable_tree(&server);
+
+    let replacement = src.join("answer.tmp");
+    settled(&replacement, "const Answer: i32 = 84;\n");
+    let stamp = |file: &Path| {
+        let metadata = std::fs::metadata(file).unwrap();
+        (metadata.modified().unwrap(), metadata.len())
+    };
+    assert_eq!(stamp(&answer), stamp(&replacement));
+    std::fs::rename(replacement, &answer).unwrap();
+    let change = json!({
+        "textDocument": { "uri": uri, "version": 2 },
+        "contentChanges": [{ "text": format!("{text}// typed\n") }],
+    });
+    notify(&mut server, "textDocument/didChange", change);
+    hover(&server, "Answer", "const Answer: i32 = 42"); // still pending
+    server.check_pending().unwrap();
+    hover(&server, "Answer", "const Answer: i32 = 42"); // settled-stamp fast path
+    notify(
+        &mut server,
+        "textDocument/didSave",
+        json!({ "textDocument": { "uri": uri } }),
+    );
+    hover(&server, "Answer", "const Answer: i32 = 84");
+    hover(&server, "Stable", "const Stable: i32 = 10");
+    assert!(Arc::ptr_eq(&original, &stable_tree(&server)));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Hover and go to definition read the editor's text, though a change
+/// waits to be checked: the first hover over a name the change added shows
+/// its type.
+#[test]
+fn hover_reads_text_not_checked_yet() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-unchecked-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("main.peep");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let uri = Url::from_file_path(&file).unwrap();
+    let (connection, _client) = Connection::memory();
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": "fn main() {}\n" } });
+    let open = Notification::new("textDocument/didOpen".to_string(), open);
+    server.apply_notification(open).unwrap();
+    let text = "fn main() {\n    let count: i64 = 2;\n}\n";
+    let change = json!({
+        "textDocument": { "uri": uri, "version": 2 },
+        "contentChanges": [{ "text": text }],
+    });
+    let change = Notification::new("textDocument/didChange".to_string(), change);
+    server.apply_notification(change).unwrap();
+    assert!(!server.pending.is_empty(), "the change was checked");
+    let ask = |method: &str| {
+        let params = place(&uri, text, "count", 0);
+        let request = Request::new(RequestId::from(1), method.to_string(), params);
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        result.unwrap()
+    };
+    let hover = ask("textDocument/hover");
+    let shown = hover["contents"]["value"].as_str().unwrap();
+    assert!(shown.starts_with("```peeper\ncount: i64\n```"), "{shown}");
+    assert_eq!(ask("textDocument/definition")["range"]["start"]["line"], 1);
+    _ = std::fs::remove_dir_all(&folder);
+}
+
 /// Go to definition and hover over a name answer where it is declared and
 /// its type, from the open text; hover over a keyword or an operator,
 /// it alone and what it does; elsewhere they answer null.
@@ -380,7 +476,7 @@ fn answers_definition_and_hover() {
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let text = "type Meters = i64;\nfn main() {\n    let total: Meters = 1;\n    let more = total;\n}\n// let me\nstruct Run {\n    length: Meters,\n}\nfn ops(a: i32, x: f64) -> f64 {\n    let q = a/2;\n    const C = -(7 / 2);\n    return x - -1.0;\n}\nfn refs(m: i32) -> i32 {\n    let r = &m;\n    let both = m & 3;\n    let mut x = 1;\n    let p = @x;\n    let s = [2]i32{1, 2};\n    return r.* + s[0];\n}\nconst SMALL: u8 = 200;\nfn literals(n: u8) -> u8 {\n    let wide: f32 = 2;\n    let low: i8 = -128;\n    println(\"hi\", c\"x\");\n    let big: u8 = 300;\n    return n * 3;\n}\nfn walks(r: range[i32]) {}\n#[extern(\"cap\")]\nfn cap() -> u8;\nfn many(values: ...i32) -> &[]i32 in values {\n    return values;\n}\n";
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
     let open = Notification::new(
@@ -561,7 +657,7 @@ fn P::Grow(mut self) -> P {
     return self;
 }
 fn main() {
-    let p = P.{ x = 1 };
+    let p = P::{ x = 1 };
     let a = p.Sum();
     let b = P::Sum(&p);
 }
@@ -572,7 +668,7 @@ fn P::half(&self) -> i32 {
     std::fs::write(&file, text).unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
     let open = Notification::new(
         "textDocument/didOpen".to_string(),
@@ -660,7 +756,7 @@ const NAME: &str = \"Ada\";
     std::fs::write(&main_file, main).unwrap();
     std::fs::write(&utils_file, utils).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let notify = |server: &mut Server, method: &str, params: serde_json::Value| {
         server
             .apply_notification(Notification::new(method.to_string(), params))
@@ -706,13 +802,6 @@ const NAME: &str = \"Ada\";
         declared(&server, "total", 1),
         ("main.peep".to_string(), json!(2))
     );
-    // What is known of a variable is kept once, with its declaration:
-    // `count`, `total`, `sum`, `wide`, `wrong`, `ratio`, `broken`.
-    let facts = &server.checked[&folder].facts[&main_file];
-    let variables = facts
-        .iter()
-        .filter(|fact| matches!(fact.kind, CachedKind::Variable { .. }));
-    assert_eq!(variables.count(), 7);
     assert_eq!(
         hover(&server, "utils", 1),
         json!("```peeper\nimport \"app:utils\"\n```\n")
@@ -900,7 +989,7 @@ fn main() {
     std::fs::write(&main_file, main).unwrap();
     std::fs::write(&utils_file, utils).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let notify = |server: &mut Server, method: &str, file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -1020,12 +1109,6 @@ fn main() {
             hover(&server, utils, "COUNT", 1),
             shown("const COUNT: usize", 16)
         );
-        // Each name once: the copies of `Pick` add none.
-        let facts = &server.checked[&folder].facts[&utils_file];
-        let declarations = facts
-            .iter()
-            .filter(|fact| matches!(fact.kind, CachedKind::Declaration { .. }));
-        assert_eq!(declarations.count(), 10); // `Caller` calls two, `Fits` asks two, `Calls` one
     }
     // What a body with no type for its `T` reports is not shown.
     assert_eq!(server.checked[&folder].results.diagnostics().count(), 0);
@@ -1048,7 +1131,7 @@ fn checks_an_open_file_nothing_imports() {
     std::fs::write(&unused, text).unwrap();
     let uri = Url::from_file_path(&unused).unwrap();
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
     let open = Notification::new(
         "textDocument/didOpen".to_string(),
@@ -1089,7 +1172,7 @@ fn checks_a_library_by_its_folder() {
     let wrong = folder.join("src/wrong.peep");
     std::fs::write(&wrong, "fn Wrong() -> i32 { return true; }\n").unwrap();
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let text = std::fs::read_to_string(&used).unwrap();
     let uri = Url::from_file_path(&used).unwrap();
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -1156,8 +1239,8 @@ fn answers_only_from_the_current_text() {
         main
     };
     let (first, second) = (project("first"), project("second"));
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, &libraries, true);
+    let (connection, client) = Connection::memory();
+    let mut server = Server::new(&connection, &libraries, true, false);
     let notify = |server: &mut Server, method: &str, file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -1203,29 +1286,275 @@ fn answers_only_from_the_current_text() {
         "not checked yet"
     );
     server.check_pending().unwrap();
-    let broken = format!("{uses}fn (\n");
-    notify(&mut server, "textDocument/didOpen", &second, &broken);
+    // A syntax hole is checked around: hover answers from the current text.
+    let holed = format!("{uses}fn (\n");
+    notify(&mut server, "textDocument/didOpen", &second, &holed);
+    assert_eq!(hover(&server, &second), value("2"), "checked with a hole");
+    // A missing module stops the check: nothing is answered from the last.
+    let missing = uses.replace("shared:values", "shared:gone");
+    notify(&mut server, "textDocument/didOpen", &second, &missing);
     assert_eq!(
         hover(&server, &second),
         serde_json::Value::Null,
         "not loaded"
     );
+    notify(&mut server, "textDocument/didOpen", &second, uses);
+    assert_eq!(hover(&server, &second), value("2"), "loaded again");
+    for _ in client.receiver.try_iter() {}
+
+    // Both callers' text stays unchanged while the shared dependency drops
+    // the constant and adds a broken import alongside a valid one.
+    let helper = libraries.join("shared/src/helper.peep");
+    std::fs::write(&helper, "fn Help() {}\n").unwrap();
+    let broken = "import \"shared:helper\";\nimport \"shared:gone\";\n";
+    notify(&mut server, "textDocument/didChange", &library, broken);
+    for caller in [&first, &second] {
+        assert_eq!(hover(&server, caller), json!(null), "bad edit is pending");
+    }
+    server.check_pending().unwrap();
+    for caller in [&first, &second] {
+        assert_eq!(hover(&server, caller), json!(null), "latest load failed");
+    }
+    let published = || {
+        client.receiver.try_iter().map(|message| {
+            let Message::Notification(notification) = message else {
+                panic!("not a diagnostic notification: {message:?}");
+            };
+            assert_eq!(notification.method, "textDocument/publishDiagnostics");
+            serde_json::from_value::<PublishDiagnosticsParams>(notification.params).unwrap()
+        })
+    };
+    let library_uri = Url::from_file_path(&library).unwrap();
+    let expect_missing = || {
+        let diagnostics: Vec<_> = published().collect();
+        assert_eq!(
+            diagnostics.len(),
+            3,
+            "the library and both dependent projects"
+        );
+        for publish in diagnostics {
+            assert_eq!(publish.uri, library_uri);
+            assert_eq!(publish.diagnostics.len(), 1);
+            assert_eq!(
+                publish.diagnostics[0].code,
+                Some(NumberOrString::String("M0001".to_string()))
+            );
+        }
+    };
+    expect_missing();
+    // The helper is held only in the failed load, but its edit still
+    // rechecks both callers.
+    notify(
+        &mut server,
+        "textDocument/didChange",
+        &helper,
+        "fn Help() { }\n",
+    );
+    server.check_pending().unwrap();
+    expect_missing();
+    notify(
+        &mut server,
+        "textDocument/didChange",
+        &library,
+        "const Value: i32 = 2;\n",
+    );
+    for caller in [&first, &second] {
+        assert_eq!(hover(&server, caller), value("2"), "repair is pending");
+    }
+    server.check_pending().unwrap();
+    for caller in [&first, &second] {
+        assert_eq!(hover(&server, caller), value("2"), "recovered load");
+        let key = caller.parent().unwrap().parent().unwrap();
+        assert!(
+            server.checked[key]
+                .results
+                .reused()
+                .any(|file| Path::new(&file.path) == caller)
+        );
+    }
+    let cleared: Vec<_> = published().collect();
+    assert_eq!(cleared.len(), 3);
+    for publish in cleared {
+        assert_eq!(publish.uri, library_uri);
+        assert!(publish.diagnostics.is_empty());
+    }
 }
 
-/// Each test program is checked as an editor opens it, file by file, with
-/// no panic: only the editor's compile records facts, so nothing else
-/// checks what it does with them.
+/// Names outside bodies and members, each answering what it is and where:
+/// an import's alias, the type in `fn Box<T>::get`, each kind of type
+/// parameter where declared, a name after `in`; a field where declared,
+/// read and given in a literal, in this module and another; an interface
+/// method where declared and called; a parameter of a function without a
+/// body.
 #[test]
-fn checks_every_test_program() {
+fn answers_on_declared_names_and_members() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-members-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(
+        folder.join("peeper.toml"),
+        "name = \"app\"\nbuild = \"program\"\n",
+    )
+    .unwrap();
+    let utils = "fn One() -> i32 { return 1; }\nstruct Spot { x: i32 }\n";
+    std::fs::write(folder.join("src/utils.peep"), utils).unwrap();
+    let text = "import \"app:utils\" as u;
+struct Box<T> { value: T }
+fn Box<T>::get(&self) -> i32 {
+    return 1;
+}
+fn first<T>(left: &T, right: &T) -> &T in left {
+    return left;
+}
+fn size(const T: type) -> i32 {
+    return u::One();
+}
+iface Shape {
+    fn area(&self, scale: i32) -> i32
+}
+struct Square { side: i32 }
+fn Square::area(&self, scale: i32) -> i32 {
+    return self.side * scale;
+}
+#[extern(\"abs\")] fn Abs(value: i32) -> i32;
+fn measured(shape: &Shape) -> i32 {
+    return shape.area(2);
+}
+fn read(spot: &u::Spot) -> i32 {
+    return spot.x;
+}
+fn main() {
+    let square = Square::{ side = 2 };
+    println(measured(&square));
+}
+";
+    let file = folder.join("src/main.peep");
+    std::fs::write(&file, text).unwrap();
+    let uri = Url::from_file_path(&file).unwrap();
+    let (connection, _client) = Connection::memory();
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
+    let open = Notification::new(
+        "textDocument/didOpen".to_string(),
+        json!({ "textDocument": document }),
+    );
+    server.apply_notification(open).unwrap();
+    server.check_pending().unwrap();
+    let ask = |method: &str, needle: &str, nth: usize| {
+        let params = place(&uri, text, needle, nth);
+        let request = Request::new(RequestId::from(1), method.to_string(), params);
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        result.unwrap()
+    };
+    // The first line of the hover, and the file and line it is declared at.
+    let answer = |needle: &str, nth: usize| {
+        let hover = ask("textDocument/hover", needle, nth);
+        let hover = hover["contents"]["value"].as_str().unwrap();
+        let shown = hover.lines().nth(1).unwrap().to_string();
+        let found = ask("textDocument/definition", needle, nth);
+        let declared: Url = serde_json::from_value(found["uri"].clone()).unwrap();
+        let declared = declared.to_file_path().unwrap();
+        let name = declared.file_name().unwrap().to_str().unwrap().to_string();
+        let line = found["range"]["start"]["line"].as_u64().unwrap();
+        (shown, name, line)
+    };
+    let shown = |written: &str, line: u64| (written.to_string(), "main.peep".to_string(), line);
+    let import = "import \"app:utils\" as u".to_string();
+    assert_eq!(answer("u;", 0), (import, "utils.peep".to_string(), 0));
+    assert_eq!(answer("Box", 1), shown("struct Box<T> { value: T }", 1));
+    assert_eq!(answer("T", 0), shown("T: type", 1)); // a type's
+    assert_eq!(answer("T", 2), shown("T: type", 2)); // its owner's
+    assert_eq!(answer("T", 3), shown("T: type", 5)); // a function's
+    assert_eq!(answer("T", 7), shown("T: type", 8)); // `const T: type`
+    assert_eq!(answer("left", 1), shown("left: &T", 5));
+    assert_eq!(answer("side", 0), shown("side: i32", 14)); // declared
+    assert_eq!(answer("side", 1), shown("side: i32", 14)); // read
+    assert_eq!(answer("side", 2), shown("side: i32", 14)); // in a literal
+    let area = "fn area(&self, scale: i32) -> i32";
+    assert_eq!(answer("area", 0), shown(area, 12)); // declared
+    assert_eq!(answer("area", 2), shown(area, 12)); // called through the interface
+    assert_eq!(answer("scale", 0), shown("scale: i32", 12));
+    // `self` shows its binding, as in a function with a body.
+    let hover = ask("textDocument/hover", "self", 1);
+    let hover = hover["contents"]["value"].as_str().unwrap();
+    assert_eq!(hover.lines().nth(1), Some("self: &Shape"), "{hover}");
+    assert_eq!(answer("value: i32", 0), shown("value: i32", 18));
+    let spot = ("x: i32".to_string(), "utils.peep".to_string(), 1);
+    assert_eq!(answer("x;", 0), spot);
+}
+
+/// What a name is written as, for the names hover gives nothing for yet,
+/// sorted. The rest must all have a hover. A kind goes once each of its names
+/// has one.
+const KINDS_WITHOUT_HOVER: [&str; 3] = [
+    "`len` of an array",        // goes when `len` is a free function
+    "attribute",                // means nothing to look up: stays
+    "member in a generic body", // only a copy knows its type
+];
+
+/// Which of `KINDS_WITHOUT_HOVER` each name of `tree` is written as, by its
+/// span; a name of no such kind is left out.
+fn kinds_without_hover(tree: &ast::Tree) -> HashMap<Span, &'static str> {
+    let mut kinds = HashMap::new();
+    let children = &tree.children;
+    for attribute in children.attributes.ids() {
+        kinds.insert(children.attributes[attribute].name.span, "attribute");
+    }
+    // The bodies of functions with a parameter that stands for a type,
+    // which only their copies check whole.
+    let generic_bodies: Vec<Span> = (tree.decls.ids())
+        .filter_map(|declaration| match tree.decls[declaration] {
+            ast::Decl::Function(function)
+                if model::program::copy_parameters(tree, function.signature)
+                    .flatten()
+                    .next()
+                    .is_some() =>
+            {
+                function.body.map(|body| tree.blocks.span(body))
+            }
+            _ => None,
+        })
+        .collect();
+    let in_generic_body = |name: Span| {
+        (generic_bodies.iter()).any(|body| body.start <= name.start && name.end <= body.end)
+    };
+    for expression in tree.exprs.ids() {
+        let ast::Expr::Selector { field, .. } = tree.exprs[expression] else {
+            continue;
+        };
+        if field.text(&tree.file) == "len" {
+            kinds.insert(field.span, "`len` of an array");
+        } else if in_generic_body(field.span) {
+            kinds.insert(field.span, "member in a generic body");
+        }
+    }
+    for value in children.field_values.ids() {
+        let name = children.field_values[value].name.span;
+        if in_generic_body(name) {
+            kinds.insert(name, "member in a generic body");
+        }
+    }
+    kinds
+}
+
+/// Each test program is checked as an editor opens it, file by file, and
+/// hovered at each of its names, with no panic: only hover and definition
+/// record facts, so nothing else checks what it does with them. In a program
+/// without errors each name has a hover, but for `KINDS_WITHOUT_HOVER`.
+#[test]
+fn checks_and_hovers_every_test_program() {
     let projects = std::env::temp_dir().join(format!("peeper-lsp-programs-{}", std::process::id()));
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
     let (connection, _client) = Connection::memory();
     let mut panicked = Vec::new();
+    let mut unexplained = Vec::new();
+    let mut open_kinds = HashSet::new();
     for program in test_programs::all() {
         let folder = projects.join(&program.name);
         program.write_project(&folder);
         let check = || {
-            let mut server = Server::new(&connection, &libraries, true);
+            let mut server = Server::new(&connection, &libraries, true, false);
             for (file, text) in &program.sources {
                 let uri = Url::from_file_path(folder.join("src").join(file)).unwrap();
                 let document =
@@ -1237,6 +1566,29 @@ fn checks_every_test_program() {
                 server.apply_notification(open).unwrap();
                 server.check_pending().unwrap();
             }
+            for (name, _) in &program.sources {
+                let path = project::canonical_path(&folder.join("src").join(name)).unwrap();
+                let Some((checked, module)) = server.modules_of(&path).next() else {
+                    assert!(program.has_errors(), "{path:?} was not checked");
+                    continue;
+                };
+                let file = &module.ast.file;
+                let kinds = kinds_without_hover(&module.ast);
+                let (tokens, _) = lexer::scan(file);
+                for token in tokens.iter().filter(|token| token.kind == TokenKind::Ident) {
+                    let (line, column) = file.utf16_position(token.span.start as usize);
+                    let programs = [checked.program.as_ref().unwrap()];
+                    let hover = editor::hover(&programs, &path, line, column, host());
+                    if hover.is_some() || program.has_errors() {
+                        continue;
+                    }
+                    let written = file.slice(token.span);
+                    match kinds.get(&token.span) {
+                        Some(&kind) => _ = open_kinds.insert(kind),
+                        None => unexplained.push(format!("{path:?}:{line}: {written}")),
+                    }
+                }
+            }
         };
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(check)).is_err() {
             panicked.push(program.name);
@@ -1245,8 +1597,12 @@ fn checks_every_test_program() {
     _ = std::fs::remove_dir_all(&projects);
     assert!(
         panicked.is_empty(),
-        "the editor's check panicked on {panicked:?}"
+        "the editor's check or hover panicked on {panicked:?}"
     );
+    assert!(unexplained.is_empty(), "no hover: {unexplained:#?}");
+    let mut open_kinds: Vec<&str> = open_kinds.into_iter().collect();
+    open_kinds.sort_unstable();
+    assert_eq!(open_kinds, KINDS_WITHOUT_HOVER, "a kind is closed or new");
 }
 
 /// A name after `where` is a local of its own function, though another
@@ -1260,7 +1616,7 @@ fn names_after_where_are_of_their_own_function() {
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
     let text = "fn Positive(const N: i32) -> bool { return N > 0; }
 fn main() {
     const Ratio = 1.5;
@@ -1288,4 +1644,406 @@ where
         result.unwrap()["contents"]["value"],
         "```peeper\nconst N: i32\n```\n\n---\n\n*in* `main` *· line 6*\n"
     );
+}
+
+/// Completion offers the names that may be written at a place in text not
+/// checked yet: in a body its locals in scope, the nearest first, then the
+/// module's names and the built-in types; after `module::` what the module
+/// exports; after `Type::` the type's functions; after `value.` the value's
+/// fields and methods. A local declared after the place, in a block closed
+/// before it, or set by the `let` whose value holds it is not offered. In a
+/// comment, a literal or between declarations it answers null. Each name
+/// has its kind, and its declaration on one line as its detail: without
+/// comments, an import as written, a constant with its checked type.
+#[test]
+fn completes_names_by_place() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-completion-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(
+        folder.join("peeper.toml"),
+        "name = \"app\"\nbuild = \"program\"\n",
+    )
+    .unwrap();
+    let utils = "fn Add() -> i32 { return 1; }\nfn helper() -> i32 { return 2; }\nstruct Spot { x: i32 }\niface Thing {\n    fn go(&self) -> i32\n}\nconst Limit: u8 = 200;\ntype Meters = i64;\nconst Top = 3;\nfn Join(\n    a: i32, // the first\n    b: i32,\n) -> i32 {\n    return a + b;\n}\n";
+    std::fs::write(folder.join("src/utils.peep"), utils).unwrap();
+    let file = folder.join("src/main.peep");
+    let program = |typed: &str| {
+        format!(
+            "import \"app:utils\";
+import \"app:utils\" as tools;
+iface Shape {{
+    fn area(&self) -> i32
+}}
+struct Point {{ x: i32, y: i32 }}
+fn Point::norm(&self) -> i32 {{
+    return self.x;
+}}
+fn Point::origin() -> Point {{
+    return Point::{{ x = 0, y = 0 }};
+}}
+// a comment
+fn Keep<T>(kept: T) -> T {{
+    return kept;
+}}
+fn Sized(const N: u8) -> u8 {{
+    const M = N + 1;
+    return M;
+}}
+fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot) {{
+    let total = 1;
+    const TOP = 1;
+    {{
+        let inner = 2;
+        const DEEP = 2;
+    }}
+    let p = Point::origin();
+    let s = \"text\";
+    {typed}
+    let later = 3;
+}}
+"
+        )
+    };
+    std::fs::write(&file, program("")).unwrap();
+    let uri = Url::from_file_path(&file).unwrap();
+    let (connection, _client) = Connection::memory();
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": program("") } });
+    server
+        .apply_notification(Notification::new("textDocument/didOpen".to_string(), open))
+        .unwrap();
+    let mut version = 1;
+    // What is offered at `needle` once `typed` is written in `main`: each
+    // name with its kind and detail; `None` when the answer is null.
+    let mut complete = |typed: &str, needle: &str| {
+        version += 1;
+        let text = program(typed);
+        let change = json!({
+            "textDocument": { "uri": uri, "version": version },
+            "contentChanges": [{ "text": text }],
+        });
+        let change = Notification::new("textDocument/didChange".to_string(), change);
+        server.apply_notification(change).unwrap();
+        let params = place(&uri, &text, needle, 0);
+        let request = Request::new(
+            RequestId::from(1),
+            "textDocument/completion".to_string(),
+            params,
+        );
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        let result = result.unwrap();
+        let items = result.as_array()?.iter().map(|item| {
+            let label = item["label"].as_str().unwrap().to_string();
+            (
+                label,
+                item["kind"].as_u64().unwrap(),
+                item["detail"].clone(),
+            )
+        });
+        Some(items.collect::<Vec<_>>())
+    };
+    let labels = |items: &[(String, u64, serde_json::Value)]| {
+        let labels = items.iter().map(|(label, _, _)| label.clone());
+        labels.collect::<Vec<_>>()
+    };
+    // The kind and detail of `label` among `items`.
+    let described = |items: &[(String, u64, serde_json::Value)], label: &str| {
+        let item = items.iter().find(|(offered, _, _)| offered == label);
+        let (_, kind, detail) = item.unwrap_or_else(|| panic!("no {label}: {items:?}"));
+        (*kind, detail.clone())
+    };
+    let items = complete("let after = to;", "to;̲").unwrap();
+    let names = labels(&items);
+    let nearest = ["s", "p", "TOP", "total", "spot", "thing", "shape"];
+    assert_eq!(names[..7], nearest, "{names:?}");
+    for name in ["Point", "Shape", "main", "utils", "i32", "bool"] {
+        assert!(
+            names.iter().any(|offered| offered == name),
+            "{name}: {names:?}"
+        );
+    }
+    for name in ["inner", "DEEP", "after", "later", "norm", "x", "Add"] {
+        assert!(
+            !names.iter().any(|offered| offered == name),
+            "{name}: {names:?}"
+        );
+    }
+    // LSP's kinds: method 2, function 3, field 5, variable 6, interface 8,
+    // module 9, constant 21, struct 22, type parameter 25.
+    let expected = [
+        ("s", 6, json!("s: &str")),
+        ("TOP", 21, json!("const TOP: i32")),
+        ("shape", 6, json!("shape: &Shape")),
+        ("Point", 22, json!("struct Point")),
+        ("Shape", 8, json!("iface Shape")),
+        (
+            "main",
+            3,
+            json!("fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot)"),
+        ),
+        ("utils", 9, json!("import \"app:utils\"")),
+        ("tools", 9, json!("import \"app:utils\" as tools")),
+        ("i32", 22, json!(null)),
+    ];
+    for (label, kind, detail) in expected {
+        assert_eq!(described(&items, label), (kind, detail), "{label}");
+    }
+    let generic = complete("", "return ke̲pt").unwrap();
+    assert_eq!(described(&generic, "kept"), (6, json!("kept: T")));
+    assert_eq!(described(&generic, "T"), (25, json!("T: type")));
+    let sized = complete("", "return M\u{332}").unwrap();
+    assert_eq!(described(&sized, "N"), (21, json!("const N: u8")));
+    assert_eq!(described(&sized, "M"), (21, json!("const M: u8")));
+    // The place is before the `;` that ends `typed`.
+    let mut offered = |typed: &str| complete(typed, &format!("{typed}\u{332}")).unwrap();
+    let point = offered("let a = p.;");
+    assert_eq!(
+        described(&point, "norm"),
+        (2, json!("fn Point::norm(&self) -> i32"))
+    );
+    assert_eq!(described(&point, "x"), (5, json!("x: i32")));
+    let shape = offered("let a = shape.;");
+    assert_eq!(
+        described(&shape, "area"),
+        (2, json!("fn area(&self) -> i32"))
+    );
+    let origin = offered("let a = Point::;");
+    assert_eq!(
+        described(&origin, "origin"),
+        (3, json!("fn Point::origin() -> Point"))
+    );
+    let utils = offered("let a = utils::;");
+    assert_eq!(described(&utils, "Spot"), (22, json!("struct Spot")));
+    assert_eq!(described(&utils, "Limit"), (21, json!("const Limit: u8")));
+    assert_eq!(
+        described(&utils, "Meters"),
+        (22, json!("type Meters = i64"))
+    );
+    assert_eq!(described(&utils, "Top"), (21, json!("const Top")));
+    assert_eq!(
+        described(&utils, "Join"),
+        (3, json!("fn Join(a: i32, b: i32) -> i32"))
+    );
+    assert_eq!(described(&offered("let a = s.;"), "len"), (5, json!(null)));
+    // The names of a module or a type in any order.
+    let mut members = |typed: &str| {
+        let mut names = labels(&offered(typed));
+        names.sort();
+        names
+    };
+    let exported = ["Add", "Join", "Limit", "Meters", "Spot", "Thing", "Top"];
+    assert_eq!(members("let a = utils::;"), exported);
+    assert_eq!(members("let a = Point::;"), ["norm", "origin"]);
+    assert_eq!(members("let a = p.;"), ["norm", "x", "y"]);
+    assert_eq!(members("let a = shape.;"), ["area"]);
+    assert_eq!(members("let a = s.;"), ["len"]);
+    assert_eq!(members("let a = spot.;"), ["x"]);
+    assert_eq!(members("let a = thing.;"), ["go"]);
+    // In a comment, in a string, and between declarations.
+    assert_eq!(complete("// a note", "a no̲te"), None);
+    assert_eq!(complete("", "te̲xt"), None);
+    assert_eq!(complete("", "/̲/ a comment"), None);
+    _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn completes_callable_snippets_for_capable_clients() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-snippets-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("main.peep");
+    let text = "\
+struct Point { x: i32 }
+fn Point::more(&self, amount: i32) -> i32 { return self.x + amount; }
+fn Zero() -> i32 { return 0; }
+fn Add(left: i32, right: i32) -> i32 { return left + right; }
+fn Make<T>() -> T { return 0; }
+fn Keep<T>(value: T) -> T { return value; }
+fn Special(const N: usize, _: i32, rest: ...i32) -> i32 { return 0; }
+iface Scale { fn step(&self, factor: i32) -> i32 }
+fn main(scale: &Scale) {
+    let p = Point::{ x = 0 };
+    let a = Ze;
+    let b = Ad;
+    let c = p.mo;
+    let d = Point::mo;
+    let e = 1 |> Ad;
+    let f = Add(1, 2);
+    let g: Point = p;
+    let h = \"😀\"; let i = AddTail;
+    let j = scale.st;
+    let k = p.;
+    let l = Point::;
+    let m = ;
+    let n = Spec;
+    let o = Keep::<i32>(1);
+    let commented = Ad /// keep both arguments
+        (1, 2);
+    let generic = Ma;
+    let inferred = Ke;
+    let piped = 1 |> p.mo;
+    let nested = 1 |> Add(Ad);
+    let owner = Box::Ta;
+}
+struct Box<T> { value: T }
+fn Box<T>::Tag() -> i32 { return 9; }
+fn after() { let done = Keep::<i32>(1); }
+";
+    std::fs::write(&file, text).unwrap();
+    let uri = Url::from_file_path(&file).unwrap();
+    let add_snippet = "Add(${1:left}, ${2:right})$0";
+    // Each edit's columns are UTF-16, including the word after the emoji.
+    let cases = [
+        ("Ze;̲", "Zero", Some(("Zero()$0", 12, 14)), None),
+        ("b = Ad;̲", "Add", Some((add_snippet, 12, 14)), None),
+        ("p.mo;̲", "more", Some(("more(${1:amount})$0", 14, 16)), None),
+        (
+            "Point::mo;̲",
+            "more",
+            Some(("more(${1:self}, ${2:amount})$0", 19, 21)),
+            None,
+        ),
+        ("|> Ad;̲", "Add", Some(("Add(${1:right})$0", 17, 19)), None),
+        ("Add(̲1, 2)", "Add", None, None),
+        ("Point ̲= p", "Point", None, None),
+        ("Point ̲= p", "Add", None, None),
+        ("b = Ad;̲", "p", None, None),
+        (
+            "scale.st;̲",
+            "step",
+            Some(("step(${1:factor})$0", 18, 20)),
+            None,
+        ),
+        (
+            "k = p.;̲",
+            "more",
+            Some(("more(${1:amount})$0", 14, 14)),
+            None,
+        ),
+        (
+            "l = Point::;̲",
+            "more",
+            Some(("more(${1:self}, ${2:amount})$0", 19, 19)),
+            None,
+        ),
+        ("m = ;̲", "Add", Some((add_snippet, 12, 12)), None),
+        (
+            "Spec;̲",
+            "Special",
+            Some(("Special(${1:N}, ${2:argument})$0", 12, 16)),
+            None,
+        ),
+        ("Keep:̲:<i32>", "Keep", None, None),
+        ("Ad ̲/// keep", "Add", None, None),
+        ("Ma;̲", "Make", Some(("Make::<${1:T}>()$0", 18, 20)), None),
+        (
+            "Box::Ta;̲",
+            "Tag",
+            Some(("::<${1:T}>::Tag()$0", 19, 23)),
+            None,
+        ),
+        ("Ke;̲", "Keep", Some(("Keep(${1:value})$0", 19, 21)), None),
+        ("|> p.mo;̲", "more", Some(("more()$0", 23, 25)), None),
+        ("(Ad)̲;", "Add", Some((add_snippet, 26, 28)), None),
+        (
+            "AddT̲ail;",
+            "Add",
+            Some((add_snippet, 26, 33)),
+            Some((26, 33)),
+        ),
+        (
+            "A̲ddTail;",
+            "Add",
+            Some((add_snippet, 26, 33)),
+            Some((26, 33)),
+        ),
+    ];
+
+    for snippet_support in [true, false] {
+        let (server, client) = Connection::memory();
+        let thread = std::thread::spawn(move || {
+            serve_connection(server, Path::new("no-libraries")).unwrap();
+        });
+        let request = |method: &str, params| {
+            let id = RequestId::from(1);
+            let message = Request::new(id.clone(), method.to_string(), params);
+            client.sender.send(message.into()).unwrap();
+            loop {
+                match client
+                    .receiver
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                {
+                    Message::Response(response) => {
+                        assert_eq!(response.id, id);
+                        assert!(response.error.is_none(), "{response:?}");
+                        return response.result.unwrap();
+                    }
+                    Message::Notification(note)
+                        if note.method == "textDocument/publishDiagnostics" => {}
+                    other => panic!("unexpected message for {method}: {other:?}"),
+                }
+            }
+        };
+        let notify = |method: &str, params| {
+            let message = Notification::new(method.to_string(), params);
+            client.sender.send(message.into()).unwrap();
+        };
+        let capabilities = if snippet_support {
+            json!({ "textDocument": { "completion": { "completionItem": { "snippetSupport": true } } } })
+        } else {
+            json!({})
+        };
+        request("initialize", json!({ "capabilities": capabilities }));
+        notify("initialized", json!({}));
+        notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": text } }),
+        );
+
+        for (needle, label, snippet, plain_range) in cases {
+            let params = place(&uri, text, needle, 0);
+            let line = params["position"]["line"].as_u64().unwrap();
+            let result = request("textDocument/completion", params);
+            let (index, item) = result
+                .as_array()
+                .unwrap_or_else(|| panic!("no completions at {needle}: {result}"))
+                .iter()
+                .enumerate()
+                .find(|(_, item)| item["label"] == label)
+                .unwrap_or_else(|| panic!("no {label} at {needle}: {result}"));
+            let context = format!("{needle}, {label}, snippetSupport={snippet_support}");
+            assert_eq!(item["sortText"], format!("{index:05}"), "{context}");
+            if label == "Add" {
+                assert_eq!(item["kind"], 3, "{context}");
+                assert_eq!(
+                    item["detail"], "fn Add(left: i32, right: i32) -> i32",
+                    "{context}"
+                );
+            }
+
+            let snippet = snippet.filter(|_| snippet_support);
+            let format = snippet.map(|_| json!(2));
+            assert_eq!(item.get("insertTextFormat"), format.as_ref(), "{context}");
+            let filter = (snippet_support && label == "Tag").then(|| json!("::Tag"));
+            assert_eq!(item.get("filterText"), filter.as_ref(), "{context}");
+            let expected = snippet.or_else(|| plain_range.map(|(start, end)| (label, start, end)));
+            let edit = expected.map(|(new_text, start, end)| {
+                json!({
+                    "range": {
+                        "start": { "line": line, "character": start },
+                        "end": { "line": line, "character": end },
+                    },
+                    "newText": new_text,
+                })
+            });
+            assert_eq!(item.get("textEdit"), edit.as_ref(), "{context}");
+        }
+
+        request("shutdown", serde_json::Value::Null);
+        notify("exit", serde_json::Value::Null);
+        thread.join().unwrap();
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
 }

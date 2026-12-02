@@ -5,7 +5,7 @@
 struct Point { x: i32, y: i32 }
 
 fn MovesElements() {
-    let points = [2]Point{Point.{ x = 1, y = 2 }, Point.{ x = 3, y = 4 }};
+    let points = [2]Point{Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }};
     for point in points { //~ error[T0035]: cannot move an element out of its array
     //~ help: loop over `&points` for a reference to each element
         let x: bool = point.x; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
@@ -29,7 +29,7 @@ fn ReadWhileChanged() {
 }
 
 fn NotAnArray() {
-    for value in 5 { //~ error[T0043]: `for` over values other than ranges, arrays and slices are not supported yet
+    for value in 5 { //~ error[T0043]: `for` over values other than ranges, arrays and slices are not supported
         missing(value); //~ error[T0002]: unknown name `missing`
     }
 }

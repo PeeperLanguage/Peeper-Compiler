@@ -2,24 +2,16 @@
 //! `continue`, and each statement kind.
 
 use arena::Id;
-use model::mir::InstructionKind;
-use model::mir::Passing;
-use model::mir::Place;
-use model::mir::Root;
-use model::mir::Slot;
-use model::mir::Terminator;
+use model::mir;
 use model::thir;
 use source::Span;
 
 use crate::Loop;
 use crate::Lowering;
 use crate::Value;
-use crate::slot_of;
 
 impl Lowering<'_> {
-    /// Lowers the statements of the source block `block`, whose debug
-    /// scope has the same id and whose slots start at `start` in
-    /// `declared`.
+    /// Lowers the statements of `block`, whose slots start at `start` in `declared`.
     pub(super) fn lower_block(&mut self, block: Id<thir::Block>, start: usize) -> Option<()> {
         let outer = std::mem::replace(&mut self.debug_scope, Id::from_index(block.index()));
         for statement in self
@@ -42,13 +34,13 @@ impl Lowering<'_> {
     fn emit_scope_ends(&mut self, start: usize, span: Span) {
         for index in (start..self.declared.len()).rev() {
             let slot = self.declared[index];
-            self.emit(InstructionKind::Dead(slot), span);
+            self.emit(mir::InstructionKind::Dead(slot), span);
         }
     }
 
     /// Puts `slot` in scope after the temporaries it keeps (`kept`), so
     /// they end just after it.
-    pub(super) fn declare(&mut self, slot: Id<Slot>) {
+    pub(super) fn declare(&mut self, slot: Id<mir::Slot>) {
         let kept = std::mem::take(&mut self.kept[slot.index()]);
         self.declared.extend(kept);
         self.declared.push(slot);
@@ -70,8 +62,38 @@ impl Lowering<'_> {
         self.loops.push(targets);
         self.lower_block(body, declared)?;
         self.loops.pop();
-        self.finish(Terminator::Jump(next));
+        self.finish(mir::Terminator::Jump(next));
         Some(())
+    }
+
+    /// Computes the return value and ends the scopes it leaves.
+    pub(super) fn lower_return(
+        &mut self,
+        value: Option<Id<thir::Expr>>,
+        span: Span,
+    ) -> Option<mir::Terminator> {
+        let value = match value {
+            Some(value)
+                if matches!(self.mir.signature.result, Some(mir::Passing::Memory { .. })) =>
+            {
+                let result = mir::Place {
+                    root: mir::Root::Result,
+                    steps: Box::default(),
+                };
+                self.lower_into(value, result)?;
+                None
+            }
+            Some(value) => match self.lower_expr(value)? {
+                Value::Register(operand) => Some(operand),
+                Value::Nothing => None,
+                Value::Memory(_) | Value::Moving(..) => {
+                    unreachable!("a value kept in memory is given there")
+                }
+            },
+            None => None,
+        };
+        self.emit_scope_ends(0, span);
+        Some(mir::Terminator::Return { value, span })
     }
 
     #[deny(
@@ -87,30 +109,48 @@ impl Lowering<'_> {
             let temporaries = self.declared.len();
             match self.thir.stmts[statement] {
                 thir::Stmt::Let { variable, value } => {
-                    let declared = slot_of(variable);
+                    let declared = self.slot_of(variable);
                     match value {
                         // One store with the statement's span, as an
                         // assignment's: a warning underlines the whole `let`.
                         Some(value)
-                            if let Some(class) =
-                                self.class(self.types.real(self.thir.exprs[value].ty)) =>
+                            if self
+                                .class(self.types.real(self.thir.exprs[value].ty))
+                                .is_some() =>
                         {
-                            let value = self.lower_expr(value)?.register();
-                            self.store(class, Place::whole(declared), value, span);
+                            let ty = self.thir.exprs[value].ty;
+                            let value = Value::Register(self.lower_expr(value)?.register());
+                            self.put(mir::Place::whole(declared), value, ty, span);
                         }
-                        Some(value) => self.lower_into(value, Place::whole(declared))?,
+                        Some(value) => self.lower_into(value, mir::Place::whole(declared))?,
                         None => {}
                     }
                     self.close_scopes(temporaries, span);
                     self.declare(declared);
                     return Some(());
                 }
-                thir::Stmt::Assign { target, value } => {
-                    let ty = self.types.real(self.thir.exprs[value].ty);
+                thir::Stmt::Assign { target, op, value } => {
+                    let right_type = self.types.real(self.thir.exprs[value].ty);
                     let value = self.lower_expr(value)?;
                     // The value is read before the target's code runs.
-                    let value = self.settled(value, ty, self.thir.has_call(target), span);
-                    let place = self.place_of(target)?;
+                    let value = self.settled(value, right_type, self.thir.has_call(target), span);
+                    let place = self.place_of(target, false)?;
+                    let (ty, value) = if let Some(op) = op {
+                        let left_type = self.types.real(self.thir.exprs[target].ty);
+                        let left =
+                            self.read(place.clone(), left_type, self.thir.exprs.span(target));
+                        let result = self.binary(
+                            op,
+                            left_type,
+                            right_type,
+                            left.register(),
+                            value.register(),
+                            span,
+                        );
+                        (left_type, Value::Register(result))
+                    } else {
+                        (right_type, value)
+                    };
                     self.put(place, value, ty, span);
                 }
                 thir::Stmt::Expression(value) => {
@@ -121,31 +161,8 @@ impl Lowering<'_> {
                     }
                 }
                 thir::Stmt::Return(value) => {
-                    let value = match value {
-                        Some(value)
-                            if matches!(
-                                self.mir.signature.result,
-                                Some(Passing::Memory { .. })
-                            ) =>
-                        {
-                            let result = Place {
-                                root: Root::Result,
-                                steps: Box::default(),
-                            };
-                            self.lower_into(value, result)?;
-                            None
-                        }
-                        Some(value) => match self.lower_expr(value)? {
-                            Value::Register(operand) => Some(operand),
-                            Value::Nothing => None,
-                            Value::Memory(_) | Value::Moving(..) => {
-                                unreachable!("a value kept in memory is given there")
-                            }
-                        },
-                        None => None,
-                    };
-                    self.emit_scope_ends(0, span); // out of the function
-                    self.finish_and_leave(Terminator::Return { value, span }, span);
+                    let terminator = self.lower_return(value, span)?;
+                    self.finish_and_leave(terminator, span);
                     // Its value's temporaries were ended above; a jump or a
                     // panic has none.
                     self.declared.truncate(temporaries);
@@ -158,7 +175,7 @@ impl Lowering<'_> {
                     };
                     // No `Dead`s: a panic ends the program without unwinding.
                     let message = text.clone();
-                    self.finish_and_leave(Terminator::Panic { message, span }, span);
+                    self.finish_and_leave(mir::Terminator::Panic { message, span }, span);
                 }
                 thir::Stmt::If {
                     condition,
@@ -174,7 +191,7 @@ impl Lowering<'_> {
                     let else_block =
                         otherwise.map(|otherwise| self.new_block(self.thir.stmts.span(otherwise)));
                     let join = self.new_block(span);
-                    self.finish(Terminator::Branch {
+                    self.finish(mir::Terminator::Branch {
                         condition,
                         span: condition_span,
                         then: then_block,
@@ -182,11 +199,11 @@ impl Lowering<'_> {
                     });
                     self.block = then_block;
                     self.lower_block(then, self.declared.len())?;
-                    self.finish(Terminator::Jump(join));
+                    self.finish(mir::Terminator::Jump(join));
                     if let (Some(else_block), Some(otherwise)) = (else_block, otherwise) {
                         self.block = else_block;
                         self.lower_statement(otherwise)?;
-                        self.finish(Terminator::Jump(join));
+                        self.finish(mir::Terminator::Jump(join));
                     }
                     self.block = join;
                 }
@@ -195,7 +212,7 @@ impl Lowering<'_> {
                     // `for {}` starts each pass at its body; `for condition {}`
                     // tests the condition first.
                     let start = self.new_block(span);
-                    self.finish(Terminator::Jump(start));
+                    self.finish(mir::Terminator::Jump(start));
                     self.block = start;
                     let exit = self.new_block(span);
                     if let Some(condition) = condition {
@@ -204,7 +221,7 @@ impl Lowering<'_> {
                         // As an `if` condition's, in each pass.
                         self.close_scopes(temporaries, condition_span);
                         let then = self.new_block(self.thir.blocks.span(body));
-                        self.finish(Terminator::Branch {
+                        self.finish(mir::Terminator::Branch {
                             condition,
                             span: condition_span,
                             then,
@@ -236,7 +253,7 @@ impl Lowering<'_> {
                         next
                     };
                     self.emit_scope_ends(declared, span);
-                    self.finish_and_leave(Terminator::Jump(target), span);
+                    self.finish_and_leave(mir::Terminator::Jump(target), span);
                 }
             }
             self.close_scopes(temporaries, span);

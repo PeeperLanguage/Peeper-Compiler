@@ -1,0 +1,463 @@
+//@ run
+
+// Distinct closed method copies form one finite dependency chain.
+struct Box<T> { value: T }
+
+iface Step0 { fn step_0(&self) -> i32, }
+fn call_0(value: &Step0) -> i32 { return value.step_0(); }
+fn Box<T>::step_0(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_1(&next);
+}
+
+iface Step1 { fn step_1(&self) -> i32, }
+fn call_1(value: &Step1) -> i32 { return value.step_1(); }
+fn Box<T>::step_1(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_2(&next);
+}
+
+iface Step2 { fn step_2(&self) -> i32, }
+fn call_2(value: &Step2) -> i32 { return value.step_2(); }
+fn Box<T>::step_2(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_3(&next);
+}
+
+iface Step3 { fn step_3(&self) -> i32, }
+fn call_3(value: &Step3) -> i32 { return value.step_3(); }
+fn Box<T>::step_3(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_4(&next);
+}
+
+iface Step4 { fn step_4(&self) -> i32, }
+fn call_4(value: &Step4) -> i32 { return value.step_4(); }
+fn Box<T>::step_4(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_5(&next);
+}
+
+iface Step5 { fn step_5(&self) -> i32, }
+fn call_5(value: &Step5) -> i32 { return value.step_5(); }
+fn Box<T>::step_5(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_6(&next);
+}
+
+iface Step6 { fn step_6(&self) -> i32, }
+fn call_6(value: &Step6) -> i32 { return value.step_6(); }
+fn Box<T>::step_6(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_7(&next);
+}
+
+iface Step7 { fn step_7(&self) -> i32, }
+fn call_7(value: &Step7) -> i32 { return value.step_7(); }
+fn Box<T>::step_7(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_8(&next);
+}
+
+iface Step8 { fn step_8(&self) -> i32, }
+fn call_8(value: &Step8) -> i32 { return value.step_8(); }
+fn Box<T>::step_8(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_9(&next);
+}
+
+iface Step9 { fn step_9(&self) -> i32, }
+fn call_9(value: &Step9) -> i32 { return value.step_9(); }
+fn Box<T>::step_9(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_10(&next);
+}
+
+iface Step10 { fn step_10(&self) -> i32, }
+fn call_10(value: &Step10) -> i32 { return value.step_10(); }
+fn Box<T>::step_10(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_11(&next);
+}
+
+iface Step11 { fn step_11(&self) -> i32, }
+fn call_11(value: &Step11) -> i32 { return value.step_11(); }
+fn Box<T>::step_11(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_12(&next);
+}
+
+iface Step12 { fn step_12(&self) -> i32, }
+fn call_12(value: &Step12) -> i32 { return value.step_12(); }
+fn Box<T>::step_12(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_13(&next);
+}
+
+iface Step13 { fn step_13(&self) -> i32, }
+fn call_13(value: &Step13) -> i32 { return value.step_13(); }
+fn Box<T>::step_13(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_14(&next);
+}
+
+iface Step14 { fn step_14(&self) -> i32, }
+fn call_14(value: &Step14) -> i32 { return value.step_14(); }
+fn Box<T>::step_14(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_15(&next);
+}
+
+iface Step15 { fn step_15(&self) -> i32, }
+fn call_15(value: &Step15) -> i32 { return value.step_15(); }
+fn Box<T>::step_15(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_16(&next);
+}
+
+iface Step16 { fn step_16(&self) -> i32, }
+fn call_16(value: &Step16) -> i32 { return value.step_16(); }
+fn Box<T>::step_16(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_17(&next);
+}
+
+iface Step17 { fn step_17(&self) -> i32, }
+fn call_17(value: &Step17) -> i32 { return value.step_17(); }
+fn Box<T>::step_17(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_18(&next);
+}
+
+iface Step18 { fn step_18(&self) -> i32, }
+fn call_18(value: &Step18) -> i32 { return value.step_18(); }
+fn Box<T>::step_18(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_19(&next);
+}
+
+iface Step19 { fn step_19(&self) -> i32, }
+fn call_19(value: &Step19) -> i32 { return value.step_19(); }
+fn Box<T>::step_19(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_20(&next);
+}
+
+iface Step20 { fn step_20(&self) -> i32, }
+fn call_20(value: &Step20) -> i32 { return value.step_20(); }
+fn Box<T>::step_20(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_21(&next);
+}
+
+iface Step21 { fn step_21(&self) -> i32, }
+fn call_21(value: &Step21) -> i32 { return value.step_21(); }
+fn Box<T>::step_21(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_22(&next);
+}
+
+iface Step22 { fn step_22(&self) -> i32, }
+fn call_22(value: &Step22) -> i32 { return value.step_22(); }
+fn Box<T>::step_22(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_23(&next);
+}
+
+iface Step23 { fn step_23(&self) -> i32, }
+fn call_23(value: &Step23) -> i32 { return value.step_23(); }
+fn Box<T>::step_23(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_24(&next);
+}
+
+iface Step24 { fn step_24(&self) -> i32, }
+fn call_24(value: &Step24) -> i32 { return value.step_24(); }
+fn Box<T>::step_24(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_25(&next);
+}
+
+iface Step25 { fn step_25(&self) -> i32, }
+fn call_25(value: &Step25) -> i32 { return value.step_25(); }
+fn Box<T>::step_25(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_26(&next);
+}
+
+iface Step26 { fn step_26(&self) -> i32, }
+fn call_26(value: &Step26) -> i32 { return value.step_26(); }
+fn Box<T>::step_26(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_27(&next);
+}
+
+iface Step27 { fn step_27(&self) -> i32, }
+fn call_27(value: &Step27) -> i32 { return value.step_27(); }
+fn Box<T>::step_27(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_28(&next);
+}
+
+iface Step28 { fn step_28(&self) -> i32, }
+fn call_28(value: &Step28) -> i32 { return value.step_28(); }
+fn Box<T>::step_28(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_29(&next);
+}
+
+iface Step29 { fn step_29(&self) -> i32, }
+fn call_29(value: &Step29) -> i32 { return value.step_29(); }
+fn Box<T>::step_29(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_30(&next);
+}
+
+iface Step30 { fn step_30(&self) -> i32, }
+fn call_30(value: &Step30) -> i32 { return value.step_30(); }
+fn Box<T>::step_30(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_31(&next);
+}
+
+iface Step31 { fn step_31(&self) -> i32, }
+fn call_31(value: &Step31) -> i32 { return value.step_31(); }
+fn Box<T>::step_31(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_32(&next);
+}
+
+iface Step32 { fn step_32(&self) -> i32, }
+fn call_32(value: &Step32) -> i32 { return value.step_32(); }
+fn Box<T>::step_32(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_33(&next);
+}
+
+iface Step33 { fn step_33(&self) -> i32, }
+fn call_33(value: &Step33) -> i32 { return value.step_33(); }
+fn Box<T>::step_33(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_34(&next);
+}
+
+iface Step34 { fn step_34(&self) -> i32, }
+fn call_34(value: &Step34) -> i32 { return value.step_34(); }
+fn Box<T>::step_34(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_35(&next);
+}
+
+iface Step35 { fn step_35(&self) -> i32, }
+fn call_35(value: &Step35) -> i32 { return value.step_35(); }
+fn Box<T>::step_35(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_36(&next);
+}
+
+iface Step36 { fn step_36(&self) -> i32, }
+fn call_36(value: &Step36) -> i32 { return value.step_36(); }
+fn Box<T>::step_36(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_37(&next);
+}
+
+iface Step37 { fn step_37(&self) -> i32, }
+fn call_37(value: &Step37) -> i32 { return value.step_37(); }
+fn Box<T>::step_37(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_38(&next);
+}
+
+iface Step38 { fn step_38(&self) -> i32, }
+fn call_38(value: &Step38) -> i32 { return value.step_38(); }
+fn Box<T>::step_38(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_39(&next);
+}
+
+iface Step39 { fn step_39(&self) -> i32, }
+fn call_39(value: &Step39) -> i32 { return value.step_39(); }
+fn Box<T>::step_39(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_40(&next);
+}
+
+iface Step40 { fn step_40(&self) -> i32, }
+fn call_40(value: &Step40) -> i32 { return value.step_40(); }
+fn Box<T>::step_40(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_41(&next);
+}
+
+iface Step41 { fn step_41(&self) -> i32, }
+fn call_41(value: &Step41) -> i32 { return value.step_41(); }
+fn Box<T>::step_41(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_42(&next);
+}
+
+iface Step42 { fn step_42(&self) -> i32, }
+fn call_42(value: &Step42) -> i32 { return value.step_42(); }
+fn Box<T>::step_42(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_43(&next);
+}
+
+iface Step43 { fn step_43(&self) -> i32, }
+fn call_43(value: &Step43) -> i32 { return value.step_43(); }
+fn Box<T>::step_43(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_44(&next);
+}
+
+iface Step44 { fn step_44(&self) -> i32, }
+fn call_44(value: &Step44) -> i32 { return value.step_44(); }
+fn Box<T>::step_44(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_45(&next);
+}
+
+iface Step45 { fn step_45(&self) -> i32, }
+fn call_45(value: &Step45) -> i32 { return value.step_45(); }
+fn Box<T>::step_45(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_46(&next);
+}
+
+iface Step46 { fn step_46(&self) -> i32, }
+fn call_46(value: &Step46) -> i32 { return value.step_46(); }
+fn Box<T>::step_46(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_47(&next);
+}
+
+iface Step47 { fn step_47(&self) -> i32, }
+fn call_47(value: &Step47) -> i32 { return value.step_47(); }
+fn Box<T>::step_47(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_48(&next);
+}
+
+iface Step48 { fn step_48(&self) -> i32, }
+fn call_48(value: &Step48) -> i32 { return value.step_48(); }
+fn Box<T>::step_48(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_49(&next);
+}
+
+iface Step49 { fn step_49(&self) -> i32, }
+fn call_49(value: &Step49) -> i32 { return value.step_49(); }
+fn Box<T>::step_49(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_50(&next);
+}
+
+iface Step50 { fn step_50(&self) -> i32, }
+fn call_50(value: &Step50) -> i32 { return value.step_50(); }
+fn Box<T>::step_50(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_51(&next);
+}
+
+iface Step51 { fn step_51(&self) -> i32, }
+fn call_51(value: &Step51) -> i32 { return value.step_51(); }
+fn Box<T>::step_51(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_52(&next);
+}
+
+iface Step52 { fn step_52(&self) -> i32, }
+fn call_52(value: &Step52) -> i32 { return value.step_52(); }
+fn Box<T>::step_52(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_53(&next);
+}
+
+iface Step53 { fn step_53(&self) -> i32, }
+fn call_53(value: &Step53) -> i32 { return value.step_53(); }
+fn Box<T>::step_53(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_54(&next);
+}
+
+iface Step54 { fn step_54(&self) -> i32, }
+fn call_54(value: &Step54) -> i32 { return value.step_54(); }
+fn Box<T>::step_54(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_55(&next);
+}
+
+iface Step55 { fn step_55(&self) -> i32, }
+fn call_55(value: &Step55) -> i32 { return value.step_55(); }
+fn Box<T>::step_55(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_56(&next);
+}
+
+iface Step56 { fn step_56(&self) -> i32, }
+fn call_56(value: &Step56) -> i32 { return value.step_56(); }
+fn Box<T>::step_56(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_57(&next);
+}
+
+iface Step57 { fn step_57(&self) -> i32, }
+fn call_57(value: &Step57) -> i32 { return value.step_57(); }
+fn Box<T>::step_57(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_58(&next);
+}
+
+iface Step58 { fn step_58(&self) -> i32, }
+fn call_58(value: &Step58) -> i32 { return value.step_58(); }
+fn Box<T>::step_58(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_59(&next);
+}
+
+iface Step59 { fn step_59(&self) -> i32, }
+fn call_59(value: &Step59) -> i32 { return value.step_59(); }
+fn Box<T>::step_59(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_60(&next);
+}
+
+iface Step60 { fn step_60(&self) -> i32, }
+fn call_60(value: &Step60) -> i32 { return value.step_60(); }
+fn Box<T>::step_60(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_61(&next);
+}
+
+iface Step61 { fn step_61(&self) -> i32, }
+fn call_61(value: &Step61) -> i32 { return value.step_61(); }
+fn Box<T>::step_61(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_62(&next);
+}
+
+iface Step62 { fn step_62(&self) -> i32, }
+fn call_62(value: &Step62) -> i32 { return value.step_62(); }
+fn Box<T>::step_62(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_63(&next);
+}
+
+iface Step63 { fn step_63(&self) -> i32, }
+fn call_63(value: &Step63) -> i32 { return value.step_63(); }
+fn Box<T>::step_63(&self) -> i32 {
+    let next = Box::<i32>::{ value = 1 };
+    return 1 + call_64(&next);
+}
+
+iface Step64 { fn step_64(&self) -> i32, }
+fn call_64(value: &Step64) -> i32 { return value.step_64(); }
+fn Box<T>::step_64(&self) -> i32 {
+    return self.value as i32;
+}
+
+fn main() {
+    let first = Box::<i32>::{ value = 1 };
+    println(call_0(&first));
+}

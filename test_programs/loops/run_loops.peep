@@ -67,7 +67,7 @@ fn main() -> i32 {
     // A struct made and moved in each pass: 3.
     let mut total = 0;
     for {
-        let p = Point.{ x = total, y = 1 };
+        let p = Point::{ x = total, y = 1 };
         total = take(p);
         if total == 3 { break; }
     }

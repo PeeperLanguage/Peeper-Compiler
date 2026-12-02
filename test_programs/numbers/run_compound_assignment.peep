@@ -1,0 +1,44 @@
+//@ run
+
+struct Counter {
+    value: i8,
+}
+
+fn Add<T>(place: &mut T, value: T) {
+    place.* += value;
+}
+
+fn Next() -> usize {
+    println("index");
+    return 0;
+}
+
+fn Value(values: &mut [2]i32) -> i32 {
+    println("rhs");
+    values[0] = 10;
+    return 3;
+}
+
+fn main() {
+    let mut values = [2]i32{8, 9};
+    values[Next()] += Value(&mut values);
+    println(values[0], values[1]);
+    values[Next()] += 0;
+    println(values[0]);
+
+    let mut counter = Counter::{ value = 127 };
+    counter.value += 1;
+    println(counter.value);
+
+    let mut x: i32 = 20;
+    Add(&mut x, 4);
+    x -= 4;
+    x *= 3;
+    x /= 4;
+    x %= 7;
+    println(x);
+
+    let mut fraction: f32 = 7.5;
+    fraction %= 2.0;
+    println(fraction);
+}

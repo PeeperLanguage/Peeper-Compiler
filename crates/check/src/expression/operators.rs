@@ -16,10 +16,10 @@ use tree::ast;
 use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
 
-use crate::builder::ThirBuilder;
+use crate::base::builder;
 use crate::expression::unsuffixed_literal;
 
-impl ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_> {
     /// The number literal at `number`, or its negation written at `negated`
     /// (`-128`, which fits `i8` where `128` does not). It takes its suffix's
     /// type, else the type `expected` if it can (`takes_type`), else `i32` or
@@ -172,10 +172,66 @@ impl ThirBuilder<'_, '_> {
         {
             return self.check_binary(op, right_operand, left_operand, span, expected);
         }
-        let shift = matches!(op, BinaryOp::ShiftLeft | BinaryOp::ShiftRight);
-        let left_literal = unsuffixed_literal(tree, left_operand);
         let left = self.check_expr(left_operand, if comparison { None } else { expected });
-        let left_type = self.checker.types[left.ty].clone();
+        // In a constant's value, `false && x` and `true || x` are the left
+        // operand: `x` is checked but, as when the program runs, not run.
+        let skips_right = self.in_constant
+            && matches!(
+                (op, &left.kind),
+                (BinaryOp::LogicalAnd, ExprKind::Constant(Value::Bool(false)))
+                    | (BinaryOp::LogicalOr, ExprKind::Constant(Value::Bool(true)))
+            );
+        let in_constant = self.in_constant;
+        self.in_constant = in_constant && !skips_right;
+        let right = self.check_binary_right(op, left.ty, left_operand, right_operand, span);
+        self.in_constant = in_constant;
+        let Some(right) = right else {
+            return Expr::INVALID;
+        };
+        if skips_right {
+            return left;
+        }
+        let ty = if comparison { TypeId::BOOL } else { left.ty };
+        // An offset of `none` is an address, which cannot be folded.
+        if let (ExprKind::Constant(left_value), ExprKind::Constant(right_value)) =
+            (&left.kind, &right.kind)
+            && !matches!((op, left_value), (BinaryOp::Add, Value::Null))
+        {
+            let folded = crate::fold::operators::binary(
+                op,
+                &self.checker.types[left.ty],
+                left_value,
+                &self.checker.types[right.ty],
+                right_value,
+            )
+            .expect("known traps were reported before folding");
+            return Expr {
+                ty,
+                kind: ExprKind::Constant(folded),
+            };
+        }
+        Expr {
+            ty,
+            kind: ExprKind::Binary {
+                op,
+                left: self.body.add(left, left_span),
+                right: self.body.add(right, right_span),
+            },
+        }
+    }
+
+    /// Validates `op` and converts its right operand for a checked left type.
+    /// `None` means a diagnostic was reported. The caller owns the binary result.
+    pub(crate) fn check_binary_right(
+        &mut self,
+        op: BinaryOp,
+        left: TypeId,
+        left_operand: Id<ast::Expr>,
+        right_operand: Id<ast::Expr>,
+        span: Span,
+    ) -> Option<Expr> {
+        let left_type = self.checker.types[left].clone();
+        let shift = matches!(op, BinaryOp::ShiftLeft | BinaryOp::ShiftRight);
         // `rawptr + usize` is the address that many bytes further on.
         let pointer_offset =
             op == BinaryOp::Add && matches!(left_type, Type::RawPointer { target: None });
@@ -201,28 +257,18 @@ impl ThirBuilder<'_, '_> {
         };
         // On a type each copy decides, each copy decides whether it applies.
         let left_fits = left_type.is_decided_per_copy() || fits(&left_type);
-        // In a constant's value, `false && x` and `true || x` are the left
-        // operand: `x` is checked but, as when the program runs, not run.
-        let skips_right = self.in_constant
-            && matches!(
-                (op, &left.kind),
-                (BinaryOp::LogicalAnd, ExprKind::Constant(Value::Bool(false)))
-                    | (BinaryOp::LogicalOr, ExprKind::Constant(Value::Bool(true)))
-            );
-        let in_constant = self.in_constant;
-        self.in_constant = in_constant && !skips_right;
         // Matching the right operand to a left one the operator rejects would
         // blame the right one.
         let right = if shift || !left_fits {
             // Beside a left operand of no known type, the right one's is
             // not known either: a `none` there needs none.
-            let unknown = (left.ty == TypeId::INVALID).then_some(TypeId::INVALID);
+            let unknown = (left == TypeId::INVALID).then_some(TypeId::INVALID);
             self.check_expr(right_operand, unknown)
         } else {
             let right_type = if pointer_offset {
                 self.checker.types.usize
             } else {
-                left.ty
+                left
             };
             let checked = self.check_expr(right_operand, Some(right_type));
             let found = checked.ty;
@@ -230,9 +276,11 @@ impl ThirBuilder<'_, '_> {
                 Ok(right) => right,
                 Err(mut mismatch) => {
                     let checker = &self.checker;
-                    let fixable = left_literal.filter(|&literal| {
-                        takes_type(&literal::numeric::split(literal), &checker.types[found])
-                    });
+                    let fixable = unsuffixed_literal(&checker.module().ast, left_operand).filter(
+                        |&literal| {
+                            takes_type(&literal::numeric::split(literal), &checker.types[found])
+                        },
+                    );
                     if let Some(literal) = fixable {
                         // The suffix names the type itself, not an alias.
                         let found = checker.type_text(checker.types.real(found));
@@ -247,14 +295,15 @@ impl ThirBuilder<'_, '_> {
                 }
             }
         };
-        self.in_constant = in_constant;
-        if left.ty == TypeId::INVALID || right.ty == TypeId::INVALID {
-            return Expr::INVALID;
+        if left == TypeId::INVALID || right.ty == TypeId::INVALID {
+            return None;
         }
         if !left_fits {
-            return self.report_invalid_operand(op.symbol(), left.ty, left_operand, span, fits);
+            self.report_invalid_operand(op.symbol(), left, left_operand, span, fits);
+            return None;
         }
-        let right_type = self.checker.types[right.ty].clone();
+        let right_span = self.checker.module().ast.exprs.span(right_operand);
+        let right_type = &self.checker.types[right.ty];
         if shift && !matches!(right_type, Type::Integer(_)) && !right_type.is_decided_per_copy() {
             let count = self.checker.type_text(right.ty);
             let message = format!("a shift count must be an integer, found `{count}`");
@@ -268,47 +317,17 @@ impl ThirBuilder<'_, '_> {
                 |ty| matches!(types[ty], Type::Integer(_)),
             );
             self.checker.report(diagnostic);
-            return Expr::INVALID;
+            return None;
         }
         if let ExprKind::Constant(value) = &right.kind
             && let Some(message) =
-                crate::fold::operators::known_trap(op, &left_type, &right_type, value)
+                crate::fold::operators::known_trap(op, &left_type, right_type, value)
         {
             self.checker
                 .error(diagnostics::INVALID_OPERATION, message, right_span);
-            return Expr::INVALID;
+            return None;
         }
-        if skips_right {
-            return left;
-        }
-        let ty = if comparison { TypeId::BOOL } else { left.ty };
-        // An address is not known when compiling, so an offset of `none` is
-        // left for the run, which refuses it in a constant.
-        if !pointer_offset
-            && let (ExprKind::Constant(left_value), ExprKind::Constant(right_value)) =
-                (&left.kind, &right.kind)
-        {
-            let folded = crate::fold::operators::binary(
-                op,
-                &left_type,
-                left_value,
-                &right_type,
-                right_value,
-            )
-            .expect("known traps were reported before folding");
-            return Expr {
-                ty,
-                kind: ExprKind::Constant(folded),
-            };
-        }
-        Expr {
-            ty,
-            kind: ExprKind::Binary {
-                op,
-                left: self.body.add(left, left_span),
-                right: self.body.add(right, right_span),
-            },
-        }
+        Some(right)
     }
 
     /// Reports `op` in the expression at `span` applied to `operand` of the

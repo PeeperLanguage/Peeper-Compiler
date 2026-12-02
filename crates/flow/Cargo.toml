@@ -10,6 +10,7 @@ publish.workspace = true
 arena.workspace = true
 diagnostics.workspace = true
 model.workspace = true
+rustc-hash.workspace = true
 source.workspace = true
 
 [lints]

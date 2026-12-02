@@ -9,7 +9,6 @@
 
 mod checked;
 mod convert;
-mod hover;
 mod server;
 
 use std::error::Error;
@@ -22,6 +21,7 @@ use lsp_server::Message;
 use lsp_types::CodeActionKind;
 use lsp_types::CodeActionOptions;
 use lsp_types::CodeActionProviderCapability;
+use lsp_types::CompletionOptions;
 use lsp_types::HoverProviderCapability;
 use lsp_types::OneOf;
 use lsp_types::ServerCapabilities;
@@ -62,6 +62,10 @@ fn serve_connection(connection: Connection, libraries: &Path) -> Result<(), BoxE
         text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
         definition_provider: Some(OneOf::Left(true)),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
+        completion_provider: Some(CompletionOptions {
+            trigger_characters: Some(vec![".".to_string(), ":".to_string()]),
+            ..CompletionOptions::default()
+        }),
         code_action_provider: Some(CodeActionProviderCapability::Options(CodeActionOptions {
             code_action_kinds: Some(vec![
                 CodeActionKind::QUICKFIX,
@@ -74,7 +78,10 @@ fn serve_connection(connection: Connection, libraries: &Path) -> Result<(), BoxE
     let editor = connection.initialize(serde_json::to_value(capabilities)?)?;
     let document_changes = editor.pointer("/capabilities/workspace/workspaceEdit/documentChanges");
     let versioned_edits = document_changes == Some(&serde_json::Value::Bool(true));
-    let mut server = Server::new(&connection, libraries, versioned_edits);
+    let snippets =
+        editor.pointer("/capabilities/textDocument/completion/completionItem/snippetSupport");
+    let snippet_support = snippets == Some(&serde_json::Value::Bool(true));
+    let mut server = Server::new(&connection, libraries, versioned_edits, snippet_support);
     loop {
         let message = match server.deadline {
             None => match connection.receiver.recv() {

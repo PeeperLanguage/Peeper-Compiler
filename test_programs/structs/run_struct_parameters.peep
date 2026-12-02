@@ -11,7 +11,7 @@ struct Big {
 }
 
 fn swap(p: Point) -> Point {
-    return Point.{ x = p.y, y = p.x };
+    return Point::{ x = p.y, y = p.x };
 }
 
 fn bump(big: Big) -> Big {
@@ -21,11 +21,11 @@ fn bump(big: Big) -> Big {
 }
 
 fn main() -> i32 {
-    let p = Point.{ x = 1, y = 20 };
+    let p = Point::{ x = 1, y = 20 };
     let back = swap(swap(p));
     let first = back.x;
     let flipped = swap(back).x;
-    let big = bump(Big.{ a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 0, j = 0, k = 0, l = 44 });
+    let big = bump(Big::{ a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 0, j = 0, k = 0, l = 44 });
     if big.l == 45 && big.a == 0 {
         return flipped + first + 45; // 20 + 1 + 45
     }

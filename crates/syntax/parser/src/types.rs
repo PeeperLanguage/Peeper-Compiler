@@ -142,18 +142,27 @@ impl Parser {
     pub(crate) fn expression_path(&mut self) -> Id<Type> {
         let start = self.tok().span.start;
         let first = self.expression_segment();
-        if !self.at(TokenKind::ColonColon) {
+        if !self.at_path_segment() {
             return first;
         }
         let mark = self.list_items.len();
         self.list_items.push(first.into());
-        while self.at(TokenKind::ColonColon) {
+        while self.at_path_segment() {
             self.next();
             let segment = self.expression_segment();
             self.list_items.push(segment.into());
         }
         let segments = self.finish_list(mark);
         self.add(start, Type::Path(segments))
+    }
+
+    /// Whether a `::` that another segment of a path follows is next; not
+    /// one a feature reads after a path, as `Point::{` begins a literal.
+    fn at_path_segment(&self) -> bool {
+        self.at(TokenKind::ColonColon)
+            && RULES
+                .after_path_rule(TokenKind::ColonColon, self.ahead(1).kind)
+                .is_none()
     }
 
     /// Reads a name of an expression's path and the `::<T>` it may take.

@@ -12,10 +12,11 @@ use model::thir::Symbol;
 use model::thir::Variable;
 use source::Span;
 use tree::ast;
+use tree::operators::BinaryOp;
 
-use crate::builder::ThirBuilder;
+use crate::base::builder;
 
-impl ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_> {
     /// The value of `return value;`, checked against the function's result.
     pub(super) fn check_return_value(
         &mut self,
@@ -47,17 +48,13 @@ impl ThirBuilder<'_, '_> {
                     let file = &self.checker.module().ast.file;
                     let declared = self.body.variables.span(variable);
                     let name = file.slice(declared);
+                    let message = format!(
+                        "returns a pointer to `{name}`, which is gone once the function returns"
+                    );
                     self.checker.report(
-                        Diagnostic::new(
-                            diagnostics::LOCAL_ADDRESS_RETURNED,
-                            "cannot return pointer to local storage",
-                        )
-                        .label(file, self.body.exprs.span(value), "")
-                        .label(
-                            file,
-                            declared,
-                            format!("`{name}` is gone once the function returns"),
-                        ),
+                        Diagnostic::new(diagnostics::LOCAL_ADDRESS_RETURNED, message)
+                            .label(file, self.body.exprs.span(value), "")
+                            .label(file, declared, "declared here"),
                     );
                 }
                 Some(value)
@@ -74,24 +71,36 @@ impl ThirBuilder<'_, '_> {
         }
     }
 
-    /// `target = value;`, where the target is a mutable variable, a field of
-    /// one, or what a `&mut` reference refers to. A target in a variable's
-    /// own storage, the variable or a field or element of it, keeps the
-    /// temporaries of its value as long as that variable, as a `let` does;
-    /// one behind a reference or slice is in storage the variable does not
-    /// own.
-    pub(super) fn assign(&mut self, target: Id<ast::Expr>, value: Id<ast::Expr>) -> Option<Stmt> {
-        let Some(target) = self.assigned_place(target) else {
+    /// `target = value;` or `target op= value;`. Plain assignment into a
+    /// variable's own storage keeps the value's temporaries as long as the
+    /// variable, as `let` does. A place behind a pointer or slice does not
+    /// own that storage.
+    pub(super) fn assign(
+        &mut self,
+        written_target: Id<ast::Expr>,
+        op: Option<BinaryOp>,
+        value: Id<ast::Expr>,
+        span: Span,
+    ) -> Option<Stmt> {
+        let Some(target) = self.assigned_place(written_target) else {
             self.add_expr(value, None); // for its own errors
             return None;
         };
-        let value = self.add_required(value, self.body.exprs[target].ty);
-        if let (start, None) = self.place_root(target)
-            && let ExprKind::Variable(variable) = self.body.exprs[start].kind
-        {
-            self.body.keep_temporaries(value, variable);
-        }
-        Some(Stmt::Assign { target, value })
+        let ty = self.body.exprs[target].ty;
+        let value = if let Some(op) = op {
+            let right = self.check_binary_right(op, ty, written_target, value, span)?;
+            self.body
+                .add(right, self.checker.module().ast.exprs.span(value))
+        } else {
+            let value = self.add_required(value, ty);
+            if let (start, None) = self.place_root(target)
+                && let ExprKind::Variable(variable) = self.body.exprs[start].kind
+            {
+                self.body.keep_temporaries(value, variable);
+            }
+            value
+        };
+        Some(Stmt::Assign { target, op, value })
     }
 
     /// The variable, field, element or referred value that `target` names,
@@ -131,7 +140,7 @@ impl ThirBuilder<'_, '_> {
                 // The value is gone when the statement ends, so nothing could
                 // read what is written.
                 let message = self
-                    .fixed_length(start)
+                    .fixed_length(place)
                     .unwrap_or("cannot assign to a temporary value");
                 let span = self.body.exprs.span(place);
                 self.checker
@@ -140,17 +149,6 @@ impl ThirBuilder<'_, '_> {
             }
         };
         self.report_unwritable(place, variable, decider, "assign to");
-        // shortcut: the loan check follows no loan stored behind a reference,
-        // which would outlive what it borrows unseen; allow it when a
-        // signature can say that two parameters share an origin.
-        let ty = self.body.exprs[place].ty;
-        let writes = decider.is_some_and(|decider| self.writes_through(decider));
-        if writes && self.checker.types.holds_loans(ty).is_some() {
-            let span = self.body.exprs.span(place);
-            let what = "assignments of references through a reference";
-            self.checker.not_supported(span, what);
-            return None;
-        }
         Some(place)
     }
 
@@ -161,7 +159,7 @@ impl ThirBuilder<'_, '_> {
         let span = tree.exprs.span(target);
         let symbol = match tree.exprs[target] {
             ast::Expr::Name => self.resolve(span)?,
-            ast::Expr::Path(path) => self.checker.resolve_path(path)?,
+            ast::Expr::Path(path) => self.checker.resolve_path(path)?.0,
             // `*p = x;`: reported as a type, with the `p.*` help.
             ast::Expr::Type(_) => {
                 self.add_expr(target, None);

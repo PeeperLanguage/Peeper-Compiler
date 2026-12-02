@@ -66,6 +66,8 @@ pub struct Tree {
     pub types: Arena<Type>,
     pub stmts: Arena<Stmt>,
     pub blocks: Arena<Block>,
+    /// In the order the parser finished them: each after its parts, so by
+    /// where they end.
     pub exprs: Arena<Expr>,
     pub patterns: Arena<Pattern>,
     pub children: Children,
@@ -135,6 +137,16 @@ impl Tree {
             expr = inner;
         }
         expr
+    }
+
+    /// Whether `expr` was cut short: its text stops where an expression is
+    /// missing (`Expr::Invalid`), as `1 +` does before the end of a line.
+    /// Its parts that end where it ends come right before it (`exprs`).
+    pub fn ends_in_hole(&self, expr: Id<Expr>) -> bool {
+        let end = self.exprs.span(expr).end;
+        let parts = (0..=expr.index()).rev().map(Id::from_index);
+        let mut ending = parts.take_while(|&part| self.exprs.span(part).end == end);
+        ending.any(|part| matches!(self.exprs[part], Expr::Invalid))
     }
 
     /// The parts of `expr`, if it is a written range.
@@ -237,7 +249,7 @@ impl Decl {
     }
 }
 
-/// `fn Owner::name<T>(parameters) -> Result in origins where T: Bound { body }`, or with
+/// `fn Owner<U>::name<T>(parameters) -> Result in origins where T: Bound { body }`, or with
 /// `;` for a body defined elsewhere; an interface method has no body.
 /// Everything but the owner, the name and the body is its signature.
 #[derive(Clone, Copy, Debug)]
@@ -257,6 +269,10 @@ pub struct Function {
 /// of the type `Type::Owner`.
 #[derive(Clone, Copy, Debug)]
 pub struct Signature {
+    /// `T` in `fn Box<T>::name`: the names given to the type parameters of
+    /// the type the function is for. A copy is made for them, before its
+    /// own, as for those.
+    pub owner_parameters: List<Name>,
     pub type_parameters: List<Name>,
     pub parameters: List<Param>,
     pub result: Option<Id<Type>>,
@@ -264,6 +280,14 @@ pub struct Signature {
     /// After `where`: what the types and `const` values a call gives must
     /// satisfy.
     pub constraints: List<Constraint>,
+}
+
+impl Signature {
+    /// How many type parameters a copy is made for: its owner's, then its
+    /// own.
+    pub fn type_parameter_count(&self) -> usize {
+        self.owner_parameters.len() + self.type_parameters.len()
+    }
 }
 
 /// `T: Shape` or `T: Sized(8)` after `where`: the `subject`, a type
@@ -381,9 +405,10 @@ pub enum Stmt {
     },
     /// an expression followed by `;`
     Expression(Id<Expr>),
-    /// `target = value;`
+    /// `target = value;` or `target op= value;`
     Assign {
         target: Id<Expr>,
+        op: Option<BinaryOp>,
         value: Id<Expr>,
     },
     /// `let .{ a, b as c } = value;`; the pattern is a `Pattern::Struct`
@@ -524,7 +549,7 @@ pub enum Expr {
     Range(WrittenRange),
     /// `@place`
     RawAddress(Id<Expr>),
-    /// `Type.{ name = value }`, or `.{ ... }` without a type
+    /// `Type::{ name = value }`, or `.{ ... }` without a type
     StructLiteral {
         ty: Option<Id<Type>>,
         fields: List<FieldValue>,

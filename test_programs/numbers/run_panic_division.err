@@ -1,2 +1,2 @@
 panic: division by zero
-  --> src/main.peep:5:12
+  - at src/main.peep:5:12

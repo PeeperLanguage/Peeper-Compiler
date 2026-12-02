@@ -4,7 +4,7 @@ import "negative_type_functions:geometry" as g;
 type P = g::Point;
 const Limit: i32 = 1;
 struct Local { x: i32 }
-enum Status { Ready } //~ error[T0043]: enum declarations are not supported yet
+enum Status { Ready } //~ error[T0043]: enum declarations are not supported
 
 // Only the module that declares a type declares its functions.
 fn P::Extra() {} //~ error[P0005]: `P` is not a type declared in this module
@@ -13,6 +13,9 @@ fn Limit::f() {} //~ error[P0005]: `Limit` is not a type declared in this module
 fn Missing::f() {} //~ error[P0005]: `Missing` is not a type declared in this module
 fn Local::f() {}
 fn Local::f() {} //~ error[T0003]: `f` is already declared in this type
+// A field's name is the type's name too, with or without `self`.
+fn Local::x() {} //~ error[T0003]: `x` is already declared in this type
+fn Local::x(&self) {} //~ error[T0003]: `x` is already declared in this type
 
 // `self` is the first parameter of a type's function.
 fn plain(&self) {} //~ error[P0005]: only a type's function takes `self`: `fn Point::name(&self)`
@@ -34,10 +37,10 @@ fn main() {
     let c = i32::f(); //~ error[T0004]: `i32` has no functions
     let d = Limit::f(); //~ error[T0004]: `Limit` is not a module or a type
     let e = Local::g(); //~ error[T0002]: unknown name `g` in type `Local`
-    // An enum's variants are not supported yet, so `Ready` names no function.
+    // An enum's variants are not supported, so `Ready` names no function.
     let f = Status::Ready; //~ error[T0002]: unknown name `Ready` in type `Status`
     // `&self` takes a reference; the call does not borrow by itself.
-    let local = Local.{ x = 1 };
+    let local = Local::{ x = 1 };
     let g = Local::get(local); //~ error[T0001]: mismatched types: expected `&Local`, found `Local`
     // A dot calls a function of the value's type that takes `self`.
     let h = local.f(); //~ error[T0004]: `f` takes no `self`: call it as `Local::f(...)`

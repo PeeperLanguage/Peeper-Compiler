@@ -52,7 +52,7 @@ scheduled per declaration, on demand (Zig, Rust), not module by module.
   MIR keep their own node types: a tree and a graph have different shapes.
   Changed 2026-11-13: the syntax tree and the operator kinds left `model`
   for the `tree` crate (`crates/syntax/tree`), so the parser does not
-  depend on `model` (`docs/feature-front.md`, section 9).
+  depend on `model`.
   (Until 2026-10-17 this was an `ir` crate, with the tree in `ast` and THIR in
   `thir`.)
 - **decided** Order: this design first, then a thin program end to end, then one
@@ -155,29 +155,32 @@ body and a MIR body each list their arenas once with it.
 
 ## Constant evaluation
 
-One owner for the meaning of every operation: the `eval` crate's functions, on
-top of `pkg/bigint` for integer arithmetic (add, compare, cast; later build an
-aggregate, read a field). Two drivers call them, each for
-what the other cannot do:
+One owner for the meaning of each numeric operation: the `eval` crate's
+functions, on top of `bigint` for integer arithmetic. Two paths reuse them:
 
-- **Check folds** literals, operators, casts and references to other
-  constants, while it builds THIR (not yet struct and enum literals or field
-  reads: a value has no struct or array form yet). A `const`
-  declaration's value comes from this today.
-- **The interpreter** (`eval::interpreter::run_function`) runs what folding cannot: calls and control
-  flow, over the MIR of core concepts (`model::mir`,
-  `docs/feature-free-mir.md`). In a constant's value (a module `const` or one in a body), a
-  call whose arguments are all constants is run at once
-  (`Checker::evaluate_call`), so its result folds on (`f(3) + 2`). It keeps
-  variables and values in memory (structs, arrays, ranges) in bytes laid out
-  for the target, so references, slices and raw pointers are real addresses,
-  checked at each access; a constant's own value is still a number, a bool or
-  a `&cstr`. `print` and `extern` functions are errors at compile time (T0044),
+- **Check folds** scalar expressions and names of known constants while building
+  ordinary THIR. A known field or index value read takes only the selected part,
+  even in runtime code. Borrows still need a place.
+- **The interpreter** runs checked expressions that must produce a compile-time
+  value (`Checker::evaluate_constant`). Expressions lower to the same MIR as in
+  runtime code (`docs/feature-free-mir.md`), entered without runtime arguments.
+  An expression entry takes only its reachable temporaries and enclosing
+  variables; an enclosing variable is unavailable if execution touches it.
+  An open generic const rejects required runtime reads, but leaves operands
+  behind an unknown `&&` or `||` condition to the concrete copy.
+  Calls inside the expression use ordinary argument and result passing. Inferred
+  range spread lengths use the same evaluator when the type needs a count and
+  retain the evaluated range rather than run it twice.
+- **Result extraction** reads the target layout into a portable structural
+  payload with no padding or process-local addresses. It bounds expanded depth
+  and size, including repeated zero-size values. Runtime by-value uses get fresh
+  storage. During execution references, slices and raw pointers are real
+  interpreter addresses, checked at each access. `print` and `extern` functions are errors at compile time (T0044),
   as are a `panic`, a failed check, a bad address, running out of stack,
   100,000 calls at once and more than 1,000,000 steps (owner, 2026-10-26: a
   fixed limit, no setting until a program needs one), where each
   instruction is a step and each 256 bytes copied count as a step too. The error is
-  at the call, with a label where the run stopped. A constant's value goes into
+  at the compile-time expression, with a label where the run stopped. A constant's value goes into
   the program, and only the running program knows an address, so a constant may
   use an address but not read it (owner, 2026-11-01). `@`, storing a pointer,
   passing it, using it to read or write, and comparing it with `none` all run.
@@ -293,7 +296,9 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   (`check_once`). The `compile` crate runs a compile: it walks the
   modules, reuses unchanged ones and lowers each body. `Checker::new`
   collects the scopes of all modules before any is checked.
-  Programs with syntax or import errors are not checked.
+  Programs with a missing module or an import cycle are not checked. One
+  with a syntax hole is checked, for an editor's facts, but what the check
+  finds is reported only once the hole is filled (`compile::reported`).
 - The model is a hybrid. Across modules: the program's order, so imported
   declarations are always ready (import cycles are already errors), and
   independent modules can run on separate threads (not yet: `compile` walks
@@ -306,7 +311,7 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   `Checker::build_function`, for the compile's walk and for a call run at
   compile time; check calls `lower` and `flow` itself (owner, 2026-10-26).
   Its first build reports what its checks find; a later one finds the same
-  and drops it. MIR built for a run is kept in `CheckerInternals::built_bodies` for the
+  and drops it. MIR built for a run is kept in `TableWork::built_bodies` for the
   next run; the compile's walk still hands its MIR on and keeps none. A run
   first builds every function it may reach, except one still being checked,
   then only reads the table. A run that calls a function still being checked
@@ -319,22 +324,37 @@ Owner's choice (2026-10-17): reuse per module, as Go's and Zig's caches do, not
 per declaration. `compile::run` takes the previous compile's `Results` and
 gives new ones; the command line passes `Results::default()`, so a cold
 compile pays nothing extra. A module is not checked again when its text is
-unchanged and the interface of each module it imports (the prelude included)
-is unchanged: it keeps its diagnostics. A module's interface is a hash of what
-other modules see: its imports with their interfaces, and each declaration's
-kind, name, and type or constant value. A type is hashed by structure down to
-named types, which it hashes by module and name; a struct's fields are in the
-interface of its own module, and the import hashes carry a change in them to
-every module that could see it, through however many others. Editing a
-signature therefore checks every module downstream, used or not. Bodies are
-not part of it, so a module whose constants ran functions at compile time also remembers those
-functions' modules, and is reused only if each of them was
-(`Checker::ran_modules`): such a constant's value, and an error pointing into
-the function's file, depend on the function's body.
+unchanged and each thing its check read of another module (the prelude
+included) is unchanged: it keeps its diagnostics. The checker records what it
+reads where it reads it (`check/src/base/summary.rs`): a declaration it asks
+for or brings in through a type, a name it looks up, found or not, and a list
+of names "did you mean" reads. Each is kept by a key that outlives a compile
+(`SummaryKey`: a declaration by its path, `Point::Sum`) with the fingerprint
+its module's summary gave it. A declaration's fingerprint hashes its place,
+its entry, its checked type, value or members, and a function's loan
+summary; another declaration it names is hashed by module and name, so a
+change in it reaches only the modules that read it. A name's fingerprint is
+that of the declaration it stands for. Adding a function after the others
+checks only modules that looked up its name; adding one before them moves
+the rest, and checks the modules that read those. A function's summary does
+not normally include its body. The table that checks a const expression
+also records the modules of bodies prepared for checking and evaluation
+(`ModuleChecks::const_body_dependencies`). It is reused only if those
+modules were too. A generic copy records those dependencies in the caller's
+table, independently of where its diagnostics point.
 
-Only the source, the interface hash and the diagnostics are kept between
-compiles. Ids, types, THIR and MIR are rebuilt, since their numbering shifts
-with every edit. Spans stay absolute: a module is redone whole. A diagnostic
+What checking a module found is one value, kept between compiles
+(`check::ModuleChecks`): its source, summary, reads, diagnostics, loan
+summaries, and its type table with what its check found there. The checker
+decides reuse (`Checker::reuse`) and takes the kept value whole; the driver
+only orders the modules. A reused module keeps its table, so nothing of it
+is checked again, while it and every module before it keep their places in
+the program's order: the table names modules and declarations by their
+places, and a declaration that moved has changed the fingerprint of every
+read of it. Without its table, its declarations are checked again as others
+ask for them, and what that finds is not reported again. THIR and MIR are
+rebuilt. Spans stay
+absolute: a module is redone whole. A diagnostic
 may point into another module's file (where a type is declared, the function
 a constant ran), so a module is also reused only if each module its
 diagnostics point into is.
@@ -346,8 +366,11 @@ every module's names again is most of what remains (about 7 ms).
 
 `peeper lsp` (crate `lsp`, the only user of `lsp-server` and `lsp-types`)
 keeps the text of open files, which `project::load` reads before
-the disk, and one `compile::Results` per program. A change is checked 200 ms after the
-last keystroke; opening, saving and closing a file are checked at once.
+the disk. Each project keeps its latest loaded program for editor queries,
+including a load with import errors. Its last compile's `Results` are kept
+separately for the next successful load to reuse. A change is checked 200 ms
+after the last keystroke; opening, saving and closing a file are checked at
+once. Saving verifies closed dependencies on disk even when their stamps match.
 
 Go to definition and hover (owner's choice, 2026-10-18: the checker records
 names, not a second resolver). While checking a body, the checker appends a
@@ -358,7 +381,7 @@ checker resolved, not a copy: a local or body `const` by its id (the body's
 arenas hold its span and type, so body `const`s get an arena of their own,
 `constants`), else a module-level declaration or module. A body with an error
 keeps its THIR, marked `has_errors` (as rustc marks typeck results
-`tainted_by_errors`), so names work while a function is broken; `lower::lower`
+`tainted_by_errors`), so names work while a function is broken; `lower::lower_function`
 gives no MIR for it, and `use_output` gets its THIR alone. `compile` runs the
 phases one by one: `Checker::check_body` gives the THIR, `compile`'s `lower`
 the MIR. `compile` has no second way in for editors: the language
@@ -394,7 +417,7 @@ a table and a call through the pointer. It is shaped like LLVM IR at `-O0`
 and every part keeps the source place it came from. Decided by the owner:
 flat and close to LLVM (2026-10-17), core concepts only (2026-11-10). The
 logic lives in the `lower` crate, the only phase after checking that reads
-the program's types.
+the checker's types.
 
 - **Slots.** Each parameter, `let` and temporary is a slot of a size and an
   alignment, with the offset of each pointer in it that may hold a loan
@@ -504,10 +527,20 @@ in `s[g()][h()]` a `g` outside stops the program before `h` runs (owner,
 address. That load reads only the slice's own storage, as rustc's shallow
 read: a loan of its elements does not stop it, `.len` keeps no loan (owner,
 2026-11-11), and the use that follows is checked in full. Nothing may change the slice between its check and that use
-(rustc's E0510); today nothing can: no slice is stored through a reference
-(T0043, "assignments of references through a reference") or reached through
-a raw pointer, though arrays and references hold slices, and that rule must
-come with the first way to. `&place` and
+(rustc's E0510). No expression holds an assignment and no slice is reached
+through a raw pointer, but a call in a later index, or in a range's end, may
+store a new slice through a `&mut` of the checked one. So when a later part
+has a call, lowering lends the checked slice, shared, at its check, and a
+`hold` of that loan after the last part keeps it in use: the call's `&mut s`
+in `s[2][Repoint(&mut s, &short[..])]` is then a loan error (owner,
+2026-11-23). A `hold` runs no code; an index with no later call gets none.
+
+Assignment evaluates its right-hand side before taking the destination.
+Arithmetic compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) then reads the
+old value and writes the result using the same place. Destination expressions
+and bounds checks run once; the read must see an already initialized value.
+
+`&place` and
 `&mut place` are a `borrow` of the place, its address. The checker also makes
 the spec's reborrow explicit: a `&mut` in a variable passed to a call becomes a
 `Borrow` of what it refers to, so the variable stays usable; a `let` moves it.
@@ -531,7 +564,7 @@ variable, or an assignment gives a place in a variable's own storage (the
 variable, or a field or element of it, not behind a reference:
 `ThirBuilder::place_root` finds no pointer), keeps every temporary made in
 computing it as long as that variable (`let r = &make();`, `r = &make();`,
-`p.first = &make()[0];`, `let r = id(&num());`, `let p = Pair.{ first =
+`p.first = &make()[0];`, `let r = id(&num());`, `let p = Pair::{ first =
 &5, second = &6 };`), so whatever loan the variable may hold lasts as long as it does; the
 loan check follows uses, so keeping one nothing holds refuses nothing. The
 checker marks each with the variable as `kept_by` (`Body::keep_temporaries`,
@@ -581,10 +614,10 @@ place, `&s` or a method's `&self`, is a `Borrow` of `s.*`, which lends
 again what it views as its own two words (`Place::lent_again`); a method
 taking `self` whole moves `s` and gets the struct's address. A struct
 field, an array or slice element holds a `Shape` as it holds any loan
-holder (`Types::holders_in`, `layout`): `h.shape = Circle.{ radius = 1 };`
-and `all[1] = Circle.{ radius = 1 };` keep the new struct as long as `h`
-and `all`. A `Shape` is not yet a type argument, reached through a raw
-pointer, or set through a reference (T0043), the rules of any loan holder.
+holder (`Types::holders_in`, `layout`): `h.shape = Circle::{ radius = 1 };`
+and `all[1] = Circle::{ radius = 1 };` keep the new struct as long as `h`
+and `all`. A `Shape` is not yet a type argument or reached through a raw
+pointer, and is set through a reference as any loan holder is.
 
 `&a[i..j]` (or `&mut`, or `..=`) is THIR's `Slice` of the array place `a`,
 each end left out or an integer of any type, as an index is; ends known at
@@ -656,11 +689,29 @@ loan of a place through it, which now names what the new reference points
 to. An index known only when the program runs may be any element: a read
 uses that part of every element's holders and a store adds to each; a
 spread of a length known while compiling writes each element exactly
-(owner, 2026-11-11). No loan is stored behind a reference (T0043, "assignments of
-references through a reference"): it would outlive what it borrows unseen. So
-`p.input = &p.input[1..]` through `p: &mut Parser` is refused, though Rust
-accepts it, until a signature can say that two parameters share an origin; a
-parser keeps its position next to an input that does not change. Nothing
+(owner, 2026-11-11). A loan stored behind a reference to a variable of the
+function, or a field or element of one, is added to the holders of each
+place the reference may point to, as its own borrows say (owner,
+2026-11-23). Lowering marks each `store` and `copy` whose value may hold a
+loan (`holds_loans`), since a raw pointer has the class of a reference and
+holds none. A store behind a parameter's reference goes in the function's
+loan summary (`flow::loans::LoanSummary`), found from its body with no
+annotation (owner, 2026-11-23): each call adds the stored loans to what the
+argument points to, so `p.input = &p.input[1..]` through `p: &mut Parser`
+is accepted, and a caller's check changes when the body does. It may not
+store a reference to the function's own storage (T0036) or to what that
+parameter points to, which would then hold itself (T0007). A store two
+pointers deep is refused (T0043, "storing a reference here is not
+supported"): it would outlive what it borrows unseen. A function whose
+summary stores may not be called through its address, as a function value
+or an interface's method (T0043), since that call has no summary. The
+checker runs a body's loan check when it builds it (`check_loans`), and
+flow decides the order: a body that calls a function with a body and no
+summary yet waits (`flow::loans::report_loan_errors`), and the module's
+waiting bodies are checked together at its end, callees first, those that
+call each other again until their summaries stop changing
+(`report_waiting_loan_errors`). A reused module keeps its summaries, and
+they are part of its interface. Nothing
 goes through a raw pointer to a value that holds a reference nor takes its
 address (T0043), since no pointer says what it may point into; a written
 `*T` only names `T`, unless `T` is itself a reference, slice or interface
@@ -725,14 +776,15 @@ missing-return check, and there is no warning that a condition is always true
 or false: `if DEBUG` with a constant is how code is switched off (decided by
 the owner, 2026-10-17).
 
-The checker warns (W0018) at an inner block's `let` that hides an outer `mut`
-local: the `let` was likely meant as an assignment, and the outer local is
-unchanged. Shadowing an outer block's name is otherwise silent (decided by the
-owner). A block declares each name once: a `let`, body `const` or parameter
-reusing a name of its own block is T0003, and the first keeps the name. The
-parameters are in the body's outermost block, as in Go, so a `let` there
-cannot reuse one; named results can join that block later (owner, 2026-10-18).
-These live in the checker, which knows the blocks. The blocks are the body's
+The checker warns (W0018) at a `let` that hides an outer `mut` local: the
+`let` was likely meant as an assignment, and the outer local is unchanged.
+Shadowing an outer scope's name is otherwise silent (decided by the owner). A
+block declares each name once: a `let` or body `const` reusing a name of its
+own block is T0003, and the first keeps the name; so is a parameter reusing
+another's name in the parameter list. The parameters are a scope of their
+own, around the body's, so a `let` in the body may hide one (owner,
+2026-11-27; until then they were in the body's outermost block). These live in
+the checker, which knows the blocks. The blocks are the body's
 scopes: THIR's `blocks` arena holds each with its parent, the function's
 first, and each local names its block. Lowering copies them into MIR's
 `debug_scopes` by the same ids, and stamps each instruction, terminator and
@@ -793,7 +845,7 @@ classes, sizes, how each value is passed and the debug types lowering made.
   constant other than -1.
 - A panic, a failed check or a written `panic "message"`, writes one string
   constant made at compile time (`panic: division by zero` or `panic:
-  message`, then `  --> file:line:column`) through the prelude's `write` to the
+  message`, then `  - at file:line:column`) through the prelude's `write` to the
   standard error and calls its `exit` with 101: no runtime function of its own.
 - Values are bytes. A place is a root (a slot or an address) and steps: an
   offset, a load of an address held there, or an index times a size. Offsets

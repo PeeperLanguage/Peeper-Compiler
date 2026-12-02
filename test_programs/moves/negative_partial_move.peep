@@ -5,10 +5,10 @@ struct Line { start: Point, end: Point }
 struct Shape { outline: Line }
 
 fn main() {
-    let line = Line.{ start = Point.{ x = 1, y = 2 }, end = Point.{ x = 3, y = 4 } };
+    let line = Line::{ start = Point::{ x = 1, y = 2 }, end = Point::{ x = 3, y = 4 } };
     let start = line.start; //~ error[T0035]: cannot move a field out of its struct
     //~ help: move the whole struct, or read only parts that copy
     let x = line.end.x;
-    let shape = Shape.{ outline = line };
+    let shape = Shape::{ outline = line };
     let end = shape.outline.end; //~ error[T0035]: cannot move a field out of its struct
 }

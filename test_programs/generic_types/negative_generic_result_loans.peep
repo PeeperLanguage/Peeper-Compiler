@@ -1,0 +1,25 @@
+// A copy's result is tied to what `in` names: a body returning a reference
+// into another parameter is refused, and what `in` names stays borrowed.
+
+struct View<T> { item: &T }
+
+struct Box<T> { value: T }
+
+fn Wrong<T>(item: &T, other: &T) -> View<T> in other {
+    return View::<T>::{ item = item }; //~ error[T0016]: returns a reference into `item`, which `in` does not name
+}
+
+fn Boxed<T>(value: T, other: &i32) -> Box<T> in value {
+    return Box::<T>::{ value = value };
+}
+
+fn main() {
+    let a = 1;
+    let b = 2;
+    let wrong = Wrong(&a, &b); //~ label: in `Wrong<i32>`, the copy made here
+    let x = 1;
+    let mut y = 2;
+    let boxed = Boxed(&y, &x);
+    y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    println(boxed.value.*);
+}

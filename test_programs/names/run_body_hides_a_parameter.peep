@@ -1,0 +1,19 @@
+//@ run
+
+// The parameters are a scope of their own, around the body's: a `let` in
+// the body may hide a parameter, and reads the parameter in its value.
+
+fn Next(count: i32) -> i32 {
+    let count = count + 1;
+    return count;
+}
+
+fn Describe(size: i32) -> bool {
+    let size = size > 10;
+    return size;
+}
+
+fn main() {
+    println(Next(1));
+    println(Describe(20));
+}

@@ -313,7 +313,8 @@ impl Printer<'_> {
             let color = match stroke.severity {
                 Severity::Error => RED,
                 Severity::Warning => YELLOW,
-                Severity::Info | Severity::Hint => BLUE,
+                Severity::Info => BLUE,
+                Severity::Hint => GREY,
             };
             if stroke.length > 0 {
                 self.paint(color, stroke.glyph.repeat(stroke.length));

@@ -7,9 +7,9 @@
 struct Point { x: i32, y: i32 }
 
 fn swap(p: Point) -> Point {
-    return Point.{ x = p.y, y = p.x };
+    return Point::{ x = p.y, y = p.x };
 }
 
 fn main() {
-    let p = swap(Point.{ x = 1, y = 2 });
+    let p = swap(Point::{ x = 1, y = 2 });
 }

@@ -90,7 +90,7 @@ pub const LOCAL_ADDRESS_RETURNED: Code = error("T0036");
 pub const BORROW_CONFLICT: Code = error("T0037");
 pub const USED_BEFORE_SET: Code = error("T0039");
 pub const DUPLICATE_FIELD: Code = error("T0040");
-pub const NOT_SUPPORTED_YET: Code = error("T0043");
+pub const NOT_SUPPORTED: Code = error("T0043");
 pub const EVALUATION_FAILED: Code = error("T0044");
 pub const UNREACHABLE_CODE: Code = warning("W0001");
 pub const HIDDEN_MUTABLE: Code = warning("W0018");
@@ -160,6 +160,38 @@ impl Diagnostic {
         }
     }
 
+    /// `name` declared again at `again` in the same `place` (a module, a
+    /// type or a block) of `file`, where it was first declared at `first`.
+    pub fn redeclared(
+        file: &Arc<SourceFile>,
+        name: &str,
+        place: &str,
+        again: Span,
+        first: Span,
+    ) -> Diagnostic {
+        Diagnostic::new(
+            ALREADY_DECLARED,
+            format!("`{name}` is already declared in this {place}"),
+        )
+        .label(file, again, "declared again here")
+        .label(file, first, "first declared here")
+    }
+
+    /// `name`, a type's name, given at `span` of `file` to `what` ("a
+    /// value"), which would hide the type where the name is seen.
+    pub fn type_name_taken(
+        file: &Arc<SourceFile>,
+        name: &str,
+        what: &str,
+        span: Span,
+    ) -> Diagnostic {
+        Diagnostic::new(
+            ALREADY_DECLARED,
+            format!("`{name}` is a type; {what} can't take its name"),
+        )
+        .label(file, span, "declared here")
+    }
+
     /// The message, then the primary place's text and each note on a line of
     /// its own, for a reader with no source drawn beside them.
     pub fn full_message(&self) -> String {
@@ -182,12 +214,14 @@ impl Diagnostic {
 
     /// Whether it reports what `other` does: the same code and message at
     /// the same primary place. A function's copies each find again what
-    /// its text has wrong whatever its types are.
+    /// its text has wrong whatever its types are. A place is a file's path,
+    /// not its loaded text: one kept from an earlier compile points into
+    /// the file as that compile loaded it.
     pub fn reports_same(&self, other: &Diagnostic) -> bool {
-        let place = |diagnostic: &Diagnostic| {
-            let label = diagnostic.labels.first();
-            label.map(|label| (Arc::as_ptr(&label.file), label.span))
-        };
+        fn place(diagnostic: &Diagnostic) -> Option<(&str, Span)> {
+            let label = diagnostic.labels.first()?;
+            Some((label.file.path.as_str(), label.span))
+        }
         self.code == other.code && self.message == other.message && place(self) == place(other)
     }
 

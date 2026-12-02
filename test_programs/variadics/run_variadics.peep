@@ -126,8 +126,8 @@ fn main() {
     println(most(1, 5, 2));
     println(most(9, a...));
     println("10. structs move in, as into a plain argument:");
-    let p = Point.{ row = 3 };
-    let q = Point.{ row = 4 };
+    let p = Point::{ row = 3 };
+    let q = Point::{ row = 4 };
     println(rows(p, q));
     println("11. a slice of structs, which do not copy, passes as it is:");
     let points = [2]Point{ .{ row = 1 }, .{ row = 2 } };

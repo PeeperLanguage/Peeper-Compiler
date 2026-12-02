@@ -242,3 +242,18 @@ fn highlights_keywords_names_and_literals() {
         ]
     );
 }
+
+#[test]
+fn tells_a_place_in_a_comment() {
+    let text = "a / 2 // b\nc /* d */ e /* f";
+    let at = |part: &str| text.find(part).unwrap();
+    let in_comment = |place: usize| super::in_comment(text, 0, place);
+    assert!(in_comment(at("// b") + 4));
+    assert!(!in_comment(at("c")));
+    assert!(in_comment(at("d")));
+    assert!(!in_comment(at(" e")));
+    assert!(in_comment(text.len()));
+    // A line comment ends at a `\r` too, as the scan ends it.
+    let text = "// g\r h";
+    assert!(!super::in_comment(text, 0, text.find(" h").unwrap()));
+}

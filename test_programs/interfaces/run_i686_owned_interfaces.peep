@@ -54,54 +54,54 @@ fn back(shape: Shape) -> Shape {
 }
 
 fn area_of(side: i32) -> i32 {
-    let shape: Shape = Square.{ side = side };
+    let shape: Shape = Square::{ side = side };
     return shape.area();
 }
 
 const AREA: i32 = area_of(6);
 
 fn main() {
-    let square = Square.{ side = 2 };
+    let square = Square::{ side = 2 };
     let mut s: Shape = square;
     s.grow(1);
     show(&s);
     grown(&mut s);
     println("grown", s.area());
-    println("twice", twice(Circle.{ radius = 1 }));
-    let c: Shape = Circle.{ radius = 2 };
+    println("twice", twice(Circle::{ radius = 1 }));
+    let c: Shape = Circle::{ radius = 2 };
     let kept = back(back(c));
     println("kept", kept.area(), kept.retire());
     let mut total: i32 = 0;
     for side in 0..3 {
-        let mut each: Shape = Square.{ side = side };
+        let mut each: Shape = Square::{ side = side };
         each.grow(1);
         total = total + each.area();
     }
     println("total", total);
     println("const", AREA);
     // A `let` keeps a struct lent to a `&Shape` to the end of its block too.
-    let view: &Shape = &Circle.{ radius = 3 };
+    let view: &Shape = &Circle::{ radius = 3 };
     println("view", view.area());
     println("retired", s.retire());
     // A struct made in the value a `let` or an assignment gives a variable
     // lasts as long as that variable.
-    let mut picked: Shape = Square.{ side = 1 };
+    let mut picked: Shape = Square::{ side = 1 };
     if AREA > 0 {
-        picked = Circle.{ radius = 1 };
+        picked = Circle::{ radius = 1 };
     }
-    let through = back(Square.{ side = 3 });
-    let lent: &Shape = &back(Square.{ side = 4 });
-    let mut last: Shape = Square.{ side = 0 };
+    let through = back(Square::{ side = 3 });
+    let lent: &Shape = &back(Square::{ side = 4 });
+    let mut last: Shape = Square::{ side = 0 };
     for side in 0..3 {
-        last = Square.{ side = side };
+        last = Square::{ side = side };
     }
     println("kept", picked.area(), through.area(), lent.area(), last.area());
-    let mut holder = Holder.{ name = 7, shape = Square.{ side = 3 } };
+    let mut holder = Holder::{ name = 7, shape = Square::{ side = 3 } };
     holder.shape.grow(1);
     println("held", holder.name, holder.shape.area());
-    holder.shape = Circle.{ radius = 2 };
-    let mut all = [3]Shape{Square.{ side = 1 }, Circle.{ radius = 1 }, Square.{ side = 2 }};
-    all[2] = Circle.{ radius = 3 };
+    holder.shape = Circle::{ radius = 2 };
+    let mut all = [3]Shape{Square::{ side = 1 }, Circle::{ radius = 1 }, Square::{ side = 2 }};
+    all[2] = Circle::{ radius = 3 };
     println("all", all[1].area(), total_area(&all));
     grow_all(&mut all);
     let moved = holder;

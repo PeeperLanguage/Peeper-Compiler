@@ -8,7 +8,7 @@ struct Two { first: &i32, second: &i32 }
 fn SecondKeepsItsLoan() -> i32 {
     let mut y = 2;
     let z = 3;
-    let mut two = Two.{ first = &y, second = &y };
+    let mut two = Two::{ first = &y, second = &y };
     two.first = &z;
     y = 4; //~ error[T0037]: `y` is changed while a reference to it is still in use
     return two.second.*;

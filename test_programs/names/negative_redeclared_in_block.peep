@@ -1,18 +1,14 @@
 //@ library
 
-// A block declares each name once. The parameters are in the body's
-// outermost block, so a `let` there cannot reuse a parameter's name.
+// A block declares each name once, and so does a parameter list. The
+// parameters are a scope of their own, so the body may hide one
+// (`run_body_hides_a_parameter`).
 
 fn SameBlock() -> i32 {
     let mut total = 0; //~ label: first declared here
     let total = total + 1; //~ error[T0003]: `total` is already declared in this block
     //~ label: declared again here
     return total;
-}
-
-fn ParameterAgain(mut limit: i32) -> i32 {
-    let limit = limit + 1; //~ error[T0003]: `limit` is already declared in this block
-    return limit;
 }
 
 fn ConstantAgain() -> u8 {
@@ -30,6 +26,6 @@ fn InnerBlockAgain(ready: bool) -> i32 {
     return 0;
 }
 
-fn ParametersTwice(value: i32, value: i64) -> i32 { //~ error[T0003]: `value` is already declared in this block
+fn ParametersTwice(value: i32, value: i64) -> i32 { //~ error[T0003]: `value` is already declared in this parameter list
     return value;
 }

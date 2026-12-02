@@ -79,7 +79,11 @@ impl<W: Write> Command<W> {
         }
         // Read and parse every module, following imports. No editor has
         // unsaved text here, so every file is read from disk.
-        let program = project::load(&project, &HashMap::<PathBuf, String>::new());
+        let program = project::load(
+            &project,
+            &HashMap::<PathBuf, String>::new(),
+            project::Load::Fresh,
+        );
         match goal {
             Goal::Check {
                 dumps,
@@ -198,7 +202,7 @@ impl<W: Write> Command<W> {
     /// it wrote; gives the program's exit code.
     fn execute_interpret(&mut self, program: &model::program::Program) -> u8 {
         let (results, ran) = compile::interpret(program, self.target);
-        let found = program.diagnostics.iter().chain(results.diagnostics());
+        let found = compile::reported(program, &results);
         let diagnostics: Vec<Diagnostic> = found.cloned().collect();
         if !self.print(&diagnostics) {
             return 1;
@@ -269,17 +273,15 @@ fn compile<'p>(
             target,
             compile::Results::default(),
             compile::Options::default(),
-            &mut |output| {
-                if let compile::Output::Function(checked) = output
-                    && let Some(mir) = &checked.mir
-                {
+            &mut |checked| {
+                if let Some(mir) = &checked.mir {
                     dumped.add(checked.function, checked.thir, mir, checked.types);
                 }
             },
         );
         (Vec::new(), results)
     };
-    let found = program.diagnostics.iter().chain(results.diagnostics());
+    let found = compile::reported(program, &results);
     (found.cloned().collect(), ll, dumped)
 }
 

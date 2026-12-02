@@ -7,5 +7,7 @@ fn main() {
     true |> one(); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
     1 |> one; //~ error[T0004]: a pipe's target must be a call
     1 |> one().size; //~ error[T0004]: a pipe's target must be a call
+    let value = 1;
+    1 |> value.size; //~ error[T0004]: a pipe's target must be a call
     1 |> missing(); //~ error[T0002]: unknown name `missing`
 }

@@ -6,8 +6,8 @@ use model::mir;
 use model::mir::InstructionKind;
 
 use crate::loans::Holder;
-use crate::loans::Holders;
-use crate::loans::places::names_exactly;
+use crate::loans::holders::Holders;
+use crate::loans::places::exactly_named_slot;
 
 /// A `&mut` loan reserved until a call (two-phase).
 #[derive(Clone, Copy)]
@@ -27,14 +27,15 @@ impl<'b> Holders<'b> {
         let mut users = vec![None; holder_count]; // the last user of each
         for id in self.body.instructions.ids() {
             if let InstructionKind::Call {
+                callee,
                 signature,
                 arguments,
                 ..
             } = &self.body.instructions[id].kind
             {
-                // Used again through the returned reference, so its loan
-                // outlives the call.
-                for holders in self.origin_holders(*signature, arguments) {
+                // Used again through what the call returns or stores, so
+                // its loan outlives the call.
+                for holders in self.kept_holders(callee, *signature, arguments) {
                     holders.for_each(|holder| use_counts[holder] += 1);
                 }
             }
@@ -55,7 +56,7 @@ impl<'b> Holders<'b> {
                     carrier: None,
                 }),
                 (_, InstructionKind::Store { class, place, .. })
-                    if names_exactly(place.as_place_ref()) =>
+                    if exactly_named_slot(place.as_place_ref()).is_some() =>
                 {
                     let carrier = self
                         .place_holders(place.as_place_ref(), Some(class.bytes(self.pointer_bytes)));

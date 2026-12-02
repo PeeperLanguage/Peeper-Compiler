@@ -32,6 +32,12 @@ fn NotReadAfter(ready: bool) {
     }
 }
 
+// The body is inside the parameters' scope.
+fn BodyHidesMutableParameter(mut limit: i32) -> i32 {
+    let limit = limit + 1; //~ warning[W0018]: this `let` hides the outer `mut limit`
+    return limit;
+}
+
 fn ReadBeforeHiding(ready: bool) -> i32 {
     let mut total = 1;
     if ready {

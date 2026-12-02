@@ -2,7 +2,7 @@
 // twice as many at each depth, so the first copy too deep stops every copy
 // grown from the same first one.
 fn Grow(const T: type) {
-    Grow(*T); //~ error[T0013]: `Grow` makes a new copy of itself inside each copy, without end: copies nest 64 deep here
+    Grow(*T); //~ error[T0043]: generic expansion exceeds the compiler limit of 64 copies of `Grow` on one branch
     Grow([1]T);
 }
 

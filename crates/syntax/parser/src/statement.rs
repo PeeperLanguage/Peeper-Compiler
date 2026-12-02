@@ -90,7 +90,7 @@ impl Parser {
     }
 
     /// Reads a statement: one a keyword begins, or an expression statement, or
-    /// an assignment `target = value;`.
+    /// an assignment `target = value;` or `target op= value;`.
     fn stmt(&mut self) -> Id<Stmt> {
         source::grow_stack(|| {
             if let Some(read) = RULES.statements[self.tok().kind as usize] {
@@ -98,14 +98,22 @@ impl Parser {
             }
             let start = self.tok().span.start;
             let target = self.expr(Precedence::Lowest);
-            if self.at(TokenKind::Assign) {
-                self.next();
-                let value = self.expr(Precedence::Lowest);
-                self.end();
-                return self.add(start, Stmt::Assign { target, value });
-            }
+            let op = match self.tok().kind {
+                TokenKind::Assign => None,
+                TokenKind::PlusAssign => Some(BinaryOp::Add),
+                TokenKind::MinusAssign => Some(BinaryOp::Subtract),
+                TokenKind::AsteriskAssign => Some(BinaryOp::Multiply),
+                TokenKind::SlashAssign => Some(BinaryOp::Divide),
+                TokenKind::PercentAssign => Some(BinaryOp::Remainder),
+                _ => {
+                    self.end();
+                    return self.add(start, Stmt::Expression(target));
+                }
+            };
+            self.next();
+            let value = self.expr(Precedence::Lowest);
             self.end();
-            self.add(start, Stmt::Expression(target))
+            self.add(start, Stmt::Assign { target, op, value })
         })
     }
 
@@ -262,8 +270,8 @@ fn for_statement(p: &mut Parser) -> Id<Stmt> {
     p.add(start, Stmt::Loop { control, body })
 }
 
-/// Reads `break;` or `continue;`. Loop labels are not part of the language
-/// yet; a label is reported and skipped.
+/// Reads `break;` or `continue;`. Loop labels are not part of the language; a
+/// label is reported and skipped.
 fn jump_statement(p: &mut Parser) -> Id<Stmt> {
     let keyword = p.next();
     let t = p.tok();
@@ -272,13 +280,9 @@ fn jump_statement(p: &mut Parser) -> Id<Stmt> {
         p.repair(
             Diagnostic::new(
                 diagnostics::INVALID_STATEMENT,
-                format!("labeled {} is not supported yet", keyword.kind.text()),
+                format!("labeled {} is not supported", keyword.kind.text()),
             )
-            .label(
-                &p.tree.file,
-                t.span,
-                "loop labels are planned for a later release",
-            ),
+            .label(&p.tree.file, t.span, ""),
         );
     }
     p.end();
@@ -334,6 +338,7 @@ mod tests {
     let .{ x, y as z, _ } = point;
     const limit = 10;
     n = n + 1;
+    n += 1 * 2;
     if n == 1 { } else if n == 2 { } else { }
     for { break; }
     for n < limit { continue; }
@@ -369,6 +374,11 @@ mod tests {
         binary expression +
           name reference n
           number literal 1
+      assign statement +
+        name reference n
+        binary expression *
+          number literal 1
+          number literal 2
       if statement
         binary expression ==
           name reference n
@@ -444,7 +454,7 @@ mod tests {
             ("if a {} else", "missing else body", None),
             ("for x in items", "missing for body", None),
             ("for a.b in x {}", "invalid loop variable", None),
-            ("break outer;", "labeled break is not supported yet", None),
+            ("break outer;", "labeled break is not supported", None),
             (
                 "let .{ a = b } = v;",
                 "a destructure field is renamed with `as`",

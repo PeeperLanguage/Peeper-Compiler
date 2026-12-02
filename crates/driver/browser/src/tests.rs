@@ -249,7 +249,8 @@ fn test_programs_run_here_as_expected() {
         ran += 1;
         let stdout = String::from_utf8_lossy(&written(&interpreted, Stream::Stdout)).into_owned();
         let stderr = written(&interpreted, Stream::Stderr);
-        let stderr = String::from_utf8_lossy(&stderr).replace("--> /", "--> <libraries>/");
+        let stderr =
+            String::from_utf8_lossy(&stderr).replace("\n  - at /", "\n  - at <libraries>/");
         if interpreted.exit_code != program.exit_code {
             failures.push(format!(
                 "{name}: exit code {}\n{stderr}",
@@ -285,14 +286,24 @@ fn interpreted(text: &str) -> compile::Interpreted {
 }
 
 #[test]
-fn a_program_that_cannot_be_checked_does_not_start() {
-    let text = "fn main( {\n    let x: i32 = true;\n}\n";
+fn a_program_with_a_syntax_hole_does_not_start() {
+    let text = "fn Half( {\n}\n\nfn main() {\n    let x: i32 = true;\n}\n";
     let program = loaded(files(&[("main.peep", text)]));
     let target = Machine::named(TARGET).expect("the target is a machine");
     let (results, interpreted) = compile::interpret(&program, target);
-    assert!(!program.checkable, "loading found the syntax error");
     assert!(interpreted.is_none());
-    assert_eq!(results.diagnostics().count(), 0, "only loading's errors");
+    let codes = |found: &mut dyn Iterator<Item = &Diagnostic>| -> Vec<&'static str> {
+        found.map(|diagnostic| diagnostic.code.id).collect()
+    };
+    // Checked, so an editor can ask about it, but only the syntax error is
+    // reported until the hole is filled.
+    assert!(program.checkable);
+    assert!(codes(&mut results.diagnostics()).contains(&"T0001"));
+    let reported = codes(&mut compile::reported(&program, &results));
+    assert!(
+        reported.iter().all(|code| code.starts_with('P')),
+        "{reported:?}"
+    );
 }
 
 #[test]
@@ -329,7 +340,7 @@ fn a_program_that_prints_forever_stops_with_what_it_printed() {
     );
     let stderr = String::from_utf8_lossy(&written(&run, Stream::Stderr)).into_owned();
     assert!(
-        stderr.starts_with("panic: this printed more than 1048576 bytes\n  --> src/main.peep:3:9"),
+        stderr.starts_with("panic: this printed more than 1048576 bytes\n  - at src/main.peep:3:9"),
         "{stderr}"
     );
 }
@@ -471,7 +482,7 @@ fn a_run_gives_what_a_program_printed_or_why_it_did_not_start() {
     assert_eq!(panicked["run"]["exit_code"], 101);
     assert_eq!(
         panicked["run"]["output"],
-        json!([{ "stream": "stderr", "text": "panic: stop\n  --> src/main.peep:2:5\n" }])
+        json!([{ "stream": "stderr", "text": "panic: stop\n  - at src/main.peep:2:5\n" }])
     );
 }
 
@@ -545,4 +556,48 @@ fn a_project_needs_its_manifest() {
         check(project)[0]["message"],
         "no peeper.toml in this project"
     );
+}
+
+/// Hover and go to definition at a place: a call's copy shows the type it
+/// gives, a keyword its doc, and a name is declared in a page file. A
+/// built-in name is declared nowhere, and a declaration in a bundled
+/// library the page does not have is no place either.
+#[test]
+fn a_place_answers_hover_and_definition() {
+    let main = "import \"playground:other\";\nimport \"core:memory\";\n\
+        fn Positive<T>(const n: T) -> bool {\n    return n > 0;\n}\n\
+        fn main() {\n    println(Positive(5), other::Value());\n    let mut x = 1;\n    \
+        memory::Replace(i32, &mut x, 2);\n}\n";
+    let other = "fn Value() -> i32 {\n    return 1;\n}\n";
+    let pages = files(&[("main.peep", main), ("other.peep", other)]);
+    let at = |line, column| at_place(pages.clone(), "src/main.peep", line, column, false);
+    let place = |file: &str, line: usize, start: usize, end: usize| {
+        let start = json!({ "line": line, "column": start });
+        let end = json!({ "line": line, "column": end });
+        json!({ "file": file, "start": start, "end": end })
+    };
+    // `Positive` in `println(Positive(5), ...)`.
+    let copy = at(7, 13);
+    let hover = copy["hover"].as_str().expect("a call's copy has a hover");
+    assert!(
+        hover.contains("fn Positive(const n: i32 = 5) -> bool\n\n// from\n"),
+        "{hover}"
+    );
+    assert_eq!(copy["definition"], place("src/main.peep", 3, 4, 12));
+    // `Value` in `other::Value()`, declared in the other page file.
+    assert_eq!(at(7, 33)["definition"], place("src/other.peep", 1, 4, 9));
+    // `return`, a keyword: its doc, declared nowhere.
+    let keyword = at(4, 5);
+    let hover = keyword["hover"].as_str().expect("a keyword has a hover");
+    assert!(hover.starts_with("```peeper\nreturn\n```"), "{hover}");
+    assert_eq!(keyword["definition"], Value::Null);
+    // `println`, a built-in name, and `Replace`, declared in the bundled
+    // core library.
+    for (line, column) in [(7, 5), (9, 13)] {
+        let library = at(line, column);
+        assert!(library["hover"].is_string(), "{library}");
+        assert_eq!(library["definition"], Value::Null, "{line}:{column}");
+    }
+    // Nothing on the empty last line.
+    assert_eq!(at(11, 1), json!({ "hover": null, "definition": null }));
 }

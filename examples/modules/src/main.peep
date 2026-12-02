@@ -17,7 +17,7 @@ fn main() {
     println("area:", geometry::Area(geometry::Side, 3u8));
     println("square:", square::Of(geometry::Side));
 
-    let mut heap = memory::Heap.{};
+    let mut heap = memory::Heap::{};
     let block = heap.Allocate(16, 16);
     heap.Free(block);
     println("allocated and freed 16 bytes");

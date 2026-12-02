@@ -20,9 +20,9 @@ use source::Span;
 use tree::ast;
 use tree::ast::Ident;
 
-use crate::builder::ThirBuilder;
+use crate::base::builder;
 
-impl ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_> {
     /// `close_block` for a loop's `body`, in which `break` and `continue`
     /// are allowed.
     pub(super) fn check_loop_body(
@@ -46,11 +46,13 @@ impl ThirBuilder<'_, '_> {
                 mutable: false,
                 initialized: true,
                 scope: self.block,
+                visible_from: None,
                 hidden: false,
             },
             name.span,
         );
-        self.declare(name, Local::Variable(variable));
+        let visible_from = Some(self.body.blocks.span(self.block).start);
+        self.declare(name, Local::Variable(variable), visible_from);
         variable
     }
 

@@ -1,6 +1,7 @@
 // Only `rawptr + usize` moves an address; an address is not known when
 // compiling.
-const Moved: rawptr = none + 8; //~ error[T0004]: an address is known only when the program runs
+const Moved: rawptr = none + 8; //~ error[T0044]: this expression cannot be evaluated at compile time
+//~ label: a pointer offset cannot run at compile time, as it could read an address
 const Ran = Offset(); //~ error[T0044]: this call cannot be evaluated at compile time
 
 fn Offset() -> i32 {

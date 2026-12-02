@@ -1,7 +1,7 @@
 struct Size { width: i32, height: i32 }
 
 fn Square(side: i32) -> Size {
-    return Size.{ width = side, height = side };
+    return Size::{ width = side, height = side };
 }
 
 fn Area(size: Size) -> i32 {

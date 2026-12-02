@@ -43,7 +43,7 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
             "fn Half(a: i32, b: i32) -> i32 { return a / b; }\n".to_string(),
         ),
     ]);
-    let program = project::load(&project, &open_files);
+    let program = project::load(&project, &open_files, project::Load::Fresh);
     assert!(program.checkable);
     let files: Vec<_> = (program.modules.iter())
         .map(|module| module.ast.file.clone())
@@ -59,30 +59,23 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
                 target,
                 compile::Results::default(),
                 compile::Options::default(),
-                &mut |output| {
-                    if let compile::Output::Function(checked) = output {
-                        queue.add(
-                            checked.module,
-                            checked.function,
-                            checked.mir.unwrap(),
-                            |copy| {
-                                model::program::copy_symbol(&program.modules, checked.types, copy)
-                            },
-                            || {
-                                let definition = checked.function.definition;
-                                let (name, _) =
-                                    model::program::declared_name(&program.modules, definition);
-                                let modules = &program.modules;
-                                let shown = model::program::copy_name(
-                                    modules,
-                                    checked.types,
-                                    checked.function,
-                                );
-                                (shown, name.span)
-                            },
-                            checked.debug_types,
-                        );
-                    }
+                &mut |checked| {
+                    queue.add(
+                        checked.module,
+                        checked.function,
+                        checked.mir.unwrap(),
+                        |copy| model::program::copy_symbol(&program.modules, checked.types, copy),
+                        || {
+                            let definition = checked.function.definition;
+                            let (name, _) =
+                                model::program::declared_name(&program.modules, definition);
+                            let modules = &program.modules;
+                            let shown =
+                                model::program::copy_name(modules, checked.types, checked.function);
+                            (shown, name.span)
+                        },
+                        checked.debug_types,
+                    );
                 },
             )
         },
@@ -115,9 +108,9 @@ fn traps_continue_in_a_new_block() {
         "%i9.d = select i1 %i9.m, i32 1, i32 %i6",
         "%i9 = select i1 %i9.m, i32 %i9.n, i32 %i9.q",
         "store i8 %i10, ptr %s2, !dbg !10\n  br label %bb2",
-        "call i32 @\"peeper_rt_v1_write\"(i32 2, ptr @.str.0, i32 49)",
+        "call i32 @\"peeper_rt_v1_write\"(i32 2, ptr @.str.0, i32 50)",
         "call void @\"peeper_rt_v1_exit\"(i32 101)",
-        "[49 x i8] c\"panic: division by zero\\0A  --> src/main.peep:1:51\\0A\"",
+        "[50 x i8] c\"panic: division by zero\\0A  - at src/main.peep:1:51\\0A\"",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
     }
@@ -137,9 +130,9 @@ fn panics_name_files_from_the_project_folder() {
         "x86_64-linux",
     );
     let (main, library) = (&text["app:main"], &text["lib:half"]);
-    assert!(main.contains("--> src/main.peep:1:"), "{main}");
+    assert!(main.contains("  - at src/main.peep:1:"), "{main}");
     assert!(
-        library.contains("--> /peeper-llvm-libs/lib/half.peep:1:"),
+        library.contains("  - at /peeper-llvm-libs/lib/half.peep:1:"),
         "{library}"
     );
 }

@@ -15,7 +15,6 @@ use crate::Loop;
 use crate::Lowering;
 use crate::Value;
 use crate::expression;
-use crate::slot_of;
 
 /// A range's walk: the five fields of a range value (`range_fields`). Its
 /// values are `start`, then each `delta` more than the one before,
@@ -172,13 +171,15 @@ impl Lowering<'_> {
                 }
                 Part::Value(value)
                     if spread
-                        && matches!(self.types[part_type], semantic_types::Type::Slice { .. }) =>
+                        && let semantic_types::Type::Slice { element, .. } =
+                            self.types[part_type] =>
                 {
                     let (to, room) = at(&position);
                     let count = count.expect_err("a slice is counted when the program runs");
                     let count = self.as_usize(count, wide, span);
-                    let from = value.memory().then(mir::Step::Through);
-                    self.copy_elements(to, room, from, count, size, span);
+                    let from = value.memory().then(mir::Step::Through { shared: false });
+                    let holds_loans = self.types.holds_loans(element).is_some();
+                    self.copy_elements(to, room, from, count, size, holds_loans, span);
                 }
                 // A value in memory is read by its copy, at the part's own
                 // span; a register was read there already, and the literal
@@ -287,7 +288,9 @@ impl Lowering<'_> {
 
     /// Copies `count` elements of `size` bytes from `from`, a slice's
     /// elements, to `to`, which has `room` elements to its array's end: a
-    /// loop, so the code does not grow with the count.
+    /// loop, so the code does not grow with the count. `holds_loans`: an
+    /// element may hold a reference (`InstructionKind::Copy`).
+    #[expect(clippy::too_many_arguments, reason = "each is one fact of the copy")]
     fn copy_elements(
         &mut self,
         to: mir::Place,
@@ -295,6 +298,7 @@ impl Lowering<'_> {
         from: mir::Place,
         count: mir::Operand,
         size: u64,
+        holds_loans: bool,
         span: Span,
     ) {
         self.for_each_index(count, span, |lowering, at| {
@@ -310,6 +314,7 @@ impl Lowering<'_> {
                     count: None,
                 }),
                 size,
+                holds_loans,
             };
             lowering.emit(kind, span);
         });
@@ -471,14 +476,12 @@ impl Lowering<'_> {
         };
         let delta = |lowering: &mut Self, up: bool| match known(step, step_integer.bits) {
             Some(step) => {
-                let delta = if up {
-                    bigint::extend(step_integer.bits, step_integer.signed, &step, integer.bits)
+                let step = if up {
+                    step
                 } else {
-                    let step =
-                        bigint::extend(step_integer.bits, step_integer.signed, &step, integer.bits);
                     bigint::negate(integer.bits, &step)
                 };
-                lowering.integer_operand(integer, &Limbs::new(integer.bits, delta.as_slice()), span)
+                lowering.integer_operand(integer, &step, span)
             }
             None if up => lowering.convert_integer(step, step_integer, integer, span),
             None => {
@@ -619,7 +622,7 @@ impl Lowering<'_> {
         let counter = self.register_slot(class, range_span);
         let left = self.register_slot(size_class, range_span);
         let going = self.register_slot(mir::Class::I8, range_span);
-        let index_slot = index.map(slot_of);
+        let index_slot = index.map(|index| self.slot_of(index));
         let passes_class = index.map(|index| {
             let passes_type = self.thir.variables[index].ty;
             self.class(self.types.real(passes_type))
@@ -654,7 +657,7 @@ impl Lowering<'_> {
         let left_now = self.load(size_class, mir::Place::whole(left), range_span);
         let declared = self.declared.len(); // the pass's variables, then its body's
         if let Some(value) = value {
-            let slot = slot_of(value);
+            let slot = self.slot_of(value);
             let value_span = self.mir.slots.span(slot);
             self.store(class, mir::Place::whole(slot), counter_now, value_span);
             self.declare(slot);
@@ -759,8 +762,9 @@ impl Lowering<'_> {
         let Some(mutable) = self.types[ty].borrows() else {
             unreachable!("a slice's type is a slice")
         };
-        let mut place = self.place_of(array)?;
+        let mut place = self.place_of(array, false)?;
         let viewed = self.types.real(self.thir.exprs[array].ty);
+        let mut lent = None;
         let (element, length) = match &self.types[viewed] {
             semantic_types::Type::Array {
                 element, length, ..
@@ -770,9 +774,18 @@ impl Lowering<'_> {
             ),
             // Its elements are behind its first word.
             &semantic_types::Type::Slice { element, .. } => {
+                // Checked before an end's call, it stays lent until the
+                // part is taken, so the call cannot change it meanwhile.
+                let mut ends = [start, end].into_iter().flatten();
+                if ends.any(|end| self.thir.has_call(end)) {
+                    let viewed_span = self.thir.exprs.span(array);
+                    lent = Some(self.lend_checked_slice(place.clone(), viewed_span));
+                }
                 let length = self.second_word(place.clone());
                 let read = self.load(self.usize, length, span);
-                place = place.then(mir::Step::Through);
+                place = place.then(mir::Step::Through {
+                    shared: self.is_shared(array),
+                });
                 (element, expression::Length::Read(read))
             }
             _ => unreachable!("the checker slices only an array or a slice"),
@@ -850,6 +863,9 @@ impl Lowering<'_> {
                 span,
             ),
         };
+        if let Some(lent) = lent {
+            self.emit(mir::InstructionKind::Hold(lent), span);
+        }
         // The loan runs from the start to the array's end, so a write
         // before the start may happen while the slice is in use.
         let elements = place.then(mir::Step::Index {

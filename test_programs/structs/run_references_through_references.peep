@@ -1,0 +1,93 @@
+//@ run
+
+// A reference stored through a reference to a variable of the same function
+// lands in that variable, and the loan check follows it there. Each of these
+// is safe. `negative_references_through_references` has what is refused.
+struct Holder { item: &i32 }
+
+iface Shape {
+    fn area(&self) -> i32
+}
+
+struct Square { side: i32 }
+
+fn Square::area(&self) -> i32 {
+    return self.side * self.side;
+}
+
+struct Framed { shape: Shape }
+
+struct Text { count: i32, input: &[]i32 }
+
+// The store replaces `&z` in `holder` with `&y`.
+fn StoreThenRead() {
+    let z = 0;
+    let y = 2;
+    let mut holder = Holder::{ item = &z };
+    let lent = &mut holder;
+    lent.item = &y;
+    println(holder.item.*);
+}
+
+// `holder` first holds a parameter's reference; the store still lands in it.
+fn OverParameter(given: &i32) {
+    let y = 1;
+    let mut holder = Holder::{ item = given };
+    let lent = &mut holder;
+    lent.item = &y;
+    println(holder.item.*);
+}
+
+// After the last read of `holder`, `y` may change.
+fn ChangeAfterLastRead() {
+    let z = 0;
+    let mut y = 3;
+    let mut holder = Holder::{ item = &z };
+    let lent = &mut holder;
+    lent.item = &y;
+    println(holder.item.*);
+    y = 4;
+    println(y);
+}
+
+// A raw pointer holds no loan, so a store of one through a pointer the
+// check cannot follow is not refused.
+fn PutPointer(place: **i32, value: *i32) {
+    place.* = value;
+}
+
+fn RawPointer() {
+    let mut value: i32 = 5;
+    let mut slot: *i32 = @value;
+    PutPointer(@slot, @value);
+    value = 6;
+    println(slot.*);
+}
+
+// An interface whose struct lives as long as `framed`.
+fn Interface() {
+    let shape: Shape = Square::{ side = 3 };
+    let mut framed = Framed::{ shape = Square::{ side = 1 } };
+    let lent = &mut framed;
+    lent.shape = shape;
+    println(framed.shape.area());
+}
+
+// A slice, two words after a field, stored through a local reference.
+fn Slice() {
+    let all = [3]i32{ 4, 5, 6 };
+    let mut text = Text::{ count = 1, input = &all[..] };
+    let lent = &mut text;
+    lent.input = &all[1..];
+    println(text.input[0], text.count);
+}
+
+fn main() {
+    StoreThenRead();
+    let x = 7;
+    OverParameter(&x);
+    ChangeAfterLastRead();
+    RawPointer();
+    Interface();
+    Slice();
+}

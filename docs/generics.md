@@ -50,4 +50,14 @@ the function's own type is the pattern, the argument's type the actual
 
 Given an open argument (a generic body calling another generic function),
 no copy is made: the call's type is the callee's own type with the
-arguments substituted (`Types::substitute`).
+arguments substituted (`Types::substitute`). A generic body's own check
+also defers method copies for closed runtime calls, including methods found
+by converting to an interface. Their exact signatures, including loan
+origins, are checked with those arguments. An interface conversion can
+cache that its signatures match without creating a method table. A concrete
+use checks `where` and builds method bodies; closed compile-time demands
+and interface bounds still need a fully checked implementation immediately.
+
+Expansion stops when one branch would make more than 64 copies of one
+declaration. Distinct declarations can nest up to 256 copies total; reaching
+that compiler limit is not reported as recursion.

@@ -28,7 +28,7 @@ struct Batch {
     module: ModuleId,
     functions: Vec<Defined>,
     /// Made on the compile's thread, not by a worker: a copy's symbol names
-    /// its `const` arguments, which only the program's types tell.
+    /// its `const` arguments, which only its module's types tell.
     symbols: FxHashMap<DeclarationCopy, String>,
     debug_types: DebugTypes,
 }
@@ -44,20 +44,21 @@ pub struct FunctionQueue {
     symbols: FxHashMap<DeclarationCopy, String>,
     sent: Vec<bool>, // by module: whether its functions went to a worker
     batches: mpsc::Sender<Batch>,
-    /// In a debug build, a copy of the program's debug types so far, sent
-    /// with each batch: the compile's table is gone when the last one goes.
+    /// In a debug build, a copy of the debug types so far of the type table
+    /// the coming functions are of, their module's, sent with each batch:
+    /// the compile's table is gone when the last one goes.
     debug_types: DebugTypes,
 }
 
 impl FunctionQueue {
     /// Adds the function `copy`, whose MIR is `body`, to the LLVM module of
-    /// `module`, the module whose compile built it: its own, or the first
-    /// to call a copy of another module's function. `symbol_of` names a
+    /// `module`, the module whose compile built it: its own, or one that
+    /// calls a copy of another module's function. `symbol_of` names a
     /// copy for the linker; `debug_name` gives, for a debugger, the name
     /// this one is shown by and where its name is declared; `debug_types`
-    /// are the program's so far. A program's functions come
-    /// module by module, so a function of another module sends the one
-    /// before to a worker.
+    /// are those of `module`'s type table so far. A program's functions
+    /// come module by module, so a function of another module sends the
+    /// one before to a worker.
     pub fn add(
         &mut self,
         module: ModuleId,
@@ -98,16 +99,18 @@ impl FunctionQueue {
 
     /// Sends the functions kept so far, with what they name, to a worker.
     fn send(&mut self) {
+        // The next module's functions are of its own table. A release build
+        // adds none, so this is empty.
+        let debug_types = std::mem::take(&mut self.debug_types);
         let Some(module) = self.module.filter(|_| !self.functions.is_empty()) else {
             return;
         };
         self.sent[module.index()] = true;
-        // A release build adds none, so this is empty.
         let batch = Batch {
             module,
             functions: std::mem::take(&mut self.functions),
             symbols: std::mem::take(&mut self.symbols),
-            debug_types: self.debug_types.clone(),
+            debug_types,
         };
         _ = self.batches.send(batch);
     }

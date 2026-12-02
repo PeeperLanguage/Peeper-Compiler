@@ -16,6 +16,7 @@ use model::semantic_types::CheckedConstant;
 use model::semantic_types::ConstArgument;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
+use model::thir;
 use model::thir::Block;
 use model::thir::Body;
 use model::thir::ExprKind;
@@ -29,15 +30,12 @@ use tree::ast;
 use tree::ast::Ident;
 
 use crate::Checker;
-use crate::Checking;
-use crate::builder::Declared;
-use crate::builder::ThirBuilder;
-use crate::scope::report_redeclared;
+use crate::base::builder;
 
 impl Checker<'_> {
     /// Puts in `body` the THIR of the body of the function `copy`,
     /// asked for at `used_at`, recording its facts when `records_facts`
-    /// (`Checking`), with `has_errors` set when it has an error (`Body`);
+    /// (`Frame`), with `has_errors` set when it has an error (`Body`);
     /// what `body` held is dropped, its memory kept. False, with `body`
     /// untouched, for a function without a body or whose signature had
     /// an error. A function a copy is made for, given nothing, is checked
@@ -55,10 +53,6 @@ impl Checker<'_> {
             definition,
             arguments,
         } = copy;
-        let function = model::program::function_declaration(self.modules, definition);
-        let Some(block) = function.body else {
-            return false;
-        };
         let ty = self.copy_type(copy, used_at);
         let module = definition.module.index();
         let reported = self.module_checks[module].diagnostics.len();
@@ -69,20 +63,19 @@ impl Checker<'_> {
             return false; // the signature's error was reported
         };
         let (parameters, result) = (parameters.clone(), *result);
-        let tree = &self.modules[module].ast;
         let arguments = match arguments {
             ConstArguments::NONE => self.own_arguments(definition),
             copy => copy,
         };
-        let checking = Checking {
-            definition,
-            arguments,
-            used_at,
-            records_facts,
-        };
-        self.checking_in(checking, |checker| {
+        let frame = self.frame(definition, arguments, used_at, records_facts);
+        let has_body = self.in_frame(frame, |checker| {
+            let function = checker.function_declaration(definition);
+            let Some(block) = function.body else {
+                return false;
+            };
+            let tree = &checker.module().ast;
             body.clear();
-            let mut builder = ThirBuilder::new(checker, body, result);
+            let mut builder = builder::ThirBuilder::new(checker, body, result);
             let outermost = builder.body.add(
                 Block {
                     parent: None,
@@ -91,9 +84,31 @@ impl Checker<'_> {
                 tree.blocks.span(block),
             );
             builder.declare_parameters(function.signature, arguments, &parameters, outermost);
+            if records_facts && copy.arguments == ConstArguments::NONE {
+                builder.record_body_parameters(definition);
+            }
+            // The `where` check has separate locals. Names after `in` in
+            // the body's facts must refer to the body's bindings.
+            for origin in tree.children.lists.items(function.signature.origins) {
+                let span = tree.children.names.span(origin);
+                if let Some(&position) = builder.innermost.get(tree.file.slice(span)) {
+                    let local = builder.names[position].local;
+                    builder
+                        .checker
+                        .record(span, FactKind::Name(Symbol::Local(local)));
+                }
+            }
+            // The body's names are a scope inside the parameters' own, so a
+            // `let` there may hide a parameter, as an inner block's may hide
+            // an outer name.
+            builder.block_start = builder.names.len();
             let statements = builder.check_statements(None, tree.blocks[block].statements);
             builder.body.blocks[outermost].statements = statements;
+            true
         });
+        if !has_body {
+            return false;
+        }
         // A part of the signature that failed was reported with the signature,
         // and so was what a call of another function with such a signature
         // leaves here: an invalid expression, with nothing reported again.
@@ -107,14 +122,50 @@ impl Checker<'_> {
     }
 }
 
-impl<'a, 'p> ThirBuilder<'a, 'p> {
+impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
+    /// Links signature facts to the parameters that actually bound in the
+    /// body, in source order, and records accepted `const` value parameters
+    /// that had no signature fact. Rejected parameters remain signature facts.
+    fn record_body_parameters(&mut self, definition: model::DefId) {
+        let Some(by_declaration) = &mut self.checker.facts else {
+            return;
+        };
+        if let Some(facts) = by_declaration.get_mut(&definition) {
+            let variables = self
+                .names
+                .iter()
+                .filter_map(|declared| match declared.local {
+                    local @ Local::Variable(_) => Some((self.body.declared_at(local), local)),
+                    Local::Constant(_) => None,
+                });
+            let mut variables = variables.peekable();
+            for fact in facts.iter_mut() {
+                if matches!(fact.kind, FactKind::Parameter { .. })
+                    && let Some(&(span, local)) = variables.peek()
+                    && fact.span == span
+                {
+                    fact.kind = FactKind::Name(Symbol::Local(local));
+                    variables.next();
+                }
+            }
+        }
+        for declared in &self.names {
+            if let local @ Local::Constant(_) = declared.local {
+                let span = self.body.declared_at(local);
+                self.checker
+                    .record(span, FactKind::Name(Symbol::Local(local)));
+            }
+        }
+    }
+
     /// Declares the parameters of `signature`, of the function being
     /// checked, in `scope`: each one that is not `const` as a variable of
     /// its type in `types`, and each `const` value as a constant, the value
     /// `arguments` give it or, in the function's own body or signature
     /// (`own_arguments`), one known by its type only, each copy giving the
     /// value (`CheckedConstant::PerCopy`). A type parameter, `<T>` or
-    /// `const T: type`, is a type (`resolve_global`).
+    /// `const T: type`, is a type (`resolve_global`). Nothing is recorded
+    /// (`check_body`).
     pub(crate) fn declare_parameters(
         &mut self,
         signature: ast::Signature,
@@ -125,10 +176,11 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
         let tree = &self.checker.module().ast;
         // Empty, so nothing is allocated, for a function without `const` parameters.
         let given = self.checker.types.arguments(arguments).to_vec();
-        // A `<T>` comes first (`copy_parameters`).
-        let mut given = given.into_iter().skip(signature.type_parameters.len());
+        // The type parameters come first (`copy_parameters`).
+        let mut given = given.into_iter().skip(signature.type_parameter_count());
         let mut types = types.iter();
-        for parameter in tree.children.lists.items(signature.parameters) {
+        let visible_from = Some(self.body.blocks.span(scope).start);
+        for (place, parameter) in tree.children.lists.items(signature.parameters).enumerate() {
             let parameter = tree.children.params[parameter];
             let name = parameter.name.unwrap_or_default();
             if !parameter.constant {
@@ -141,11 +193,13 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                         mutable: parameter.mutable,
                         initialized: true,
                         scope,
+                        visible_from: None,
                         hidden: false,
                     },
                     name.span,
                 );
-                self.declare(name, Local::Variable(variable));
+                let local = Local::Variable(variable);
+                self.bind(name, local, "parameter list", visible_from);
                 continue;
             }
             let given = given.next();
@@ -155,16 +209,20 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                 let constant = if let Some(ConstArgument::Value(constant)) = given {
                     constant
                 } else {
-                    let checking = (self.checker.internals.declarations_being_checked.last())
-                        .expect("a declaration is being checked");
-                    let (definition, used_at) = (checking.definition, checking.used_at);
-                    let ty = self
-                        .checker
-                        .const_value_type(definition, parameter.ty, used_at);
+                    let frame =
+                        (self.checker.stack.last()).expect("a declaration is being checked");
+                    let (definition, used_at) = (frame.definition, frame.used_at);
+                    let ty = self.checker.const_value_type(definition, place, used_at);
                     CheckedConstant::PerCopy(ty)
                 };
-                let constant = self.body.constants.push(Some(constant), name.span);
-                self.declare(name, Local::Constant(constant));
+                let constant = thir::LocalConstant {
+                    value: Some(constant),
+                    scope,
+                    visible_from: None,
+                };
+                let constant = self.body.constants.push(constant, name.span);
+                let local = Local::Constant(constant);
+                self.bind(name, local, "parameter list", visible_from);
             }
         }
     }
@@ -300,65 +358,71 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
             mutable,
             initialized: true,
             scope: self.block,
+            visible_from: None,
             hidden: true,
         };
         self.body.add(variable, span)
     }
 
-    /// Declares `name` in the current block. It may
-    /// shadow a name of an outer block until the block ends. A name the block
-    /// already declares is reported and keeps its first meaning; the
-    /// parameters are in the body's outermost block, as in Go. A type's name,
-    /// built-in or declared, is reported and stays the type's: a value never
-    /// hides a type.
-    pub(crate) fn declare(&mut self, name: Ident, local: Local) {
+    /// Declares `name` in the current block as `local`, visible from
+    /// `visible_from` (`bind`), recorded as what it is where it is declared.
+    pub(crate) fn declare(&mut self, name: Ident, local: Local, visible_from: Option<u32>) {
+        if self.bind(name, local, "block", visible_from) {
+            self.checker
+                .record(name.span, FactKind::Name(Symbol::Local(local)));
+        }
+    }
+
+    /// Brings `name` into the current scope as `local`, the `place` messages
+    /// name: a block, or the parameter list, a scope of its own around the
+    /// body's (`check_body`); whether it did. Then `local` is visible from
+    /// `visible_from` (`Variable::visible_from`). It may shadow a name of an
+    /// outer scope until the scope ends. A name the scope already declares is
+    /// reported and keeps its first meaning. A type's name, built-in or
+    /// declared, is reported and stays the type's: a value never hides a
+    /// type.
+    fn bind(&mut self, name: Ident, local: Local, place: &str, visible_from: Option<u32>) -> bool {
         let text = name.text(&self.checker.module().ast.file);
         if text.is_empty() {
-            return; // missing after a syntax error
+            return false; // missing after a syntax error
         }
         if let Some(&position) = self.innermost.get(text)
             && position >= self.block_start
         {
             let first = self.body.declared_at(self.names[position].local);
-            let diagnostic = report_redeclared(
+            let diagnostic = Diagnostic::redeclared(
                 &self.checker.module().ast.file,
                 text,
-                "block",
+                place,
                 name.span,
                 first,
             );
             self.checker.report(diagnostic);
-            return;
+            return false;
         }
         // No local holds a type's name, so only top-level names can clash.
-        let ty = match self.checker.resolve_global(text) {
-            Some(Symbol::Builtin(_) | Symbol::TypeArgument { .. }) => None,
-            Some(Symbol::Type(definition)) => Some(definition),
-            _ => {
-                self.checker
-                    .record(name.span, FactKind::Name(Symbol::Local(local)));
-                let hides = self.innermost.insert(text, self.names.len());
-                self.names.push(Declared {
-                    name: text,
-                    local,
-                    hides,
-                });
-                return;
-            }
-        };
-        let file = &self.checker.module().ast.file;
-        let message = format!("`{text}` is a type; a value can't take its name");
-        let mut diagnostic = Diagnostic::new(diagnostics::ALREADY_DECLARED, message).label(
-            file,
-            name.span,
-            "declared here",
-        );
-        if let Some(definition) = ty {
-            let (declared, declared_in) =
-                model::program::declared_name(self.checker.modules, definition);
-            diagnostic = diagnostic.label(declared_in, declared.span, "the type is declared here");
+        let symbol = self.checker.resolve_global(text);
+        if self
+            .checker
+            .report_type_name_taken(name.span, symbol, "a value")
+        {
+            return false;
         }
-        self.checker.report(diagnostic);
+        let hides = self.innermost.insert(text, self.names.len());
+        self.names.push(builder::Declared {
+            name: text,
+            local,
+            hides,
+        });
+        match local {
+            Local::Variable(variable) => {
+                self.body.variables[variable].visible_from = visible_from;
+            }
+            Local::Constant(constant) => {
+                self.body.constants[constant].visible_from = visible_from;
+            }
+        }
+        true
     }
 
     /// What the name written at `span` stands for: a name of the current
@@ -392,6 +456,11 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
         source::grow_stack(|| {
             let tree = &self.checker.module().ast;
             let span = tree.stmts.span(statement);
+            // A statement cut short makes no name visible.
+            let visible_after = |value: Option<Id<ast::Expr>>| {
+                let cut_short = value.is_some_and(|value| tree.ends_in_hole(value));
+                (!cut_short).then_some(span.end)
+            };
             let checked = match tree.stmts[statement] {
                 ast::Stmt::Block(block) => Stmt::Block(self.check_block(block)),
                 ast::Stmt::Let {
@@ -399,21 +468,31 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                     name,
                     ty,
                     value,
-                } => self.check_let_statement(mutable, name, ty, value),
+                } => self.check_let_statement(mutable, name, ty, value, visible_after(value)),
                 ast::Stmt::Const(declaration) => {
                     let value = self.check_const_statement(declaration);
-                    let ast::Decl::Const { name, .. } = tree.decls[declaration] else {
+                    let ast::Decl::Const {
+                        name,
+                        value: written,
+                        ..
+                    } = tree.decls[declaration]
+                    else {
                         unreachable!("a const statement holds a const declaration")
                     };
-                    let constant = self.body.constants.push(value, name.span);
-                    self.declare(name, Local::Constant(constant));
+                    let constant = thir::LocalConstant {
+                        value,
+                        scope: self.block,
+                        visible_from: None,
+                    };
+                    let constant = self.body.constants.push(constant, name.span);
+                    self.declare(name, Local::Constant(constant), visible_after(written));
                     return None;
                 }
                 ast::Stmt::Return(value) => Stmt::Return(self.check_return_value(span, value)),
                 ast::Stmt::Panic(message) => self.check_panic(message)?,
-                ast::Stmt::Match { .. } => crate::enums::check_match(self, span)?,
+                ast::Stmt::Match { .. } => crate::concepts::enums::check_match(self, span)?,
                 ast::Stmt::Expression(value) => Stmt::Expression(self.add_expr(value, None)),
-                ast::Stmt::Assign { target, value } => self.assign(target, value)?,
+                ast::Stmt::Assign { target, op, value } => self.assign(target, op, value, span)?,
                 ast::Stmt::If {
                     condition,
                     then,
@@ -461,10 +540,11 @@ impl<'a, 'p> ThirBuilder<'a, 'p> {
                                 mutable: true,
                                 initialized: true,
                                 scope: self.block,
+                                visible_from: None,
                                 hidden: false,
                             };
                             let variable = self.body.add(unknown, name.span);
-                            self.declare(name, Local::Variable(variable));
+                            self.declare(name, Local::Variable(variable), Some(span.end));
                         }
                     }
                     return None;

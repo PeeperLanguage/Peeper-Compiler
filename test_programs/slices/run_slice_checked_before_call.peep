@@ -1,0 +1,49 @@
+//@ run
+
+// A call later in an index or a range may run while a slice checked before
+// it is in use, as long as it does not change that slice.
+// `negative_slice_checked_before_call` has what is refused.
+struct Table {
+    rows: &mut []&mut []i32,
+    count: usize,
+}
+
+fn Repoint(view: &mut &[]&[]i32, other: &[]&[]i32) -> usize {
+    view.* = other;
+    return 0;
+}
+
+fn Two() -> usize {
+    return 2;
+}
+
+fn Bump(count: &mut usize) -> usize {
+    count.* = count.* + 1;
+    return 0;
+}
+
+fn main() {
+    let a = [1]i32{ 5 };
+    let b = [3]i32{ 6, 7, 8 };
+    let long = [3]&[]i32{ &a[..], &a[..], &b[..] };
+    let short = [1]&[]i32{ &a[..] };
+    let mut s: &[]&[]i32 = &long[..];
+    let j: usize = 1;
+    println(s[2][j]);
+    println(s[2][Two()]);
+    let view: &[]i32 = &s[2][1..Two()];
+    println(view[0]);
+    // The call first, then the index checked against what it left.
+    let k = Repoint(&mut s, &short[..]);
+    println(s[0][k]);
+    s = &long[..];
+    println(s[Repoint(&mut s, &short[..])][0]);
+    // A call changing another field than the one checked.
+    let mut c = [2]i32{ 1, 2 };
+    let mut d = [2]i32{ 3, 4 };
+    let mut rows = [2]&mut []i32{ &mut c[..], &mut d[..] };
+    let mut table = Table::{ rows = &mut rows[..], count = 0 };
+    println(table.rows[1][Bump(&mut table.count)]);
+    table.rows[1][Bump(&mut table.count)] = 9;
+    println(table.rows[1][0], table.count);
+}

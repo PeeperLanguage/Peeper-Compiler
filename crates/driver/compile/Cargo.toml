@@ -20,6 +20,7 @@ source.workspace = true
 
 [dev-dependencies]
 project.workspace = true
+test_programs.workspace = true
 
 [lints]
 workspace = true

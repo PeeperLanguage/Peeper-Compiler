@@ -7,6 +7,7 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+arena.workspace = true
 source.workspace = true
 diagnostics.workspace = true
 literal.workspace = true
@@ -16,6 +17,7 @@ parser.workspace = true
 toml_edit.workspace = true
 
 [dev-dependencies]
+test_programs.workspace = true
 
 [lints]
 workspace = true

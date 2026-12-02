@@ -15,9 +15,8 @@ use model::thir;
 use source::Span;
 use tree::ast;
 
-use crate::builder;
-use crate::generics;
-use crate::scope;
+use crate::base::builder;
+use crate::base::scope;
 
 impl builder::ThirBuilder<'_, '_> {
     /// `callee(arguments)`, written at `span`; a pipe gives its value as the
@@ -38,12 +37,13 @@ impl builder::ThirBuilder<'_, '_> {
         let tree = &self.checker.module().ast;
         let callee_span = tree.exprs.span(callee);
         let mut receiver = None;
+        let mut written_owner = None;
         let found = match tree.exprs[callee] {
             ast::Expr::Name => {
                 let symbol = match self.resolve(callee_span) {
                     // Their errors were reported.
                     Some(thir::Symbol::Local(thir::Local::Constant(constant)))
-                        if self.body.constants[constant].is_none() =>
+                        if self.body.constants[constant].value.is_none() =>
                     {
                         None
                     }
@@ -57,7 +57,8 @@ impl builder::ThirBuilder<'_, '_> {
                 self.function_called(symbol, callee_span)
             }
             ast::Expr::Path(path) => {
-                let symbol = self.checker.resolve_path(path);
+                let (symbol, given) = self.checker.resolve_path(path).unzip();
+                written_owner = given.flatten();
                 self.function_called(symbol, callee_span)
             }
             ast::Expr::Selector { value, field } => match self.method(value, field, callee_span) {
@@ -68,7 +69,8 @@ impl builder::ThirBuilder<'_, '_> {
                 // Each copy finds the function: the arguments are checked
                 // for their own errors only.
                 Some(None) => {
-                    self.call_found(None, None, callee_span, type_arguments, arguments, span);
+                    let (types, arguments) = (type_arguments, arguments);
+                    self.call_found(None, None, None, callee_span, types, arguments, span);
                     return thir::Expr::UNDECIDED;
                 }
                 None => None,
@@ -82,6 +84,7 @@ impl builder::ThirBuilder<'_, '_> {
         self.call_found(
             found,
             receiver,
+            written_owner,
             callee_span,
             type_arguments,
             arguments,
@@ -91,11 +94,15 @@ impl builder::ThirBuilder<'_, '_> {
 
     /// The call at `span` of `found`, the callee written at `callee_span`
     /// and its type, with `type_arguments` and the written `arguments`,
-    /// after `receiver`'s for a method (`check_call`). `None` was reported.
+    /// after `receiver`'s for a method (`check_call`), or after
+    /// `written_owner`, the type written before a path's function
+    /// (`Box::<i32>::name`). `None` was reported.
+    #[expect(clippy::too_many_arguments, reason = "each is one fact of the call")]
     pub(crate) fn call_found(
         &mut self,
         found: Option<(Callee, semantic_types::TypeId)>,
         receiver: Option<Id<thir::Expr>>,
+        written_owner: Option<semantic_types::TypeId>,
         callee_span: Span,
         type_arguments: List<ast::Type>,
         arguments: &[Id<ast::Expr>],
@@ -108,13 +115,12 @@ impl builder::ThirBuilder<'_, '_> {
         // The places among the written arguments of what a copy is for.
         let mut const_places = Vec::new();
         // The written arguments checked to find a type parameter, by place.
-        let mut checked_early: Vec<Option<thir::Expr>> = Vec::new();
+        let mut checked_early = Vec::new();
         let type_parameters = match found {
             Some((Callee::Function(function), _)) => {
-                model::program::function_declaration(self.checker.modules, function.definition)
-                    .signature
+                model::program::entry(self.checker.modules, function.definition)
+                    .function()
                     .type_parameters
-                    .len()
             }
             _ => 0,
         };
@@ -128,17 +134,21 @@ impl builder::ThirBuilder<'_, '_> {
         let found = match found {
             Some((Callee::Function(function), _))
                 if let definition = function.definition
-                    && let declared =
-                        model::program::function_declaration(self.checker.modules, definition)
-                    && let tree = &self.checker.modules[definition.module.index()].ast
-                    && generics::first_copy_parameter(tree, declared.signature).is_some() =>
+                    && !model::program::entry(self.checker.modules, definition)
+                        .copy_parameters
+                        .is_empty() =>
             {
                 let early = &mut checked_early;
+                // The type that gives the owner's type parameters.
+                let owner_type = receiver
+                    .map(|receiver| self.body.exprs[receiver].ty)
+                    .or(written_owner);
                 let copied = self.copy_called(
                     definition,
                     type_arguments,
                     arguments,
                     first,
+                    owner_type,
                     &mut const_places,
                     early,
                     span,
@@ -190,8 +200,13 @@ impl builder::ThirBuilder<'_, '_> {
             arguments.len() == all
         };
         if !arity_matches {
-            let message =
-                crate::argument_count_message(text, "argument", all, variadic, arguments.len());
+            let message = crate::base::reporting::argument_count_message(
+                text,
+                "argument",
+                all,
+                variadic,
+                arguments.len(),
+            );
             self.checker
                 .error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
         }
@@ -243,10 +258,10 @@ impl builder::ThirBuilder<'_, '_> {
             if self.checker.types.arguments_open(function.arguments));
         if let Callee::Function(function) = callee
             && runs_now
-            && model::program::is_builtin(self.checker.modules, function.definition)
+            && model::program::entry(self.checker.modules, function.definition).is_builtin()
         {
             // Its answer is known now, wherever the call is.
-            let Some(value) = self.checker.evaluate_call(function, &[], span) else {
+            let Some(value) = self.checker.builtin_value(function, span) else {
                 return thir::Expr::INVALID; // reported
             };
             let ty = match value {
@@ -256,43 +271,20 @@ impl builder::ThirBuilder<'_, '_> {
             let kind = thir::ExprKind::Constant(value);
             return thir::Expr { ty, kind };
         }
-        let arguments = self.body.children.lists.add(&checked);
-        // In a constant's value, a call on constants runs now.
-        let constant_arguments = || {
-            let values = self.body.children.lists.items(arguments).map(|argument| {
-                match &self.body.exprs[argument].kind {
-                    thir::ExprKind::Constant(value) => Some(value.clone()),
-                    _ => None,
-                }
-            });
-            values.collect::<Option<Vec<constant::Value>>>()
-        };
+
         if !runs_now && self.in_constant {
             return thir::Expr {
                 ty: result,
                 kind: thir::ExprKind::Undecided,
             };
         }
-        if let Callee::Function(function) = callee
-            && runs_now
-            && self.in_constant
-            && result != semantic_types::TypeId::VOID
-            && let Some(values) = constant_arguments()
-        {
-            return match self.checker.evaluate_call(function, &values, span) {
-                Some(value) => thir::Expr {
-                    ty: result,
-                    kind: thir::ExprKind::Constant(value),
-                },
-                None => thir::Expr::INVALID,
-            };
-        }
+
         thir::Expr {
             ty: result,
             kind: thir::ExprKind::Call {
                 callee,
                 signature,
-                arguments,
+                arguments: self.body.children.lists.add(&checked),
             },
         }
     }
@@ -330,9 +322,9 @@ impl builder::ThirBuilder<'_, '_> {
     /// interface, or of what the interface reference views, which the call
     /// gives as `self`, the callee, and its type. An interface's own
     /// function (`fn Shape::name`) is found before its methods; a name
-    /// cannot be both (`scope::collect`). `None` when reported; `Some(None)`
-    /// for a value of an open type (`Types::is_open`), whose function each
-    /// copy finds.
+    /// cannot be both (`project`'s `module_names`). `None` when reported;
+    /// `Some(None)` for a value of an open type (`Types::is_open`), whose
+    /// function each copy finds.
     fn method(
         &mut self,
         value: Id<ast::Expr>,
@@ -349,8 +341,8 @@ impl builder::ThirBuilder<'_, '_> {
         if let Some(interface) = interface
             && let Some(definition) = self.checker.types[interface].definition()
             && let text = name.text(&self.checker.module().ast.file)
-            && (self.checker.module_checks[definition.module.index()].scope)
-                .get(Some(definition), text)
+            && (self.checker)
+                .name_in(definition.module, scope::Owner::Type(definition), text)
                 .is_none()
         {
             return self.interface_method(value, interface, name).map(Some);
@@ -360,7 +352,7 @@ impl builder::ThirBuilder<'_, '_> {
         if self.checker.types[ty].is_decided_per_copy() {
             return Some(None);
         }
-        let Some(definition) = self.checker.types[ty].definition() else {
+        let Some(definition) = self.checker.functions_of(ty) else {
             if ty != semantic_types::TypeId::INVALID {
                 let message = format!("`{}` has no functions", self.checker.type_text(ty));
                 self.checker
@@ -369,10 +361,9 @@ impl builder::ThirBuilder<'_, '_> {
             return None;
         };
         let head = self.checker.type_text(ty);
-        let symbol = self.checker.member(
+        let symbol = (self.checker).member(
             definition.module,
-            Some(definition),
-            "type",
+            scope::Owner::Type(definition),
             &head,
             name.span,
         )?;
@@ -404,19 +395,17 @@ impl builder::ThirBuilder<'_, '_> {
             return None;
         }
         let modules = self.checker.modules;
-        let file = &modules[definition.module.index()].ast.file;
         let text = name.text(&self.checker.module().ast.file);
         let names = || {
-            model::program::interface_methods(modules, definition)
+            model::program::method_names(modules, definition)
                 .expect("an interface declaration has methods")
-                .map(|method| method.name.text(file))
         };
         let head = self.checker.type_text(interface);
         let Some(slot) = names().position(|method| method == text) else {
             // Another module's private ones cannot be called from here.
             let elsewhere = definition.module != self.checker.current_module();
-            let functions = (self.checker.module_checks[definition.module.index()].scope)
-                .symbols(Some(definition))
+            let functions = (self.checker)
+                .names_in(definition.module, scope::Owner::Type(definition))
                 .map(|(function, _)| function)
                 .filter(|function| !elsewhere || model::program::is_exported(function));
             let meant = scope::nearest(text, names(), functions);
@@ -425,6 +414,11 @@ impl builder::ThirBuilder<'_, '_> {
                 .report_unknown(diagnostics::UNDEFINED_NAME, name.span, message, meant);
             return None;
         };
+        let member = thir::FactKind::Member {
+            owner: definition,
+            place: slot as u32,
+        };
+        self.checker.record(name.span, member);
         let semantic_types::Type::Interface { methods, .. } = &self.checker.types[interface] else {
             unreachable!("a checked interface is `Type::Interface`")
         };
@@ -457,18 +451,14 @@ impl builder::ThirBuilder<'_, '_> {
     /// `self` first; reported when it does not.
     fn takes_self(&mut self, function: DefId, span: Span) -> bool {
         let modules = self.checker.modules;
-        let tree = &modules[function.module.index()].ast;
-        let declared = model::program::function_declaration(modules, function);
-        let first = tree
-            .children
-            .lists
-            .items(declared.signature.parameters)
-            .next();
-        if first.is_some_and(|first| tree.is_self(tree.children.params[first])) {
+        if model::program::entry(modules, function)
+            .function()
+            .takes_self
+        {
             return true;
         }
         let path = model::program::declared_path(modules, function);
-        let name = declared.name.text(&tree.file);
+        let name = model::program::declared_text(modules, function);
         let message = format!("`{name}` takes no `self`: call it as `{path}(...)`");
         self.checker
             .error(diagnostics::INVALID_OPERATION, message, span);

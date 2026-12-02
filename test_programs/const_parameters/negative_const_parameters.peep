@@ -55,14 +55,14 @@ fn main() {
     println(Size(5)); //~ error[T0021]: `5` is a value, not a type
     println(Size(Missing)); //~ error[T0002]: unknown type `Missing`
     println(Size(i32, 1)); //~ error[T0006]: `Size` takes 1 argument, but 2 were given
-    let f = Size; //~ error[T0043]: functions as values are not supported yet
-    let b = Box.{ x = 1 };
-    let n: &Named = &b; //~ error[T0001]: `Box` does not implement `Named`: its `Name` takes a `const` parameter, so it is not one function an interface reference can call
+    let f = Size; //~ error[T0043]: functions as values are not supported
+    let b = Box::{ x = 1 };
+    let n: &Named = &b; //~ error[T0001]: `Box` does not implement `Named`: its `Name` takes a type or `const` parameter, so it is not one function an interface reference can call
     println(Double(i32, 2), Double(bool, true)); //~ label: in `Double<bool>`, the copy made here
     println(Value(i32));
     let x: i64 = 3; //~ label: `x` gets its value only when the program runs
     println(Scaled(x, 1)); //~ error[T0004]: the value of a constant must be known at compile time
-    Pointed(Point.{ x = 1 }); //~ error[T0004]: a constant cannot hold a struct yet
+    Pointed(Point::{ x = 1 }); //~ error[T0043]: aggregate values as `const` arguments are not supported
     // A `const` parameter counts among the arguments.
     println(Scaled()); //~ error[T0006]: `Scaled` takes 2 arguments, but 0 were given
     println(Dead(u8));

@@ -49,7 +49,7 @@ fn main() {
     println("evens:", total(evens(9)), passes(evens(9)), passes(evens(0)));
     println("ends:", total(0..3), total(0..=3), total(3..=0), total(5..0:2));
     println("passes:", passes(0..3), passes(0..=3), passes(3..=0), passes(5..0:2));
-    let span = Span.{ values = 250..=255:2, tag = 7 };
+    let span = Span::{ values = 250..=255:2, tag = 7 };
     let mut last: u8 = 0;
     for v in span.values {
         last = v;

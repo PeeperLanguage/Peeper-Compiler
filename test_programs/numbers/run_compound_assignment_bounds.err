@@ -1,0 +1,2 @@
+panic: index out of bounds of the slice
+  - at src/main.peep:10:5

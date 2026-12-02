@@ -1,33 +1,83 @@
-//! Each access a line makes, and the errors and labels for an access a
-//! loan in use forbids.
+//! The loan check's errors: each access a line makes and those a loan in
+//! use forbids, with their labels; what a `return` hands back; stores
+//! behind a pointer; and function tables of a body that stores.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 use arena::Id;
 use diagnostics::Diagnostic;
+use model::DeclarationCopy;
 use model::mir;
-use model::mir::AccessKind;
-use model::mir::InstructionKind;
-use model::mir::LoanWords;
-use model::mir::PlaceRef;
-use model::mir::REFERENCE_WORDS;
-use model::mir::Root;
-use model::mir::Slot;
 use source::SourceFile;
 use source::Span;
 
 use crate::Bits;
 use crate::loans::Holder;
-use crate::loans::Holders;
 use crate::loans::Loan;
+use crate::loans::LoanSummary;
 use crate::loans::Loans;
+use crate::loans::ParameterLoan;
+use crate::loans::ParameterStore;
+use crate::loans::holder_ids;
 use crate::loans::holders::Held;
+use crate::loans::holders::HolderOf;
+use crate::loans::holders::Holders;
 use crate::loans::holders::Lent;
+use crate::loans::passes::StoreBehindPointer;
+use crate::loans::two_phase::Reservation;
+
+/// Adds to `diagnostics` an error for each table of function addresses
+/// `body` makes, as a function value or an interface's methods, that holds
+/// a function whose summary stores through a parameter: a call through an
+/// address has no summary, so the caller would not see the stores.
+pub(super) fn function_value_errors<'b>(
+    body: &mir::Body,
+    summary_of: &dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
+    file: &Arc<SourceFile>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    for (index, global) in body.globals.iter().enumerate() {
+        let mir::Global::Functions(functions) = global else {
+            continue;
+        };
+        let stores = |&(function, _): &(DeclarationCopy, _)| {
+            summary_of(function).is_some_and(|summary| !summary.stores.is_empty())
+        };
+        if !functions.iter().any(stores) {
+            continue;
+        }
+        let names = |operand| operand == mir::Operand::Global(index as u32);
+        let used = (body.instructions.ids()).find(|&id| {
+            let mut found = false;
+            body.instructions[id]
+                .kind
+                .operands(|operand| found |= names(operand));
+            found
+        });
+        let span = used.map(|id| body.instructions.span(id)).or_else(|| {
+            (body.blocks.ids()).find_map(|block| match body.blocks[block].terminator {
+                mir::Terminator::Return {
+                    value: Some(value),
+                    span,
+                } if names(value) => Some(span),
+                _ => None,
+            })
+        });
+        let Some(span) = span else {
+            unreachable!("a table of functions is made to be used")
+        };
+        let message = "a function that stores a reference through a parameter cannot be called through its address";
+        let error = Diagnostic::new(diagnostics::NOT_SUPPORTED, message)
+            .label(file, span, "")
+            .note("a call through an address does not see what the function stores");
+        diagnostics.push(error);
+    }
+}
 
 /// What an instruction does to a place, as the loan rules see it.
 pub(super) struct Access<'p> {
-    place: PlaceRef<'p>,
+    place: mir::PlaceRef<'p>,
     width: Option<u64>,    // how many bytes from the place; `None`: all there are
     subject: &'static str, // what is done to: "" (the place) or "address of "
     event: &'static str,   // for the message: "changed", "read", ...
@@ -39,33 +89,14 @@ pub(super) struct Access<'p> {
 }
 
 impl<'b> Holders<'b> {
-    /// How a message names `slot`: by its name, or, for one made for a value
-    /// (no debug type), only as a temporary, "a temporary value": its code
-    /// may be long or take several lines, and the labels show it.
-    fn slot_name(&self, slot: Id<Slot>, file: &SourceFile) -> String {
-        if self.body.slots[slot].debug_type.is_none() {
+    /// How a message names `slot`: by its name, or, for a hidden one, only
+    /// as a temporary, "a temporary value": its code may be long or take
+    /// several lines, and the labels show it.
+    fn slot_name(&self, slot: Id<mir::Slot>, file: &SourceFile) -> String {
+        if self.body.slots[slot].hidden {
             return "a temporary value".to_string();
         }
         format!("`{}`", file.slice(self.body.slots.span(slot)))
-    }
-
-    /// The words that name `holder`: those of its slot's holder, of the
-    /// borrow that gives it, or a reference's.
-    fn holder_words(&self, holder: Id<Holder>) -> &'static LoanWords {
-        let index = (self.holder_starts).partition_point(|&start| start <= holder.index()) - 1;
-        let slots = self.body.slots.len();
-        if index < slots {
-            let first = self.holder_starts[index];
-            return self.body.slots[Id::from_index(index)].holders[holder.index() - first].words;
-        }
-        let instruction = index - slots;
-        if instruction == self.body.instructions.len() {
-            return &REFERENCE_WORDS; // a result kept in memory
-        }
-        match &self.body.instructions[Id::from_index(instruction)].kind {
-            InstructionKind::Borrow { words, .. } => words,
-            _ => &REFERENCE_WORDS,
-        }
     }
 }
 
@@ -111,39 +142,42 @@ impl<'b> Loans<'b> {
             }
             return error;
         };
-        let noun = self.holders.holder_words(holder).noun;
+        // The words of the holder's slot holder, of the borrow that gives
+        // it, or a reference's.
+        let words = match self.holders.holder_of(holder) {
+            HolderOf::Slot { slot, index } => body.slots[slot].holders[index].words,
+            HolderOf::Value(instruction) => match &body.instructions[instruction].kind {
+                mir::InstructionKind::Borrow { words, .. } => words,
+                _ => &mir::REFERENCE_WORDS,
+            },
+            HolderOf::Result | HolderOf::Pointee => &mir::REFERENCE_WORDS,
+        };
+        let noun = words.noun;
         error.label(file, later, format!("{noun} used later here"))
     }
 
-    /// Adds to `errors` those of the `return` at `span`, whose value holds
-    /// `loans`: one for each loan not yet `reported` of the function's
-    /// own storage (a borrow not through a pointer), or of a parameter its
-    /// origins do not name.
+    /// Adds to `errors` those of the `return` at `span`, whose value, named
+    /// by `returned` ("a reference into"), holds `loans`: one for each loan
+    /// not yet `reported` of the function's own storage (a borrow not
+    /// through a pointer), or of a parameter its origins do not name.
     pub(super) fn return_errors(
         &self,
+        returned: &str,
         span: Span,
         loans: &[Id<Loan>],
         reported: &mut Bits<Loan>,
         file: &Arc<SourceFile>,
         errors: &mut Vec<(u32, Diagnostic)>,
     ) {
-        let Some(returned) = self.holders.body.returned else {
-            unreachable!("only a result that may hold a loan holds one")
-        };
         for &loan in loans {
             if reported.has(loan) {
                 continue;
             }
             let error = match self.holders.lent(loan) {
                 Lent::Borrow(borrow) => {
-                    // Through a pointer: what it points into is checked by the
-                    // loans it holds.
-                    let Root::Slot(slot) = borrow.place.root else {
+                    let Some(slot) = borrow.own_slot() else {
                         continue;
                     };
-                    if borrow.place.is_behind_pointer() {
-                        continue;
-                    }
                     let name = self.holders.slot_name(slot, file);
                     let message = format!(
                         "returns {returned} {name}, which is gone once the function returns"
@@ -160,25 +194,96 @@ impl<'b> Loans<'b> {
                         error
                     }
                 }
-                Lent::Parameter(position) => {
-                    if self
-                        .holders
-                        .body
-                        .signature
-                        .origins
-                        .contains(&(position as u32))
-                    {
+                Lent::Parameter(parameter) => {
+                    if (self.holders.body.signature.origins).contains(&parameter.of.position) {
                         continue;
                     }
-                    let name = file.slice(self.holders.body.slots.span(Id::from_index(position)));
-                    let message = format!("returns {returned} `{name}`, which `in` does not name");
+                    let slot = parameter.of.slot();
+                    // One error for the parameter, whichever of its loans.
+                    for holder in holder_ids(self.holders.holders_of_slot(slot)) {
+                        for loan in self.holders.parameter_loans(holder) {
+                            reported.set(loan);
+                        }
+                    }
+                    let name = self.holders.slot_name(slot, file);
+                    let message = format!("returns {returned} {name}, which `in` does not name");
                     Diagnostic::new(diagnostics::INVALID_RETURN, message)
                         .label(file, span, "")
-                        .help(format!("add `{name}` to `in`"), Vec::new())
+                        .help(format!("add {name} to `in`"), Vec::new())
                 }
             };
             reported.set(loan);
             errors.push((span.start, error));
+        }
+    }
+
+    /// Checks the stores the instruction `id` makes behind a pointer
+    /// (`Holders::stores_behind_pointers`): adds to `errors` the first one
+    /// refused, and to `stores` each through a parameter, for the summary.
+    /// A store where neither a variable here nor what a parameter points to
+    /// is cannot be followed (T0043); one into what a parameter points to
+    /// may not hold the function's own storage, gone once it returns
+    /// (T0036), nor that parameter's own loan, which would make what it
+    /// points to hold itself (T0007).
+    pub(super) fn check_stores(
+        &self,
+        indirect: &[StoreBehindPointer],
+        id: Id<mir::Instruction>,
+        file: &Arc<SourceFile>,
+        errors: &mut Vec<(u32, Diagnostic)>,
+        stores: &mut Vec<ParameterStore>,
+    ) {
+        let holders = &self.holders;
+        let span = holders.body.instructions.span(id);
+        for StoreBehindPointer { reached, loans } in indirect {
+            let Some(reached) = reached else {
+                let message = "storing a reference here is not supported";
+                let note = "the loan check follows a store only into a variable of this function or into what a parameter points to";
+                let error = Diagnostic::new(diagnostics::NOT_SUPPORTED, message)
+                    .label(file, span, "")
+                    .note(note);
+                errors.push((span.start, error));
+                return;
+            };
+            for &into in &reached.parameters {
+                for &loan in loans {
+                    let error = match holders.lent(loan) {
+                        Lent::Parameter(lent)
+                            if lent
+                                == (ParameterLoan {
+                                    of: into,
+                                    pointee: false,
+                                }) =>
+                        {
+                            let name = holders.slot_name(into.slot(), file);
+                            let message = format!("stores {name} in what {name} points to");
+                            Diagnostic::new(diagnostics::INVALID_ASSIGNMENT, message)
+                                .label(file, span, "")
+                                .note("what it points to would then hold a reference to itself")
+                        }
+                        Lent::Parameter(lent) => {
+                            stores.push(ParameterStore { into, loan: lent });
+                            continue;
+                        }
+                        Lent::Borrow(borrow) => {
+                            let Some(slot) = borrow.own_slot() else {
+                                continue;
+                            };
+                            let name = holders.slot_name(slot, file);
+                            let into = holders.slot_name(into.slot(), file);
+                            let words = borrow.words;
+                            let message = format!(
+                                "stores a {} {} {name} in what {into} points to, which outlives it",
+                                words.noun, words.to
+                            );
+                            Diagnostic::new(diagnostics::LOCAL_ADDRESS_RETURNED, message)
+                                .label(file, span, "")
+                        }
+                    };
+                    errors.push((span.start, error));
+                    return;
+                }
+            }
         }
     }
 
@@ -203,25 +308,22 @@ impl<'b> Loans<'b> {
                 span,
             };
             let found = match access.kind {
-                AccessKind::Read => on("read", true, false),
-                AccessKind::Write => on("changed", false, true),
-                AccessKind::Move => on("moved", false, false),
-                AccessKind::End => Access {
+                mir::AccessKind::Read => on("read", true, false),
+                mir::AccessKind::Write => on("changed", false, true),
+                mir::AccessKind::Move => on("moved", false, false),
+                mir::AccessKind::End => Access {
                     ends: true,
                     ..on("gone", false, true)
                 },
-                AccessKind::Borrow { mutable: false } => on("borrowed", true, false),
-                AccessKind::Borrow { mutable: true } => {
-                    let loan = self.holders.loan(id);
-                    let Lent::Borrow(borrow) = self.holders.lent(loan) else {
-                        unreachable!("a `Borrow`'s loan is a borrow")
-                    };
-                    let reserves = self.reserved[loan.index()].is_some();
+                mir::AccessKind::Borrow { mutable: false } => on("borrowed", true, false),
+                mir::AccessKind::Borrow { mutable: true } => {
+                    let borrow = self.holders.borrowed(id);
+                    let reserves = self.reserved[self.holders.loan(id).index()].is_some();
                     on(borrow.words.mutably_borrowed, reserves, false)
                 }
                 // `@x` can write `x`, so no reference to it may be in use; it
                 // looks like no borrow, so the message names the address.
-                AccessKind::Address => Access {
+                mir::AccessKind::Address => Access {
                     subject: "address of ",
                     event: "being taken",
                     label: "address taken",
@@ -245,20 +347,20 @@ impl<'b> Loans<'b> {
         after: &[Id<mir::Instruction>],
     ) -> Option<Access<'b>> {
         let instructions = &self.holders.body.instructions;
-        let (InstructionKind::Load { place: read, .. } | InstructionKind::Copy { from: read, .. }) =
-            &instructions[id].kind
+        let (mir::InstructionKind::Load { place: read, .. }
+        | mir::InstructionKind::Copy { from: read, .. }) = &instructions[id].kind
         else {
             return None;
         };
         let reads = |id: &&Id<mir::Instruction>| {
             matches!(
                 instructions[**id].kind,
-                InstructionKind::Load { .. } | InstructionKind::Copy { .. }
+                mir::InstructionKind::Load { .. } | mir::InstructionKind::Copy { .. }
             )
         };
         let &next = after.iter().find(|id| !reads(id))?;
         match &instructions[next].kind {
-            InstructionKind::Moved { place, .. } if place.root == read.root => {
+            mir::InstructionKind::Moved { place, .. } if place.root == read.root => {
                 let [moved, None] = self.accesses(next) else {
                     unreachable!("a move accesses one place")
                 };
@@ -280,7 +382,7 @@ impl<'b> Loans<'b> {
         reported: &mut Bits<Loan>,
         file: &Arc<SourceFile>,
     ) -> Option<(Id<Holder>, Diagnostic)> {
-        let Root::Slot(slot) = access.place.root else {
+        let mir::Root::Slot(slot) = access.place.root else {
             return None; // memory no loan names
         };
         let pairs = (held.pairs.iter()).filter(|&&(holder, loan)| {
@@ -329,7 +431,7 @@ impl<'b> Loans<'b> {
                     format!("{noun} made here"),
                 );
             // How long a temporary lasts is not written in the code.
-            if self.holders.body.slots[slot].debug_type.is_none() {
+            if self.holders.body.slots[slot].hidden {
                 let help = "a temporary lasts until its statement ends, \
                             or as long as the variable a `let` or `=` gives it to";
                 error = error.help(help, Vec::new());
@@ -346,18 +448,14 @@ impl<'b> Loans<'b> {
     /// to it.
     pub(super) fn activation_error(
         &self,
-        waiting: impl Iterator<Item = Id<Loan>>,
+        waiting: &[(Reservation, Id<mir::Instruction>)],
         held: &Held,
         live: &Bits<Holder>,
         reported: &mut Bits<Loan>,
         file: &Arc<SourceFile>,
     ) -> Option<(Id<Holder>, Diagnostic)> {
-        for loan in waiting {
-            let (Lent::Borrow(borrowed), Some(reservation)) =
-                (self.holders.lent(loan), self.reserved[loan.index()])
-            else {
-                unreachable!("a waiting loan is a reserved borrow's")
-            };
+        for &(reservation, borrow) in waiting {
+            let borrowed = self.holders.borrowed(borrow);
             let [Some(mut access), None] = self.accesses(borrowed.instruction) else {
                 unreachable!("a borrow accesses its place")
             };

@@ -2,7 +2,7 @@
 struct Point { x: i32, y: i32 }
 
 fn convert(big: i32, wide: f64, flag: bool, count: &i32) {
-    let p = Point.{ x = 1, y = 2 };
+    let p = Point::{ x = 1, y = 2 };
     let a = p as i32; //~ error[T0014]: `Point` cannot be converted to `i32`
     let b = count as &mut i32; //~ error[T0014]: `&i32` cannot be converted to `&mut i32`
     let c = big as bool; //~ error[T0014]: `i32` cannot be converted to `bool`

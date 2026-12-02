@@ -8,9 +8,9 @@ use diagnostics::Diagnostic;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
+use model::entries::BUILTIN_ATTRIBUTE;
+use model::entries::EXTERN_ATTRIBUTE;
 use model::layout::layout;
-use model::program::BUILTIN_ATTRIBUTE;
-use model::program::EXTERN_ATTRIBUTE;
 use model::semantic_types;
 use model::semantic_types::CheckedConstant;
 use model::semantic_types::ConstArgument;
@@ -26,9 +26,8 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::Checking;
-use crate::builder::ThirBuilder;
-use crate::scope;
+use crate::base::builder;
+use crate::base::scope;
 
 /// The most references and slices a struct or an array holds, however deep.
 // shortcut: the loan check keeps each one apart, so a struct that holds the
@@ -39,6 +38,45 @@ use crate::scope;
 const MOST_HOLDERS: usize = 4_096;
 
 impl Checker<'_> {
+    /// The name the type declaration `definition`, being checked, gives its
+    /// type: with what its copy is given, for a type with type parameters
+    /// (`copy_type`).
+    pub(crate) fn declared_name(&mut self, definition: DefId) -> TypeId {
+        let frame = (self.stack.last()).expect("a declaration is being checked");
+        debug_assert_eq!(frame.definition, definition);
+        let arguments = frame.arguments;
+        self.types.intern(Type::Named {
+            definition,
+            arguments,
+        })
+    }
+
+    /// The type the name of the type declaration or alias `definition` stands
+    /// for, named at `used_at`. A type declaration of the module whose table
+    /// is in use makes its type (`Type::Named`, a struct's once checked), so
+    /// naming it checks nothing; another module's is brought in from its
+    /// table once checked there; an alias names its declared type
+    /// (`Type::Alias`).
+    pub(crate) fn named_type(&mut self, definition: DefId, used_at: Span) -> TypeId {
+        let is_type = model::program::entry(self.modules, definition).is_type();
+        if is_type && definition.module == self.table {
+            return self.types.intern(Type::Named {
+                definition,
+                arguments: ConstArguments::NONE,
+            });
+        }
+        // Another table's type is brought in from its declaration's check,
+        // which its module's compile finished before this one's (`compile`).
+        let target = self.declared_type(definition, used_at);
+        if is_type || target == TypeId::INVALID {
+            return target; // an error was reported
+        }
+        self.types.intern(Type::Alias {
+            definition,
+            real: target,
+        })
+    }
+
     /// The type the module's type declaration or alias `definition` declares:
     /// a struct, interface or enum (`declare_written_type`), or the type an
     /// alias names. One with
@@ -48,8 +86,7 @@ impl Checker<'_> {
     /// its name given nothing (`Type::Named`), which no value has; invalid
     /// when that check reported an error.
     pub(crate) fn check_type_declaration(&mut self, definition: DefId) -> TypeId {
-        let tree = &self.module().ast;
-        let (written, is_alias) = match tree.decls[tree.declaration(definition.index)] {
+        let (written, is_alias) = match *self.declaration(definition) {
             ast::Decl::Type(written) => (written, false),
             ast::Decl::Alias(written) => (written, true),
             _ => unreachable!("`{definition:?}` is a type declaration"),
@@ -63,7 +100,13 @@ impl Checker<'_> {
         if written.type_parameters.is_empty() || self.in_copy() {
             return self.declare_written_type(definition, written);
         }
-        if self.declare_written_type(definition, written) == TypeId::INVALID {
+        let names = &self.module().ast.children;
+        let parameters: Vec<Span> = (names.lists.items(written.type_parameters))
+            .map(|parameter| names.names.span(parameter))
+            .collect();
+        if self.report_type_named_parameters(&parameters)
+            || self.declare_written_type(definition, written) == TypeId::INVALID
+        {
             return TypeId::INVALID;
         }
         self.types.intern(Type::Named {
@@ -80,12 +123,12 @@ impl Checker<'_> {
     )]
     fn declare_written_type(&mut self, definition: DefId, written: ast::TypeDecl) -> TypeId {
         match self.module().ast.types[written.ty] {
-            ast::Type::Enum { .. } => crate::enums::declare_enum_type(self, written),
+            ast::Type::Enum { .. } => crate::concepts::enums::declare_enum_type(self, written),
             ast::Type::Interface { .. } => {
-                crate::interfaces::declare_interface_type(self, definition)
+                crate::concepts::interfaces::declare_interface_type(self, definition)
             }
             ast::Type::Struct { fields } => {
-                crate::structs::declare_struct_type(self, fields, definition, written)
+                crate::concepts::structs::declare_struct_type(self, fields, definition, written)
             }
             ast::Type::Name
             | ast::Type::Path(_)
@@ -111,7 +154,7 @@ impl Checker<'_> {
     /// `check_function` checks their shape.
     pub(crate) fn check_attributes(&mut self, definition: DefId) {
         let tree = &self.module().ast;
-        let declaration = &tree.decls[tree.declaration(definition.index)];
+        let declaration = self.declaration(definition);
         let function = matches!(declaration, ast::Decl::Function(_));
         for attribute in tree.children.lists.items(declaration.metadata().attributes) {
             let name = tree.children.attributes[attribute].name.text(&tree.file);
@@ -131,24 +174,26 @@ impl Checker<'_> {
         }
     }
 
-    /// The type of the `const` value parameter written `ty` of the function
-    /// `definition`, for its call at `used_at`. The function's own signature
-    /// read it with no error and no type parameter (`signature_type`), so
-    /// reading it again reports nothing, and records nothing: its facts are
-    /// the signature's.
+    /// The type of the `const` value parameter at `place` of the function
+    /// `definition`, for its call at `used_at`, read in its module. The
+    /// function's own signature read it with no error and no type parameter
+    /// (`signature_type`), so reading it again reports nothing, and records
+    /// nothing: its facts are the signature's.
     pub(crate) fn const_value_type(
         &mut self,
         definition: DefId,
-        ty: Id<ast::Type>,
+        place: usize,
         used_at: Span,
     ) -> TypeId {
-        let checking = Checking {
-            definition,
-            arguments: self.own_arguments(definition),
-            used_at,
-            records_facts: false,
-        };
-        self.checking_in(checking, |checker| checker.resolve_value_type(ty))
+        let arguments = self.own_arguments(definition);
+        let frame = self.frame(definition, arguments, used_at, false);
+        self.in_frame(frame, |checker| {
+            let tree = &checker.module().ast;
+            let signature = checker.function_declaration(definition).signature;
+            let parameter = tree.children.lists.items(signature.parameters).nth(place);
+            let parameter = parameter.expect("the function has a parameter at `place`");
+            checker.resolve_value_type(tree.children.params[parameter].ty)
+        })
     }
 
     /// The type and value of the module's constant `definition`; `None` when
@@ -157,8 +202,8 @@ impl Checker<'_> {
     pub(crate) fn check_constant(&mut self, definition: DefId) -> Option<Constant> {
         let declaration = self.module().ast.declaration(definition.index);
         let mut body = Body::default();
-        let checked =
-            ThirBuilder::new(self, &mut body, TypeId::VOID).check_const_statement(declaration);
+        let checked = builder::ThirBuilder::new(self, &mut body, TypeId::VOID)
+            .check_const_statement(declaration);
         match checked? {
             CheckedConstant::Known(constant) => Some(constant),
             CheckedConstant::PerCopy(_) => {
@@ -218,9 +263,9 @@ impl Checker<'_> {
     pub(crate) fn is_interface(&self, ty: TypeId) -> bool {
         match self.types[ty] {
             Type::Interface { .. } => true,
-            Type::Named { definition, .. } => {
-                model::program::interface_methods(self.modules, definition).is_some()
-            }
+            Type::Named { definition, .. } => model::program::entry(self.modules, definition)
+                .methods()
+                .is_some(),
             _ => false,
         }
     }
@@ -432,9 +477,8 @@ impl Checker<'_> {
                 let message = format!("`{name}` needs the type of its values: `{name}[T]`");
                 self.error(diagnostics::INVALID_TYPE, message, span)
             }
-            None if let Some(what) = unsupported_type(name) => self.not_supported(span, what),
             None => {
-                let symbols = self.visible_symbols();
+                let symbols = self.visible_symbols(self.current_module());
                 let types = symbols.filter(|&(_, symbol)| matches!(symbol, Symbol::Type(_)));
                 let builtin = semantic_types::builtin::builtin_names();
                 let meant = scope::nearest(name, builtin, types.map(|(declared, _)| declared));
@@ -543,38 +587,42 @@ impl Checker<'_> {
             let span = tree.types.span(ty);
             let what = match tree.types[ty] {
                 ast::Type::Array { length, element } => {
-                    return crate::arrays::resolve_array_type(self, length, element, span);
+                    return crate::concepts::arrays::resolve_array_type(
+                        self, length, element, span,
+                    );
                 }
-                ast::Type::Enum { .. } => return crate::enums::resolve_enum_type(self, span),
+                ast::Type::Enum { .. } => {
+                    return crate::concepts::enums::resolve_enum_type(self, span);
+                }
                 ast::Type::Interface { .. } => {
-                    return crate::interfaces::resolve_interface_type(self, span);
+                    return crate::concepts::interfaces::resolve_interface_type(self, span);
                 }
                 ast::Type::Optional(_) => {
-                    return crate::optionals::resolve_optional_type(self, span);
+                    return crate::concepts::optionals::resolve_optional_type(self, span);
                 }
                 ast::Type::Pointer { target } => {
-                    return crate::raw_pointers::resolve_pointer_type(self, target, span);
+                    return crate::concepts::raw_pointers::resolve_pointer_type(self, target, span);
                 }
-                ast::Type::Struct { .. } => return crate::structs::resolve_struct_type(self, span),
+                ast::Type::Struct { .. } => {
+                    return crate::concepts::structs::resolve_struct_type(self, span);
+                }
                 // `self`'s type: the owner of the function being checked, which
                 // has one (`check_function`). An owner that is not a struct
-                // was reported by `scope::collect`.
+                // was reported by `project`'s `module_names`.
                 ast::Type::Owner => {
-                    let checking = self
-                        .internals
-                        .declarations_being_checked
-                        .last()
-                        .expect("a declaration is being checked");
-                    let declaration =
-                        model::program::declaration(self.modules, checking.definition);
-                    let owner = match declaration {
+                    let frame = self.stack.last().expect("a declaration is being checked");
+                    let (definition, given) = (frame.definition, frame.arguments);
+                    let declaration = self.declaration(definition);
+                    let (owner, owner_parameters) = match declaration {
                         ast::Decl::Function(ast::Function {
-                            owner: Some(owner), ..
-                        }) => owner,
+                            owner: Some(owner),
+                            signature,
+                            ..
+                        }) => (owner, signature.owner_parameters.len()),
                         // An interface's method: `self` is the interface.
                         ast::Decl::Type(_) => {
                             return self.types.intern(Type::Named {
-                                definition: checking.definition,
+                                definition,
                                 arguments: ConstArguments::NONE,
                             });
                         }
@@ -582,10 +630,21 @@ impl Checker<'_> {
                             unreachable!("only a type's function and an interface name `self`")
                         }
                     };
-                    let owner = self
-                        .scope()
-                        .owner_named(self.modules, owner.text(&tree.file));
-                    return owner.map_or(TypeId::INVALID, |owner| self.named_type(owner, span));
+                    let Some(owner) = self.owner_named(owner.text(&tree.file)) else {
+                        return TypeId::INVALID;
+                    };
+                    if owner_parameters == 0 {
+                        return self.named_type(owner, span);
+                    }
+                    // `Box<T>` in `fn Box<T>::name`: its arguments are
+                    // what the copy is given for the owner's parameters,
+                    // which come first (`copy_parameters`).
+                    let given = self.types.arguments(given)[..owner_parameters].to_vec();
+                    let arguments = self.types.const_arguments(&given);
+                    return self.types.intern(Type::Named {
+                        definition: owner,
+                        arguments,
+                    });
                 }
                 ast::Type::Name => return self.named_type_at(span),
                 ast::Type::Invalid => return TypeId::INVALID, // the parser reported it
@@ -595,7 +654,7 @@ impl Checker<'_> {
                 }
                 ast::Type::Path(_) => {
                     return match self.resolve_path(ty) {
-                        Some(symbol) => self.type_named_by(symbol, span),
+                        Some((symbol, _)) => self.type_named_by(symbol, span),
                         None => TypeId::INVALID, // reported
                     };
                 }
@@ -667,15 +726,5 @@ impl Checker<'_> {
             };
             self.not_supported(span, what)
         })
-    }
-}
-
-/// What to call the built-in type `name` in a "not supported yet" report, if
-/// it is one the checker does not handle yet.
-pub(crate) fn unsupported_type(name: &str) -> Option<&'static str> {
-    match name {
-        "string" => Some("string types"),
-        "byte" | "char" => Some("byte and char types"),
-        _ => None,
     }
 }

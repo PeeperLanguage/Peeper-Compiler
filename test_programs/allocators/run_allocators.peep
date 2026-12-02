@@ -90,7 +90,7 @@ fn main() {
     Arena();
     Pool();
     Stack();
-    let mut heap = memory::Heap.{};
+    let mut heap = memory::Heap::{};
     println("heap list:", Sum(List(&mut heap, 10)), heap.Allocate(8, 32) == none);
     StackOrder();
 }

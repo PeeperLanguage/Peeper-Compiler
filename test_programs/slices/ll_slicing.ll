@@ -1,10 +1,10 @@
 source_filename = "<fixture>/src/main.peep"
 
-@.str.0 = private unnamed_addr constant [65 x i8] c"panic: index out of bounds of the slice\0A  --> src/main.peep:9:12\0A"
-@.str.1 = private unnamed_addr constant [70 x i8] c"panic: array literal needs exactly 4 values\0A  --> src/main.peep:13:12\0A"
-@.str.2 = private unnamed_addr constant [53 x i8] c"panic: slice out of bounds\0A  --> src/main.peep:20:32\0A"
-@.str.3 = private unnamed_addr constant [60 x i8] c"panic: slice starts after it ends\0A  --> src/main.peep:20:24\0A"
-@.str.4 = private unnamed_addr constant [53 x i8] c"panic: slice out of bounds\0A  --> src/main.peep:21:36\0A"
+@.str.0 = private unnamed_addr constant [66 x i8] c"panic: index out of bounds of the slice\0A  - at src/main.peep:9:12\0A"
+@.str.1 = private unnamed_addr constant [71 x i8] c"panic: array literal needs exactly 4 values\0A  - at src/main.peep:13:12\0A"
+@.str.2 = private unnamed_addr constant [54 x i8] c"panic: slice out of bounds\0A  - at src/main.peep:20:32\0A"
+@.str.3 = private unnamed_addr constant [61 x i8] c"panic: slice starts after it ends\0A  - at src/main.peep:20:24\0A"
+@.str.4 = private unnamed_addr constant [54 x i8] c"panic: slice out of bounds\0A  - at src/main.peep:21:36\0A"
 
 define i32 @"ll_slicing:main.total"(ptr %a0) !dbg !11 {
 entry:
@@ -24,7 +24,7 @@ bb0.1:
   %i6 = add i32 %i3, %i5, !dbg !14
   ret i32 %i6, !dbg !16
 bb0.1.panic:
-  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.0, i32 65), !dbg !14
+  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.0, i32 66), !dbg !14
   call void @"peeper_rt_v1_exit"(i32 101), !dbg !14
   unreachable
 }
@@ -68,7 +68,7 @@ bb3:
   %i16 = add i64 0, %i15, !dbg !32
   ret void, !dbg !33
 bb0.1.panic:
-  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.1, i32 70), !dbg !32
+  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.1, i32 71), !dbg !32
   call void @"peeper_rt_v1_exit"(i32 101), !dbg !32
   unreachable
 }
@@ -125,15 +125,15 @@ bb0.3:
   store i32 %i28, ptr %s4, !dbg !59
   ret void, !dbg !60
 bb0.1.panic:
-  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.2, i32 53), !dbg !52
+  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.2, i32 54), !dbg !52
   call void @"peeper_rt_v1_exit"(i32 101), !dbg !52
   unreachable
 bb0.2.panic:
-  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.3, i32 60), !dbg !53
+  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.3, i32 61), !dbg !53
   call void @"peeper_rt_v1_exit"(i32 101), !dbg !53
   unreachable
 bb0.3.panic:
-  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.4, i32 53), !dbg !56
+  call i32 @"peeper_rt_v1_write"(i32 2, ptr @.str.4, i32 54), !dbg !56
   call void @"peeper_rt_v1_exit"(i32 101), !dbg !56
   unreachable
 }

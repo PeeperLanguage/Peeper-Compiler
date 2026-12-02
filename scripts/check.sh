@@ -42,6 +42,26 @@ check "MIR readers read only MIR" bash -c "
     ! grep -rnE --exclude=tests.rs 'model::($before_mir)' crates/backend/llvm &&
     ! grep -rnE '\btree::' crates/model/src/{mir,machine,constant,lib}.rs \
         crates/{eval,flow} crates/backend/llvm"
+# The checker reads a module's tree only in that module's context, which
+# `Checker::declaration` asserts; it reads another module by its entries.
+# Outside tests it neither reads a declaration around that assert nor takes
+# a tree by its module's number: its own module's tree is `module().ast`.
+# shortcut: this is a grep; a tree reachable only through the module's
+# context would let the compiler check it.
+foreign_tree_reads() {
+    local file found=0
+    [ "$(grep -rn 'model::program::declaration(' crates/check/src | wc -l)" -eq 1 ] ||
+        { echo "only \`Checker::declaration\` calls \`model::program::declaration\`"; found=1; }
+    for file in $(find crates/check/src -name '*.rs' ! -name tests.rs ! -name testing.rs); do
+        # An inline `mod tests {` is the file's last part.
+        awk '/^#\[cfg\(test\)\]/ { getline after; if (after ~ /^mod tests \{/) exit;
+            print; print after; next } { print }' "$file" |
+            grep -nE 'modules\[[^]]*\]\s*\.ast\b' |
+            grep -vE '\.ast\.file\b' | sed "s|^|$file:|" | grep . && found=1
+    done
+    return $found
+}
+check "the checker reads trees in their own module" foreign_tree_reads
 # Rust skips a source file no `mod` line names, so a concept file left out
 # of its crate's list builds clean and does nothing.
 unlisted_files() {

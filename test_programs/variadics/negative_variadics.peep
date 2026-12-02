@@ -51,7 +51,7 @@ fn without_spread(a: [2]i32, s: &[]i32) {
 }
 
 fn moved() {
-    let p = Point.{ row = 1 };
+    let p = Point::{ row = 1 };
     rows(p, p); //~ error[T0034]: `p` is used after it was moved
 }
 
@@ -85,6 +85,5 @@ fn immutable(a: [2]i32) {
     bump(&mut a...); //~ error[T0007]: cannot mutably borrow immutable `a`
 }
 
-const TOTAL: i32 = sum(1, 2); //~ error[T0004]: this value cannot be worked out at compile time yet
 
 fn main() {}

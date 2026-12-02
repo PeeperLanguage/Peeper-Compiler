@@ -107,7 +107,7 @@ fn RunTime<T>(value: T, n: usize) -> usize { //~ label: `n` gets its value only 
 fn main() {
     Make(); //~ error[T0004]: the arguments of `Make` do not say what its `T` is: write it at the call, `Make::<...>(...)`
     Id::<i32, f64>(1); //~ error[T0006]: `Id` takes 1 type argument, but 2 were given
-    Square::Area::<i32>(&Square.{ side = 1 }); //~ error[T0006]: `Square::Area` takes no type arguments
+    Square::Area::<i32>(&Square::{ side = 1 }); //~ error[T0006]: `Square::Area` takes no type arguments
     // A `const T: type` is given as an argument, not after `::`.
     Width::<i32>(i32); //~ error[T0006]: `Width` takes no type arguments
     Id::<bool>(1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
@@ -125,9 +125,9 @@ fn main() {
     Exactly([2]i32{ 1, 2 });
     Exactly([4]i32{ 1, 2, 3, 4 });
     let wide: f64 = Id(1); //~ error[T0001]: mismatched types: expected `f64`, found `i32`
-    let shape: Shape = Square.{ side = 1 };
+    let shape: Shape = Square::{ side = 1 };
     Id(Nothing()); //~ error[T0004]: this expression has no value to pass
-    Id(shape); //~ error[T0043]: owned interfaces as type arguments are not supported yet
+    Id(shape); //~ error[T0043]: owned interfaces as type arguments are not supported
 }
 
 fn Twice<T, T>(value: T) -> T { //~ error[T0003]: `T` is already declared in this function

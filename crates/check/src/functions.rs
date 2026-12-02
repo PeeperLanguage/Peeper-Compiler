@@ -9,13 +9,14 @@ pub(crate) mod calls;
 use arena::Id;
 use diagnostics::Diagnostic;
 use model::DefId;
+use model::entries::Runs;
 use model::semantic_types;
+use model::thir;
 use source::Span;
 use tree::ast;
 
 use crate::Checker;
 use crate::generics;
-use crate::scope;
 
 /// What a function's declaration may hold, from who gives its code: its
 /// body, C, the compiler or each type that implements its interface. Each
@@ -76,8 +77,13 @@ impl FunctionKind {
 }
 
 impl Checker<'_> {
-    /// The type of the module's function or method `definition`.
-    pub(crate) fn check_function(&mut self, definition: DefId) -> semantic_types::TypeId {
+    /// The type of the module's function or method `definition`. Checking
+    /// a closed signature without making a copy does not ask its `where`.
+    pub(crate) fn check_function(
+        &mut self,
+        definition: DefId,
+        check_constraints: bool,
+    ) -> semantic_types::TypeId {
         let tree = &self.module().ast;
         let &ast::Function {
             owner,
@@ -85,34 +91,41 @@ impl Checker<'_> {
             signature,
             body,
             ..
-        } = model::program::function_declaration(self.modules, definition);
-        // shortcut: a generic struct's functions are refused until a copy of
-        // one takes its owner's type arguments.
+        } = self.function_declaration(definition);
+        // The type the function belongs to; `fn Box<T>::name` names each of
+        // its parameters.
         if let Some(written) = owner
-            && let Some(owner) = (self.scope()).owner_named(self.modules, written.text(&tree.file))
-            && (model::program::declaration_copy_parameters(self.modules, owner).next()).is_some()
+            && let Some(owner) = self.owner_named(written.text(&tree.file))
         {
-            return self.not_supported(written.span, "functions of generic types");
+            let symbol = thir::Symbol::Type(owner);
+            self.record(written.span, thir::FactKind::Name(symbol));
+            let count = model::program::entry(self.modules, owner)
+                .copy_parameters
+                .len();
+            let given = signature.owner_parameters.len();
+            if given != count {
+                let name = written.text(&tree.file);
+                self.report_type_argument_count(name, count, given, written.span);
+                return semantic_types::TypeId::INVALID;
+            }
         }
-        let symbol = model::program::extern_symbol(self.modules, definition);
-        if let Err(span) = symbol {
+        let runs = &model::program::entry(self.modules, definition)
+            .function()
+            .runs;
+        if let Runs::C { symbol: Err(span) } = *runs {
             let message = "write `#[extern(\"name\")]` once, with the C function's name";
             self.error(diagnostics::INVALID_DECLARATION, message, span);
         }
-        // A malformed `extern` is still read as one, so its signature gets
-        // the C rules.
-        let builtin = model::program::is_builtin(self.modules, definition);
-        let kind = if symbol != Ok(None) {
-            &FunctionKind::C
-        } else if builtin {
-            &FunctionKind::COMPILER
-        } else {
-            &FunctionKind::BODY
+        let builtin = *runs == Runs::Builtin;
+        let kind = match runs {
+            Runs::C { .. } => &FunctionKind::C,
+            Runs::Builtin => &FunctionKind::COMPILER,
+            Runs::Body | Runs::Nothing => &FunctionKind::BODY,
         };
         let first_const = generics::first_copy_parameter(tree, signature);
         let module = definition.module.index();
         let reported = self.module_checks[module].diagnostics.len();
-        let ty = self.signature_type(name, signature, owner.is_some(), kind);
+        let ty = self.signature_type(name, signature, owner.is_some(), kind, check_constraints);
         // A copy's signature differs only by what it is given: an error in
         // the function's own is in each copy's.
         let failed = || {
@@ -137,7 +150,7 @@ impl Checker<'_> {
             return self.error(diagnostics::INVALID_DECLARATION, message, name.span);
         }
         // Reported above; invalid, so no call of it is lowered.
-        if symbol.is_err() {
+        if let Runs::C { symbol: Err(_) } = runs {
             return semantic_types::TypeId::INVALID;
         }
         ty
@@ -151,11 +164,11 @@ impl Checker<'_> {
         let tree = &self.module().ast;
         let &ast::Function {
             name, signature, ..
-        } = model::program::function_declaration(self.modules, definition);
+        } = self.function_declaration(definition);
         let text = name.text(&tree.file);
         let message = match builtin::type_fact(text) {
             // A module with no prelude is one, as a test's is.
-            _ if self.prelude().is_some() => {
+            _ if self.prelude(self.current_module()).is_some() => {
                 "only the `core` library's prelude declares a `#[builtin]` function".to_owned()
             }
             None => format!("the compiler has no built-in function `{text}`"),
@@ -198,13 +211,18 @@ impl Checker<'_> {
     /// Invalid when the signature is reported; a parameter or result whose
     /// type is reported is invalid inside it. A `const T: type` parameter is
     /// not among its parameters: each call gives it a type, which makes its
-    /// own copy (`copy_type`).
+    /// own copy (`copy_type`). Each other parameter is recorded where it is
+    /// declared, with its type (`FactKind::Parameter`), up to one reported;
+    /// a `const` value is a constant of the body (`check_body`).
+    // shortcut: a `const` value of a function without a body records
+    // nothing; none takes one; record it when one does.
     pub(crate) fn signature_type(
         &mut self,
         name: ast::Ident,
         signature: ast::Signature,
         has_owner: bool,
         kind: &FunctionKind,
+        check_constraints: bool,
     ) -> semantic_types::TypeId {
         let tree = &self.module().ast;
         let first = tree.children.lists.items(signature.parameters).next();
@@ -233,17 +251,18 @@ impl Checker<'_> {
             let mut earlier = type_names[..place].iter();
             if let Some(&first) = earlier.find(|&&first| tree.file.slice(first) == name) {
                 let file = &tree.file;
-                self.report(scope::report_redeclared(
-                    file, name, "function", again, first,
-                ));
+                self.report(Diagnostic::redeclared(file, name, "function", again, first));
                 return semantic_types::TypeId::INVALID;
             }
+        }
+        if self.report_type_named_parameters(&type_names) {
+            return semantic_types::TypeId::INVALID;
         }
         let tree = &self.module().ast;
         let mut parameters = Vec::with_capacity(signature.parameters.len());
         let mut variadic = false;
         // Where the next `const` parameter is among those a copy is made for.
-        let mut copy_place = signature.type_parameters.len();
+        let mut copy_place = signature.type_parameter_count();
         for (position, parameter) in tree.children.lists.items(signature.parameters).enumerate() {
             let parameter = tree.children.params[parameter];
             if let Some(default) = parameter.default {
@@ -266,10 +285,9 @@ impl Checker<'_> {
                 }
                 // A call gives the value's type its parameters before the
                 // value's own (`copy_called`): a type it names comes first.
-                let checking = (self.internals.declarations_being_checked.last())
-                    .expect("a declaration is being checked");
+                let frame = (self.stack.last()).expect("a declaration is being checked");
                 let count = model::program::copy_parameters(tree, signature).count();
-                let named = self.types.parameters_named(ty, checking.definition, count);
+                let named = self.types.parameters_named(ty, frame.definition, count);
                 if named[copy_place - 1..].contains(&true) {
                     let message = "a `const` value's type names only the type parameters before it";
                     return self.error(diagnostics::INVALID_DECLARATION, message, span);
@@ -297,7 +315,15 @@ impl Checker<'_> {
                 }
             }
             variadic |= is_variadic;
-            parameters.push(self.resolve_signature_type(parameter.ty, kind.c_types));
+            let ty = self.resolve_signature_type(parameter.ty, kind.c_types);
+            if let Some(name) = parameter.name {
+                let fact = thir::FactKind::Parameter {
+                    ty,
+                    mutable: parameter.mutable,
+                };
+                self.record(name.span, fact);
+            }
+            parameters.push(ty);
         }
         let result = signature
             .result
@@ -307,7 +333,10 @@ impl Checker<'_> {
         let Some(origins) = self.result_origins(&signature, &parameters, result) else {
             return semantic_types::TypeId::INVALID;
         };
-        if !signature.constraints.is_empty() && !self.constraints_hold(signature, &parameters) {
+        if check_constraints
+            && !signature.constraints.is_empty()
+            && !self.constraints_hold(signature, &parameters)
+        {
             return semantic_types::TypeId::INVALID;
         }
         let parameters = parameters.into();
@@ -337,7 +366,10 @@ impl Checker<'_> {
         if result == semantic_types::TypeId::INVALID {
             return Some(Box::default());
         }
-        if self.types.holds_loans(result).is_none() {
+        // Whether an open type holds references, each copy decides, and
+        // checks its `in` again; here an `in` is checked only as names.
+        let copies_decide = self.types.is_open(result) && !signature.origins.is_empty();
+        if self.types.holds_loans(result).is_none() && !copies_decide {
             if let Some(origin) = names.next() {
                 let span = tree.children.names.span(origin);
                 self.error(
@@ -373,6 +405,10 @@ impl Checker<'_> {
                 Some(position) if parameters[position] == semantic_types::TypeId::INVALID => None,
                 // `Some(whether it can lend mutably)` for a parameter that lends.
                 Some(position) => match self.types.holds_loans(parameters[position]) {
+                    None if self.types.is_open(parameters[position]) => {
+                        origins.push(position as u32);
+                        None
+                    }
                     None => Some((
                         diagnostics::INVALID_RETURN,
                         format!(

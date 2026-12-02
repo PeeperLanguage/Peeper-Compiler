@@ -98,16 +98,49 @@ The next steps of the other work in progress:
 - **Slices:** step 1 (`&[]T`, `&mut []T`, slicing, loops, spreads) is done.
   Step 2, variadic `...T` parameters, waits on the owner's decision about
   `...mut T`.
-- **Features:** the allocator, enums and `match` (with `Option` as `?T`), strings,
-  methods, interfaces and generics.
-- **Constants:** Rust's can hold structs, arrays and references to known data
-  (`const P = &5;`); Peeper's refuse them with "yet". Saved data must be read
-  only, and this reverses "`Value` stays free of addresses", so it waits on a
-  real program and the owner's go. A constant may use an address but not read
-  it (`docs/ir-design.md`).
+- **Features:** enums and `match` (with `Option` as `?T`), strings, and
+  methods for all types: built-in types' methods, then families
+  `fn<T> T::name where ...`.
+- **Constants:** By-value arrays, structs, and ranges, including computed
+  values and function arguments/results, use the ordinary MIR evaluator.
+  Aggregates cannot yet specialize a generic `const` parameter. Shared references
+  and slices into known data (such as `const P = &5;`) need read-only storage
+  and symbolic addresses (`docs/ir-design.md`). Each use of an aggregate
+  constant writes all of it into a temporary (`lower/src/expression.rs`), so
+  `Table[i]` in a loop costs the table's size each pass, so the loop grows
+  with the square of the size: 0.17 s for 20,000 elements.
+- **Compound assignment:** `+=`, `-=`, `*=`, `/=` and `%=` are done. `<<=`,
+  `>>=`, `&=`, `|=` and `^=` are not: the lexer has no tokens for them, so
+  each is a syntax error (P0002).
+- **Unit and never types** (owner, 2026-11-23): both are needed. Today a
+  function with no result gives the built-in `void`
+  (`semantic_types/builtin.rs`), and there is no never type for `panic`,
+  `return` or a loop that never ends. Open: keep `void`, or replace it.
+- **`let` shadowing** (owner, 2026-11-23) needs a decision. Today a second
+  `let x` in the same block is T0003, and hiding an outer block's name is
+  allowed, silent but for W0018 on an outer `mut` local.
+- **Field visibility** (owner, 2026-12-01) is needed. Today a field has
+  none: any module that sees a type reads, writes and fills all its fields,
+  so `data::Counter::{ count = 1 }` sets a lowercase `count`. A declaration
+  is exported by an uppercase first letter (`program::is_exported`). Open:
+  how a literal outside the type's module fills a private field. It may set
+  it, or only a constructor function can, or fields get default values an
+  empty `Type::{}` uses. Today `Counter::{}` is T0029: a literal names every
+  field.
+- **Expressions as constraints** (decided 2026-11-20, not built):
+  `T: Interface` stays the only `:` form, and every other constraint becomes
+  a `bool` expression worked out when compiling, such as `N > 0`,
+  `is_int(T)` or `Sized(T, 8)`; the `T: is_int` and `T: Sized(8)` forms go.
+  Today `where size_of(T) <= 4` is P0002, expected `:`.
+- **Formatter:** none yet. `peeper fmt` is an unknown command, and the
+  language server does no formatting.
 - **Ownership:** drop insertion, for containers, the only owners of heap
   memory: there is no owning pointer type, and `*T` stays raw. Also one function in `check` that answers
   "where can this type appear".
+- **Generic types of another module:** `data::Box::<i32>::new()` is T0043,
+  "paths with type arguments are not supported", as only a path's first
+  segment may take type arguments (`resolve_path` in `check/src/base/scope.rs`).
+  In the type's own module, `Box::<i32>::new()` works.
 - **Types:** destructuring. Stage 2: each module's MIR lists the types it uses,
   and `Types::extend_from` goes away. Stage 3: stable type keys for incremental
   builds.

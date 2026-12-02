@@ -1,9 +1,8 @@
-//! Answering the editor's requests: hover, go to definition and code
-//! actions.
+//! Answering the editor's requests: hover, go to definition, completion
+//! and code actions.
 
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use lsp_server::ErrorCode;
 use lsp_server::Request;
@@ -13,36 +12,38 @@ use lsp_types::CodeAction;
 use lsp_types::CodeActionKind;
 use lsp_types::CodeActionOrCommand;
 use lsp_types::CodeActionParams;
+use lsp_types::CompletionItem;
+use lsp_types::CompletionItemKind;
+use lsp_types::CompletionTextEdit;
+use lsp_types::Hover;
+use lsp_types::HoverContents;
+use lsp_types::InsertTextFormat;
 use lsp_types::Location;
+use lsp_types::MarkupContent;
+use lsp_types::MarkupKind;
+use lsp_types::Position;
 use lsp_types::TextDocumentPositionParams;
+use lsp_types::TextEdit;
 use lsp_types::Url;
-use source::SourceFile;
-use source::Span;
-use tree::ast;
 
-use crate::checked::CachedFact;
-use crate::checked::CachedKind;
 use crate::checked::Checked;
-use crate::convert::offset;
 use crate::convert::range;
 use crate::host;
-use crate::hover::declaration_hover;
-use crate::hover::doc_hover;
-use crate::hover::hover_text;
-use crate::hover::markdown_hover;
 use crate::server::Server;
 use crate::server::file_path;
-use model::semantic_types;
+
 impl Server<'_> {
     /// Answers go to definition with where the name at the given place is
-    /// declared, and hover with what it is, or what the keyword there does;
-    /// both answer null when neither is there. Other requests are unknown.
+    /// declared, hover with what it is, or what the keyword there does
+    /// (`editor::hover`), and completion with the names that may be written
+    /// there (`editor::completion`); each answers null when none is there.
+    /// Other requests are unknown.
     pub(crate) fn answer_request(&self, request: Request) -> Response {
         let Request { id, method, params } = request;
         let place: TextDocumentPositionParams = match method.as_str() {
             "textDocument/codeAction" => return self.answer_code_actions(id, params),
-            // Both requests' parameters hold the place, and more to ignore.
-            "textDocument/definition" | "textDocument/hover" => {
+            // These requests' parameters hold the place, and more to ignore.
+            "textDocument/definition" | "textDocument/hover" | "textDocument/completion" => {
                 match serde_json::from_value(params) {
                     Ok(place) => place,
                     Err(error) => return invalid_params(id, &error),
@@ -53,91 +54,66 @@ impl Server<'_> {
                 return Response::new_err(id, code, format!("unknown request `{method}`"));
             }
         };
-        let definition = method == "textDocument/definition";
-        // A keyword, an operator or a literal is a token, not a name: asked
-        // first, so `/` in `a/2` is not read as the end of `a`.
-        if !definition && let Some(hover) = self.token_doc_at(&place) {
-            return Response::new_ok(id, markdown_hover(hover));
+        let Some(file) = file_path(&place.text_document.uri) else {
+            return Response::new_ok(id, None::<()>);
+        };
+        // A change no check has seen yet: each program holding the file is
+        // loaded again with the open files, keeping what it can of the
+        // previous load. Otherwise use the latest loaded programs.
+        let loaded: Vec<model::program::Program>;
+        let programs: Vec<&model::program::Program> = if self.pending.is_empty() {
+            (self.modules_of(&file))
+                .filter_map(|(checked, _)| checked.program.as_ref())
+                .collect()
+        } else {
+            loaded = (self.projects_holding(&file).into_iter())
+                .map(|(key, project)| {
+                    let load = self
+                        .checked
+                        .get(&key)
+                        .and_then(|checked| checked.program.as_ref())
+                        .map_or(project::Load::Fresh, project::Load::Reuse);
+                    project::load(&project, &self.open_files, load)
+                })
+                .collect();
+            loaded.iter().collect()
+        };
+        // LSP counts lines and columns from 0.
+        let (line, column) = (
+            place.position.line as usize + 1,
+            place.position.character as usize + 1,
+        );
+        if method == "textDocument/definition" {
+            let location = editor::definition(&programs, &file, line, column, host()).and_then(
+                |(file, declared)| {
+                    let uri = Url::from_file_path(&file.path).ok()?;
+                    let range = range(file, declared);
+                    serde_json::to_value(Location { uri, range }).ok()
+                },
+            );
+            return Response::new_ok(id, location);
         }
-        let answer = self.name_at(&place).and_then(|(checked, module, name)| {
-            if matches!(name.kind, CachedKind::Builtin) {
-                if definition {
-                    return None; // declared nowhere
-                }
-                let written = module.ast.file.slice(name.span);
-                let doc = semantic_types::builtin::builtin_doc(written, host().pointer_bits)?;
-                return markdown_hover(doc_hover(written, &doc));
-            }
-            let (file, declared, hover) = declaration_of(checked, module, name)?;
-            if definition {
-                let uri = Url::from_file_path(&file.path).ok()?;
-                let range = range(file, declared);
-                return serde_json::to_value(Location { uri, range }).ok();
-            }
-            markdown_hover(hover)
+        if method == "textDocument/completion" {
+            let items =
+                editor::completion(&programs, &file, line, column, host(), self.snippet_support)
+                    .map(|result| completion_items(result, place.position));
+            return Response::new_ok(id, items);
+        }
+        let hover = editor::hover(&programs, &file, line, column, host());
+        let hover = hover.and_then(|value| {
+            let contents = HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value,
+            });
+            let range = None;
+            serde_json::to_value(Hover { contents, range }).ok()
         });
-        Response::new_ok(id, answer)
+        Response::new_ok(id, hover)
     }
 
-    /// What hover shows for the keyword, operator or literal at `place`, if
-    /// one is there: its text, or a literal's type, as a Peeper block, then
-    /// what it is.
-    pub(crate) fn token_doc_at(&self, place: &TextDocumentPositionParams) -> Option<String> {
-        let file = file_path(&place.text_document.uri)?;
-        let (checked, module) = self.modules_of(&file).next()?;
-        let tree = &module.ast;
-        let offset = offset(&tree.file, place.position) as u32;
-        // Only the lexer tells a keyword from the same word in a comment or
-        // a string.
-        let (tokens, _) = lexer::scan(&tree.file);
-        let mut tokens = tokens.iter();
-        let token = tokens.find(|token| token.span.start <= offset && offset < token.span.end)?;
-        // Which operator a token is (`-` subtracts or negates) the tree
-        // tells: a binary one sits between its operands, a unary one starts
-        // its expression. It wins over the token's own doc, which is for its
-        // other uses (`&` is a bit-and or a reference).
-        let (start, end) = (token.span.start, token.span.end);
-        let operator = |expression| match tree.exprs[expression] {
-            ast::Expr::Binary { op, left, right }
-                if tree.exprs.span(left).end <= start && end <= tree.exprs.span(right).start =>
-            {
-                Some((op.symbol(), op.doc()))
-            }
-            ast::Expr::Unary { op, .. } if tree.exprs.span(expression).start == start => {
-                Some((op.symbol(), op.doc()))
-            }
-            _ => None,
-        };
-        let mut operators = tree.exprs.ids().filter_map(operator);
-        if let Some((shown, doc)) = operators.find(|&(symbol, _)| symbol == token.kind.text()) {
-            return Some(doc_hover(shown, doc));
-        }
-        let doc = token.kind.doc()?;
-        // A literal shows the type its check gave it; `self`, which is a
-        // variable, its binding, from its declaration when this is a use.
-        let facts = checked.facts.get(&file).map_or(&[][..], Vec::as_slice);
-        let kind_at = |span: Span| {
-            let found = facts.iter().find(|fact| fact.span == span);
-            found.map(|fact| &fact.kind)
-        };
-        let declared = match kind_at(token.span) {
-            Some(&CachedKind::Local { declared }) => kind_at(declared),
-            kind => kind,
-        };
-        let shown = match declared {
-            Some(CachedKind::Literal { ty }) => ty.clone(),
-            Some(CachedKind::Variable { mutable, ty }) => {
-                binding(*mutable, token.kind.text(), ty.as_deref())
-            }
-            _ => token.kind.text().to_string(),
-        };
-        Some(doc_hover(&shown, doc))
-    }
-
-    /// The module read from `file` in each program last checked that holds
-    /// it, in the order of what it is kept by, with what that check keeps. A module
-    /// read from other text than the editor now has, before a check or after
-    /// one that could not load, is left out: its places are not the
+    /// The module read from `file` in each project's latest load, in project
+    /// key order, with its check state. Before a pending edit is loaded, an
+    /// old module with different text is left out: its places are not the
     /// editor's.
     pub(crate) fn modules_of<'a>(
         &'a self,
@@ -150,55 +126,6 @@ impl Server<'_> {
             let module = checked.program.as_ref()?.module_of(file)?;
             let current = open.is_none_or(|open| open.text == module.ast.file.text);
             current.then_some((checked, module))
-        })
-    }
-
-    /// The name at `place` and what it stands for: a name the last check of
-    /// a program holding its file recorded, a local's use giving the local's
-    /// declaration, which holds what is known of it; else the name of one of
-    /// the module's declarations; with what that check keeps and the file's
-    /// module. A name holds the bytes of its span, and else one ending at
-    /// `place` is taken, as a cursor right after a word is on it.
-    pub(crate) fn name_at(
-        &self,
-        place: &TextDocumentPositionParams,
-    ) -> Option<(&Checked, &model::program::Module, CachedFact)> {
-        let file = file_path(&place.text_document.uri)?;
-        let holds: [fn(Span, u32) -> bool; 2] = [
-            |span, offset| span.start <= offset && offset < span.end,
-            |span, offset| span.end == offset,
-        ];
-        holds.into_iter().find_map(|holds| {
-            self.modules_of(&file).find_map(|(checked, module)| {
-                let offset = offset(&module.ast.file, place.position) as u32;
-                let contains_offset = |span: Span| holds(span, offset);
-                let facts = checked.facts.get(&file).map_or(&[][..], Vec::as_slice);
-                let mut names = facts.iter().filter(|fact| {
-                    !matches!(fact.kind, CachedKind::Literal { .. }) && contains_offset(fact.span)
-                });
-                if let Some(name) = names.next() {
-                    let name = match name.kind {
-                        CachedKind::Local { declared } => {
-                            facts.iter().find(|fact| fact.span == declared)?
-                        }
-                        _ => name,
-                    };
-                    return Some((checked, module, name.clone()));
-                }
-                let tree = &module.ast;
-                let declarations = tree.declarations();
-                let declared = declarations.enumerate().find_map(|(index, declaration)| {
-                    let span = tree.decls[declaration].name().span;
-                    contains_offset(span).then_some((index, span))
-                });
-                let (position, span) = declared?;
-                let kind = CachedKind::Declaration {
-                    file: file.clone(),
-                    position: position as u32,
-                    copy: None,
-                };
-                Some((checked, module, CachedFact { span, kind }))
-            })
         })
     }
 
@@ -247,97 +174,57 @@ impl Server<'_> {
     }
 }
 
-/// The file and span where the name `fact`, found in `module`, is declared,
-/// and what hover shows for it. A built-in name has no declaration.
-fn declaration_of<'a>(
-    checked: &'a Checked,
-    module: &'a model::program::Module,
-    fact: CachedFact,
-) -> Option<(&'a Arc<SourceFile>, Span, String)> {
-    let CachedFact { span, kind } = fact;
-    let program = checked.program.as_ref()?;
-    match kind {
-        CachedKind::Variable { mutable, ty } => {
-            let (file, declared) = (&module.ast.file, span);
-            let binding = binding(mutable, file.slice(declared), ty.as_deref());
-            let hover = hover_text(file, &module.path, declared, &binding, None, None);
-            Some((file, declared, hover))
-        }
-        CachedKind::Constant { text } => {
-            let (tree, declared) = (&module.ast, span);
-            let mut declarations = tree.decls.ids();
-            let declaration =
-                declarations.find(|&declaration| tree.decls[declaration].name().span == declared);
-            let hover = if let Some(declaration) = declaration {
-                declaration_hover(tree, declaration, &module.path, text.as_ref(), None, false)
-            } else {
-                // A `const` parameter, as written: only a copy knows its value.
-                let params = &tree.children.params;
-                let parameter = (params.ids()).find(|&parameter| {
-                    params[parameter]
-                        .name
-                        .is_some_and(|name| name.span == declared)
-                })?;
-                let written = tree.file.slice(params.span(parameter));
-                hover_text(&tree.file, &module.path, declared, written, None, None)
+/// Keeps the editor's order in `sort_text` and replaces the whole word when
+/// inserting a snippet or when default insertion would leave a suffix.
+fn completion_items(result: editor::Completions<'_>, cursor: Position) -> Vec<CompletionItem> {
+    let range = range(result.file, result.word);
+    result
+        .items
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let kind = match name.kind {
+                editor::NameKind::Function => CompletionItemKind::FUNCTION,
+                editor::NameKind::Method => CompletionItemKind::METHOD,
+                editor::NameKind::Field => CompletionItemKind::FIELD,
+                editor::NameKind::Variable => CompletionItemKind::VARIABLE,
+                editor::NameKind::Constant => CompletionItemKind::CONSTANT,
+                editor::NameKind::Type => CompletionItemKind::STRUCT,
+                editor::NameKind::Interface => CompletionItemKind::INTERFACE,
+                editor::NameKind::Enum => CompletionItemKind::ENUM,
+                editor::NameKind::Module => CompletionItemKind::MODULE,
+                editor::NameKind::TypeParameter => CompletionItemKind::TYPE_PARAMETER,
             };
-            Some((&tree.file, declared, hover))
-        }
-        CachedKind::Declaration {
-            file,
-            position,
-            copy,
-        } => {
-            let declared_in = program.module_of(&file)?;
-            let tree = &declared_in.ast;
-            // In range: a module whose declarations changed changes
-            // its interface, so its importers' names are found again.
-            let declaration = tree.declaration(position);
-            let declared = tree.decls[declaration].name().span;
-            // A module constant's checked value is cached with its name.
-            let mut facts = checked.facts.get(&file).into_iter().flatten();
-            let constant = facts.find_map(|fact| match &fact.kind {
-                CachedKind::Constant { text } if fact.span == declared => text.as_ref(),
-                _ => None,
-            });
-            let elsewhere = declared_in.path != module.path;
-            let path = &declared_in.path;
-            let copy = copy.as_deref();
-            let hover = declaration_hover(tree, declaration, path, constant, copy, elsewhere);
-            Some((&tree.file, declared, hover))
-        }
-        CachedKind::TypeParameter { declared } => {
-            // Only a copy knows its type.
-            let file = &module.ast.file;
-            let binding = binding(false, file.slice(declared), Some("type"));
-            let hover = hover_text(file, &module.path, declared, &binding, None, None);
-            Some((file, declared, hover))
-        }
-        CachedKind::Local { .. } => unreachable!("`name_at` gives a local's declaration"),
-        CachedKind::Literal { .. } => unreachable!("`name_at` gives no literal"),
-        CachedKind::Module(file) => {
-            let imported = program.module_of(&file)?;
-            // In a string: a highlighter would read `06_x` as a number.
-            let hover = format!("```peeper\nimport \"{}\"\n```\n", imported.path);
-            Some((&imported.ast.file, Span::at(0), hover))
-        }
-        CachedKind::Builtin => unreachable!("`answer_request` answers a built-in name itself"),
-    }
-}
-
-/// A variable as hover shows it: `name: ty`, or `mut name: ty`; its name
-/// alone when its type is not known.
-fn binding(mutable: bool, name: &str, ty: Option<&str>) -> String {
-    let mut binding = String::new();
-    if mutable {
-        binding.push_str("mut ");
-    }
-    binding.push_str(name);
-    if let Some(ty) = ty {
-        binding.push_str(": ");
-        binding.push_str(ty);
-    }
-    binding
+            let label = name.name.to_string();
+            let (insert_text_format, filter_text, edit) = if let Some(snippet) = name.snippet {
+                let mut edit = TextEdit {
+                    range,
+                    new_text: snippet.text,
+                };
+                let filter = snippet.prefix.map(|(start, filter)| {
+                    edit.range.start = crate::convert::position(result.file, start as usize);
+                    filter
+                });
+                (Some(InsertTextFormat::SNIPPET), filter, Some(edit))
+            } else {
+                let edit = (cursor < range.end).then(|| TextEdit {
+                    range,
+                    new_text: label.clone(),
+                });
+                (None, None, edit)
+            };
+            CompletionItem {
+                label,
+                kind: Some(kind),
+                detail: name.declared,
+                sort_text: Some(format!("{index:05}")),
+                insert_text_format,
+                filter_text,
+                text_edit: edit.map(CompletionTextEdit::Edit),
+                ..CompletionItem::default()
+            }
+        })
+        .collect()
 }
 
 /// The answer to the request `id` whose parameters are not what it takes.

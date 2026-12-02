@@ -1,2 +1,2 @@
 panic: index out of bounds: the length is 3
-  --> src/main.peep:8:5
+  - at src/main.peep:8:5

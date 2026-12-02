@@ -1,28 +1,14 @@
-// What a struct holding references cannot do yet, or ever. A reference stored
-// behind a reference would outlive what it borrows unseen, so it is refused
-// for now, however it is written.
+// What a struct holding references cannot do yet, or ever. What a reference
+// stored through a reference may do is in `run_references_through_references`
+// and `run_references_through_parameters`.
 struct Pair { first: &i32, second: &i32 }
-struct Text { input: &[]u8 }
 struct Counter { value: &mut i32 }
 struct Grid { cells: &mut []i32 }
 struct Wrap { inner: &Pair }
 struct Link { next: &Link } //~ error[T0013]: `Link` holds itself
 
-fn set(p: &mut Pair, x: &i32) {
-    p.first = x; //~ error[T0043]: assignments of references through a reference are not supported yet
-}
-
-fn replace(p: &mut Pair, q: Pair) {
-    p.* = q; //~ error[T0043]: assignments of references through a reference are not supported yet
-}
-
 fn set_through_field(w: &mut Wrap, x: &i32) {
     w.inner.first = x; //~ error[T0007]: cannot assign to `w.inner.first` through shared reference `w.inner`
-}
-
-// So a parser keeps its position next to an input that never changes.
-fn advance(text: &mut Text) {
-    text.input = &text.input[1..]; //~ error[T0043]: assignments of references through a reference are not supported yet
 }
 
 fn through_shared(c: &Counter) {
@@ -54,14 +40,18 @@ fn slice_through_shared(g: &Grid) {
 
 // Nothing follows a raw pointer to say what it may point into.
 fn pointer(p: *Pair) {
-    let read = p.*.first; //~ error[T0043]: raw pointers to structs holding references are not supported yet
+    let read = p.*.first; //~ error[T0043]: raw pointers to structs holding references are not supported
+}
+
+fn pointer_field(p: *Pair) {
+    let read = p.first; //~ error[T0043]: raw pointers to structs holding references are not supported
 }
 
 #[extern("takes")]
-fn takes(p: &Pair); //~ error[T0043]: references to structs holding references in `extern` functions are not supported yet
+fn takes(p: &Pair); //~ error[T0043]: references to structs holding references in `extern` functions are not supported
 
 #[extern("gives")]
-fn gives(p: Pair); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported yet
+fn gives(p: Pair); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
 
 // A struct of shared references lends no `&mut`.
 fn shared_only(p: Pair) -> &mut i32 in p { //~ error[T0016]: a `&mut` result cannot borrow from `p`, which holds only shared references
@@ -71,6 +61,6 @@ fn shared_only(p: Pair) -> &mut i32 in p { //~ error[T0016]: a `&mut` result can
 // Nothing to borrow from.
 fn made() -> Pair {} //~ error[T0016]: a result holding references needs a parameter that holds one
 
-const Held = Pair.{ first = &1, second = &2 }; //~ error[T0004]: a constant cannot hold a struct yet
+const Held = Pair::{ first = &1, second = &2 }; //~ error[T0004]: an address is known only when the program runs
 
 fn main() {}

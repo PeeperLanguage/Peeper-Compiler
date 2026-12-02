@@ -7,7 +7,7 @@ struct Text { bytes: &[]u8 }
 
 fn main() {
     let bytes = [2]u8{1, 2};
-    let text = Text.{ bytes = &bytes };
+    let text = Text::{ bytes = &bytes };
     println("inside: ", text.bytes[1]);
     println(text.bytes[5]);
 }

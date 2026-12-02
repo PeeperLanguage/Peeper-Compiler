@@ -1,7 +1,7 @@
 //! A function's constraints, after `where`: what its type parameters and
-//! `const` values must satisfy. They are part of its signature, so they are
-//! asked wherever a signature is checked: a function's own, a copy's, an
-//! interface method's, with or without a body.
+//! `const` values must satisfy. The declaration's own signature and a
+//! materialized copy check its constraints. A known runtime signature in
+//! a generic own check does not make a copy or check its constraints.
 
 use arena::Id;
 use arena::List;
@@ -12,7 +12,7 @@ use model::thir;
 use tree::ast;
 
 use crate::Checker;
-use crate::builder;
+use crate::base::builder;
 
 impl Checker<'_> {
     /// Whether the constraints of `signature`, after `where`, hold for what
@@ -26,9 +26,8 @@ impl Checker<'_> {
         signature: ast::Signature,
         parameters: &[semantic_types::TypeId],
     ) -> bool {
-        let checking = (self.internals.declarations_being_checked.last())
-            .expect("a declaration is being checked");
-        let (arguments, copy) = (checking.arguments, checking.copy());
+        let frame = (self.stack.last()).expect("a declaration is being checked");
+        let (arguments, copy) = (frame.arguments, frame.copy());
         let known = !self.in_own_check();
         let module = copy.definition.module.index();
         let tree = &self.module().ast;
@@ -58,7 +57,7 @@ impl Checker<'_> {
             }
         }
         let used =
-            (self.internals.copies.get(&copy)).map(|copied| (copied.used_in, copied.used_at));
+            (self.table_work.copies.get(&copy)).map(|copied| (copied.used_in, copied.used_at));
         let made = used.map_or(String::new(), |_| {
             let name = model::program::copy_name(self.modules, &self.types, copy);
             format!(" for `{name}`")
@@ -101,16 +100,24 @@ impl builder::ThirBuilder<'_, '_> {
         let given: Vec<Id<ast::Expr>> = std::iter::once(subject)
             .chain(tree.children.lists.items(arguments))
             .collect();
-        let symbol = match tree.exprs[bound] {
+        let (symbol, written_owner) = match tree.exprs[bound] {
             ast::Expr::Path(path) => self.checker.resolve_path(path),
-            _ => self.resolve(bound_span),
+            _ => self.resolve(bound_span).map(|symbol| (symbol, None)),
         }?;
         match symbol {
             thir::Symbol::Function(_) => {
-                let outer = std::mem::replace(&mut self.in_constant, true);
-                let found = self.function_called(Some(symbol), bound_span);
-                let checked = self.call_found(found, None, bound_span, List::EMPTY, &given, span);
-                self.in_constant = outer;
+                let checked = self.check_in_constant(|builder| {
+                    let found = builder.function_called(Some(symbol), bound_span);
+                    builder.call_found(
+                        found,
+                        None,
+                        written_owner,
+                        bound_span,
+                        List::EMPTY,
+                        &given,
+                        span,
+                    )
+                });
                 if checked.ty == semantic_types::TypeId::INVALID {
                     return None; // reported
                 }
@@ -162,7 +169,7 @@ impl builder::ThirBuilder<'_, '_> {
                 }
                 // `None` after reporting what the type lacks.
                 self.checker
-                    .implementation(ty, interface, span)
+                    .interface_conformance(ty, interface, span, false)
                     .map(|_| true)
             }
             _ => {

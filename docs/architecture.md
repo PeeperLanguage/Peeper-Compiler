@@ -139,13 +139,17 @@ phases follow the same rule: a phase returns its diagnostics with its result.
 
 ### LSP and incremental reuse
 
-Each compile loads the whole program again: `project::load` reads and parses
-every file, taking an open file's text from the editor, and keeps no syntax
-tree from the compile before. What a compile reuses is the check: a module whose
-text and imported interfaces are unchanged keeps its diagnostics and is not
-checked again (`compile::run`; "Reuse between compiles and the language server"
-in [`ir-design.md`](ir-design.md)). Keeping an unchanged module's syntax tree as
-well is not built.
+Each compile loads the whole program again, taking an open file's text from
+the editor, but `project::load` keeps what it can of the load before. A file
+whose text is the same keeps its syntax tree, entries and names. Ordinary
+editor loads can skip a disk read when a closed file's size and modification
+time (`FileStamp`) match. A stamp is kept only once the modification time
+is two seconds old, since a filesystem may round it to the second. An
+explicit save checks closed files' bytes even when their stamps match, and
+still reuses syntax trees for unchanged text. A compile then reuses the
+check of a module whose text and reads of other modules are unchanged. It
+keeps the module's diagnostics without checking again (`Checker::reuse`; "Reuse between
+compiles and the language server" in [`ir-design.md`](ir-design.md)).
 
 ## Later phases (contract only)
 
@@ -169,7 +173,8 @@ this rule (#165 came from breaking it).
 | `diagnostics` | one diagnostic value and how it is printed | rewritten small; the old Go emitter and `suggest.go` reviewed |
 | `project` | import resolution from a package map, workers, graph, cycles; `project::manifest` reads `peeper.toml` in one folder (the project name), and `project_in` makes the project from it for the command line and the browser alike | new; ideas from old loader/resolver |
 | `peeper` | the command line: `check`, `fix`, `build`, `run`, `init`, `lsp` | new |
-| `browser` | what a web page runs, built for `wasm32-wasip1`: a project's files in as JSON (its `peeper.toml` and `src`), diagnostics out, and for a run what the program printed and its exit code, with no backend | new |
+| `browser` | what a web page runs, built for `wasm32-wasip1`: a project's files in as JSON (its `peeper.toml` and `src`), diagnostics out, for a run what the program printed and its exit code, with no backend, and for a place in a file hover and definition or completion | new |
+| `editor` | hover, definition and completion for the language server and web page, using the checker's knowledge at the cursor. Completion provides names, their replacement span and shared call snippets. Each driver turns the answer into its own protocol format. | split out of `lsp` |
 
 Every item brought back from the old code passes three questions first: is it
 needed now, is it the simplest form, does something else already do it.

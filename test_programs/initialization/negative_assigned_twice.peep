@@ -37,9 +37,9 @@ fn Consume(pair: Pair) {}
 
 fn MovedThenSet(n: &i32) {
     let d: Pair;
-    d = Pair.{left = 1, right = n};
+    d = Pair::{left = 1, right = n};
     Consume(d);
-    d = Pair.{left = 2, right = n}; //~ error[T0007]: cannot assign twice to immutable `d`
+    d = Pair::{left = 2, right = n}; //~ error[T0007]: cannot assign twice to immutable `d`
     //~ label: `d` is already set here
     Consume(d);
 }

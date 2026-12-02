@@ -12,6 +12,7 @@ use std::ops::Index;
 use rustc_hash::FxHashMap;
 
 use crate::ConstArguments;
+use crate::DeclarationCopy;
 use crate::DefId;
 use crate::constant::Value;
 use crate::constant::integer_text;
@@ -29,7 +30,7 @@ pub enum ConstArgument {
     Value(CheckedConstant),
 }
 
-/// A struct's functions that are an interface's methods, by its place in
+/// A type's functions that are an interface's methods, by its place in
 /// `Types`'s list of them: the table of an interface reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImplementationId(u32);
@@ -92,7 +93,7 @@ pub enum Type {
     Invalid,
     /// The `place`-th parameter a copy of the declaration `definition` is
     /// made for that stands for a type, `<T>` or `const T: type`
-    /// (`program::declaration_copy_parameters`), in the declaration's own
+    /// (`entries::Entry::copy_parameters`), in the declaration's own
     /// check, where no copy has given it one. A type that holds it is open
     /// (`Types::is_open`).
     Parameter {
@@ -192,16 +193,16 @@ pub enum Type {
     /// an `InterfaceReference` to this type, or this type for a `self` taken
     /// whole. The declaration is its identity; the method names stay in it.
     /// A value of it, an owned interface, is laid out as an
-    /// `InterfaceReference`: the address of the struct it took and that
-    /// struct's table. The struct is moved into a hidden variable of the
-    /// block, which the value holds a `&mut` loan on, so it lives as long as
-    /// its struct.
+    /// `InterfaceReference`: the address of the value it took and that
+    /// value's table. The value is moved into a hidden variable of the
+    /// block, which the interface holds a `&mut` loan on, so it lives as long
+    /// as that value.
     Interface {
         definition: DefId,
         methods: Box<[TypeId]>,
     },
     /// `&Shape`, or `&mut Shape` when `mutable`: a view of a value of any
-    /// struct type with the methods of the `interface`: its address and the
+    /// type with the methods of the `interface`: its address and the
     /// table of those methods, in the interface's order. The loan rules hold
     /// for it as for a reference (`Type::borrows`).
     InterfaceReference {
@@ -309,6 +310,16 @@ impl Type {
             _ => None,
         }
     }
+
+    /// What a copy of a declared type is given, `i32` in `Box<i32>`, which
+    /// its functions' copies are given for its parameters (`fn Box<T>::name`);
+    /// `ConstArguments::NONE` for any other type.
+    pub fn arguments(&self) -> ConstArguments {
+        match *self {
+            Type::Named { arguments, .. } | Type::Struct { arguments, .. } => arguments,
+            _ => ConstArguments::NONE,
+        }
+    }
 }
 
 /// A type's fields (`Type::members`): the declaration that names them, and
@@ -364,12 +375,15 @@ pub enum Naming {
 /// `Type::Parameter` or `Type::Undecided`, so what depends on that, as its
 /// size or whether an operator applies to it, each copy decides. Found
 /// from its parts when it is added.
+#[derive(Clone)]
 struct Entry {
     ty: Type,
     open: bool,
 }
 
-/// The types of a program, for one compile (`check::Checker` holds them).
+/// The types of one module's type table, for one compile (`check::Checker`
+/// holds them): a number means a type only in its own table.
+#[derive(Clone)]
 pub struct Types {
     pub usize: TypeId, // as wide as a pointer of the target
     types: Vec<Entry>,
@@ -377,7 +391,7 @@ pub struct Types {
     /// Each implementation's functions, in its interface's order, by
     /// `ImplementationId`; the checker adds one at the first conversion of
     /// a reference to its struct to a reference to its interface.
-    implementations: Vec<Box<[DefId]>>,
+    implementations: Vec<Box<[DeclarationCopy]>>,
     /// Each list of `const` arguments, by `ConstArguments`, the empty one
     /// first.
     argument_lists: Vec<Box<[ConstArgument]>>,
@@ -490,7 +504,10 @@ impl Types {
             return id;
         }
         let id = TypeId(u32::try_from(self.types.len()).expect("fewer than 2^32 types"));
-        let open = self.holds_open(&ty);
+        // A type parameter or undecided, or a part or value of it is open.
+        let open = matches!(ty, Type::Parameter { .. } | Type::Undecided)
+            || self.parts(&ty).any(|part| self.is_open(part))
+            || self.values(&ty).any(|value| self.value_open(value));
         self.types.push(Entry {
             ty: ty.clone(),
             open,
@@ -505,7 +522,7 @@ impl Types {
     }
 
     /// `Some(whether one is mutable)` for a type whose values hold loans: a
-    /// reference, a slice, an owned interface (on the struct it took), or a
+    /// reference, a slice, an owned interface (on the value it took), or a
     /// struct or array with one in a field or element, however deep.
     #[deny(
         clippy::wildcard_enum_match_arm,
@@ -873,14 +890,6 @@ impl Types {
                 .all(|(a, b)| source::grow_stack(|| self.could_be_same(a, b)))
     }
 
-    /// Whether the type `ty`, about to be added, is open: it is a type
-    /// parameter or undecided, or a part or value of it is open.
-    fn holds_open(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Parameter { .. } | Type::Undecided)
-            || self.parts(ty).any(|part| self.is_open(part))
-            || self.values(ty).any(|value| self.value_open(value))
-    }
-
     /// Whether `a` and `b` are of one kind, so their parts (`parts`) pair up
     /// in order: a struct and its name are one kind when of one declaration.
     fn same_kind(a: &Type, b: &Type) -> bool {
@@ -958,6 +967,18 @@ impl Types {
             ConstArgument::Value(value) => Some(value),
         });
         length.into_iter().chain(values)
+    }
+
+    /// The type `id` as kept: an alias is not looked through, as indexing
+    /// looks through it.
+    pub fn written(&self, id: TypeId) -> &Type {
+        &self.types[id.0 as usize].ty
+    }
+
+    /// Whether `id` means the same in every table made for the same target
+    /// (`new`): a fixed type, or `usize`.
+    pub fn is_fixed(&self, id: TypeId) -> bool {
+        (id.0 as usize) < builtin::FIXED.len() || id == self.usize
     }
 
     /// The type `id` stands for: itself, or the type an alias names.
@@ -1135,13 +1156,25 @@ impl Types {
             }
             Type::Integer(integer) => _ = write!(out, "{integer}"),
             Type::Function {
-                parameters, result, ..
+                parameters,
+                result,
+                variadic,
+                ..
             } => {
                 out.push_str("fn(");
                 for (index, &parameter) in parameters.iter().enumerate() {
                     if index > 0 {
                         out.push_str(", ");
                     }
+                    let parameter = if *variadic
+                        && index + 1 == parameters.len()
+                        && let Type::Slice { mutable, element } = self[parameter]
+                    {
+                        out.push_str(if mutable { "...mut " } else { "..." });
+                        element
+                    } else {
+                        parameter
+                    };
                     self.write_real_text(out, parameter, name_of);
                 }
                 out.push(')');
@@ -1260,6 +1293,7 @@ pub fn value_text<'v>(value: &'v Value, ty: &'v Type) -> impl Display + 'v {
     fmt::from_fn(move |out| match (value, ty) {
         (Value::Bool(value), _) => write!(out, "{value}"),
         (Value::Null, _) => out.write_str("none"),
+        (Value::Aggregate(parts), _) => write!(out, "<{} values>", parts.len()),
         (Value::Bytes(bytes), Type::Str) => write!(out, "\"{}\"", bytes.escape_ascii()),
         (Value::Bytes(bytes), _) => write!(out, "c\"{}\"", bytes.escape_ascii()),
         (Value::Float(bits), Type::Float(Float::F32))

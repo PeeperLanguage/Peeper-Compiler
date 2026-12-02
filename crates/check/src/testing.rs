@@ -1,16 +1,17 @@
 //! What the checking tests share: a one-module program read from text, whose
 //! declarations are checked one at a time.
 
+mod tests;
+
 use std::sync::Arc;
 
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
-use model::machine::Machine;
-use model::program::ImportKind;
-use model::semantic_types::Naming;
-use model::semantic_types::Types;
+use model::machine;
+use model::program;
+use model::semantic_types;
 use model::thir;
 use source::SourceFile;
 use source::Span;
@@ -28,9 +29,15 @@ pub(crate) fn module(
     let file = Arc::new(SourceFile::new("main.peep", text));
     let (ast, parse) = parser::parse(&file);
     assert!(parse.is_empty(), "{parse:?}");
+    let entries = project::entries::module_entries(&ast);
+    let (names, name_errors) = project::names::module_names(&ast, &entries);
+    assert!(name_errors.is_empty(), "{name_errors:?}");
     model::program::Module {
         path: path.to_string(),
-        ast,
+        names: Arc::new(names),
+        stamp: None,
+        entries: entries.into(),
+        ast: Arc::new(ast),
         imports,
     }
 }
@@ -42,15 +49,18 @@ pub(crate) type Reported = (&'static str, String, String);
 /// its id, which
 /// imports `app:utils` as `utils` (an import added after `text`, so the
 /// places in `text` stay as written), which declares `Shown` and the private
-/// `hidden`. Gives what `work` gives, the program's
-/// types and the diagnostics.
+/// `hidden`. Gives what `work` gives, the types of `main`'s table and
+/// the diagnostics.
 pub(crate) fn with_checker<T>(
     text: &str,
     work: impl FnOnce(&mut Checker, ModuleId) -> T,
-) -> (T, Types, Vec<Reported>) {
+) -> (T, semantic_types::Types, Vec<Reported>) {
     let (utils_id, main_id) = (ModuleId::from_index(0), ModuleId::from_index(1));
     let imports = vec![model::program::Import {
-        kind: ImportKind::Declared(0),
+        kind: program::ImportKind::Declared {
+            index: 0,
+            name: "utils".into(),
+        },
         module: utils_id,
     }];
     let text = format!("{text}\nimport \"app:utils\";\n");
@@ -59,7 +69,12 @@ pub(crate) fn with_checker<T>(
         module("app:main", &text, imports),
     ];
     let file = modules[1].ast.file.clone();
-    let mut checker = Checker::new(&modules, Machine::named("x86_64-linux").unwrap(), false);
+    let mut checker = Checker::new(
+        &modules,
+        machine::Machine::named("x86_64-linux").unwrap(),
+        false,
+    );
+    checker.use_table(main_id);
     let result = work(&mut checker, main_id);
     let reported = checker
         .module_checks
@@ -101,7 +116,11 @@ pub(crate) fn with_functions<T>(
             _ => None,
         })
         .collect();
-    let mut checker = Checker::new(&modules, Machine::named("x86_64-linux").unwrap(), false);
+    let mut checker = Checker::new(
+        &modules,
+        machine::Machine::named("x86_64-linux").unwrap(),
+        false,
+    );
     let result = work(&mut checker, &functions);
     let reported = (checker.module_checks.iter())
         .flat_map(|module| &module.diagnostics)
@@ -121,9 +140,11 @@ pub(crate) fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
         let names: Vec<String> = (0..functions.len())
             .map(|index| format!("f{index}"))
             .collect();
-        let name = |naming: Naming| match naming {
-            Naming::Declaration(function) => names[function.index as usize].as_str(),
-            Naming::Parameter { .. } => unreachable!("no type parameter here"),
+        let name = |naming: semantic_types::Naming| match naming {
+            semantic_types::Naming::Declaration(function) => {
+                names[function.index as usize].as_str()
+            }
+            semantic_types::Naming::Parameter { .. } => unreachable!("no type parameter here"),
         };
         (functions.iter())
             .map(|&(definition, span)| {

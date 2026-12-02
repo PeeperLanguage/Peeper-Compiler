@@ -1,0 +1,50 @@
+//@ run
+
+struct Box<T> { value: T }
+
+iface Shown {
+    fn show(&self) -> i32,
+}
+
+fn Box<T>::show(&self) -> i32
+where
+    T: is_int
+{
+    return self.value as i32;
+}
+
+fn show_ref(value: &Shown) -> i32 { return value.show(); }
+fn show_owned(value: Shown) -> i32 { return value.show(); }
+
+// None of these runtime calls needs a method copy until this body is used.
+fn unused<U>() {
+    let bad = Box::<bool>::{ value = true };
+    bad.show();
+    show_ref(&bad);
+    show_owned(bad);
+}
+
+// Only the interface conversions can materialize Box<i32>::show here.
+fn show_through_interface<U>() {
+    let good = Box::<i32>::{ value = 7 };
+    println(show_ref(&good), show_owned(good));
+}
+
+iface Borrowed {
+    fn get(&self) -> &i32,
+}
+
+fn Box<T>::get(&self) -> T { return self.value; }
+fn read(value: &Borrowed) -> i32 { return value.get().*; }
+
+// The method's loan origins come from its concrete signature, after T is known.
+fn borrowed_result<U>() {
+    let number: i32 = 9;
+    let box = Box::<&i32>::{ value = &number };
+    println(read(&box));
+}
+
+fn main() {
+    show_through_interface::<u8>();
+    borrowed_result::<u8>();
+}

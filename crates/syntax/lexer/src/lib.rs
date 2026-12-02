@@ -43,6 +43,46 @@ pub fn highlights(file: &Arc<SourceFile>) -> Vec<(Span, Option<Highlight>)> {
         .collect()
 }
 
+/// Whether `at` in `text` is inside a comment, given that `from..at` lies
+/// between two tokens, which only spaces and comments fill: after a `//`
+/// and up to its line's end, or after a `/*` and before its `*/` ends. A
+/// `///` doc comment is a token, so it is never between two.
+pub fn in_comment(text: &str, from: usize, at: usize) -> bool {
+    let mut pos = from;
+    // The first comment that starts before `at`, then what follows it.
+    loop {
+        let gap = &text[pos..at];
+        let Some(found) = gap.find("//").into_iter().chain(gap.find("/*")).min() else {
+            return false;
+        };
+        let start = pos + found;
+        let line_comment = text[start..].starts_with("//");
+        match comment_end(text, start) {
+            Some(end) if end < at || (end == at && !line_comment) => pos = end,
+            _ => return true,
+        }
+    }
+}
+
+/// Where the comment that starts at `start` of `text` ends: a `//` one at
+/// its line's end, a `/*` one after its first `*/`; `None` when no `*/`
+/// closes it.
+fn comment_end(text: &str, start: usize) -> Option<usize> {
+    if text[start..].starts_with("//") {
+        return Some(line_end(text.as_bytes(), start));
+    }
+    let closing = text[start + 2..].find("*/")?;
+    Some(start + 2 + closing + 2)
+}
+
+/// Where the line holding `from` of `bytes` ends: at its `\n` or `\r`.
+fn line_end(bytes: &[u8], from: usize) -> usize {
+    bytes[from..]
+        .iter()
+        .position(|&c| c == b'\n' || c == b'\r')
+        .map_or(bytes.len(), |end| from + end)
+}
+
 /// Returns the tokens of `file`, ending with an end-of-file token, and the
 /// lexical errors in it. An illegal character is reported and produces no
 /// token. A malformed or unclosed literal is reported and still produces its
@@ -78,15 +118,12 @@ impl Scanner<'_> {
         let start = self.pos;
         match self.bytes[start] {
             b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' => self.pos += 1,
-            b'/' if self.at(1) == b'/' => {
-                self.pos = self.line_end();
-                if self.bytes[start..].starts_with(b"///") {
-                    self.emit(TokenKind::DocComment, start);
-                }
-            }
-            b'/' if self.at(1) == b'*' => {
-                if let Some(end) = self.file.text[start + 2..].find("*/") {
-                    self.pos = start + 2 + end + 2;
+            b'/' if matches!(self.at(1), b'/' | b'*') => {
+                if let Some(end) = comment_end(&self.file.text, start) {
+                    self.pos = end;
+                    if self.bytes[start..].starts_with(b"///") {
+                        self.emit(TokenKind::DocComment, start);
+                    }
                 } else {
                     self.report(
                         Span::new(start, start + 2),
@@ -111,7 +148,14 @@ impl Scanner<'_> {
             }
         }
         if self.pos == start {
-            self.report_illegal();
+            self.pos += next_char_width(&self.bytes[start..]);
+            let message = format!("illegal character {}", quote(&self.bytes[start..self.pos]));
+            self.report(
+                Span::new(start, self.pos),
+                diagnostics::UNEXPECTED_CHARACTER,
+                message,
+                "remove or replace this character",
+            );
         }
     }
 
@@ -123,13 +167,6 @@ impl Scanner<'_> {
     /// The character starting at byte `at`, which starts one.
     fn char_at(&self, at: usize) -> char {
         self.file.text[at..].chars().next().unwrap_or('\0')
-    }
-
-    fn line_end(&self) -> usize {
-        self.bytes[self.pos..]
-            .iter()
-            .position(|&c| c == b'\n' || c == b'\r')
-            .map_or(self.bytes.len(), |end| self.pos + end)
     }
 
     fn emit(&mut self, kind: TokenKind, start: usize) {
@@ -352,7 +389,7 @@ impl Scanner<'_> {
     /// Reports a literal without its closing quote and emits it up to the end of
     /// its first line.
     fn report_unterminated(&mut self, start: usize, quote_char: u8, kind: TokenKind) {
-        self.pos = self.line_end();
+        self.pos = line_end(self.bytes, self.pos);
         let (what, label) = if quote_char == b'"' {
             ("string", "add a closing `\"`")
         } else {
@@ -365,18 +402,6 @@ impl Scanner<'_> {
             label,
         );
         self.emit(kind, start);
-    }
-
-    fn report_illegal(&mut self) {
-        let start = self.pos;
-        self.pos += next_char_width(&self.bytes[start..]);
-        let message = format!("illegal character {}", quote(&self.bytes[start..self.pos]));
-        self.report(
-            Span::new(start, self.pos),
-            diagnostics::UNEXPECTED_CHARACTER,
-            message,
-            "remove or replace this character",
-        );
     }
 
     /// Reads an operator, or reads nothing when none starts here.

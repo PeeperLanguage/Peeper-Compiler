@@ -1,0 +1,36 @@
+//@ run
+
+// What is read through a reference needs only what it points to held, and
+// a view past a shared reference needs only what that one points to. Each
+// of these is safe. `negative_views_through_references` has what is refused.
+struct Holder { item: &i32 }
+
+struct Parser { input: &[]i32, position: usize }
+
+// `item` is a copy of the reference stored in `holder`: it points at `z`,
+// so `holder` may change while it is in use.
+fn CopiedOut() {
+    let z = 0;
+    let w = 1;
+    let mut holder = Holder::{ item = &z };
+    let lent = &mut holder;
+    let item = lent.item;
+    holder.item = &w;
+    println(item.*, holder.item.*);
+}
+
+// `first` points into `all`, past the shared slice `input`, so `parser`
+// may change while it is in use.
+fn PastSharedSlice() {
+    let all = [3]i32{ 1, 2, 3 };
+    let mut parser = Parser::{ input = &all[..], position = 0 };
+    let view = &parser;
+    let first = &view.input[0];
+    parser.position = 1;
+    println(first.*, parser.position);
+}
+
+fn main() {
+    CopiedOut();
+    PastSharedSlice();
+}
