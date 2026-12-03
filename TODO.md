@@ -137,10 +137,6 @@ The next steps of the other work in progress:
 - **Ownership:** drop insertion, for containers, the only owners of heap
   memory: there is no owning pointer type, and `*T` stays raw. Also one function in `check` that answers
   "where can this type appear".
-- **Generic types of another module:** `data::Box::<i32>::new()` is T0043,
-  "paths with type arguments are not supported", as only a path's first
-  segment may take type arguments (`resolve_path` in `check/src/base/scope.rs`).
-  In the type's own module, `Box::<i32>::new()` works.
 - **Types:** destructuring. Stage 2: each module's MIR lists the types it uses,
   and `Types::extend_from` goes away. Stage 3: stable type keys for incremental
   builds.

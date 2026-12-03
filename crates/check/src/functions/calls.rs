@@ -58,7 +58,7 @@ impl builder::ThirBuilder<'_, '_> {
                 self.function_called(symbol, callee_span)
             }
             ast::Expr::Path(path) => {
-                let (symbol, given) = self.checker.resolve_path(path).unzip();
+                let (symbol, given) = self.checker.resolve_value_path(path).unzip();
                 written_owner = given.flatten();
                 self.function_called(symbol, callee_span)
             }

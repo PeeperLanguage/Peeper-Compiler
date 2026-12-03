@@ -423,24 +423,55 @@ impl Checker<'_> {
         fits
     }
 
-    /// The type `symbol`, written at `span`, stands for, however it was
-    /// reached: every kind of type declaration is `Symbol::Type`, in this
-    /// module or another. An error when it is not a type, or a generic
-    /// struct named without what it is given (`resolve_type` reads `Box<T>`).
-    pub(crate) fn type_named_by(&mut self, symbol: Symbol, span: Span) -> TypeId {
+    /// The type `symbol`, written `name` and given the type `arguments`
+    /// (none for a bare name), stands for at `span`, however it was reached:
+    /// every kind of type declaration is `Symbol::Type`, in this module or
+    /// another. A generic struct's copy is only named, as any struct is:
+    /// its arguments are named too, so `*Box<Node>` in `Node` is no cycle.
+    /// A named struct's id becomes its type's once checked, so the copy is
+    /// the same however it is reached. An error when it is not a type, or
+    /// when the count of `arguments` is not its type parameters'.
+    pub(crate) fn type_named_by(
+        &mut self,
+        symbol: Symbol,
+        name: Span,
+        arguments: List<ast::Type>,
+        span: Span,
+    ) -> TypeId {
+        let name = self.module().ast.file.slice(name);
         let what = match symbol {
-            Symbol::Builtin(ty) | Symbol::TypeArgument { ty, .. } => return ty,
             Symbol::Type(definition) => {
-                let name = self.module().ast.file.slice(span);
-                return match self.written_type_arguments(definition, name, List::EMPTY, span) {
-                    Some(_) => self.named_type(definition, span),
-                    None => TypeId::INVALID, // reported
+                let Some(written) = self.written_type_arguments(definition, name, arguments, span)
+                else {
+                    return TypeId::INVALID; // reported
                 };
+                if written.is_empty() {
+                    return self.named_type(definition, span);
+                }
+                let mut given = Vec::with_capacity(written.len());
+                for argument in written {
+                    let resolved = self.resolve_type(argument);
+                    let span = self.module().ast.types.span(argument);
+                    let resolved = self.type_argument(resolved, span);
+                    given.push(ConstArgument::Type(self.types.real(resolved)));
+                }
+                if given.contains(&ConstArgument::Type(TypeId::INVALID)) {
+                    return TypeId::INVALID; // reported
+                }
+                let arguments = self.types.const_arguments(&given);
+                return self.types.intern(Type::Named {
+                    definition,
+                    arguments,
+                });
             }
+            _ if !arguments.is_empty() => {
+                let message = format!("`{name}` takes no type arguments");
+                return self.error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
+            }
+            Symbol::Builtin(ty) | Symbol::TypeArgument { ty, .. } => return ty,
             Symbol::Function(_) | Symbol::Constant(_) | Symbol::Local(_) => "a value",
             Symbol::Module(_) => "a module",
         };
-        let name = self.module().ast.file.slice(span);
         let message = format!("`{name}` is {what}, not a type");
         self.error(diagnostics::NOT_A_TYPE, message, span)
     }
@@ -472,7 +503,7 @@ impl Checker<'_> {
                 self.report(diagnostic);
                 TypeId::INVALID
             }
-            Some(symbol) => self.type_named_by(symbol, span),
+            Some(symbol) => self.type_named_by(symbol, span, List::EMPTY, span),
             None if name == semantic_types::builtin::RANGE => {
                 let message = format!("`{name}` needs the type of its values: `{name}[T]`");
                 self.error(diagnostics::INVALID_TYPE, message, span)
@@ -652,47 +683,30 @@ impl Checker<'_> {
                     let message = "`type` is the type of a `const` parameter only: `const T: type`";
                     return self.error(diagnostics::INVALID_TYPE, message, span);
                 }
-                ast::Type::Path(_) => {
-                    return match self.resolve_path(ty) {
-                        Some((symbol, _)) => self.type_named_by(symbol, span),
-                        None => TypeId::INVALID, // reported
+                // `module::Box<i32>`: what the last name, given its type
+                // arguments, names.
+                ast::Type::Path(segments) => {
+                    let Some((symbol, _, arguments)) = self.resolve_path(ty) else {
+                        return TypeId::INVALID; // reported
                     };
-                }
-                // A generic struct's copy, only named, as any struct is: its
-                // arguments are named too, so `*Box<Node>` in `Node` is no
-                // cycle. A named struct's id becomes its type's once
-                // checked, so the copy is the same however it is reached.
-                ast::Type::Generic { name, arguments } => {
-                    let text = name.text(&tree.file);
-                    let definition = match self.resolve_global(text) {
-                        Some(Symbol::Type(definition)) => definition,
-                        None => return self.named_type_at(name.span), // reports it
-                        Some(_) => {
-                            let message = format!("`{text}` takes no type arguments");
-                            return self.error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
+                    let last =
+                        (tree.children.lists.items(segments).last()).expect("a path has a name");
+                    let name = if let ast::Type::Generic { name, .. } = tree.types[last] {
+                        Span {
+                            start: span.start,
+                            end: name.span.end,
                         }
+                    } else {
+                        span
                     };
-                    self.record(name.span, FactKind::Name(Symbol::Type(definition)));
-                    let Some(written) =
-                        self.written_type_arguments(definition, text, arguments, span)
-                    else {
-                        return TypeId::INVALID; // reported
+                    return self.type_named_by(symbol, name, arguments, span);
+                }
+                ast::Type::Generic { name, arguments } => {
+                    let Some(symbol) = self.resolve_global(name.text(&tree.file)) else {
+                        return self.named_type_at(name.span); // reports it
                     };
-                    let mut given = Vec::with_capacity(written.len());
-                    for argument in written {
-                        let resolved = self.resolve_type(argument);
-                        let span = self.module().ast.types.span(argument);
-                        let resolved = self.type_argument(resolved, span);
-                        given.push(ConstArgument::Type(self.types.real(resolved)));
-                    }
-                    if given.contains(&ConstArgument::Type(TypeId::INVALID)) {
-                        return TypeId::INVALID; // reported
-                    }
-                    let arguments = self.types.const_arguments(&given);
-                    return self.types.intern(Type::Named {
-                        definition,
-                        arguments,
-                    });
+                    self.record(name.span, FactKind::Name(symbol));
+                    return self.type_named_by(symbol, name.span, arguments, span);
                 }
                 ast::Type::Bracketed { name, inner } => {
                     let written = tree.file.slice(name.span);

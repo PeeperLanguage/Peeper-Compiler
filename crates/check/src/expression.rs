@@ -319,7 +319,10 @@ impl builder::ThirBuilder<'_, '_> {
                 ast::Expr::Path(path) => {
                     // A function as a value is refused, so a type's
                     // arguments before it are not needed.
-                    let symbol = self.checker.resolve_path(path).map(|(symbol, _)| symbol);
+                    let symbol = self
+                        .checker
+                        .resolve_value_path(path)
+                        .map(|(symbol, _)| symbol);
                     self.check_symbol_value(symbol, span)
                 }
                 ast::Expr::Call {

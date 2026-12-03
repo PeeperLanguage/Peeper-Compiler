@@ -101,7 +101,7 @@ impl builder::ThirBuilder<'_, '_> {
             .chain(tree.children.lists.items(arguments))
             .collect();
         let (symbol, written_owner) = match tree.exprs[bound] {
-            ast::Expr::Path(path) => self.checker.resolve_path(path),
+            ast::Expr::Path(path) => self.checker.resolve_value_path(path),
             _ => self.resolve(bound_span).map(|symbol| (symbol, None)),
         }?;
         match symbol {

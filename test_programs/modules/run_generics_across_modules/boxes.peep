@@ -22,8 +22,8 @@ iface Shown {
 
 type Count = i64;
 
-// Another module cannot write a type's arguments after its path; it
-// names the type's functions through an alias.
+// Another module names a copy's functions through an alias of it, as
+// through the copy itself (`boxes::Box::<i32>::Tag`).
 type Ints = Box<i32>;
 
 fn Box<T>::Tag() -> i32 {

@@ -14,3 +14,4 @@ echo: 9000000000
 alias: 5
 row: 3 3
 tag: 4
+direct: 4 6 6

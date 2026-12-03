@@ -135,7 +135,9 @@ impl builder::ThirBuilder<'_, '_> {
             && self.checker.resolve_global(name).is_none()
         {
             let local = thir::Symbol::Local(self.names[position].local);
-            return self.checker.type_named_by(local, written);
+            return self
+                .checker
+                .type_named_by(local, written, List::EMPTY, written);
         }
         self.checker.resolve_type_argument(argument)
     }

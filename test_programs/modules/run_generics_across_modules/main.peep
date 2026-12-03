@@ -33,4 +33,8 @@ fn main() {
     let row: boxes::Row = [3]i32{ 1, 2, 3 };
     println("row:", row[2], boxes::Width);
     println("tag:", boxes::Ints::Tag());
+    // A copy written after its module's name, as `boxes` writes it.
+    let direct: boxes::Box<i32> = boxes::Box::<i32>::{ value = 6 };
+    let held: *boxes::Box<boxes::Node> = none;
+    println("direct:", boxes::Box::<i32>::Tag(), direct.Get().*, left::Take(direct));
 }
