@@ -1,0 +1,8 @@
+[P0002]: expected `identifier`, found `{`
+  --> src/main.peep:5:21
+  |
+4 |     let current = Point::{ x = 1 };
+5 |     let old = Point.{ x = 1 }; //~ error[P0002]: expected `identifier`, found `{`
+  |                     ^ expected `identifier` here
+
+Compilation failed with 1 error(s)

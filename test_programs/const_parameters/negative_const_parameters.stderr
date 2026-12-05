@@ -1,0 +1,165 @@
+[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+  --> src/main.peep:7:13
+  |
+6 | // `type` is only for a `const` parameter, which is one value.
+7 | fn Plain(t: type) {} //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+  |             ^^^^
+
+[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+   --> src/main.peep:10:22
+   |
+ 9 | // Nor is it the type of anything else, wherever a type is written.
+10 | struct Kinds { kind: type } //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+   |                      ^^^^
+
+[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+   --> src/main.peep:11:14
+   |
+10 | struct Kinds { kind: type } //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+11 | fn Kind() -> type { } //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+   |              ^^^^
+
+[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+   --> src/main.peep:12:22
+   |
+11 | fn Kind() -> type { } //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+12 | fn Nested(kinds: &[2]type) { //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+   |                      ^^^^
+
+[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+   --> src/main.peep:13:15
+   |
+12 | fn Nested(kinds: &[2]type) { //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+13 |     let kind: type; //~ error[P0011]: `type` is the type of a `const` parameter only: `const T: type`
+   |               ^^^^
+
+[P0005]: a `const` parameter is one value known when compiling, so it takes no `mut` or `...`
+   --> src/main.peep:15:25
+   |
+14 | }
+15 | fn Changed(const mut n: i32) {} //~ error[P0005]: a `const` parameter is one value known when compiling, so it takes no `mut` or `...`
+   |                         ^^^
+
+[P0005]: a `const` parameter is one value known when compiling, so it takes no `mut` or `...`
+   --> src/main.peep:16:18
+   |
+15 | fn Changed(const mut n: i32) {} //~ error[P0005]: a `const` parameter is one value known when compiling, so it takes no `mut` or `...`
+16 | fn Many(const n: ...i32) {} //~ error[P0005]: a `const` parameter is one value known when compiling, so it takes no `mut` or `...`
+   |                  ^^^^^^
+
+[P0005]: a `const` value's type names only the type parameters before it
+   --> src/main.peep:18:23
+   |
+17 | // A call gives a value's type the parameters before it.
+18 | fn Typed(const value: T, const T: type) {} //~ error[P0005]: a `const` value's type names only the type parameters before it
+   |                       ^
+
+[P0005]: an `extern` function takes no type or `const` parameter: C gives one function for every call
+   --> src/main.peep:26:8
+   |
+25 | #[extern("abs")]
+26 | fn Abs(const T: type, x: i32) -> i32; //~ error[P0005]: an `extern` function takes no type or `const` parameter: C gives one function for every call
+   |        ^^^^^^^^^^^^^
+
+[P0005]: an interface method takes no type or `const` parameter: each type that implements it gives one function for every call
+   --> src/main.peep:30:20
+   |
+29 | iface Shape {
+30 |     fn Area(&self, const T: type) -> i32 //~ error[P0005]: an interface method takes no type or `const` parameter: each type that implements it gives one function for every call
+   |                    ^^^^^^^^^^^^^
+
+[T0004]: operator `+` cannot be applied to `bool`
+   --> src/main.peep:40:12
+   |
+39 | fn Double(const T: type, value: T) -> T {
+40 |     return value + value; //~ error[T0004]: operator `+` cannot be applied to `bool`
+   |            ^^^^^^^^^^^^^
+...
+60 |     let n: &Named = &b; //~ error[T0001]: `Box` does not implement `Named`: its `Name` takes a type or `const` parameter, so it is not one function an interface reference can call
+61 |     println(Double(i32, 2), Double(bool, true)); //~ label: in `Double<bool>`, the copy made here
+   |                             ------------------ in `Double<bool>`, the copy made here
+
+[T0004]: `T` is a type, not a value
+   --> src/main.peep:44:12
+   |
+43 | fn Value(const T: type) -> i32 {
+44 |     return T; //~ error[T0004]: `T` is a type, not a value
+   |            ^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:50:22
+   |
+49 |     return 1;
+50 |     let wrong: i32 = true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                      ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+50 |     let wrong: i32 = true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0006]: `Size` takes 1 argument, but 0 were given
+   --> src/main.peep:54:13
+   |
+53 | fn main() {
+54 |     println(Size()); //~ error[T0006]: `Size` takes 1 argument, but 0 were given
+   |             ^^^^^^
+
+[T0021]: `5` is a value, not a type
+   --> src/main.peep:55:18
+   |
+54 |     println(Size()); //~ error[T0006]: `Size` takes 1 argument, but 0 were given
+55 |     println(Size(5)); //~ error[T0021]: `5` is a value, not a type
+   |                  ^
+
+[T0002]: unknown type `Missing`
+   --> src/main.peep:56:18
+   |
+55 |     println(Size(5)); //~ error[T0021]: `5` is a value, not a type
+56 |     println(Size(Missing)); //~ error[T0002]: unknown type `Missing`
+   |                  ^^^^^^^
+
+[T0006]: `Size` takes 1 argument, but 2 were given
+   --> src/main.peep:57:13
+   |
+56 |     println(Size(Missing)); //~ error[T0002]: unknown type `Missing`
+57 |     println(Size(i32, 1)); //~ error[T0006]: `Size` takes 1 argument, but 2 were given
+   |             ^^^^^^^^^^^^
+
+[T0043]: functions as values are not supported
+   --> src/main.peep:58:13
+   |
+57 |     println(Size(i32, 1)); //~ error[T0006]: `Size` takes 1 argument, but 2 were given
+58 |     let f = Size; //~ error[T0043]: functions as values are not supported
+   |             ^^^^
+
+[T0001]: `Box` does not implement `Named`: its `Name` takes a type or `const` parameter, so it is not one function an interface reference can call
+   --> src/main.peep:60:21
+   |
+59 |     let b = Box::{ x = 1 };
+60 |     let n: &Named = &b; //~ error[T0001]: `Box` does not implement `Named`: its `Name` takes a type or `const` parameter, so it is not one function an interface reference can call
+   |                     ^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:64:20
+   |
+62 |     println(Value(i32));
+63 |     let x: i64 = 3; //~ label: `x` gets its value only when the program runs
+   |         - `x` gets its value only when the program runs
+64 |     println(Scaled(x, 1)); //~ error[T0004]: the value of a constant must be known at compile time
+   |                    ^
+
+[T0043]: aggregate values as `const` arguments are not supported
+   --> src/main.peep:65:13
+   |
+64 |     println(Scaled(x, 1)); //~ error[T0004]: the value of a constant must be known at compile time
+65 |     Pointed(Point::{ x = 1 }); //~ error[T0043]: aggregate values as `const` arguments are not supported
+   |             ^^^^^^^^^^^^^^^^
+
+[T0006]: `Scaled` takes 2 arguments, but 0 were given
+   --> src/main.peep:67:13
+   |
+66 |     // A `const` parameter counts among the arguments.
+67 |     println(Scaled()); //~ error[T0006]: `Scaled` takes 2 arguments, but 0 were given
+   |             ^^^^^^^^
+
+Compilation failed with 22 error(s)

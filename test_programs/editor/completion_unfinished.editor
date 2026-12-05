@@ -1,0 +1,11 @@
+== main.peep:16:15 completion
+x Field x: i32
+y Field y: i32
+norm Method fn Point::norm(&self) -> i32
+== main.peep:18:20 completion
+norm Method fn Point::norm(&self) -> i32
+origin Function fn Point::origin() -> Point
+== main.peep:20:19 completion
+area Method fn area(&self) -> i32
+== main.peep:22:15 completion
+len Field

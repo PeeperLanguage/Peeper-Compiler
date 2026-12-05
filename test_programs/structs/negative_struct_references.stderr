@@ -1,0 +1,117 @@
+[T0013]: `Link` holds itself
+  --> src/main.peep:8:8
+  |
+7 | struct Wrap { inner: &Pair }
+8 | struct Link { next: &Link } //~ error[T0013]: `Link` holds itself
+  |        ^^^^          ---- `Link` holds `Link`, closing the cycle
+  |        |
+  |        ^^^^ `Link` is defined here
+
+[T0007]: cannot assign to `w.inner.first` through shared reference `w.inner`
+   --> src/main.peep:11:5
+   |
+10 | fn set_through_field(w: &mut Wrap, x: &i32) {
+11 |     w.inner.first = x; //~ error[T0007]: cannot assign to `w.inner.first` through shared reference `w.inner`
+   |     ^^^^^^^^^^^^^
+   |
+   = help: make `w.inner` a `&mut` reference
+
+[T0007]: cannot assign to `c.value.*` through shared reference `c`
+   --> src/main.peep:15:5
+   |
+14 | fn through_shared(c: &Counter) {
+   |                   - declared as a shared reference here
+15 |     c.value.* = 1; //~ error[T0007]: cannot assign to `c.value.*` through shared reference `c`
+   |     ^^^^^^^^^
+   |
+   = help: make `c` a `&mut` reference
+
+[T0007]: cannot mutably borrow `c.value.*` through shared reference `c`
+   --> src/main.peep:19:18
+   |
+18 | fn lend_through_shared(c: &Counter) {
+   |                        - declared as a shared reference here
+19 |     let r = &mut c.value.*; //~ error[T0007]: cannot mutably borrow `c.value.*` through shared reference `c`
+   |                  ^^^^^^^^^
+   |
+   = help: make `c` a `&mut` reference
+
+[T0007]: cannot mutably borrow `g.cells` through shared reference `g`
+   --> src/main.peep:27:10
+   |
+26 | fn lend_slice_through_shared(g: &Grid) {
+   |                              - declared as a shared reference here
+27 |     fill(g.cells); //~ error[T0007]: cannot mutably borrow `g.cells` through shared reference `g`
+   |          ^^^^^^^
+   |
+   = help: make `g` a `&mut` reference
+
+[T0007]: cannot mutably borrow `g.cells` through shared reference `g`
+   --> src/main.peep:31:17
+   |
+30 | fn walk_through_shared(g: &Grid) {
+   |                        - declared as a shared reference here
+31 |     for cell in g.cells { //~ error[T0007]: cannot mutably borrow `g.cells` through shared reference `g`
+   |                 ^^^^^^^
+   |
+   = help: make `g` a `&mut` reference
+
+[T0007]: cannot mutably borrow `g.cells` through shared reference `g`
+   --> src/main.peep:37:21
+   |
+36 | fn slice_through_shared(g: &Grid) {
+   |                         - declared as a shared reference here
+37 |     let part = &mut g.cells[0..1]; //~ error[T0007]: cannot mutably borrow `g.cells` through shared reference `g`
+   |                     ^^^^^^^
+   |
+   = help: make `g` a `&mut` reference
+
+[T0043]: raw pointers to structs holding references are not supported
+   --> src/main.peep:43:16
+   |
+42 | fn pointer(p: *Pair) {
+43 |     let read = p.*.first; //~ error[T0043]: raw pointers to structs holding references are not supported
+   |                ^
+
+[T0043]: raw pointers to structs holding references are not supported
+   --> src/main.peep:47:16
+   |
+46 | fn pointer_field(p: *Pair) {
+47 |     let read = p.first; //~ error[T0043]: raw pointers to structs holding references are not supported
+   |                ^
+
+[T0043]: references to structs holding references in `extern` functions are not supported
+   --> src/main.peep:51:13
+   |
+50 | #[extern("takes")]
+51 | fn takes(p: &Pair); //~ error[T0043]: references to structs holding references in `extern` functions are not supported
+   |             ^^^^^
+
+[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+   --> src/main.peep:54:13
+   |
+53 | #[extern("gives")]
+54 | fn gives(p: Pair); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+   |             ^^^^
+
+[T0016]: a `&mut` result cannot borrow from `p`, which holds only shared references
+   --> src/main.peep:57:40
+   |
+56 | // A struct of shared references lends no `&mut`.
+57 | fn shared_only(p: Pair) -> &mut i32 in p { //~ error[T0016]: a `&mut` result cannot borrow from `p`, which holds only shared references
+   |                                        ^
+
+[T0016]: a result holding references needs a parameter that holds one
+   --> src/main.peep:62:14
+   |
+61 | // Nothing to borrow from.
+62 | fn made() -> Pair {} //~ error[T0016]: a result holding references needs a parameter that holds one
+   |              ^^^^
+
+[T0004]: an address is known only when the program runs
+   --> src/main.peep:64:14
+   |
+64 | const Held = Pair::{ first = &1, second = &2 }; //~ error[T0004]: an address is known only when the program runs
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 14 error(s)

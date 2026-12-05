@@ -1,0 +1,8 @@
+[T0002]: unknown type `Missing`
+  --> src/main.peep:3:22
+  |
+2 | // calls it reports nothing more, and is not built: its value has no type.
+3 | fn broken(a: i32) -> Missing { //~ error[T0002]: unknown type `Missing`
+  |                      ^^^^^^^
+
+Compilation failed with 1 error(s)

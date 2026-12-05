@@ -1,0 +1,69 @@
+[P0005]: write `#[extern("name")]` once, with the C function's name
+  --> src/main.peep:4:1
+  |
+3 | // attribute needs a declaration after it.
+4 | #[extern(123)] //~ error[P0005]: write `#[extern("name")]` once, with the C function's name
+  | ^^^^^^^^^^^^^^
+
+[P0005]: write `#[extern("name")]` once, with the C function's name
+  --> src/main.peep:7:1
+  |
+7 | #[extern("puts", 1)] //~ error[P0005]: write `#[extern("name")]` once, with the C function's name
+  | ^^^^^^^^^^^^^^^^^^^^
+
+[P0005]: write `#[extern("name")]` once, with the C function's name
+   --> src/main.peep:10:1
+   |
+10 | #[extern("")] //~ error[P0005]: write `#[extern("name")]` once, with the C function's name
+   | ^^^^^^^^^^^^^
+
+[P0005]: write `#[extern("name")]` once, with the C function's name
+   --> src/main.peep:13:1
+   |
+13 | #[extern("a\0b")] //~ error[P0005]: write `#[extern("name")]` once, with the C function's name
+   | ^^^^^^^^^^^^^^^^^
+
+[P0005]: write `#[extern("name")]` once, with the C function's name
+   --> src/main.peep:16:1
+   |
+16 | #[extern("main")] //~ error[P0005]: write `#[extern("name")]` once, with the C function's name
+   | ^^^^^^^^^^^^^^^^^
+
+[P0005]: write `#[extern("name")]` once, with the C function's name
+   --> src/main.peep:19:1
+   |
+19 | #[extern("llvm.trap")] //~ error[P0005]: write `#[extern("name")]` once, with the C function's name
+   | ^^^^^^^^^^^^^^^^^^^^^^
+
+[P0005]: write `#[extern("name")]` once, with the C function's name
+   --> src/main.peep:24:1
+   |
+23 | #[extern("puts")]
+24 | #[extern("putchar")] //~ error[P0005]: write `#[extern("name")]` once, with the C function's name
+   | ^^^^^^^^^^^^^^^^^^^^
+
+[P0005]: write `#[extern("name")]` once, with the C function's name
+   --> src/main.peep:27:1
+   |
+27 | #[extern(7)] //~ error[P0005]: write `#[extern("name")]` once, with the C function's name
+   | ^^^^^^^^^^^^
+
+[P0005]: `extern` names a C function, so only a function has it
+   --> src/main.peep:31:1
+   |
+31 | #[extern("limit")] //~ error[P0005]: `extern` names a C function, so only a function has it
+   | ^^^^^^^^^^^^^^^^^^
+
+[P0005]: unknown attribute `inline`
+   --> src/main.peep:34:1
+   |
+34 | #[inline] //~ error[P0005]: unknown attribute `inline`
+   | ^^^^^^^^^
+
+[P0005]: an attribute needs a declaration after it
+   --> src/main.peep:37:1
+   |
+37 | #[extern("puts")] //~ error[P0005]: an attribute needs a declaration after it
+   | ^^^^^^^^^^^^^^^^^
+
+Compilation failed with 11 error(s)

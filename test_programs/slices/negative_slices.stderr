@@ -1,0 +1,99 @@
+[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+  --> src/main.peep:7:18
+  |
+6 | #[extern("takes")]
+7 | fn takes(values: &[]i32); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+  |                  ^^^^^^
+
+[T0007]: cannot assign to `view[0]` through shared slice `view`
+   --> src/main.peep:10:5
+   |
+ 9 | fn first(view: &[]i32) -> i32 {
+   |          ---- declared as a shared slice here
+10 |     view[0] = 1; //~ error[T0007]: cannot assign to `view[0]` through shared slice `view`
+   |     ^^^^^^^
+   |
+   = help: make `view` a `&mut []` slice
+
+[T0007]: cannot assign to immutable `view`
+   --> src/main.peep:12:5
+   |
+ 9 | fn first(view: &[]i32) -> i32 {
+   |          ---- declared without `mut` here
+...
+11 |     //~ help: make `view` a `&mut []` slice
+12 |     view = view; //~ error[T0007]: cannot assign to immutable `view`
+   |     ^^^^
+   |
+   = help: write `let mut view`
+
+[T0007]: a slice's `len` cannot be set
+   --> src/main.peep:13:5
+   |
+12 |     view = view; //~ error[T0007]: cannot assign to immutable `view`
+13 |     view.len = 2; //~ error[T0007]: a slice's `len` cannot be set
+   |     ^^^^^^^^
+
+[T0007]: a slice's `len` cannot be set
+   --> src/main.peep:14:20
+   |
+13 |     view.len = 2; //~ error[T0007]: a slice's `len` cannot be set
+14 |     let of_slice = &mut (view.len); //~ error[T0007]: a slice's `len` cannot be set
+   |                    ^^^^^^^^^^^^^^^
+
+[L0003]: literal `-1` does not fit `u64`
+   --> src/main.peep:15:25
+   |
+14 |     let of_slice = &mut (view.len); //~ error[T0007]: a slice's `len` cannot be set
+15 |     let negative = view[-1]; //~ error[L0003]: literal `-1` does not fit `u64`
+   |                         ^^
+
+[T0004]: index `-1i128` is outside every `&[]i32`
+   --> src/main.peep:16:21
+   |
+15 |     let negative = view[-1]; //~ error[L0003]: literal `-1` does not fit `u64`
+16 |     let wide = view[-1i128]; //~ error[T0004]: index `-1i128` is outside every `&[]i32`
+   |                     ^^^^^^
+
+[T0004]: index `18446744073709551616u128` is outside every `&[]i32`
+   --> src/main.peep:17:21
+   |
+16 |     let wide = view[-1i128]; //~ error[T0004]: index `-1i128` is outside every `&[]i32`
+17 |     let past = view[18446744073709551616u128]; //~ error[T0004]: index `18446744073709551616u128` is outside every `&[]i32`
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0010]: `&[]i32` has no field `length`
+   --> src/main.peep:18:17
+   |
+17 |     let past = view[18446744073709551616u128]; //~ error[T0004]: index `18446744073709551616u128` is outside every `&[]i32`
+18 |     return view.length; //~ error[T0010]: `&[]i32` has no field `length`
+   |                 ^^^^^^
+
+[T0001]: mismatched types: expected `&mut []i32`, found `&[]i32`
+   --> src/main.peep:27:10
+   |
+26 |     let view: &[]i32 = &fixed;
+27 |     edit(view); //~ error[T0001]: mismatched types: expected `&mut []i32`, found `&[]i32`
+   |          ^^^^
+
+[T0007]: cannot mutably borrow immutable `fixed`
+   --> src/main.peep:28:15
+   |
+24 | fn main() {
+25 |     let fixed = [3]i32{1, 2, 3};
+   |         ----- declared without `mut` here
+...
+27 |     edit(view); //~ error[T0001]: mismatched types: expected `&mut []i32`, found `&[]i32`
+28 |     edit(&mut fixed); //~ error[T0007]: cannot mutably borrow immutable `fixed`
+   |               ^^^^^
+   |
+   = help: write `let mut fixed`
+
+[T0001]: mismatched types: expected `&[]i64`, found `&[3]i32`
+   --> src/main.peep:29:10
+   |
+28 |     edit(&mut fixed); //~ error[T0007]: cannot mutably borrow immutable `fixed`
+29 |     wide(&fixed); //~ error[T0001]: mismatched types: expected `&[]i64`, found `&[3]i32`
+   |          ^^^^^^
+
+Compilation failed with 12 error(s)

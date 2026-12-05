@@ -1,0 +1,11 @@
+[T0016]: `in` needs a reference or slice result
+   --> src/main.peep:6:49
+   |
+ 6 | fn Boxed<T>(value: T, other: &i32) -> Box<T> in value { //~ error[T0016]: `in` needs a reference or slice result
+   |                                                 ^^^^^
+...
+11 |     let x = 1;
+12 |     let boxed = Boxed(5, &x); //~ label: in `Boxed<i32>`, the copy made here
+   |                 ------------ in `Boxed<i32>`, the copy made here
+
+Compilation failed with 1 error(s)

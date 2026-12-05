@@ -1,0 +1,35 @@
+[P0011]: `str` is text of any length, so it has no fixed size
+  --> src/main.peep:3:20
+  |
+2 | // a view never changes the text.
+3 | struct Pet { name: str } //~ error[P0011]: `str` is text of any length, so it has no fixed size
+  |                    ^^^ use `&str` for text
+
+[P0011]: `cstr` is C text of any length, so it has no fixed size
+  --> src/main.peep:5:14
+  |
+4 | //~ label: use `&str` for text
+5 | type Label = cstr; //~ error[P0011]: `cstr` is C text of any length, so it has no fixed size
+  |              ^^^^ use `&cstr` for C text
+
+[P0011]: `&mut str` is not a type: text views are read only
+  --> src/main.peep:8:16
+  |
+8 | fn shout(text: &mut str) {} //~ error[P0011]: `&mut str` is not a type: text views are read only
+  |                ^^^^^^^^ use `&str`
+
+[P0011]: `str` is text of any length, so it has no fixed size
+  --> src/main.peep:9:18
+  |
+8 | fn shout(text: &mut str) {} //~ error[P0011]: `&mut str` is not a type: text views are read only
+9 | fn names(all: [2]str) {} //~ error[P0011]: `str` is text of any length, so it has no fixed size
+  |                  ^^^ use `&str` for text
+
+[P0011]: `cstr` is C text of any length, so it has no fixed size
+   --> src/main.peep:12:17
+   |
+11 | fn main() {
+12 |     let c_text: cstr = c"x"; //~ error[P0011]: `cstr` is C text of any length, so it has no fixed size
+   |                 ^^^^ use `&cstr` for C text
+
+Compilation failed with 5 error(s)

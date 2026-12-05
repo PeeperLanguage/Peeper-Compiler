@@ -1,0 +1,185 @@
+[P0005]: a `...` parameter must be the last one
+   --> src/main.peep:28:21
+   |
+28 | fn not_last(values: ...i32, last: i32) {} //~ error[P0005]: a `...` parameter must be the last one
+   |                     ^^^^^^
+
+[P0005]: a `...` parameter must be the last one
+   --> src/main.peep:30:17
+   |
+30 | fn twice(first: ...i32, second: ...i32) {} //~ error[P0005]: a `...` parameter must be the last one
+   |                 ^^^^^^
+
+[P0005]: an `extern` function cannot have a `...` parameter
+   --> src/main.peep:33:34
+   |
+32 | #[extern("printf")]
+33 | fn printf(format: &cstr, values: ...i32); //~ error[P0005]: an `extern` function cannot have a `...` parameter
+   |                                  ^^^^^^
+
+[T0006]: `two` takes 2 arguments, but 1 was given
+   --> src/main.peep:36:5
+   |
+35 | fn spreads(a: [2]i32, s: &[]i32, r: range[i32]) {
+36 |     two(a...); //~ error[T0006]: `two` takes 2 arguments, but 1 was given
+   |     ^^^^^^^^^
+
+[T0004]: `...` spreads into an array literal or a `...` parameter
+   --> src/main.peep:36:9
+   |
+35 | fn spreads(a: [2]i32, s: &[]i32, r: range[i32]) {
+36 |     two(a...); //~ error[T0006]: `two` takes 2 arguments, but 1 was given
+   |         ^^^^
+
+[T0002]: unknown name `missing`
+   --> src/main.peep:38:19
+   |
+37 |     //~ error[T0004]: `...` spreads into an array literal or a `...` parameter
+38 |     let unknown = missing(a...); //~ error[T0002]: unknown name `missing`
+   |                   ^^^^^^^
+
+[T0001]: a slice has a length known only when the program runs, so a call cannot build an array around it; pass a slice as the only argument for `...`
+   --> src/main.peep:39:21
+   |
+38 |     let unknown = missing(a...); //~ error[T0002]: unknown name `missing`
+39 |     let first = sum(s..., 2); //~ error[T0001]: a slice has a length known only when the program runs, so a call cannot build an array around it; pass a slice as the only argument for `...`
+   |                     ^^^^
+
+[T0001]: a slice has a length known only when the program runs, so a call cannot build an array around it; pass a slice as the only argument for `...`
+   --> src/main.peep:40:24
+   |
+39 |     let first = sum(s..., 2); //~ error[T0001]: a slice has a length known only when the program runs, so a call cannot build an array around it; pass a slice as the only argument for `...`
+40 |     let mixed = sum(1, s...); //~ error[T0001]: a slice has a length known only when the program runs, so a call cannot build an array around it; pass a slice as the only argument for `...`
+   |                        ^^^^
+
+[T0001]: a range needs constant ends and step
+   --> src/main.peep:41:23
+   |
+40 |     let mixed = sum(1, s...); //~ error[T0001]: a slice has a length known only when the program runs, so a call cannot build an array around it; pass a slice as the only argument for `...`
+41 |     let runtime = sum(r...); //~ error[T0001]: a range needs constant ends and step
+   |                       ^
+
+[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[2]i64`
+   --> src/main.peep:42:24
+   |
+41 |     let runtime = sum(r...); //~ error[T0001]: a range needs constant ends and step
+42 |     let other = sum(1, [2]i64{1, 2}...); //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[2]i64`
+   |                        ^^^^^^^^^^^^
+
+[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `bool`
+   --> src/main.peep:43:21
+   |
+42 |     let other = sum(1, [2]i64{1, 2}...); //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[2]i64`
+43 |     let wrong = sum(true...); //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `bool`
+   |                     ^^^^
+
+[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   --> src/main.peep:47:24
+   |
+46 | fn without_spread(a: [2]i32, s: &[]i32) {
+47 |     let by_array = sum(a); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |                        ^
+   |
+   = fix: add `...` to spread its values
+   |
+47 |     let by_array = sum(a...); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+
+[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   --> src/main.peep:48:24
+   |
+47 |     let by_array = sum(a); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+48 |     let by_slice = sum(s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+   |                        ^
+   |
+   = fix: add `...` to spread its values
+   |
+48 |     let by_slice = sum(s...); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+
+[T0006]: `most` takes at least 1 argument, but 0 were given
+   --> src/main.peep:49:15
+   |
+48 |     let by_slice = sum(s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
+49 |     let few = most(); //~ error[T0006]: `most` takes at least 1 argument, but 0 were given
+   |               ^^^^^^
+
+[T0001]: mismatched types: expected `&mut []i32`, found `&[]i32`
+   --> src/main.peep:50:10
+   |
+49 |     let few = most(); //~ error[T0006]: `most` takes at least 1 argument, but 0 were given
+50 |     bump(s...); //~ error[T0001]: mismatched types: expected `&mut []i32`, found `&[]i32`
+   |          ^
+
+[T0034]: `p` is used after it was moved
+   --> src/main.peep:55:13
+   |
+54 |     let p = Point::{ row = 1 };
+55 |     rows(p, p); //~ error[T0034]: `p` is used after it was moved
+   |          -  ^ `p` is used here
+   |          |
+   |          - `p` is moved here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `p` again before this use, or stop moving it
+
+[T0034]: `points` is used after it was moved
+   --> src/main.peep:61:12
+   |
+59 |     let points = [2]Point{ .{ row = 1 }, .{ row = 2 } };
+60 |     rows(points...);
+   |          ------ `points` is moved here
+61 |     return points[0].row; //~ error[T0034]: `points` is used after it was moved
+   |            ^^^^^^^^^^^^^ `points` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `points` again before this use, or stop moving it
+
+[T0001]: mismatched types: expected `Point`, found `i32`
+   --> src/main.peep:65:10
+   |
+64 | fn slice_of_moved(points: &[]Point) {
+65 |     rows(1, points...); //~ error[T0001]: mismatched types: expected `Point`, found `i32`
+   |          ^
+
+[T0035]: cannot move an element out of a slice
+   --> src/main.peep:65:13
+   |
+64 | fn slice_of_moved(points: &[]Point) {
+65 |     rows(1, points...); //~ error[T0001]: mismatched types: expected `Point`, found `i32`
+   |             ^^^^^^ `...` copies each element of this `&[]Point`, and `Point` moves
+
+[T0036]: returns a reference into a temporary value, which is gone once the function returns
+   --> src/main.peep:70:5
+   |
+69 | fn returned(kept: &i32) -> &i32 {
+70 |     return largest(1, 2); //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+[T0036]: returns a reference into a temporary value, which is gone once the function returns
+   --> src/main.peep:74:5
+   |
+73 | fn returned_copy(a: [2]i32, kept: &i32) -> &i32 {
+74 |     return largest(a...); //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+[T0037]: `a` is changed while a slice of it is still in use
+   --> src/main.peep:80:5
+   |
+78 |     let mut a = [2]i32{1, 2};
+79 |     let r = largest(&a...);
+   |                     -- slice made here
+80 |     a[0] = 5; //~ error[T0037]: `a` is changed while a slice of it is still in use
+   |     ^^^^^^^^^ changed here
+81 |     return r.*;
+   |            --- reference used later here
+
+[T0007]: cannot mutably borrow immutable `a`
+   --> src/main.peep:85:15
+   |
+84 | fn immutable(a: [2]i32) {
+   |              - declared without `mut` here
+85 |     bump(&mut a...); //~ error[T0007]: cannot mutably borrow immutable `a`
+   |               ^
+   |
+   = help: write `let mut a`
+
+Compilation failed with 23 error(s)

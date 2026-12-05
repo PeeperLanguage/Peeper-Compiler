@@ -1,0 +1,44 @@
+[T0004]: an address is known only when the program runs
+  --> src/main.peep:5:14
+  |
+4 | const Origin = Point::{ y = 0, x = 0 };
+5 | const View = Borrowed::{ value = &5 }; //~ error[T0004]: an address is known only when the program runs
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: index `1` is outside `[1]Point`, whose length is 1
+  --> src/main.peep:7:24
+  |
+6 | const Points = [1]Point{Origin};
+7 | const Outside = Points[1]; //~ error[T0004]: index `1` is outside `[1]Point`, whose length is 1
+  |                        ^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:10:26
+   |
+ 9 | fn runtime(value: i32) -> i32 {
+   |            ----- `value` gets its value only when the program runs
+10 |     const point: Point = .{ x = value, y = 0 }; //~ error[T0004]: the value of a constant must be known at compile time
+   |                          ^^^^^^^^^^^^^^^^^^^^^
+
+[T0007]: cannot assign to a temporary value
+   --> src/main.peep:15:5
+   |
+14 | fn runtime_projection() -> i32 {
+15 |     Points[0].x = 2; //~ error[T0007]: cannot assign to a temporary value
+   |     ^^^^^^^^^^^
+
+[T0004]: cannot take address of a temporary value
+   --> src/main.peep:16:19
+   |
+15 |     Points[0].x = 2; //~ error[T0007]: cannot assign to a temporary value
+16 |     let address = @Points[0].x; //~ error[T0004]: cannot take address of a temporary value
+   |                   ^^^^^^^^^^^^
+
+[T0004]: index `2` is outside `[1]Point`, whose length is 1
+   --> src/main.peep:17:19
+   |
+16 |     let address = @Points[0].x; //~ error[T0004]: cannot take address of a temporary value
+17 |     return Points[2].x; //~ error[T0004]: index `2` is outside `[1]Point`, whose length is 1
+   |                   ^
+
+Compilation failed with 6 error(s)

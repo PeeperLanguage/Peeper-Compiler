@@ -1,0 +1,120 @@
+[P0005]: an interface method takes `self` first: `fn plain(&self)`
+  --> src/main.peep:9:8
+  |
+8 | iface Bad {
+9 |     fn plain() -> i32, //~ error[P0005]: an interface method takes `self` first: `fn plain(&self)`
+  |        ^^^^^
+
+[T0003]: `twice` is already declared in this interface
+   --> src/main.peep:11:8
+   |
+ 9 |     fn plain() -> i32, //~ error[P0005]: an interface method takes `self` first: `fn plain(&self)`
+10 |     fn twice(&self),
+   |        ----- first declared here
+11 |     fn twice(&self), //~ error[T0003]: `twice` is already declared in this interface
+   |        ^^^^^ declared again here
+
+[P0005]: an interface method takes no type or `const` parameter: each type that implements it gives one function for every call
+   --> src/main.peep:12:16
+   |
+11 |     fn twice(&self), //~ error[T0003]: `twice` is already declared in this interface
+12 |     fn generic<T>(&self, value: T) //~ error[P0005]: an interface method takes no type or `const` parameter: each type that implements it gives one function for every call
+   |                ^
+
+[T0003]: `area` is already declared in this type
+   --> src/main.peep:16:11
+   |
+ 2 | iface Shape {
+ 3 |     fn area(&self) -> f64,
+   |        ---- first declared here
+...
+15 | // An interface's own functions share its methods' names.
+16 | fn Shape::area(&self) -> f64 { return 0.0; } //~ error[T0003]: `area` is already declared in this type
+   |           ^^^^ declared again here
+
+[T0007]: cannot mutably borrow `s` through shared reference `s`
+   --> src/main.peep:33:5
+   |
+32 | fn show(s: &Shape) {
+   |         - declared as a shared reference here
+33 |     s.grow(1.0); //~ error[T0007]: cannot mutably borrow `s` through shared reference `s`
+   |     ^
+   |
+   = help: make `s` a `&mut` reference
+
+[T0002]: unknown name `aera` in interface `Shape`
+   --> src/main.peep:34:15
+   |
+33 |     s.grow(1.0); //~ error[T0007]: cannot mutably borrow `s` through shared reference `s`
+34 |     println(s.aera()); //~ error[T0002]: unknown name `aera` in interface `Shape`
+   |               ^^^^
+
+[T0004]: `parts` takes `self` whole, so it cannot be called through `&Shape`
+   --> src/main.peep:35:7
+   |
+34 |     println(s.aera()); //~ error[T0002]: unknown name `aera` in interface `Shape`
+35 |     s.parts(); //~ error[T0004]: `parts` takes `self` whole, so it cannot be called through `&Shape`
+   |       ^^^^^
+
+[T0002]: unknown name `doubel` in interface `Shape`
+   --> src/main.peep:36:15
+   |
+35 |     s.parts(); //~ error[T0004]: `parts` takes `self` whole, so it cannot be called through `&Shape`
+36 |     println(s.doubel()); //~ error[T0002]: unknown name `doubel` in interface `Shape`
+   |               ^^^^^^
+   |
+   = help: did you mean `double`?
+   |
+36 |     println(s.double()); //~ error[T0002]: unknown name `doubel` in interface `Shape`
+
+[T0043]: raw pointers to owned interfaces are not supported
+   --> src/main.peep:40:39
+   |
+40 | fn pointer(p: *Shape) -> f64 { return p.*.area(); } //~ error[T0043]: raw pointers to owned interfaces are not supported
+   |                                       ^
+
+[T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
+   --> src/main.peep:44:10
+   |
+43 |     let sq = Square::{ side = 2.0 };
+44 |     show(&NoGrow::{ side = 1.0 }); //~ error[T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
+   |          ^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: `WrongArea` does not implement `Shape`: its `area` is `fn(&WrongArea) -> i32`, but `Shape` needs `fn(&WrongArea) -> f64`
+   --> src/main.peep:45:10
+   |
+44 |     show(&NoGrow::{ side = 1.0 }); //~ error[T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
+45 |     show(&WrongArea::{ side = 1.0 }); //~ error[T0001]: `WrongArea` does not implement `Shape`: its `area` is `fn(&WrongArea) -> i32`, but `Shape` needs `fn(&WrongArea) -> f64`
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `&mut Shape`, found `&Square`
+   --> src/main.peep:46:25
+   |
+45 |     show(&WrongArea::{ side = 1.0 }); //~ error[T0001]: `WrongArea` does not implement `Shape`: its `area` is `fn(&WrongArea) -> i32`, but `Shape` needs `fn(&WrongArea) -> f64`
+46 |     let m: &mut Shape = &sq; //~ error[T0001]: mismatched types: expected `&mut Shape`, found `&Square`
+   |                         ^^^
+
+[T0001]: mismatched types: expected `&Shape`, found `&i32`
+   --> src/main.peep:47:21
+   |
+46 |     let m: &mut Shape = &sq; //~ error[T0001]: mismatched types: expected `&mut Shape`, found `&Square`
+47 |     let x: &Shape = &5; //~ error[T0001]: mismatched types: expected `&Shape`, found `&i32`
+   |                     ^^
+
+[T0003]: `area` is already declared in this interface
+   --> src/main.peep:53:8
+   |
+51 | iface Again {
+52 |     fn area(&self) -> f64,
+   |        ---- first declared here
+53 |     fn area(&self, by: i32) -> f64 //~ error[T0003]: `area` is already declared in this interface
+   |        ^^^^ declared again here
+
+[T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
+   --> src/main.peep:59:37
+   |
+58 | // A pair that does not implement is reported at each conversion.
+59 | fn again_no_grow(n: &NoGrow) { show(n); } //~ error[T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
+   |                                     ^
+
+Compilation failed with 15 error(s)

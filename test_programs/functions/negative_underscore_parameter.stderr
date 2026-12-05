@@ -1,0 +1,13 @@
+[P0002]: expected `:`, found `)`
+  --> src/main.peep:5:24
+  |
+5 | fn apply(callback: fn(_)) {} //~ error[P0002]: expected `:`, found `)`
+  |                        ^ expected `:` here
+
+[P0002]: expected `:`, found `)`
+  --> src/main.peep:7:10
+  |
+7 | fn main(_) {} //~ error[P0002]: expected `:`, found `)`
+  |          ^ expected `:` here
+
+Compilation failed with 2 error(s)

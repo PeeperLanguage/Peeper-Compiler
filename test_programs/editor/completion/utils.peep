@@ -1,0 +1,16 @@
+// What `main` completes after `utils::`: the names this module exports.
+fn Add() -> i32 { return 1; }
+fn helper() -> i32 { return 2; }
+struct Spot { x: i32 }
+iface Thing {
+    fn go(&self) -> i32
+}
+const Limit: u8 = 200;
+type Meters = i64;
+const Top = 3;
+fn Join(
+    a: i32, // the first
+    b: i32,
+) -> i32 {
+    return a + b;
+}

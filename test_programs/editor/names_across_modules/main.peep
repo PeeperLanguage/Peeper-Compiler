@@ -1,0 +1,38 @@
+// Names across modules: each kind of name answers where it is declared and
+// what it is, in a body with an error too; a constant with its value.
+import "names_across_modules:utils";
+fn main(count: i64) {
+// ^ hover
+// ^ definition
+//             ^ hover
+    let mut total = count;
+    //              ^ hover
+    //              ^ definition
+    total = 2;
+//  ^ hover
+//  ^ definition
+    let sum = utils::Add(1, 2);
+    //        ^ hover
+    //               ^ hover
+    //               ^ definition
+    let wide = utils::Limit;
+    //                ^ hover
+    let wrong: bool = total; //~ error[T0001]: mismatched types: expected `bool`, found `i64`
+    //                ^ hover
+    //         ^ hover
+    const DOUBLE = 2 * 21;
+    //    ^ hover
+    let ratio = utils::Ratio;
+    //                 ^ hover
+    let broken = utils::Broken;
+    //                  ^ hover
+}
+const BIG = utils::Twice(21);
+//    ^ hover
+//                 ^ hover
+struct Holder { place: utils::Spot }
+//                            ^ hover
+//                            ^ definition
+//                     ^ hover
+const NAME: &str = "Ada";
+//    ^ hover

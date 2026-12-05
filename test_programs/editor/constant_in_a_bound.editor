@@ -1,0 +1,11 @@
+== main.peep:8:8 hover
+```peeper
+const Answer: i32 = 42
+
+// from
+Twice(21)
+```
+
+---
+
+*in* `constant_in_a_bound:main` *· line 2*

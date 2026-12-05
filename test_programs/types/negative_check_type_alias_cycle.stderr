@@ -1,0 +1,21 @@
+[T0013]: `First` is an alias of itself
+  --> src/main.peep:1:6
+  |
+1 | type First = Second; //~ error[T0013]: `First` is an alias of itself
+  |      ^^^^^   ------ `First` is an alias of `Second`
+  |      |
+  |      ^^^^^ `First` is defined here
+2 | //~ label: `First` is an alias of `Second`
+3 | type Second = First; //~ label: `Second` is an alias of `First`, closing the cycle
+  |               ----- `Second` is an alias of `First`, closing the cycle
+
+[T0013]: `Itself` is an alias of itself
+  --> src/main.peep:4:6
+  |
+3 | type Second = First; //~ label: `Second` is an alias of `First`, closing the cycle
+4 | type Itself = Itself; //~ error[T0013]: `Itself` is an alias of itself
+  |      ^^^^^^   ------ `Itself` is an alias of `Itself`, closing the cycle
+  |      |
+  |      ^^^^^^ `Itself` is defined here
+
+Compilation failed with 2 error(s)

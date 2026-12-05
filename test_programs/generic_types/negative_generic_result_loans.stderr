@@ -1,0 +1,25 @@
+[T0016]: returns a reference into `item`, which `in` does not name
+   --> src/main.peep:9:5
+   |
+ 8 | fn Wrong<T>(item: &T, other: &T) -> View<T> in other {
+ 9 |     return View::<T>::{ item = item }; //~ error[T0016]: returns a reference into `item`, which `in` does not name
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+18 |     let b = 2;
+19 |     let wrong = Wrong(&a, &b); //~ label: in `Wrong<i32>`, the copy made here
+   |                 ------------- in `Wrong<i32>`, the copy made here
+   |
+   = help: add `item` to `in`
+
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:23:5
+   |
+21 |     let mut y = 2;
+22 |     let boxed = Boxed(&y, &x);
+   |                       -- reference made here
+23 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+24 |     println(boxed.value.*);
+   |             ------------- reference used later here
+
+Compilation failed with 2 error(s)

@@ -1,0 +1,152 @@
+[T0004]: operator `-` cannot be applied to `&i32`
+   --> src/main.peep:10:19
+   |
+ 9 | fn plus(count: &i32) -> i32 {
+10 |     let negated = -count; //~ error[T0004]: operator `-` cannot be applied to `&i32`
+   |                   ^^^^^^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+10 |     let negated = -count.*; //~ error[T0004]: operator `-` cannot be applied to `&i32`
+
+[T0004]: operator `+` cannot be applied to `&i32`
+   --> src/main.peep:13:12
+   |
+12 |     //~ fix: add `.*` to use the value it points to
+13 |     return count + 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
+   |            ^^^^^^^^^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+13 |     return count.* + 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
+
+[T0001]: mismatched types: expected `i64`, found `&i32`
+   --> src/main.peep:22:21
+   |
+21 | fn reads(count: &i32) -> i32 {
+22 |     let wide: i64 = count; //~ error[T0001]: mismatched types: expected `i64`, found `&i32`
+   |                     ^^^^^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+22 |     let wide: i64 = count.*; //~ error[T0001]: mismatched types: expected `i64`, found `&i32`
+
+[T0001]: mismatched types: expected `i32`, found `&i32`
+   --> src/main.peep:24:19
+   |
+23 |     //~ fixed: let wide: i64 = count.*;
+24 |     let sum = 1 + count; //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+   |                   ^^^^^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+24 |     let sum = 1 + count.*; //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+
+[T0001]: mismatched types: expected `i32`, found `&i32`
+   --> src/main.peep:26:23
+   |
+25 |     //~ fixed: let sum = 1 + count.*;
+26 |     let called = take(count); //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+   |                       ^^^^^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+26 |     let called = take(count.*); //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+
+[T0004]: a shift count must be an integer, found `&i32`
+   --> src/main.peep:28:24
+   |
+27 |     //~ fixed: let called = take(count.*);
+28 |     let shifted = 1 << count; //~ error[T0004]: a shift count must be an integer, found `&i32`
+   |                        ^^^^^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+28 |     let shifted = 1 << count.*; //~ error[T0004]: a shift count must be an integer, found `&i32`
+
+[T0001]: mismatched types: expected `i32`, found `&i32`
+   --> src/main.peep:30:12
+   |
+29 |     //~ fixed: let shifted = 1 << count.*;
+30 |     return count; //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+   |            ^^^^^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+30 |     return count.*; //~ error[T0001]: mismatched types: expected `i32`, found `&i32`
+
+[T0007]: cannot assign to `r.x` through shared reference `r`
+   --> src/main.peep:37:5
+   |
+35 |     let p = Point::{ x = 1, y = 2 };
+36 |     let r = &p;
+   |         - declared as a shared reference here
+37 |     r.x = 3; //~ error[T0007]: cannot assign to `r.x` through shared reference `r`
+   |     ^^^
+   |
+   = help: make `r` a `&mut` reference
+
+[T0007]: cannot mutably borrow `r.y` through shared reference `r`
+   --> src/main.peep:39:18
+   |
+35 |     let p = Point::{ x = 1, y = 2 };
+36 |     let r = &p;
+   |         - declared as a shared reference here
+...
+38 |     //~ help: make `r` a `&mut` reference
+39 |     let m = &mut r.y; //~ error[T0007]: cannot mutably borrow `r.y` through shared reference `r`
+   |                  ^^^
+   |
+   = help: make `r` a `&mut` reference
+
+[T0007]: cannot mutably borrow immutable `p`
+   --> src/main.peep:40:18
+   |
+34 | fn main() {
+35 |     let p = Point::{ x = 1, y = 2 };
+   |         - declared without `mut` here
+...
+39 |     let m = &mut r.y; //~ error[T0007]: cannot mutably borrow `r.y` through shared reference `r`
+40 |     let q = &mut p; //~ error[T0007]: cannot mutably borrow immutable `p`
+   |                  ^
+   |
+   = help: write `let mut p`
+
+[T0004]: `.*` needs a reference or a typed raw pointer, found `i32`
+   --> src/main.peep:42:27
+   |
+41 |     let n = 5;
+42 |     let not_a_reference = n.*; //~ error[T0004]: `.*` needs a reference or a typed raw pointer, found `i32`
+   |                           ^^^
+
+[T0007]: cannot mutably borrow immutable `later`
+   --> src/main.peep:45:26
+   |
+42 |     let not_a_reference = n.*; //~ error[T0004]: `.*` needs a reference or a typed raw pointer, found `i32`
+43 |     let later: i32;
+   |         ----- declared without `mut` here
+44 |     later = 1;
+45 |     let set_later = &mut later; //~ error[T0007]: cannot mutably borrow immutable `later`
+   |                          ^^^^^
+   |
+   = help: write `let mut later`
+
+[T0004]: operator `+` cannot be applied to `&i32`
+   --> src/main.peep:46:15
+   |
+45 |     let set_later = &mut later; //~ error[T0007]: cannot mutably borrow immutable `later`
+46 |     let sum = &n + 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
+   |               ^^^^^^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+46 |     let sum = (&n).* + 1; //~ error[T0004]: operator `+` cannot be applied to `&i32`
+
+[T0004]: operator `+` cannot be applied to `&Point`
+   --> src/main.peep:48:19
+   |
+47 |     //~ fixed: let sum = (&n).* + 1;
+48 |     let shifted = &p + 1; //~ error[T0004]: operator `+` cannot be applied to `&Point`
+   |                   ^^^^^^
+
+Compilation failed with 14 error(s)

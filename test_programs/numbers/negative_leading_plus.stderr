@@ -1,0 +1,30 @@
+[P0003]: `+` is not a prefix operator
+  --> src/main.peep:5:18
+  |
+4 | fn main() {
+5 |     let a: i32 = +5; //~ error[P0003]: `+` is not a prefix operator
+  |                  ^
+  |
+  = fix: remove it; `+x` is just `x`
+  |
+5 |     let a: i32 = 5; //~ error[P0003]: `+` is not a prefix operator
+
+[P0003]: `+` is not a prefix operator
+  --> src/main.peep:7:13
+  |
+6 |     //~ fix: remove it; `+x` is just `x`
+7 |     let b = +nam; //~ error[P0003]: `+` is not a prefix operator
+  |             ^
+  |
+  = fix: remove it; `+x` is just `x`
+  |
+7 |     let b = nam; //~ error[P0003]: `+` is not a prefix operator
+
+[T0002]: unknown name `nam`
+  --> src/main.peep:7:14
+  |
+6 |     //~ fix: remove it; `+x` is just `x`
+7 |     let b = +nam; //~ error[P0003]: `+` is not a prefix operator
+  |              ^^^
+
+Compilation failed with 3 error(s)

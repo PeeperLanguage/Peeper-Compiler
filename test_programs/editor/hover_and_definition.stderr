@@ -1,0 +1,8 @@
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:63:19
+   |
+62 |     //             ^ hover
+63 |     let big: u8 = 300; //~ error[L0003]: literal `300` does not fit `u8`
+   |                   ^^^
+
+Compilation failed with 1 error(s)

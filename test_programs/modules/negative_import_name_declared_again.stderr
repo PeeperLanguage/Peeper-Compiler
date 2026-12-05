@@ -1,0 +1,11 @@
+[T0003]: `tools` is already declared in this module
+  --> src/main.peep:5:4
+  |
+1 | import "negative_import_name_declared_again:tools";
+  | --------------------------------------------------- first declared here
+...
+4 | // it, so `tools::Shown` still names the module's function.
+5 | fn tools() {} //~ error[T0003]: `tools` is already declared in this module
+  |    ^^^^^ declared again here
+
+Compilation failed with 1 error(s)

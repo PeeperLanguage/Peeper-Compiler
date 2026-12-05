@@ -1,0 +1,51 @@
+[T0035]: cannot move out of a reference or pointer
+   --> src/main.peep:10:17
+   |
+ 9 | fn take(point: &Point) {
+10 |     let moved = point.*; //~ error[T0035]: cannot move out of a reference or pointer
+   |                 ^^^^^^^ this value's type moves
+   |
+   = help: borrow it instead, or read only parts that copy
+
+[T0035]: cannot move out of a reference or pointer
+   --> src/main.peep:15:17
+   |
+14 | fn take_raw(point: *Point) {
+15 |     let moved = point.*; //~ error[T0035]: cannot move out of a reference or pointer
+   |                 ^^^^^^^ this value's type moves
+   |
+   = help: borrow it instead, or read only parts that copy
+
+[T0035]: cannot move out of a reference or pointer
+   --> src/main.peep:19:12
+   |
+18 | fn give(point: &Point) -> Point {
+19 |     return point.*; //~ error[T0035]: cannot move out of a reference or pointer
+   |            ^^^^^^^ this value's type moves
+   |
+   = help: borrow it instead, or read only parts that copy
+
+[T0034]: `first` is used after it was moved
+   --> src/main.peep:26:11
+   |
+24 |     let first = &mut p;
+25 |     let second = first; //~ label: `first` is moved here
+   |                  ----- `first` is moved here
+26 |     touch(first); //~ error[T0034]: `first` is used after it was moved
+   |           ^^^^^ `first` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `first` again before this use, or stop moving it
+
+[T0039]: `unset` is used before it is set
+   --> src/main.peep:28:13
+   |
+26 |     touch(first); //~ error[T0034]: `first` is used after it was moved
+27 |     let unset: Point;
+   |         ----- declared here without a value
+28 |     let r = &unset; //~ error[T0039]: `unset` is used before it is set
+   |             ^^^^^^ `unset` is not set yet here
+   |
+   = help: set `unset` on every path before this use, or give it a value where it is declared
+
+Compilation failed with 5 error(s)

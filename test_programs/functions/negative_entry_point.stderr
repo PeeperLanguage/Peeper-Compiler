@@ -1,0 +1,7 @@
+[M0006]: program entrypoint must be a local body-backed `fn main()` or `fn main() -> i32`
+  --> src/main.peep:4:4
+  |
+4 | fn main(code: i32) -> i64 { //~ error[M0006]: program entrypoint must be a local body-backed `fn main()` or `fn main() -> i32`
+  |    ^^^^
+
+Compilation failed with 1 error(s)

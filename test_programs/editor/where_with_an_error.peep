@@ -1,0 +1,10 @@
+// A parameter named in the `where` of a signature with an error has no
+// checked body to be declared in: hover there finds nothing, and the name
+// after it still answers.
+fn Value(value: i32)
+where
+    value: Positive //~ error[T0004]: the value of a constant must be known at compile time
+//   ^ hover
+    //      ^ hover
+{}
+fn Positive(const n: i32) -> bool { return n > 0; }

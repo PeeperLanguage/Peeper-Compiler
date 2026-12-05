@@ -1,0 +1,44 @@
+[T0016]: a reference or slice result needs a reference or slice parameter to borrow from
+  --> src/main.peep:4:23
+  |
+3 | // What `in` and a reference result may not say: one error per function.
+4 | fn Nothing(n: i32) -> &i32 { //~ error[T0016]: a reference or slice result needs a reference or slice parameter to borrow from
+  |                       ^^^^
+
+[T0016]: a `&mut` reference or slice result needs a `&mut` reference or slice parameter to borrow from
+  --> src/main.peep:8:32
+  |
+8 | fn NoMutableSource(a: &i32) -> &mut i32 { //~ error[T0016]: a `&mut` reference or slice result needs a `&mut` reference or slice parameter to borrow from
+  |                                ^^^^^^^^
+
+[T0016]: `in` needs a reference or slice result
+   --> src/main.peep:12:42
+   |
+12 | fn NotReferenceResult(a: &i32) -> i32 in a { //~ error[T0016]: `in` needs a reference or slice result
+   |                                          ^
+
+[T0002]: `c` is not a parameter
+   --> src/main.peep:16:36
+   |
+16 | fn UnknownName(a: &i32) -> &i32 in c { //~ error[T0002]: `c` is not a parameter
+   |                                    ^
+
+[T0016]: `n` is not a reference or a slice, so a result cannot borrow from it
+   --> src/main.peep:20:44
+   |
+20 | fn ValueSource(a: &i32, n: i32) -> &i32 in n { //~ error[T0016]: `n` is not a reference or a slice, so a result cannot borrow from it
+   |                                            ^
+
+[T0016]: a `&mut` result cannot borrow from shared reference `a`
+   --> src/main.peep:24:60
+   |
+24 | fn SharedSourceOfMut(a: &i32, b: &mut i32) -> &mut i32 in (a, b) { //~ error[T0016]: a `&mut` result cannot borrow from shared reference `a`
+   |                                                            ^
+
+[T0016]: `a` is named twice in `in`
+   --> src/main.peep:28:39
+   |
+28 | fn NamedTwice(a: &i32) -> &i32 in (a, a) { //~ error[T0016]: `a` is named twice in `in`
+   |                                       ^
+
+Compilation failed with 7 error(s)

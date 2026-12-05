@@ -1,0 +1,26 @@
+[T0003]: `Meters` is a type; a value can't take its name
+  --> src/main.peep:6:9
+  |
+2 | // name stays the type's.
+3 | type Meters = i64;
+  |      ------ the type is declared here
+...
+5 | fn main() {
+6 |     let Meters = 1; //~ error[T0003]: `Meters` is a type; a value can't take its name
+  |         ^^^^^^ declared here
+
+[T0003]: `i32` is a type; a value can't take its name
+  --> src/main.peep:8:9
+  |
+7 |     let far: Meters = 2;
+8 |     let i32 = 3; //~ error[T0003]: `i32` is a type; a value can't take its name
+  |         ^^^ declared here
+
+[T0004]: `i32` is a type, not a value
+  --> src/main.peep:9:13
+  |
+8 |     let i32 = 3; //~ error[T0003]: `i32` is a type; a value can't take its name
+9 |     let n = i32; //~ error[T0004]: `i32` is a type, not a value
+  |             ^^^
+
+Compilation failed with 3 error(s)

@@ -1,0 +1,22 @@
+[P0002]: expected expression, found `;`
+  --> src/main.peep:4:10
+  |
+3 | fn main() {
+4 |     panic; //~ error[P0002]: expected expression, found `;`
+  |          ^ expected an expression here
+
+[P0002]: expected `;`, found `,`
+  --> src/main.peep:5:14
+  |
+4 |     panic; //~ error[P0002]: expected expression, found `;`
+5 |     panic "a", "b"; //~ error[P0002]: expected `;`, found `,`
+  |              ^ expected `;` here
+
+[P0002]: expected expression, found `panic`
+  --> src/main.peep:6:13
+  |
+5 |     panic "a", "b"; //~ error[P0002]: expected `;`, found `,`
+6 |     let a = panic "x"; //~ error[P0002]: expected expression, found `panic`
+  |             ^^^^^ expected an expression here
+
+Compilation failed with 3 error(s)

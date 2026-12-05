@@ -1,0 +1,21 @@
+[P0005]: an `extern` function has no body: C gives its code
+  --> src/main.peep:7:4
+  |
+6 | #[extern("twice")]
+7 | fn twice(value: i32) -> i32 { //~ error[P0005]: an `extern` function has no body: C gives its code
+  |    ^^^^^
+
+[P0011]: C has no `i129` on aarch64-linux, whose integers have at most 128 bits
+   --> src/main.peep:15:20
+   |
+14 | #[extern("too_wide")]
+15 | fn too_wide(value: i129); //~ error[P0011]: C has no `i129` on aarch64-linux, whose integers have at most 128 bits
+   |                    ^^^^
+
+[P0005]: a function needs a body, or `#[extern("name")]` when C defines it
+   --> src/main.peep:17:4
+   |
+17 | fn missing(value: i32) -> i32; //~ error[P0005]: a function needs a body, or `#[extern("name")]` when C defines it
+   |    ^^^^^^^
+
+Compilation failed with 3 error(s)

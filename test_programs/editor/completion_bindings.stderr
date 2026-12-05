@@ -1,0 +1,37 @@
+[T0003]: `i32` is a type; a declaration can't take its name
+  --> src/main.peep:3:7
+  |
+2 | // the last of two in one block, the nearest of a shadowed one.
+3 | const i32 = true; //~ error[T0003]: `i32` is a type; a declaration can't take its name
+  |       ^^^ declared here
+
+[T0003]: `parameter` is already declared in this parameter list
+  --> src/main.peep:5:39
+  |
+4 | struct Thing { value: i32 }
+5 | fn main(input: bool, parameter: bool, parameter: i64) { //~ error[T0003]: `parameter` is already declared in this parameter list
+  |                      ---------        ^^^^^^^^^ declared again here
+  |                      |
+  |                      --------- first declared here
+
+[T0003]: `item` is already declared in this block
+  --> src/main.peep:7:11
+  |
+5 | fn main(input: bool, parameter: bool, parameter: i64) { //~ error[T0003]: `parameter` is already declared in this parameter list
+6 |     const item = 1;
+  |           ---- first declared here
+7 |     const item = true; //~ error[T0003]: `item` is already declared in this block
+  |           ^^^^ declared again here
+
+[T0003]: `Thing` is a type; a value can't take its name
+  --> src/main.peep:8:9
+  |
+3 | const i32 = true; //~ error[T0003]: `i32` is a type; a declaration can't take its name
+4 | struct Thing { value: i32 }
+  |        ----- the type is declared here
+...
+7 |     const item = true; //~ error[T0003]: `item` is already declared in this block
+8 |     let Thing = 2; //~ error[T0003]: `Thing` is a type; a value can't take its name
+  |         ^^^^^ declared here
+
+Compilation failed with 4 error(s)

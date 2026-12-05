@@ -1,0 +1,122 @@
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:28:5
+   |
+26 |     let lent = &mut holder;
+27 |     lent.item = &y;
+   |                 -- reference made here
+28 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+29 |     println(holder.item.*);
+   |             ------------- reference used later here
+
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:39:5
+   |
+37 |     let lent = &mut holder;
+38 |     lent.item = &y;
+   |                 -- reference made here
+39 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+40 |     println(lent.item.*);
+   |             ----------- reference used later here
+
+[T0037]: `y` is gone while a reference to it is still in use
+   --> src/main.peep:51:5
+   |
+49 |         let lent = &mut holder;
+50 |         lent.item = &y;
+   |                     -- reference made here
+51 |     } //~ error[T0037]: `y` is gone while a reference to it is still in use
+   |     ^ gone here
+52 |     println(holder.item.*);
+   |             ------------- reference used later here
+
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:66:5
+   |
+64 |     }
+65 |     lent.item = &y;
+   |                 -- reference made here
+66 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+67 |     println(second.item.*);
+   |             ------------- reference used later here
+
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:78:5
+   |
+76 |     let i: usize = 1;
+77 |     lent.*[i] = &y;
+   |                 -- reference made here
+78 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+79 |     println(refs[0].*);
+   |             --------- reference used later here
+
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:89:5
+   |
+87 |     let lent = &mut holder;
+88 |     lent.* = Holder::{ item = &y };
+   |                               -- reference made here
+89 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+90 |     println(holder.item.*);
+   |             ------------- reference used later here
+
+[T0037]: `y` is changed while a reference to it is still in use
+    --> src/main.peep:100:5
+    |
+ 98 |     let part = &mut refs[..];
+ 99 |     part[1] = &y;
+    |               -- reference made here
+100 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    |     ^^^^^^ changed here
+101 |     println(refs[1].*);
+    |             --------- reference used later here
+
+[T0037]: `y` is changed while a reference to it is still in use
+    --> src/main.peep:111:5
+    |
+109 |     let lent = &mut holder;
+110 |     lent.* = make(&y);
+    |                   -- reference made here
+111 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    |     ^^^^^^ changed here
+112 |     println(holder.item.*);
+    |             ------------- reference used later here
+
+[T0037]: `y` is changed while a reference to it is still in use
+    --> src/main.peep:122:5
+    |
+120 |     let lent = &mut refs;
+121 |     lent.* = [2]&i32{ &y, &z };
+    |                       -- reference made here
+122 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
+    |     ^^^^^^ changed here
+123 |     println(refs[0].*);
+    |             --------- reference used later here
+
+[T0037]: a temporary value is gone while a `&mut` reference to it is still in use
+    --> src/main.peep:131:38
+    |
+130 |     let lent = &mut framed;
+131 |     lent.shape = Square::{ side = 3 }; //~ error[T0037]: a temporary value is gone while a `&mut` reference to it is still in use
+    |                  --------------------^ gone here
+    |                  |
+    |                  -------------------- reference made here
+132 |     println(framed.shape.area());
+    |             ------------ reference used later here
+    |
+    = help: a temporary lasts until its statement ends, or as long as the variable a `let` or `=` gives it to
+
+[T0043]: storing a reference here is not supported
+    --> src/main.peep:143:5
+    |
+142 |     let outer = &mut lent;
+143 |     outer.*.item = &y; //~ error[T0043]: storing a reference here is not supported
+    |     ^^^^^^^^^^^^^^^^^^
+    |
+    = note: the loan check follows a store only into a variable of this function or into what a parameter points to
+
+Compilation failed with 11 error(s)

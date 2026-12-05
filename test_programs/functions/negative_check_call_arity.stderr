@@ -1,0 +1,15 @@
+[T0006]: `add` takes 2 arguments, but 3 were given
+  --> src/main.peep:6:15
+  |
+5 | fn main() {
+6 |     let sum = add(1, 2, 3); //~ error[T0006]: `add` takes 2 arguments, but 3 were given
+  |               ^^^^^^^^^^^^
+
+[T0005]: `count` is not a function
+  --> src/main.peep:8:5
+  |
+7 |     let count = 4;
+8 |     count(); //~ error[T0005]: `count` is not a function
+  |     ^^^^^
+
+Compilation failed with 2 error(s)

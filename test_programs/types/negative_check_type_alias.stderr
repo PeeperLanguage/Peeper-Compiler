@@ -1,0 +1,21 @@
+[T0021]: `Limit` is a value, not a type
+  --> src/main.peep:3:14
+  |
+3 | type Bound = Limit; //~ error[T0021]: `Limit` is a value, not a type
+  |              ^^^^^
+
+[T0043]: generic aliases are not supported
+  --> src/main.peep:4:6
+  |
+3 | type Bound = Limit; //~ error[T0021]: `Limit` is a value, not a type
+4 | type Same<T> = T; //~ error[T0043]: generic aliases are not supported
+  |      ^^^^
+
+[T0002]: unknown type `Missing`
+  --> src/main.peep:5:13
+  |
+4 | type Same<T> = T; //~ error[T0043]: generic aliases are not supported
+5 | type Lost = Missing; //~ error[T0002]: unknown type `Missing`
+  |             ^^^^^^^
+
+Compilation failed with 3 error(s)

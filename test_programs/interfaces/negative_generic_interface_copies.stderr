@@ -1,0 +1,60 @@
+[T0004]: `T: is_int` is false for `Box::show<bool>`
+   --> src/main.peep:22:14
+   |
+ 8 | where
+ 9 |     T: is_int
+   |     ---------
+...
+21 |     let bad = Box::<bool>::{ value = true };
+22 |     show_ref(&bad); //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+   |              ^^^^
+...
+40 | fn main() {
+41 |     through_interface::<i32>(); //~ label: in `through_interface<i32>`, the copy made here
+   |     -------------------------- in `through_interface<i32>`, the copy made here
+
+[T0004]: `T: is_int` is false for `Box::show<bool>`
+   --> src/main.peep:23:16
+   |
+ 8 | where
+ 9 |     T: is_int
+   |     ---------
+...
+22 |     show_ref(&bad); //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+23 |     show_owned(bad); //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+   |                ^^^
+...
+40 | fn main() {
+41 |     through_interface::<i32>(); //~ label: in `through_interface<i32>`, the copy made here
+   |     -------------------------- in `through_interface<i32>`, the copy made here
+
+[T0004]: `T: is_int` is false for `Box::show<bool>`
+   --> src/main.peep:29:34
+   |
+ 8 | where
+ 9 |     T: is_int
+   |     ---------
+...
+28 |     const bad: Box<bool> = Box::<bool>::{ value = true };
+29 |     const number: i32 = show_ref(&bad); //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+   |                                  ^^^^
+
+[T0004]: an address is known only when the program runs
+   --> src/main.peep:36:21
+   |
+35 | fn inferred<V>(reference: &Shown, good: &Box<i32>, bad: &Box<bool>) {
+36 |     take(reference, good, 0); //~ error[T0004]: an address is known only when the program runs
+   |                     ^^^^
+
+[T0004]: `T: is_int` is false for `Box::show<bool>`
+   --> src/main.peep:37:21
+   |
+ 8 | where
+ 9 |     T: is_int
+   |     ---------
+...
+36 |     take(reference, good, 0); //~ error[T0004]: an address is known only when the program runs
+37 |     take(reference, bad, 0); //~ error[T0004]: `T: is_int` is false for `Box::show<bool>`
+   |                     ^^^
+
+Compilation failed with 5 error(s)

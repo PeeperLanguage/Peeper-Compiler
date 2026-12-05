@@ -1,0 +1,32 @@
+[T0037]: `square` is changed while a reference to it is still in use
+   --> src/main.peep:12:5
+   |
+10 |     let mut square = Square::{ side = 2.0 };
+11 |     let shape: &Shape = &square;
+   |                         ------- reference made here
+12 |     square.side = 3.0; //~ error[T0037]: `square` is changed while a reference to it is still in use
+   |     ^^^^^^^^^^^^^^^^^^ changed here
+13 |     println(shape.area());
+   |             ----- reference used later here
+
+[T0037]: `square` is changed while a reference to it is still in use
+   --> src/main.peep:15:5
+   |
+13 |     println(shape.area());
+14 |     let kept = keep(&square);
+   |                     ------- reference made here
+15 |     square.side = 4.0; //~ error[T0037]: `square` is changed while a reference to it is still in use
+   |     ^^^^^^^^^^^^^^^^^^ changed here
+16 |     println(kept.area());
+   |             ---- reference used later here
+
+[T0035]: cannot move out of a reference or pointer
+   --> src/main.peep:17:18
+   |
+16 |     println(kept.area());
+17 |     let viewed = shape.*; //~ error[T0035]: cannot move out of a reference or pointer
+   |                  ^^^^^^^ this value's type moves
+   |
+   = help: borrow it instead, or read only parts that copy
+
+Compilation failed with 3 error(s)

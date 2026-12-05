@@ -1,0 +1,8 @@
+[W0001]: unreachable code
+   --> src/main.peep:58:13
+   |
+57 |             break;
+58 |             count = 100; //~ warning[W0001]: unreachable code
+   |             ^^^^^^^^^^^^ this never runs
+
+Compilation succeeded with 1 warning(s)

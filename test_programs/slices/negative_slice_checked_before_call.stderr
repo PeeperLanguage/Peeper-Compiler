@@ -1,0 +1,61 @@
+[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   --> src/main.peep:30:25
+   |
+29 |     let mut s = long;
+   |            ---- reference made here
+   |            |
+   |            ----         ^^^^^^ borrowed as `&mut` here
+30 |     return s[2][Repoint(&mut s, short)]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   |            ---------------------------- reference used later here
+   |
+   = note: a `&mut` argument takes hold when the call starts
+
+[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   --> src/main.peep:35:34
+   |
+34 |     let mut s = long;
+   |                 - reference made here
+   |                 |
+   |                 -                ^^^^^^ borrowed as `&mut` here
+35 |     let part = &s[0..RepointFlat(&mut s, short)]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   |                --------------------------------- reference used later here
+   |
+   = note: a `&mut` argument takes hold when the call starts
+
+[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   --> src/main.peep:41:31
+   |
+40 |     let mut s = long;
+   |                 - reference made here
+   |                 |
+   |                 -             ^^^^^^ borrowed as `&mut` here
+41 |     let part = &s[RepointFlat(&mut s, short)..]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   |                -------------------------------- reference used later here
+   |
+   = note: a `&mut` argument takes hold when the call starts
+
+[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   --> src/main.peep:48:33
+   |
+47 |     let mut s = long;
+   |                 ---- reference made here
+   |                 |
+   |                 ----            ^^^^^^ borrowed as `&mut` here
+48 |     let part = &s[2][0..Repoint(&mut s, short)]; //~ error[T0037]: `s` is borrowed as `&mut` while a reference to it is still in use
+   |                -------------------------------- reference used later here
+   |
+   = note: a `&mut` argument takes hold when the call starts
+
+[T0037]: `t` is borrowed as `&mut` while a reference to it is still in use
+   --> src/main.peep:55:29
+   |
+54 |     let mut t = table;
+   |            --------- reference made here
+   |            |
+   |            ---------        ^^^^^^ borrowed as `&mut` here
+55 |     return t.rows[1][Shrink(&mut t, short)]; //~ error[T0037]: `t` is borrowed as `&mut` while a reference to it is still in use
+   |            -------------------------------- reference used later here
+   |
+   = note: a `&mut` argument takes hold when the call starts
+
+Compilation failed with 5 error(s)

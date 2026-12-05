@@ -1,0 +1,96 @@
+== main.peep:5:8 hover
+```peeper
+struct P { x: i32 }
+
+fn P::Sum(&self) -> i32 { /* ... */ }
+fn P::Grow(mut self) -> P { /* ... */ }
+fn P::half(&self) -> i32 { /* ... */ }
+```
+
+---
+
+*in* `types_functions:main` *· line 5*
+== main.peep:7:12 hover
+```peeper
+self: &P
+```
+
+---
+
+ The value a type's function is called on: its first parameter.
+
+ `self` takes the value, `mut self` takes it to change it, `&self` borrows it, and `&mut self` borrows it to change it. Its type is the type the function belongs to, so none is written after it.
+
+ ```peeper
+ fn Point::sum(&self) -> i32 {
+     return self.x + self.y;
+ }
+ ```
+== main.peep:9:12 hover
+```peeper
+self: &P
+```
+
+---
+
+ The value a type's function is called on: its first parameter.
+
+ `self` takes the value, `mut self` takes it to change it, `&self` borrows it, and `&mut self` borrows it to change it. Its type is the type the function belongs to, so none is written after it.
+
+ ```peeper
+ fn Point::sum(&self) -> i32 {
+     return self.x + self.y;
+ }
+ ```
+== main.peep:12:16 hover
+```peeper
+mut self: P
+```
+
+---
+
+ The value a type's function is called on: its first parameter.
+
+ `self` takes the value, `mut self` takes it to change it, `&self` borrows it, and `&mut self` borrows it to change it. Its type is the type the function belongs to, so none is written after it.
+
+ ```peeper
+ fn Point::sum(&self) -> i32 {
+     return self.x + self.y;
+ }
+ ```
+== main.peep:15:12 hover
+```peeper
+mut self: P
+```
+
+---
+
+ The value a type's function is called on: its first parameter.
+
+ `self` takes the value, `mut self` takes it to change it, `&self` borrows it, and `&mut self` borrows it to change it. Its type is the type the function belongs to, so none is written after it.
+
+ ```peeper
+ fn Point::sum(&self) -> i32 {
+     return self.x + self.y;
+ }
+ ```
+== main.peep:20:15 hover
+```peeper
+fn P::Sum(&self) -> i32 { /* ... */ }
+```
+
+---
+
+*in* `types_functions:main` *· line 7*
+== main.peep:20:15 definition
+src/main.peep:7:7
+== main.peep:23:16 hover
+```peeper
+fn P::Sum(&self) -> i32 { /* ... */ }
+```
+
+---
+
+*in* `types_functions:main` *· line 7*
+== main.peep:23:16 definition
+src/main.peep:7:7

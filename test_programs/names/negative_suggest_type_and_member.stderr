@@ -1,0 +1,45 @@
+[T0002]: unknown type `Pont`
+   --> src/main.peep:11:16
+   |
+10 | fn main() {
+11 |     let point: Pont; //~ error[T0002]: unknown type `Pont`
+   |                ^^^^
+   |
+   = help: did you mean `Point`?
+   |
+11 |     let point: Point; //~ error[T0002]: unknown type `Pont`
+
+[T0002]: unknown type `boool`
+   --> src/main.peep:13:15
+   |
+12 |     //~ help: did you mean `Point`?
+13 |     let flag: boool = true; //~ error[T0002]: unknown type `boool`
+   |               ^^^^^
+   |
+   = help: did you mean `bool`?
+   |
+13 |     let flag: bool = true; //~ error[T0002]: unknown type `boool`
+
+[T0002]: unknown name `Perimter` in module `shapes`
+   --> src/main.peep:15:13
+   |
+14 |     //~ help: did you mean `bool`?
+15 |     shapes::Perimter(); //~ error[T0002]: unknown name `Perimter` in module `shapes`
+   |             ^^^^^^^^
+   |
+   = help: did you mean `Perimeter`?
+   |
+15 |     shapes::Perimeter(); //~ error[T0002]: unknown name `Perimter` in module `shapes`
+
+[T0002]: unknown name `exit`
+   --> src/main.peep:17:5
+   |
+16 |     //~ help: did you mean `Perimeter`?
+17 |     exit(0); //~ error[T0002]: unknown name `exit`
+   |     ^^^^
+   |
+   = help: did you mean `Exit`?
+   |
+17 |     Exit(0); //~ error[T0002]: unknown name `exit`
+
+Compilation failed with 4 error(s)

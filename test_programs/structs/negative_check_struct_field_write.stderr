@@ -1,0 +1,37 @@
+[T0007]: cannot assign to `p.x` of immutable `p`
+  --> src/main.peep:7:5
+  |
+5 | fn main() {
+6 |     let p = Point::{ x = 1, y = 2 }; //~ label: declared without `mut` here
+  |         - declared without `mut` here
+7 |     p.x = 3; //~ error[T0007]: cannot assign to `p.x` of immutable `p`
+  |     ^^^
+  |
+  = help: write `let mut p`
+
+[T0010]: `Point` has no field `z`
+   --> src/main.peep:10:7
+   |
+ 9 |     let mut q = Point::{ x = 1, y = 2 };
+10 |     q.z = 1; //~ error[T0010]: `Point` has no field `z`
+   |       ^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:11:11
+   |
+10 |     q.z = 1; //~ error[T0010]: `Point` has no field `z`
+11 |     q.x = true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |           ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+11 |     q.x = true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0007]: cannot assign to a temporary value
+   --> src/main.peep:12:5
+   |
+11 |     q.x = true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+12 |     Point::{ x = 1, y = 2 }.x = 5; //~ error[T0007]: cannot assign to a temporary value
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 4 error(s)

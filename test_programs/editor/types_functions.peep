@@ -1,0 +1,29 @@
+// A type's function, called by a dot or by its path, answers as its
+// declaration does; `self`, on the parameter and on a use, shows its
+// binding with the owner's type, then what `self` is; a struct lists its
+// functions, a private one too in its own module.
+struct P { x: i32 }
+//     ^ hover
+fn P::Sum(&self) -> i32 {
+//         ^ hover
+    return self.x;
+    //     ^ hover
+}
+fn P::Grow(mut self) -> P {
+//             ^ hover
+    self.x = self.x + 1;
+    return self;
+    //     ^ hover
+}
+fn main() {
+    let p = P::{ x = 1 };
+    let a = p.Sum();
+    //        ^ hover
+    //        ^ definition
+    let b = P::Sum(&p);
+    //         ^ hover
+    //         ^ definition
+}
+fn P::half(&self) -> i32 {
+    return self.x / 2;
+}

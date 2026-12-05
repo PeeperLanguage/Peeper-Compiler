@@ -1,0 +1,22 @@
+[T0043]: `panic` messages other than string literals are not supported
+  --> src/main.peep:5:11
+  |
+4 |     let n = 3;
+5 |     panic n; //~ error[T0043]: `panic` messages other than string literals are not supported
+  |           ^
+
+[T0043]: `panic` messages other than string literals are not supported
+  --> src/main.peep:6:11
+  |
+5 |     panic n; //~ error[T0043]: `panic` messages other than string literals are not supported
+6 |     panic c"c string"; //~ error[T0043]: `panic` messages other than string literals are not supported
+  |           ^^^^^^^^^^^
+
+[T0002]: unknown name `missing`
+  --> src/main.peep:7:12
+  |
+6 |     panic c"c string"; //~ error[T0043]: `panic` messages other than string literals are not supported
+7 |     panic (missing); //~ error[T0002]: unknown name `missing`
+  |            ^^^^^^^
+
+Compilation failed with 3 error(s)

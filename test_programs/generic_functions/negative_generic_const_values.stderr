@@ -1,0 +1,55 @@
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:20:20
+   |
+19 |     let runtime = 3;
+20 |     Positive::<u8>(300); //~ error[L0003]: literal `300` does not fit `u8`
+   |                    ^^^
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:21:22
+   |
+20 |     Positive::<u8>(300); //~ error[L0003]: literal `300` does not fit `u8`
+21 |     Positive::<bool>(1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                      ^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:22:14
+   |
+18 | fn main() {
+19 |     let runtime = 3;
+   |         ------- `runtime` gets its value only when the program runs
+...
+21 |     Positive::<bool>(1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+22 |     Positive(runtime); //~ error[T0004]: the value of a constant must be known at compile time
+   |              ^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:23:13
+   |
+22 |     Positive(runtime); //~ error[T0004]: the value of a constant must be known at compile time
+23 |     Same(1, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |             ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+23 |     Same(1, true as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:24:14
+   |
+23 |     Same(1, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+24 |     Two(i32, true, u8, 300); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |              ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+24 |     Two(i32, true as i32, u8, 300); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:24:24
+   |
+23 |     Same(1, true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+24 |     Two(i32, true, u8, 300); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                        ^^^
+
+Compilation failed with 6 error(s)

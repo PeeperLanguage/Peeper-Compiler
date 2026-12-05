@@ -1,0 +1,28 @@
+[P0002]: expected `identifier`, found `_`
+  --> src/main.peep:2:7
+  |
+1 | // `_` binds nothing, so it cannot name a declaration or stand for a value.
+2 | const _: i32 = 2; //~ error[P0002]: expected `identifier`, found `_`
+  |       ^ expected `identifier` here
+
+[P0002]: expected `identifier`, found `_`
+  --> src/main.peep:4:4
+  |
+4 | fn _() {} //~ error[P0002]: expected `identifier`, found `_`
+  |    ^ expected `identifier` here
+
+[P0002]: expected `identifier`, found `_`
+  --> src/main.peep:7:9
+  |
+6 | fn main() {
+7 |     let _ = 1; //~ error[P0002]: expected `identifier`, found `_`
+  |         ^ expected `identifier` here
+
+[P0002]: expected expression, found `_`
+  --> src/main.peep:8:13
+  |
+7 |     let _ = 1; //~ error[P0002]: expected `identifier`, found `_`
+8 |     let x = _; //~ error[P0002]: expected expression, found `_`
+  |             ^ expected an expression here
+
+Compilation failed with 4 error(s)

@@ -1,0 +1,37 @@
+[T0037]: `b` is changed while a reference to it is still in use
+   --> src/main.peep:15:5
+   |
+11 |     let mut b = 2;
+12 |     let p = Pair::{ first = &a, second = &b };
+   |                                          -- reference made here
+...
+14 |     let s = r.second;
+15 |     b = 5; //~ error[T0037]: `b` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+16 |     println(s.*);
+   |             --- reference used later here
+
+[T0037]: `lent` is borrowed as `&mut` while a `&mut` reference to it is still in use
+   --> src/main.peep:25:13
+   |
+23 |     let lent = &mut cursor;
+24 |     let a = &mut lent.data[0];
+   |             ----------------- reference made here
+25 |     let b = &mut lent.data[0]; //~ error[T0037]: `lent` is borrowed as `&mut` while a `&mut` reference to it is still in use
+   |             ^^^^^^^^^^^^^^^^^ borrowed as `&mut` here
+26 |     a.* = 5;
+   |     -------- reference used later here
+
+[T0037]: `cursor` is changed while a reference to it is still in use
+   --> src/main.peep:36:5
+   |
+33 |     let mut cursor = Cursor::{ data = &mut all[..] };
+34 |     let view = &cursor;
+   |                ------- reference made here
+35 |     let seen = &view.data[0];
+36 |     cursor.data[0] = 9; //~ error[T0037]: `cursor` is changed while a reference to it is still in use
+   |     ^^^^^^^^^^^^^^^^^^^ changed here
+37 |     println(seen.*);
+   |             ------ reference used later here
+
+Compilation failed with 3 error(s)

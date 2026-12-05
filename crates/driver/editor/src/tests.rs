@@ -119,21 +119,6 @@ fn a_where_check_records_no_parameter_again() {
     );
 }
 
-/// A parameter named in the `where` of a signature with an error has no
-/// checked body to be declared in: hover there finds nothing, without a
-/// panic, and the name after it still answers.
-#[test]
-fn a_where_of_a_signature_with_an_error_has_no_local() {
-    let text = "fn Value(value: i32)\nwhere\n    value: Positive\n{}\nfn Positive(const n: i32) -> bool { return n > 0; }";
-    let program = load(text, &[]);
-    let target = Machine::named("x86_64-linux").unwrap();
-    // `value` after `where`, on line 3.
-    let hover = super::hover(&[&program], Path::new(MAIN), 3, 6, target);
-    assert_eq!(hover, None);
-    let positive = super::hover(&[&program], Path::new(MAIN), 3, 13, target);
-    assert!(positive.is_some_and(|hover| hover.contains("fn Positive")));
-}
-
 /// Going to a constant named in a bad bound finds it without evaluating
 /// it: the check `definition` reads evaluates nothing, so a constant whose
 /// evaluation fails reports nothing there.
@@ -170,84 +155,6 @@ where
     assert_eq!(Path::new(&source.path), file);
     assert_eq!(source.utf16_position(span.start as usize), (1, 7));
     assert_eq!(source.slice(span), "Answer");
-}
-
-/// Hover on a constant named in a bad bound shows its value.
-#[test]
-fn hover_evaluates_a_constant_named_in_a_bad_bound() {
-    let text = "const Answer = Twice(21);
-fn Twice(n: i32) -> i32 {
-    return n * 2;
-}
-fn Keep(n: i32)
-where
-    n: Answer
-{}";
-    let program = load(text, &[]);
-    let target = Machine::named("x86_64-linux").unwrap();
-    let hover =
-        (super::hover(&[&program], Path::new(MAIN), 7, 8, target)).expect("Answer has hover text");
-    assert!(hover.contains("const Answer: i32 = 42"), "{hover}");
-    assert!(hover.contains("// from\nTwice(21)"), "{hover}");
-}
-
-#[test]
-fn hover_shows_a_constant_of_an_unchecked_program_as_written() {
-    let cycle = (
-        "import \"app:geo\";\nconst A = geo::B;\nfn main() {}",
-        "geo.peep",
-    );
-    let geo = "import \"app:main\";\nconst B = 1;";
-    let missing = "import \"app:nothere\";\nconst A = Point::{ x = 1 }.x;\nstruct Point { x: i32 }\nfn main() {}";
-    let target = Machine::named("x86_64-linux").unwrap();
-    for (text, imports) in [(cycle.0, vec![(cycle.1, geo)]), (missing, vec![])] {
-        let program = load_any(text, &imports);
-        assert!(!program.checkable);
-        let hover = super::hover(&[&program], Path::new(MAIN), 2, 7, target);
-        let hover = hover.expect("`A` has hover text");
-        assert!(hover.contains("const A = "), "{hover}");
-        assert!(!hover.contains("const A:"), "{hover}");
-    }
-}
-
-#[test]
-fn completion_describes_the_accepted_bindings() {
-    let text = "const i32 = true;
-struct Thing { value: i32 }
-fn main(input: bool, parameter: bool, parameter: i64) {
-    const item = 1;
-    const item = true;
-    let Thing = 2;
-    if true {
-        let input = 3;
-        println(item, parameter, input);
-    }
-}";
-    let program = load(text, &[]);
-    let target = Machine::named("x86_64-linux").unwrap();
-    let file = Path::new(MAIN);
-    let source = &program.module_of(file).unwrap().ast.file;
-    let (line, column) = source.utf16_position(text.find("item, parameter").unwrap());
-    let names = super::completion(&[&program], file, line, column, target, false)
-        .unwrap()
-        .items;
-    for (name, kind, detail) in [
-        ("item", super::NameKind::Constant, Some("const item: i32")),
-        (
-            "parameter",
-            super::NameKind::Variable,
-            Some("parameter: bool"),
-        ),
-        ("input", super::NameKind::Variable, Some("input: i32")),
-        ("Thing", super::NameKind::Type, Some("struct Thing")),
-        ("i32", super::NameKind::Type, None),
-    ] {
-        let mut found = names.iter().filter(|item| item.name == name);
-        let item = found.next().unwrap_or_else(|| panic!("missing `{name}`"));
-        assert_eq!(item.kind, kind, "{name}");
-        assert_eq!(item.declared.as_deref(), detail, "{name}");
-        assert!(found.next().is_none(), "duplicate `{name}`");
-    }
 }
 
 /// A local is offered once its statement ends: not in its own value, and
@@ -335,55 +242,4 @@ fn main() { Box ::Ta; Box::<u8> /* owner */ ::Ta; Missing /* owner */ ::Ta; }";
             "{typed}"
         );
     }
-}
-
-#[test]
-fn completion_formats_module_constants_without_checking_initializers() {
-    let text = "const Unknown = 42;
-const Written: u8 = 200;
-fn main() { println(Written); }";
-    let program = load(text, &[]);
-    let target = Machine::named("x86_64-linux").unwrap();
-    let file = Path::new(MAIN);
-    let source = &program.module_of(file).unwrap().ast.file;
-    let (line, column) = source.utf16_position(text.rfind("Written").unwrap());
-    let names = super::completion(&[&program], file, line, column, target, false)
-        .unwrap()
-        .items;
-    for (name, expected) in [
-        ("Unknown", "const Unknown"),
-        ("Written", "const Written: u8"),
-    ] {
-        let item = names.iter().find(|item| item.name == name).unwrap();
-        assert_eq!(item.declared.as_deref(), Some(expected));
-    }
-}
-
-#[test]
-fn reexported_module_uses_the_import_that_resolved_its_name() {
-    let text = "import \"app:a\";
-import \"app:b\";
-fn main() { let value = b::Shared::Answer; }";
-    let program = load(
-        text,
-        &[
-            ("a.peep", "import \"app:leaf.peep\" as Shared;"),
-            ("b.peep", "import \"app:leaf\" as Shared;"),
-            ("leaf.peep", "const Answer = 42;"),
-        ],
-    );
-    let target = Machine::named("x86_64-linux").unwrap();
-    let file = Path::new(MAIN);
-    let source = &program.module_of(file).unwrap().ast.file;
-    let (line, column) = source.utf16_position(text.find("Shared").unwrap() + 1);
-    let expected = "import \"app:leaf\" as Shared";
-    let hover = super::hover(&[&program], file, line, column, target).unwrap();
-    assert!(hover.contains(expected), "{hover}");
-    let (declared, _) = super::definition(&[&program], file, line, column, target).unwrap();
-    assert!(declared.path.ends_with("/leaf.peep"), "{}", declared.path);
-    let names = super::completion(&[&program], file, line, column, target, false)
-        .unwrap()
-        .items;
-    let item = names.iter().find(|item| item.name == "Shared").unwrap();
-    assert_eq!(item.declared.as_deref(), Some(expected));
 }

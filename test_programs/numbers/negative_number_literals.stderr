@@ -1,0 +1,29 @@
+[L0003]: invalid number literal 1abc
+  --> src/main.peep:4:13
+  |
+3 | fn main() {
+4 |     let a = 1abc; //~ error[L0003]: invalid number literal 1abc
+  |             ^^^^
+
+[L0003]: invalid number literal 06_raw
+  --> src/main.peep:5:13
+  |
+4 |     let a = 1abc; //~ error[L0003]: invalid number literal 1abc
+5 |     let b = 06_raw; //~ error[L0003]: invalid number literal 06_raw
+  |             ^^^^^^
+
+[L0003]: invalid number literal 5u8x
+  --> src/main.peep:6:13
+  |
+5 |     let b = 06_raw; //~ error[L0003]: invalid number literal 06_raw
+6 |     let c = 5u8x; //~ error[L0003]: invalid number literal 5u8x
+  |             ^^^^
+
+[L0003]: invalid hexadecimal literal 0xFG
+  --> src/main.peep:7:13
+  |
+6 |     let c = 5u8x; //~ error[L0003]: invalid number literal 5u8x
+7 |     let d = 0xFG; //~ error[L0003]: invalid hexadecimal literal 0xFG
+  |             ^^^^
+
+Compilation failed with 4 error(s)

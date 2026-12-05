@@ -1,0 +1,242 @@
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:41:19
+   |
+40 | fn AlreadyWrong(a: i32) -> i32 {
+41 |     let b: bool = a; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                   ^
+
+[T0017]: not all control paths return a value
+   --> src/main.peep:47:1
+   |
+46 |     Touch(a);
+47 | } //~ error[T0017]: not all control paths return a value
+   | ^ function ends without returning `i32`
+   |
+   = note: execution can reach the end of the function without a `return`
+   = help: add a `return` at the end of the function
+
+[T0017]: not all control paths return a value
+   --> src/main.peep:51:1
+   |
+50 | fn EmptyBody() -> i32 {
+51 | } //~ error[T0017]: not all control paths return a value
+   | ^ function ends without returning `i32`
+   |
+   = note: execution can reach the end of the function without a `return`
+   = help: add a `return` at the end of the function
+
+[T0017]: not all control paths return a value
+   --> src/main.peep:60:1
+   |
+59 |     Touch(a);
+60 | } //~ error[T0017]: not all control paths return a value
+   | ^ function ends without returning `i32`
+   |
+   = note: execution can reach the end of the function without a `return`
+   = help: add a `return` at the end of the function
+
+[T0017]: not all control paths return a value
+   --> src/main.peep:69:1
+   |
+68 |     Touch(3);
+69 | } //~ error[T0017]: not all control paths return a value
+   | ^ function ends without returning `i32`
+   |
+   = note: execution can reach the end of the function without a `return`
+   = help: add a `return` at the end of the function
+
+[T0017]: not all control paths return a value
+   --> src/main.peep:73:8
+   |
+72 | fn IfWithoutElse(a: i32) -> i32 {
+73 |     if a > 0 { //~ error[T0017]: not all control paths return a value
+   |        ^^^^^ if this is false, nothing is returned
+...
+77 |     }
+78 | }
+   | - function ends without returning `i32`
+   |
+   = note: execution can reach the end of the function without a `return`
+   = help: add a `return` at the end of the function, or make each path shown return a value
+
+[T0017]: not all control paths return a value
+   --> src/main.peep:84:9
+   |
+83 |     } else {
+84 |         Touch(a); //~ error[T0017]: not all control paths return a value
+   |         ^^^^^^^^ this path ends without returning
+...
+86 |     }
+87 | }
+   | - function ends without returning `i32`
+   |
+   = note: execution can reach the end of the function without a `return`
+   = help: add a `return` at the end of the function, or make each path shown return a value
+
+[T0017]: not all control paths return a value
+   --> src/main.peep:92:15
+   |
+91 |         return 1;
+92 |     } else if a < 0 { //~ error[T0017]: not all control paths return a value
+   |               ^^^^^ if this is false, nothing is returned
+...
+94 |     }
+95 | }
+   | - function ends without returning `i32`
+   |
+   = note: execution can reach the end of the function without a `return`
+   = help: add a `return` at the end of the function, or make each path shown return a value
+
+[T0017]: not all control paths return a value
+    --> src/main.peep:99:12
+    |
+ 98 |     if a > 0 {
+ 99 |         if b > 0 { //~ error[T0017]: not all control paths return a value
+    |            ^^^^^ if this is false, nothing is returned
+...
+104 |     }
+105 | }
+    | - function ends without returning `i32`
+    |
+    = note: execution can reach the end of the function without a `return`
+    = help: add a `return` at the end of the function, or make each path shown return a value
+
+[T0017]: not all control paths return a value
+    --> src/main.peep:108:8
+    |
+107 | fn InnerThenFalls(a: i32, b: i32) -> i32 {
+108 |     if a > 0 { //~ error[T0017]: not all control paths return a value
+    |        ^^^^^ if this is false, nothing is returned
+...
+111 |         }
+112 |         Touch(b);
+    |         -------- this path ends without returning
+113 |     }
+114 | }
+    | - function ends without returning `i32`
+    |
+    = note: execution can reach the end of the function without a `return`
+    = help: add a `return` at the end of the function, or make each path shown return a value
+
+[T0017]: not all control paths return a value
+    --> src/main.peep:120:8
+    |
+119 |     }
+120 |     if b > 0 { //~ error[T0017]: not all control paths return a value
+    |        ^^^^^ if this is false, nothing is returned
+121 |         Touch(2);
+    |         -------- this path ends without returning
+122 |     }
+123 | }
+    | - function ends without returning `i32`
+    |
+    = note: execution can reach the end of the function without a `return`
+    = help: add a `return` at the end of the function, or make each path shown return a value
+
+[T0017]: not all control paths return a value
+    --> src/main.peep:127:9
+    |
+126 |     if a > 0 {
+127 |         Touch(1); //~ error[T0017]: not all control paths return a value
+    |         ^^^^^^^^ this path ends without returning
+...
+129 |     } else if b > 0 {
+130 |         Touch(2);
+    |         -------- this path ends without returning
+131 |     } else if c > 0 {
+132 |         Touch(3);
+    |         -------- this path ends without returning
+...
+135 |     }
+136 | }
+    | - function ends without returning `i32`
+    |
+    = note: execution can reach the end of the function without a `return`
+    = note: 2 more path(s) like these are not shown
+    = help: add a `return` at the end of the function, or make each path shown return a value
+
+[T0017]: not all control paths return a value
+    --> src/main.peep:139:8
+    |
+138 | fn ConstantCondition() -> i32 {
+139 |     if false { //~ error[T0017]: not all control paths return a value
+    |        ^^^^^ this is always false, so nothing is returned
+...
+142 |     }
+143 | }
+    | - function ends without returning `i32`
+    |
+    = note: execution can reach the end of the function without a `return`
+    = help: add a `return` at the end of the function, or make each path shown return a value
+
+[T0017]: not all control paths return a value
+    --> src/main.peep:148:8
+    |
+147 | fn ConstantTrue() -> i32 {
+148 |     if true { //~ error[T0017]: not all control paths return a value
+    |        ^^^^ if this is false, nothing is returned
+...
+150 |     }
+151 | }
+    | - function ends without returning `i32`
+    |
+    = note: execution can reach the end of the function without a `return`
+    = help: add a `return` at the end of the function, or make each path shown return a value
+
+[T0017]: not all control paths return a value
+    --> src/main.peep:154:8
+    |
+153 | fn ConstantTrueEmpty() -> i32 {
+154 |     if true { //~ error[T0017]: not all control paths return a value
+    |        ^^^^ this is always true, so nothing is returned
+...
+156 |     }
+157 | }
+    | - function ends without returning `i32`
+    |
+    = note: execution can reach the end of the function without a `return`
+    = help: add a `return` at the end of the function, or make each path shown return a value
+
+[T0017]: not all control paths return a value
+    --> src/main.peep:161:8
+    |
+160 | fn EmptyThenAndNoElse(a: i32) -> i32 {
+161 |     if a > 0 { //~ error[T0017]: not all control paths return a value
+    |        ^^^^^ either way, nothing is returned
+...
+163 |     }
+164 | }
+    | - function ends without returning `i32`
+    |
+    = note: execution can reach the end of the function without a `return`
+    = help: add a `return` at the end of the function, or make each path shown return a value
+
+[T0017]: not all control paths return a value
+    --> src/main.peep:167:8
+    |
+166 | fn EmptyThenOnly(a: i32) -> i32 {
+167 |     if a > 0 { //~ error[T0017]: not all control paths return a value
+    |        ^^^^^ if this is true, nothing is returned
+...
+171 |     }
+172 | }
+    | - function ends without returning `i32`
+    |
+    = note: execution can reach the end of the function without a `return`
+    = help: add a `return` at the end of the function, or make each path shown return a value
+
+[T0017]: not all control paths return a value
+    --> src/main.peep:175:8
+    |
+174 | fn EmptyElse(a: i32) -> i32 {
+175 |     if a > 0 { //~ error[T0017]: not all control paths return a value
+    |        ^^^^^ if this is false, nothing is returned
+...
+178 |     }
+179 | }
+    | - function ends without returning `i32`
+    |
+    = note: execution can reach the end of the function without a `return`
+    = help: add a `return` at the end of the function, or make each path shown return a value
+
+Compilation failed with 18 error(s)

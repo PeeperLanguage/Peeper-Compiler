@@ -1,0 +1,178 @@
+== main.peep:17:3 completion
+nothing
+== main.peep:20:13 completion
+kept Variable kept: T
+T TypeParameter T: type
+bool Struct
+i8 Struct
+i16 Struct
+i32 Struct
+i64 Struct
+i128 Struct
+u8 Struct
+u16 Struct
+u32 Struct
+u64 Struct
+u128 Struct
+f32 Struct
+f64 Struct
+cstr Struct
+str Struct
+isize Struct
+usize Struct
+utils Module import "completion:utils"
+tools Module import "completion:utils" as tools
+Shape Interface iface Shape
+Sized Function fn Sized(const N: u8) -> u8
+Keep Function fn Keep<T>(kept: T) -> T
+Point Struct struct Point
+main Function fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot)
+align_of Function fn align_of(const T: type) -> usize
+Stderr Constant const Stderr: i32
+Flush Function fn Flush()
+Write Function fn Write(fd: i32, buf: &cstr, n: i32) -> i32
+PrintText Function fn PrintText(text: &cstr)
+PrintBytes Function fn PrintBytes(bytes: rawptr, length: usize)
+is_float Function fn is_float(const T: type) -> bool
+is_int Function fn is_int(const T: type) -> bool
+is_pointer Function fn is_pointer(const T: type) -> bool
+PrintFloat Function fn PrintFloat(value: f64, bits: i32)
+is_bool Function fn is_bool(const T: type) -> bool
+Stdout Constant const Stdout: i32
+Stdin Constant const Stdin: i32
+bits_of Function fn bits_of(const T: type) -> usize
+is_text Function fn is_text(const T: type) -> bool
+PrintPointer Function fn PrintPointer(pointer: rawptr)
+is_signed Function fn is_signed(const T: type) -> bool
+Exit Function fn Exit(code: i32)
+PrintInt Function fn PrintInt(signed: i32, limbs: i32, number: rawptr)
+Read Function fn Read(fd: i32, buf: *u8, n: i32) -> i32
+size_of Function fn size_of(const T: type) -> usize
+== main.peep:25:12 completion
+M Constant const M: u8
+N Constant const N: u8
+bool Struct
+i8 Struct
+i16 Struct
+i32 Struct
+i64 Struct
+i128 Struct
+u8 Struct
+u16 Struct
+u32 Struct
+u64 Struct
+u128 Struct
+f32 Struct
+f64 Struct
+cstr Struct
+str Struct
+isize Struct
+usize Struct
+utils Module import "completion:utils"
+tools Module import "completion:utils" as tools
+Shape Interface iface Shape
+Sized Function fn Sized(const N: u8) -> u8
+Keep Function fn Keep<T>(kept: T) -> T
+Point Struct struct Point
+main Function fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot)
+align_of Function fn align_of(const T: type) -> usize
+Stderr Constant const Stderr: i32
+Flush Function fn Flush()
+Write Function fn Write(fd: i32, buf: &cstr, n: i32) -> i32
+PrintText Function fn PrintText(text: &cstr)
+PrintBytes Function fn PrintBytes(bytes: rawptr, length: usize)
+is_float Function fn is_float(const T: type) -> bool
+is_int Function fn is_int(const T: type) -> bool
+is_pointer Function fn is_pointer(const T: type) -> bool
+PrintFloat Function fn PrintFloat(value: f64, bits: i32)
+is_bool Function fn is_bool(const T: type) -> bool
+Stdout Constant const Stdout: i32
+Stdin Constant const Stdin: i32
+bits_of Function fn bits_of(const T: type) -> usize
+is_text Function fn is_text(const T: type) -> bool
+PrintPointer Function fn PrintPointer(pointer: rawptr)
+is_signed Function fn is_signed(const T: type) -> bool
+Exit Function fn Exit(code: i32)
+PrintInt Function fn PrintInt(signed: i32, limbs: i32, number: rawptr)
+Read Function fn Read(fd: i32, buf: *u8, n: i32) -> i32
+size_of Function fn size_of(const T: type) -> usize
+== main.peep:36:15 completion
+nothing
+== main.peep:38:18 completion
+s Variable s: &str
+p Variable p: Point
+TOP Constant const TOP: i32
+total Variable total: i32
+spot Variable spot: Spot
+thing Variable thing: &Thing
+shape Variable shape: &Shape
+bool Struct
+i8 Struct
+i16 Struct
+i32 Struct
+i64 Struct
+i128 Struct
+u8 Struct
+u16 Struct
+u32 Struct
+u64 Struct
+u128 Struct
+f32 Struct
+f64 Struct
+cstr Struct
+str Struct
+isize Struct
+usize Struct
+utils Module import "completion:utils"
+tools Module import "completion:utils" as tools
+Shape Interface iface Shape
+Sized Function fn Sized(const N: u8) -> u8
+Keep Function fn Keep<T>(kept: T) -> T
+Point Struct struct Point
+main Function fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot)
+align_of Function fn align_of(const T: type) -> usize
+Stderr Constant const Stderr: i32
+Flush Function fn Flush()
+Write Function fn Write(fd: i32, buf: &cstr, n: i32) -> i32
+PrintText Function fn PrintText(text: &cstr)
+PrintBytes Function fn PrintBytes(bytes: rawptr, length: usize)
+is_float Function fn is_float(const T: type) -> bool
+is_int Function fn is_int(const T: type) -> bool
+is_pointer Function fn is_pointer(const T: type) -> bool
+PrintFloat Function fn PrintFloat(value: f64, bits: i32)
+is_bool Function fn is_bool(const T: type) -> bool
+Stdout Constant const Stdout: i32
+Stdin Constant const Stdin: i32
+bits_of Function fn bits_of(const T: type) -> usize
+is_text Function fn is_text(const T: type) -> bool
+PrintPointer Function fn PrintPointer(pointer: rawptr)
+is_signed Function fn is_signed(const T: type) -> bool
+Exit Function fn Exit(code: i32)
+PrintInt Function fn PrintInt(signed: i32, limbs: i32, number: rawptr)
+Read Function fn Read(fd: i32, buf: *u8, n: i32) -> i32
+size_of Function fn size_of(const T: type) -> usize
+== main.peep:40:15 completion
+x Field x: i32
+y Field y: i32
+norm Method fn Point::norm(&self) -> i32
+== main.peep:40:30 completion
+area Method fn area(&self) -> i32
+== main.peep:40:46 completion
+norm Method fn Point::norm(&self) -> i32
+origin Function fn Point::origin() -> Point
+== main.peep:40:66 completion
+Spot Struct struct Spot
+Join Function fn Join(a: i32, b: i32) -> i32
+Top Constant const Top
+Add Function fn Add() -> i32
+Limit Constant const Limit: u8
+Meters Struct type Meters = i64
+Thing Interface iface Thing
+== main.peep:45:15 completion
+len Field
+== main.peep:47:18 completion
+x Field x: i32
+== main.peep:47:28 completion
+go Method fn go(&self) -> i32
+== main.peep:50:11 completion
+nothing

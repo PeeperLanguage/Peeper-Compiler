@@ -1,0 +1,14 @@
+// Completion describes the binding a name has at the place, once each:
+// the last of two in one block, the nearest of a shadowed one.
+const i32 = true; //~ error[T0003]: `i32` is a type; a declaration can't take its name
+struct Thing { value: i32 }
+fn main(input: bool, parameter: bool, parameter: i64) { //~ error[T0003]: `parameter` is already declared in this parameter list
+    const item = 1;
+    const item = true; //~ error[T0003]: `item` is already declared in this block
+    let Thing = 2; //~ error[T0003]: `Thing` is a type; a value can't take its name
+    if true {
+        let input = 3;
+        println(item, parameter, input);
+        //      ^ completion
+    }
+}

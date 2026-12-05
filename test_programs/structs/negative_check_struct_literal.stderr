@@ -1,0 +1,67 @@
+[T0010]: `Point` has no field `w`
+   --> src/main.peep:10:49
+   |
+ 9 | fn main() {
+10 |     let unknown = Point::{ x = 1, y = 2, z = 3, w = 4 }; //~ error[T0010]: `Point` has no field `w`
+   |                                                 ^
+
+[T0029]: missing field `z` in `Point`
+   --> src/main.peep:11:22
+   |
+10 |     let unknown = Point::{ x = 1, y = 2, z = 3, w = 4 }; //~ error[T0010]: `Point` has no field `w`
+11 |     let misspelled = Point::{ x = 1, y = 2, zz = 3 }; //~ error[T0029]: missing field `z` in `Point`
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0010]: `Point` has no field `zz`
+   --> src/main.peep:11:45
+   |
+10 |     let unknown = Point::{ x = 1, y = 2, z = 3, w = 4 }; //~ error[T0010]: `Point` has no field `w`
+11 |     let misspelled = Point::{ x = 1, y = 2, zz = 3 }; //~ error[T0029]: missing field `z` in `Point`
+   |                                             ^^
+   |
+   = help: did you mean `z`?
+   |
+11 |     let misspelled = Point::{ x = 1, y = 2, z = 3 }; //~ error[T0029]: missing field `z` in `Point`
+
+[T0040]: field `x` is set twice
+   --> src/main.peep:14:47
+   |
+13 |     //~ help: did you mean `z`?
+14 |     let twice = Point::{ x = 1, y = 2, z = 3, x = 4 }; //~ error[T0040]: field `x` is set twice
+   |                          -                    ^
+   |                          |
+   |                          - first set here
+
+[T0029]: missing fields `y`, `z` in `Point`
+   --> src/main.peep:16:19
+   |
+15 |     //~ label: first set here
+16 |     let missing = Point::{ x = 1 }; //~ error[T0029]: missing fields `y`, `z` in `Point`
+   |                   ^^^^^^^^^^^^^^^^
+
+[T0001]: expected a struct type, found `i32`
+   --> src/main.peep:17:22
+   |
+16 |     let missing = Point::{ x = 1 }; //~ error[T0029]: missing fields `y`, `z` in `Point`
+17 |     let not_struct = i32::{ x = 1 }; //~ error[T0001]: expected a struct type, found `i32`
+   |                      ^^^
+
+[P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
+   --> src/main.peep:18:19
+   |
+17 |     let not_struct = i32::{ x = 1 }; //~ error[T0001]: expected a struct type, found `i32`
+18 |     let untyped = .{ x = 1 }; //~ error[P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
+   |                   ^^^^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:19:36
+   |
+18 |     let untyped = .{ x = 1 }; //~ error[P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
+19 |     let wrong_value = Point::{ x = true, y = 2, z = 3 }; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                                    ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+19 |     let wrong_value = Point::{ x = true as i32, y = 2, z = 3 }; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+Compilation failed with 8 error(s)

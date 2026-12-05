@@ -1,0 +1,44 @@
+[T0004]: a range's step must not be zero
+  --> src/main.peep:5:20
+  |
+4 |     let signed: i32 = 2;
+5 |     for v in 0..10:0 {} //~ error[T0004]: a range's step must not be zero
+  |                    ^
+
+[L0003]: literal `-1` does not fit `u32`
+  --> src/main.peep:6:20
+  |
+5 |     for v in 0..10:0 {} //~ error[T0004]: a range's step must not be zero
+6 |     for v in 0..10:-1 {} //~ error[L0003]: literal `-1` does not fit `u32`
+  |                    ^^
+
+[T0001]: mismatched types: expected `u32`, found `i32`
+  --> src/main.peep:7:20
+  |
+6 |     for v in 0..10:-1 {} //~ error[L0003]: literal `-1` does not fit `u32`
+7 |     for v in 0..10:signed {} //~ error[T0001]: mismatched types: expected `u32`, found `i32`
+  |                    ^^^^^^
+  |
+  = help: add `as u32` to convert, which can change the value
+  |
+7 |     for v in 0..10:signed as u32 {} //~ error[T0001]: mismatched types: expected `u32`, found `i32`
+
+[T0001]: mismatched types: expected `u32`, found `f64`
+  --> src/main.peep:8:20
+  |
+7 |     for v in 0..10:signed {} //~ error[T0001]: mismatched types: expected `u32`, found `i32`
+8 |     for v in 0..10:1.5 {} //~ error[T0001]: mismatched types: expected `u32`, found `f64`
+  |                    ^^^
+  |
+  = help: add `as u32` to convert, which can change the value
+  |
+8 |     for v in 0..10:1.5 as u32 {} //~ error[T0001]: mismatched types: expected `u32`, found `f64`
+
+[P0011]: a range's values must be integers, found `f64`
+   --> src/main.peep:10:14
+   |
+ 9 |     // Only the ends are reported: the step is checked for its own errors.
+10 |     for v in 0.5..2.0:1 {} //~ error[P0011]: a range's values must be integers, found `f64`
+   |              ^^^^^^^^^^
+
+Compilation failed with 5 error(s)

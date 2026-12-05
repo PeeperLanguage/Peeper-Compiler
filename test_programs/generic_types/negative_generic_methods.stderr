@@ -1,0 +1,55 @@
+[T0006]: `Box` takes 1 type argument, but 0 were given
+  --> src/main.peep:8:4
+  |
+8 | fn Box::plain(&self) -> i32 { //~ error[T0006]: `Box` takes 1 type argument, but 0 were given
+  |    ^^^
+
+[T0006]: `Box` takes 1 type argument, but 2 were given
+   --> src/main.peep:12:4
+   |
+12 | fn Box<T, U>::extra(&self) -> i32 { //~ error[T0006]: `Box` takes 1 type argument, but 2 were given
+   |    ^^^
+
+[T0006]: `Square` takes no type arguments
+   --> src/main.peep:16:4
+   |
+16 | fn Square<T>::wrong(&self) -> i32 { //~ error[T0006]: `Square` takes no type arguments
+   |    ^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:21:12
+   |
+20 | fn Box<T>::wide(&self) -> i32 {
+21 |     return self.value; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |            ^^^^^^^^^^
+...
+36 |     let c = Box::<bool>::{ value = true };
+37 |     c.wide(); //~ label: in `Box::wide<bool>`, the copy made here
+   |     -------- in `Box::wide<bool>`, the copy made here
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+21 |     return self.value as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0004]: the arguments of `Box::tag` do not say what its `T` is: write it at the call, `Box::<...>::tag(...)`
+   --> src/main.peep:38:5
+   |
+37 |     c.wide(); //~ label: in `Box::wide<bool>`, the copy made here
+38 |     Box::tag(); //~ error[T0004]: the arguments of `Box::tag` do not say what its `T` is: write it at the call, `Box::<...>::tag(...)`
+   |     ^^^^^^^^^^
+
+[T0001]: mismatched types: expected `&Box<i32>`, found `&Box<bool>`
+   --> src/main.peep:39:17
+   |
+38 |     Box::tag(); //~ error[T0004]: the arguments of `Box::tag` do not say what its `T` is: write it at the call, `Box::<...>::tag(...)`
+39 |     IntBox::get(&c); //~ error[T0001]: mismatched types: expected `&Box<i32>`, found `&Box<bool>`
+   |                 ^^
+
+[T0006]: `Box` takes 1 type argument, but 2 were given
+   --> src/main.peep:40:5
+   |
+39 |     IntBox::get(&c); //~ error[T0001]: mismatched types: expected `&Box<i32>`, found `&Box<bool>`
+40 |     Box::<i32, bool>::tag(); //~ error[T0006]: `Box` takes 1 type argument, but 2 were given
+   |     ^^^^^^^^^^^^^^^^
+
+Compilation failed with 7 error(s)

@@ -1,0 +1,187 @@
+[T0043]: enum declarations are not supported
+  --> src/main.peep:7:6
+  |
+6 | struct Local { x: i32 }
+7 | enum Status { Ready } //~ error[T0043]: enum declarations are not supported
+  |      ^^^^^^
+
+[P0005]: `P` is not a type declared in this module
+   --> src/main.peep:10:4
+   |
+ 9 | // Only the module that declares a type declares its functions.
+10 | fn P::Extra() {} //~ error[P0005]: `P` is not a type declared in this module
+   |    ^
+   |
+   = note: a type's functions are declared in the module of the type
+
+[P0005]: `Limit` is not a type declared in this module
+   --> src/main.peep:12:4
+   |
+11 | //~ note: a type's functions are declared in the module of the type
+12 | fn Limit::f() {} //~ error[P0005]: `Limit` is not a type declared in this module
+   |    ^^^^^
+   |
+   = note: a type's functions are declared in the module of the type
+
+[P0005]: `Missing` is not a type declared in this module
+   --> src/main.peep:13:4
+   |
+12 | fn Limit::f() {} //~ error[P0005]: `Limit` is not a type declared in this module
+13 | fn Missing::f() {} //~ error[P0005]: `Missing` is not a type declared in this module
+   |    ^^^^^^^
+   |
+   = note: a type's functions are declared in the module of the type
+
+[T0003]: `f` is already declared in this type
+   --> src/main.peep:15:11
+   |
+13 | fn Missing::f() {} //~ error[P0005]: `Missing` is not a type declared in this module
+14 | fn Local::f() {}
+   |           - first declared here
+15 | fn Local::f() {} //~ error[T0003]: `f` is already declared in this type
+   |           ^ declared again here
+
+[T0003]: `x` is already declared in this type
+   --> src/main.peep:17:11
+   |
+ 5 | const Limit: i32 = 1;
+ 6 | struct Local { x: i32 }
+   |                - first declared here
+...
+16 | // A field's name is the type's name too, with or without `self`.
+17 | fn Local::x() {} //~ error[T0003]: `x` is already declared in this type
+   |           ^ declared again here
+
+[T0003]: `x` is already declared in this type
+   --> src/main.peep:18:11
+   |
+ 5 | const Limit: i32 = 1;
+ 6 | struct Local { x: i32 }
+   |                - first declared here
+...
+17 | fn Local::x() {} //~ error[T0003]: `x` is already declared in this type
+18 | fn Local::x(&self) {} //~ error[T0003]: `x` is already declared in this type
+   |           ^ declared again here
+
+[P0005]: only a type's function takes `self`: `fn Point::name(&self)`
+   --> src/main.peep:21:10
+   |
+20 | // `self` is the first parameter of a type's function.
+21 | fn plain(&self) {} //~ error[P0005]: only a type's function takes `self`: `fn Point::name(&self)`
+   |          ^^^^^
+
+[P0005]: `self` must be the first parameter
+   --> src/main.peep:22:27
+   |
+21 | fn plain(&self) {} //~ error[P0005]: only a type's function takes `self`: `fn Point::name(&self)`
+22 | fn Local::late(step: i32, &self) {} //~ error[P0005]: `self` must be the first parameter
+   |                           ^^^^^
+
+[P0005]: `Missing` is not a type declared in this module
+   --> src/main.peep:23:4
+   |
+22 | fn Local::late(step: i32, &self) {} //~ error[P0005]: `self` must be the first parameter
+23 | fn Missing::get(&self) -> i32 { //~ error[P0005]: `Missing` is not a type declared in this module
+   |    ^^^^^^^
+   |
+   = note: a type's functions are declared in the module of the type
+
+[T0002]: unknown name `Nw` in type `Point`
+   --> src/main.peep:34:23
+   |
+33 | fn main() {
+34 |     let a = g::Point::Nw(1, 2); //~ error[T0002]: unknown name `Nw` in type `Point`
+   |                       ^^
+   |
+   = help: did you mean `New`?
+   |
+34 |     let a = g::Point::New(1, 2); //~ error[T0002]: unknown name `Nw` in type `Point`
+
+[M0004]: `make` is not exported from `Point`
+   --> src/main.peep:36:23
+   |
+35 |     //~ help: did you mean `New`?
+36 |     let b = g::Point::make(1, 2); //~ error[M0004]: `make` is not exported from `Point`
+   |                       ^^^^
+   |
+   = note: names that start with an upper case letter are exported; others are private
+
+[T0004]: `i32` has no functions
+   --> src/main.peep:37:13
+   |
+36 |     let b = g::Point::make(1, 2); //~ error[M0004]: `make` is not exported from `Point`
+37 |     let c = i32::f(); //~ error[T0004]: `i32` has no functions
+   |             ^^^
+
+[T0004]: `Limit` is not a module or a type
+   --> src/main.peep:38:13
+   |
+37 |     let c = i32::f(); //~ error[T0004]: `i32` has no functions
+38 |     let d = Limit::f(); //~ error[T0004]: `Limit` is not a module or a type
+   |             ^^^^^
+
+[T0002]: unknown name `g` in type `Local`
+   --> src/main.peep:39:20
+   |
+38 |     let d = Limit::f(); //~ error[T0004]: `Limit` is not a module or a type
+39 |     let e = Local::g(); //~ error[T0002]: unknown name `g` in type `Local`
+   |                    ^
+
+[T0002]: unknown name `Ready` in type `Status`
+   --> src/main.peep:41:21
+   |
+40 |     // An enum's variants are not supported, so `Ready` names no function.
+41 |     let f = Status::Ready; //~ error[T0002]: unknown name `Ready` in type `Status`
+   |                     ^^^^^
+
+[T0001]: mismatched types: expected `&Local`, found `Local`
+   --> src/main.peep:44:24
+   |
+43 |     let local = Local::{ x = 1 };
+44 |     let g = Local::get(local); //~ error[T0001]: mismatched types: expected `&Local`, found `Local`
+   |                        ^^^^^
+
+[T0004]: `f` takes no `self`: call it as `Local::f(...)`
+   --> src/main.peep:46:13
+   |
+45 |     // A dot calls a function of the value's type that takes `self`.
+46 |     let h = local.f(); //~ error[T0004]: `f` takes no `self`: call it as `Local::f(...)`
+   |             ^^^^^^^
+
+[M0004]: `make` is not exported from `Point`
+   --> src/main.peep:47:33
+   |
+46 |     let h = local.f(); //~ error[T0004]: `f` takes no `self`: call it as `Local::f(...)`
+47 |     let i = g::Point::New(1, 2).make(1, 2); //~ error[M0004]: `make` is not exported from `Point`
+   |                                 ^^^^
+   |
+   = note: names that start with an upper case letter are exported; others are private
+
+[T0004]: `i32` has no functions
+   --> src/main.peep:49:18
+   |
+48 |     let five = 5;
+49 |     let j = five.get(); //~ error[T0004]: `i32` has no functions
+   |                  ^^^
+
+[T0006]: `local.get` takes 0 arguments, but 1 was given
+   --> src/main.peep:50:13
+   |
+49 |     let j = five.get(); //~ error[T0004]: `i32` has no functions
+50 |     let k = local.get(1); //~ error[T0006]: `local.get` takes 0 arguments, but 1 was given
+   |             ^^^^^^^^^^^^
+
+[T0007]: cannot mutably borrow immutable `local`
+   --> src/main.peep:51:5
+   |
+42 |     // `&self` takes a reference; the call does not borrow by itself.
+43 |     let local = Local::{ x = 1 };
+   |         ----- declared without `mut` here
+...
+50 |     let k = local.get(1); //~ error[T0006]: `local.get` takes 0 arguments, but 1 was given
+51 |     local.set(2); //~ error[T0007]: cannot mutably borrow immutable `local`
+   |     ^^^^^
+   |
+   = help: write `let mut local`
+
+Compilation failed with 22 error(s)

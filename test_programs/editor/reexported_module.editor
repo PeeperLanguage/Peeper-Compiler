@@ -1,0 +1,8 @@
+== main.peep:5:29 hover
+```peeper
+import "reexported_module:leaf" as Shared
+```
+== main.peep:5:29 definition
+src/leaf.peep:1:1
+== main.peep:5:29 completion
+Shared Module import "reexported_module:leaf" as Shared

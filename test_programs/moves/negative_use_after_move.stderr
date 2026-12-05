@@ -1,0 +1,75 @@
+[T0034]: `p` is used after it was moved
+   --> src/main.peep:17:13
+   |
+15 |     let p = Point::{ x = 1, y = 2 };
+16 |     let q = p; //~ label: `p` is moved here
+   |             - `p` is moved here
+17 |     let n = p.x; //~ error[T0034]: `p` is used after it was moved
+   |             ^^^ `p` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `p` again before this use, or stop moving it
+
+[T0034]: `a` is used after it was moved
+   --> src/main.peep:24:10
+   |
+21 |     if n > 0 {
+22 |         take(a);
+   |              - `a` is moved here
+23 |     }
+24 |     take(a); //~ error[T0034]: `a` is used after it was moved
+   |          ^ `a` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `a` again before this use, or stop moving it
+
+[T0034]: cannot set a field of `b` after `b` was moved
+   --> src/main.peep:28:5
+   |
+26 |     let mut b = Point::{ x = 1, y = 2 };
+27 |     let line = Line::{ start = b, end = q };
+   |                                - `b` is moved here
+28 |     b.x = 3; //~ error[T0034]: cannot set a field of `b` after `b` was moved
+   |     ^^^^^^^^ `b` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `b` again before this use, or stop moving it
+
+[T0034]: `c` is used after it was moved
+   --> src/main.peep:32:13
+   |
+30 |     let c = Point::{ x = 1, y = 2 };
+31 |     take(c);
+   |          - `c` is moved here
+32 |     let m = c.y; //~ error[T0034]: `c` is used after it was moved
+   |             ^^^ `c` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `c` again before this use, or stop moving it
+
+[T0034]: `d` is used after it was moved
+   --> src/main.peep:37:33
+   |
+36 |     let mut d = Point::{ x = 1, y = 2 };
+37 |     let both = [2]Point{d, poke(&mut d)}; //~ error[T0034]: `d` is used after it was moved
+   |                         -       ^^^^^^ `d` is used here
+   |                         |
+   |                         - `d` is moved here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `d` again before this use, or stop moving it
+
+[T0034]: `e` is used after it was moved
+   --> src/main.peep:40:13
+   |
+39 |     let mut grid = [1]Point{Point::{ x = 0, y = 0 }};
+40 |     grid[at(&mut e)] = e; //~ error[T0034]: `e` is used after it was moved
+   |             ^^^^^^     - `e` is moved here
+   |             |
+   |             ^^^^^^ `e` is used here
+   |
+   = note: it was moved in an earlier pass of the loop
+   = note: a value moves when used by value, unless its type copies
+   = help: set `e` again before this use, or stop moving it
+
+Compilation failed with 6 error(s)

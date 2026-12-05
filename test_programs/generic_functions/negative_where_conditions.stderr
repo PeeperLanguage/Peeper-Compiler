@@ -1,0 +1,204 @@
+[T0001]: `Circle` does not implement `Shape`: its `area` is `fn(&Circle) -> f64`, but `Shape` needs `fn(&Circle) -> i32`
+    --> src/main.peep:68:5
+    |
+ 67 | where
+ 68 |     T: Shape //~ error[T0001]: `Circle` does not implement `Shape`: its `area` is `fn(&Circle) -> f64`, but `Shape` needs `fn(&Circle) -> i32`
+    |     ^^^^^^^^
+...
+162 |     Area(&5); //~ error[T0004]: `T: Shape` is false for `Area<i32>`
+163 |     Area(&Circle::{ radius = 1 }); //~ label: in `Area<Circle>`, the copy made here
+    |     ----------------------------- in `Area<Circle>`, the copy made here
+
+[T0004]: `Nothing: Positive` is false
+   --> src/main.peep:81:5
+   |
+80 | where
+81 |     Nothing: Positive //~ error[T0004]: `Nothing: Positive` is false
+   |     ^^^^^^^^^^^^^^^^^
+
+[T0002]: unknown name `Missing`
+   --> src/main.peep:90:8
+   |
+89 | where
+90 |     T: Missing //~ error[T0002]: unknown name `Missing`
+   |        ^^^^^^^
+
+[T0001]: `Count` gives `i32`, but a constraint needs `bool`
+   --> src/main.peep:95:8
+   |
+94 | where
+95 |     T: Count //~ error[T0001]: `Count` gives `i32`, but a constraint needs `bool`
+   |        ^^^^^
+
+[T0004]: `Point` is not an interface or a function
+    --> src/main.peep:100:8
+    |
+ 99 | where
+100 |     T: Point //~ error[T0004]: `Point` is not an interface or a function
+    |        ^^^^^
+
+[T0004]: `Limit` is not an interface or a function
+    --> src/main.peep:105:8
+    |
+104 | where
+105 |     T: Limit //~ error[T0004]: `Limit` is not an interface or a function
+    |        ^^^^^
+
+[T0006]: `Shape` is an interface, which takes no arguments
+    --> src/main.peep:110:5
+    |
+109 | where
+110 |     T: Shape(1) //~ error[T0006]: `Shape` is an interface, which takes no arguments
+    |     ^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+    --> src/main.peep:115:5
+    |
+113 | fn Value(value: i32)
+    |          ----- `value` gets its value only when the program runs
+114 | where
+115 |     value: Positive //~ error[T0004]: the value of a constant must be known at compile time
+    |     ^^^^^
+
+[T0021]: `N` is a value, not a type
+    --> src/main.peep:120:5
+    |
+119 | where
+120 |     N: Shape //~ error[T0021]: `N` is a value, not a type
+    |     ^
+
+[T0004]: `Nothing: Positive` is false
+    --> src/main.peep:127:9
+    |
+126 |     where
+127 |         Nothing: Positive, //~ error[T0004]: `Nothing: Positive` is false
+    |         ^^^^^^^^^^^^^^^^^
+
+[T0004]: `Nothing: Positive` is false
+    --> src/main.peep:134:5
+    |
+133 | where
+134 |     Nothing: Positive; //~ error[T0004]: `Nothing: Positive` is false
+    |     ^^^^^^^^^^^^^^^^^
+
+[T0004]: `is_signed` takes an integer type, found `f64`
+    --> src/main.peep:139:5
+    |
+138 | where
+139 |     T: is_signed //~ error[T0004]: `is_signed` takes an integer type, found `f64`
+    |     ^^^^^^^^^^^^
+...
+170 |     Twice(true); //~ label: in `Twice<bool>`, the copy made here
+171 |     Negate(2.5); //~ label: in `Negate<f64>`, the copy made here
+    |     ----------- in `Negate<f64>`, the copy made here
+
+[T0013]: `Loop` depends on itself
+    --> src/main.peep:149:4
+    |
+145 | fn CallsBack(const T: type) -> bool {
+146 |     return Loop(1) == 1;
+    |            ------- `CallsBack` uses `Loop`, closing the cycle
+...
+149 | fn Loop<T>(value: T) -> T //~ error[T0013]: `Loop` depends on itself
+    |    ^^^^ `Loop` is defined here
+150 | where
+151 |     T: CallsBack
+    |     ------------ `Loop` uses `CallsBack`
+...
+156 | fn main() {
+157 |     Loop(1);
+    |     ------- in `Loop<i32>`, the copy made here
+
+[T0004]: `T: Number` is false for `Max<bool>`
+    --> src/main.peep:158:5
+    |
+ 39 | where
+ 40 |     T: Number
+    |     ---------
+...
+157 |     Loop(1);
+158 |     Max(true, false); //~ error[T0004]: `T: Number` is false for `Max<bool>`
+    |     ^^^^^^^^^^^^^^^^
+
+[T0004]: `T: is_int` is false for `Whole<Point>`
+    --> src/main.peep:159:5
+    |
+ 46 | where
+ 47 |     T: is_int
+    |     ---------
+...
+158 |     Max(true, false); //~ error[T0004]: `T: Number` is false for `Max<bool>`
+159 |     Whole(Point::{ x = 1 }); //~ error[T0004]: `T: is_int` is false for `Whole<Point>`
+    |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: `T: Sized(8)` is false for `Eight<i32>`
+    --> src/main.peep:160:5
+    |
+ 53 | where
+ 54 |     T: Sized(8)
+    |     -----------
+...
+159 |     Whole(Point::{ x = 1 }); //~ error[T0004]: `T: is_int` is false for `Whole<Point>`
+160 |     Eight(1); //~ error[T0004]: `T: Sized(8)` is false for `Eight<i32>`
+    |     ^^^^^^^^
+
+[T0004]: `N: Positive` is false for `Times<i32, 0>`
+    --> src/main.peep:161:5
+    |
+ 60 | where
+ 61 |     N: Positive
+    |     -----------
+...
+160 |     Eight(1); //~ error[T0004]: `T: Sized(8)` is false for `Eight<i32>`
+161 |     Times(0, 5); //~ error[T0004]: `N: Positive` is false for `Times<i32, 0>`
+    |     ^^^^^^^^^^^
+
+[T0004]: `T: Shape` is false for `Area<i32>`
+    --> src/main.peep:162:5
+    |
+ 67 | where
+ 68 |     T: Shape //~ error[T0001]: `Circle` does not implement `Shape`: its `area` is `fn(&Circle) -> f64`, but `Shape` needs `fn(&Circle) -> i32`
+    |     --------
+...
+161 |     Times(0, 5); //~ error[T0004]: `N: Positive` is false for `Times<i32, 0>`
+162 |     Area(&5); //~ error[T0004]: `T: Shape` is false for `Area<i32>`
+    |     ^^^^^^^^
+
+[T0004]: `T: Number` is false for `Max<bool>`
+    --> src/main.peep:166:5
+    |
+ 39 | where
+ 40 |     T: Number
+    |     ---------
+...
+165 |     // The same types again are refused again.
+166 |     Max(false, true); //~ error[T0004]: `T: Number` is false for `Max<bool>`
+    |     ^^^^^^^^^^^^^^^^
+
+[T0004]: `T: Number` is false for `Max<bool>`
+    --> src/main.peep:168:5
+    |
+ 39 | where
+ 40 |     T: Number
+    |     ---------
+...
+167 |     // Types written at the call are asked about too.
+168 |     Max::<bool>(true, false); //~ error[T0004]: `T: Number` is false for `Max<bool>`
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: `T: Number` is false for `Max<bool>`
+    --> src/main.peep:176:12
+    |
+ 39 | where
+ 40 |     T: Number
+    |     ---------
+...
+169 |     NotBool(1);
+170 |     Twice(true); //~ label: in `Twice<bool>`, the copy made here
+    |     ----------- in `Twice<bool>`, the copy made here
+...
+175 | fn Twice<T>(value: T) -> T {
+176 |     return Max(value, value); //~ error[T0004]: `T: Number` is false for `Max<bool>`
+    |            ^^^^^^^^^^^^^^^^^
+
+Compilation failed with 21 error(s)

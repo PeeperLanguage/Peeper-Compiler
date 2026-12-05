@@ -1,0 +1,219 @@
+[T0037]: `x` is changed while a reference to it is still in use
+   --> src/main.peep:37:5
+   |
+35 |     let mut x = 1;
+36 |     let r = &x; //~ label: reference made here
+   |             -- reference made here
+37 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+38 |     return read(r); //~ label: reference used later here
+   |                 - reference used later here
+
+[T0037]: `p` is moved while a reference to it is still in use
+   --> src/main.peep:44:17
+   |
+42 |     let p = Pair::{ left = 1, right = 2 };
+43 |     let r = &p;
+   |             -- reference made here
+44 |     let moved = p; //~ error[T0037]: `p` is moved while a reference to it is still in use
+   |                 ^ moved here
+45 |     return r.left;
+   |            ------ reference used later here
+
+[T0037]: `x` is borrowed as `&mut` while a reference to it is still in use
+   --> src/main.peep:51:13
+   |
+49 |     let mut x = 1;
+50 |     let r = &x;
+   |             -- reference made here
+51 |     let m = &mut x; //~ error[T0037]: `x` is borrowed as `&mut` while a reference to it is still in use
+   |             ^^^^^^ borrowed as `&mut` here
+52 |     return read(r);
+   |                 - reference used later here
+
+[T0037]: `x` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:58:16
+   |
+56 |     let mut x = 1;
+57 |     let m = &mut x;
+   |             ------ reference made here
+58 |     let copy = x; //~ error[T0037]: `x` is read while a `&mut` reference to it is still in use
+   |                ^ read here
+59 |     m.* = 2;
+   |     -------- reference used later here
+
+[T0037]: `x` is changed while a `&mut` reference to it is still in use
+   --> src/main.peep:66:5
+   |
+64 |     let mut x = 1;
+65 |     let m = &mut x;
+   |             ------ reference made here
+66 |     x = 2; //~ error[T0037]: `x` is changed while a `&mut` reference to it is still in use
+   |     ^^^^^^ changed here
+67 |     m.* = 3;
+   |     -------- reference used later here
+
+[T0037]: `x` is borrowed while a `&mut` reference to it is still in use
+   --> src/main.peep:73:13
+   |
+71 |     let mut x = 1;
+72 |     let m = &mut x;
+   |             ------ reference made here
+73 |     let r = &x; //~ error[T0037]: `x` is borrowed while a `&mut` reference to it is still in use
+   |             ^^ borrowed here
+74 |     m.* = 2;
+   |     -------- reference used later here
+
+[T0037]: `pair` is changed while a `&mut` reference to it is still in use
+   --> src/main.peep:82:5
+   |
+80 |     let mut pair = Pair::{ left = 1, right = 2 };
+81 |     let left = &mut pair.left;
+   |                -------------- reference made here
+82 |     pair.left = 3; //~ error[T0037]: `pair` is changed while a `&mut` reference to it is still in use
+   |     ^^^^^^^^^^^^^^ changed here
+83 |     left.* = 4;
+   |     ----------- reference used later here
+
+[T0037]: `x` is changed while a reference to it is still in use
+   --> src/main.peep:94:5
+   |
+91 |     if flag {
+92 |         r = &x;
+   |             -- reference made here
+93 |     }
+94 |     x = 3; //~ error[T0037]: `x` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+95 |     return read(r);
+   |                 - reference used later here
+
+[T0037]: `x` is changed while a `&mut` reference to it is still in use
+    --> src/main.peep:103:5
+    |
+100 |     let mut x = 1;
+101 |     let r = &mut x;
+    |             ------ reference made here
+102 |     let s = &mut r.*;
+103 |     x = 2; //~ error[T0037]: `x` is changed while a `&mut` reference to it is still in use
+    |     ^^^^^^ changed here
+104 |     s.* = 3;
+    |     -------- reference used later here
+
+[T0037]: `x` is gone while a reference to it is still in use
+    --> src/main.peep:113:5
+    |
+111 |         let x = 1;
+112 |         r = &x;
+    |             -- reference made here
+113 |     } //~ error[T0037]: `x` is gone while a reference to it is still in use
+    |     ^ gone here
+114 |     //~ label: gone here
+115 |     return read(r);
+    |                 - reference used later here
+
+[T0037]: `x` is borrowed as `&mut` while a reference to it is still in use
+    --> src/main.peep:121:10
+    |
+120 |     let mut x = 1;
+121 |     both(&mut x, &x); //~ error[T0037]: `x` is borrowed as `&mut` while a reference to it is still in use
+    |          ^^^^^^  -- reference made here
+    |          |
+    |          ^^^^^^ borrowed as `&mut` here
+    |
+    = note: a `&mut` argument takes hold when the call starts
+
+[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
+    --> src/main.peep:127:11
+    |
+126 |     let mut x = 1;
+127 |     twice(&mut x, &mut x); //~ error[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
+    |           ^^^^^^  ------ reference made here
+    |           |
+    |           ^^^^^^ borrowed as `&mut` here
+    |
+    = note: a `&mut` argument takes hold when the call starts
+
+[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
+    --> src/main.peep:133:23
+    |
+132 |     let mut x = 1;
+    |          ------ reference made here
+    |          |
+    |          ------       ^^^^^^ borrowed as `&mut` here
+133 |     take(&mut x, bump(&mut x) > 0); //~ error[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
+    |     ------------------------------ reference used later here
+    |
+    = note: a `&mut` argument takes hold when the call starts
+
+[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
+    --> src/main.peep:144:9
+    |
+143 |     many(
+144 |         &mut x, &mut x, &mut x, &mut x, &mut x, //~ error[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
+    |         ^^^^^^  ------ reference made here
+    |         |
+    |         ^^^^^^ borrowed as `&mut` here
+    |
+    = note: a `&mut` argument takes hold when the call starts
+
+[T0037]: `x` is borrowed as `&mut` while a reference to it is still in use
+    --> src/main.peep:160:10
+    |
+158 |     let mut x = 1;
+159 |     let r = &x;
+    |             -- reference made here
+160 |     take(&mut x, true); //~ error[T0037]: `x` is borrowed as `&mut` while a reference to it is still in use
+    |          ^^^^^^ borrowed as `&mut` here
+161 |     return read(r);
+    |                 - reference used later here
+    |
+    = note: a `&mut` argument takes hold when the call starts
+
+[T0037]: `p` is moved while a `&mut` reference to it is still in use
+    --> src/main.peep:167:21
+    |
+166 |     let mut p = Pair::{ left = 1, right = 2 };
+    |             ------ reference made here
+    |             |
+    |             ------  ^ moved here
+167 |     consume(&mut p, p); //~ error[T0037]: `p` is moved while a `&mut` reference to it is still in use
+    |     ------------------ reference used later here
+
+[T0037]: `m` is changed while a reference to it is still in use
+    --> src/main.peep:176:5
+    |
+174 |     let m = &mut x;
+175 |     let r: &i32 = m;
+    |                   - reference made here
+176 |     m.* = 2; //~ error[T0037]: `m` is changed while a reference to it is still in use
+    |     ^^^^^^^^ changed here
+177 |     return read(r);
+    |                 - reference used later here
+
+[T0037]: `a` is changed while a `&mut` reference to it is still in use
+    --> src/main.peep:187:5
+    |
+183 |     let mut b = 2;
+184 |     let mut r = &mut a;
+    |                 ------ reference made here
+...
+186 |     r = &mut b;
+187 |     a = 5; //~ error[T0037]: `a` is changed while a `&mut` reference to it is still in use
+    |     ^^^^^^ changed here
+188 |     s.* = 3;
+    |     -------- reference used later here
+
+[T0037]: `r` is changed while a `&mut` reference to it is still in use
+    --> src/main.peep:202:5
+    |
+197 |     let mut r = &mut a;
+198 |     let s = &mut r.*;
+    |             -------- reference made here
+...
+201 |     }
+202 |     r.* = 4; //~ error[T0037]: `r` is changed while a `&mut` reference to it is still in use
+    |     ^^^^^^^^ changed here
+203 |     s.* = 3;
+    |     -------- reference used later here
+
+Compilation failed with 19 error(s)

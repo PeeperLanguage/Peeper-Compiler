@@ -1,0 +1,10 @@
+// Hover on a constant named in a bad bound shows its value.
+const Answer = Twice(21);
+fn Twice(n: i32) -> i32 {
+    return n * 2;
+}
+fn Keep(n: i32)
+where
+    n: Answer //~ error[T0004]: `Answer` is not an interface or a function
+    // ^ hover
+{}

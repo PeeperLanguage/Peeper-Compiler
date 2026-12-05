@@ -1,0 +1,150 @@
+[T0013]: `Grow` holds itself
+   --> src/main.peep:11:8
+   |
+10 | // reported once, at the struct.
+11 | struct Grow<T> { //~ error[T0013]: `Grow` holds itself
+   |        ^^^^ `Grow` is defined here
+12 |     inner: Grow<Box<T>>,
+   |            ------------ `Grow` holds `Grow`, closing the cycle
+
+[T0013]: `Two` holds itself
+   --> src/main.peep:17:8
+   |
+ 1 | struct Box<T> {
+ 2 |     value: T,
+   |            - `Box` holds `Two`, closing the cycle
+...
+16 | // one report, as for any struct.
+17 | struct Two<T> { //~ error[T0013]: `Two` holds itself
+   |        ^^^ `Two` is defined here
+18 | //~ error[T0013]: `Two` holds itself
+19 |     first: Box<Two<[2]T>>,
+   |            -------------- `Two` holds `Box`
+
+[T0013]: `Two` holds itself
+   --> src/main.peep:17:8
+   |
+ 1 | struct Box<T> {
+ 2 |     value: T,
+   |            - `Box` holds `Two`, closing the cycle
+...
+16 | // one report, as for any struct.
+17 | struct Two<T> { //~ error[T0013]: `Two` holds itself
+   |        ^^^ `Two` is defined here
+...
+19 |     first: Box<Two<[2]T>>,
+20 |     second: Box<Two<[3]T>>,
+   |             -------------- `Two` holds `Box`
+
+[T0013]: `Holds` holds itself
+   --> src/main.peep:23:8
+   |
+23 | struct Holds<T> { //~ error[T0013]: `Holds` holds itself
+   |        ^^^^^ `Holds` is defined here
+24 |     again: Holds<T>,
+   |            -------- `Holds` holds `Holds`, closing the cycle
+
+[T0002]: unknown type `Missing`
+   --> src/main.peep:30:12
+   |
+29 |     value: T,
+30 |     other: Missing, //~ error[T0002]: unknown type `Missing`
+   |            ^^^^^^^
+
+[T0006]: `Box` takes 1 type argument, but 0 were given
+   --> src/main.peep:33:4
+   |
+33 | fn Box::Get(&self) -> T { //~ error[T0006]: `Box` takes 1 type argument, but 0 were given
+   |    ^^^
+
+[T0006]: `Box` takes 1 type argument, but 0 were given
+   --> src/main.peep:37:12
+   |
+37 | fn Bare(b: Box) {} //~ error[T0006]: `Box` takes 1 type argument, but 0 were given
+   |            ^^^
+
+[T0006]: `Box` takes 1 type argument, but 2 were given
+   --> src/main.peep:39:15
+   |
+39 | fn TooMany(b: Box<i32, f64>) {} //~ error[T0006]: `Box` takes 1 type argument, but 2 were given
+   |               ^^^^^^^^^^^^^
+
+[T0006]: `Plain` takes no type arguments
+   --> src/main.peep:41:18
+   |
+41 | fn NotGeneric(p: Plain<i32>) {} //~ error[T0006]: `Plain` takes no type arguments
+   |                  ^^^^^^^^^^
+
+[T0043]: `for` over values other than ranges, arrays and slices are not supported
+   --> src/main.peep:57:17
+   |
+56 |     let mut sum = 0;
+57 |     for item in items { //~ error[T0043]: `for` over values other than ranges, arrays and slices are not supported
+   |                 ^^^^^
+...
+76 | fn main() {
+77 |     Sum(Plain::{ x = 1 }); //~ label: in `Sum<Plain>`, the copy made here
+   |     --------------------- in `Sum<Plain>`, the copy made here
+
+[P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
+   --> src/main.peep:64:19
+   |
+63 | fn Make<T>() -> T {
+64 |     let made: T = .{ x = 7 }; //~ error[P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
+   |                   ^^^^^^^^^^
+...
+77 |     Sum(Plain::{ x = 1 }); //~ label: in `Sum<Plain>`, the copy made here
+78 |     Make::<i32>(); //~ label: in `Make<i32>`, the copy made here
+   |     ------------- in `Make<i32>`, the copy made here
+
+[T0004]: `bool` cannot be indexed
+   --> src/main.peep:69:12
+   |
+68 | fn First<T>(items: T) -> i32 {
+69 |     return items[0]; //~ error[T0004]: `bool` cannot be indexed
+   |            ^^^^^
+...
+78 |     Make::<i32>(); //~ label: in `Make<i32>`, the copy made here
+79 |     First(true); //~ label: in `First<bool>`, the copy made here
+   |     ----------- in `First<bool>`, the copy made here
+
+[T0004]: slice `5..2` starts after it ends
+   --> src/main.peep:73:23
+   |
+72 | fn Backward<T>(items: &T) {
+73 |     let part = &items[5..2]; //~ error[T0004]: slice `5..2` starts after it ends
+   |                       ^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:80:34
+   |
+79 |     First(true); //~ label: in `First<bool>`, the copy made here
+80 |     let b: Box<i32> = .{ value = true }; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                                  ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+80 |     let b: Box<i32> = .{ value = true as i32 }; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0029]: missing field `value` in `Box<i32>`
+   --> src/main.peep:81:23
+   |
+80 |     let b: Box<i32> = .{ value = true }; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+81 |     let e: Box<i32> = .{}; //~ error[T0029]: missing field `value` in `Box<i32>`
+   |                       ^^^
+
+[T0002]: unknown type `Unknown`
+   --> src/main.peep:83:16
+   |
+82 |     // The literal inside reports nothing more.
+83 |     let u: Box<Unknown> = .{ value = .{ x = 1 } }; //~ error[T0002]: unknown type `Unknown`
+   |                ^^^^^^^
+
+[T0004]: the arguments of `Take` do not say what its `T` is
+   --> src/main.peep:85:13
+   |
+84 |     let p: Plain = .{ x = 1 };
+85 |     let t = Take(p); //~ error[T0004]: the arguments of `Take` do not say what its `T` is
+   |             ^^^^^^^
+
+Compilation failed with 17 error(s)

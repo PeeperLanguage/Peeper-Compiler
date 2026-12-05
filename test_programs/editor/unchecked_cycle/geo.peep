@@ -1,0 +1,2 @@
+import "unchecked_cycle:main"; //~ error[M0002]: modules import each other in a cycle
+const B = 1;

@@ -1,0 +1,35 @@
+[T0013]: `Node` holds itself
+  --> src/main.peep:3:8
+  |
+2 | // through an alias, would have no finite size.
+3 | struct Node { //~ error[T0013]: `Node` holds itself
+  |        ^^^^ `Node` is defined here
+4 |     value: i32,
+5 |     next: Node, //~ label: `Node` holds `Node`, closing the cycle
+  |           ---- `Node` holds `Node`, closing the cycle
+
+[T0013]: `Left` holds itself
+   --> src/main.peep:8:8
+   |
+ 8 | struct Left { //~ error[T0013]: `Left` holds itself
+   |        ^^^^ `Left` is defined here
+ 9 |     right: Right, //~ label: `Left` holds `Right`
+   |            ----- `Left` holds `Right`
+...
+12 | struct Right {
+13 |     left: Left, //~ label: `Right` holds `Left`, closing the cycle
+   |           ---- `Right` holds `Left`, closing the cycle
+
+[T0013]: `Link` holds itself
+   --> src/main.peep:16:6
+   |
+16 | type Link = Chain; //~ error[T0013]: `Link` holds itself
+   |      ^^^^   ----- `Link` is an alias of `Chain`
+   |      |
+   |      ^^^^ `Link` is defined here
+...
+19 | struct Chain {
+20 |     next: Link, //~ label: `Chain` holds `Link`, closing the cycle
+   |           ---- `Chain` holds `Link`, closing the cycle
+
+Compilation failed with 3 error(s)

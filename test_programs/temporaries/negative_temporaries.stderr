@@ -1,0 +1,119 @@
+[T0036]: returns a reference into a temporary value, which is gone once the function returns
+   --> src/main.peep:33:5
+   |
+32 | fn returned(a: &i32) -> &[3]i32 in a {
+33 |     return &make(); //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^
+
+[T0035]: cannot move an element out of its array
+   --> src/main.peep:37:13
+   |
+36 | fn moved() {
+37 |     let p = points()[0]; //~ error[T0035]: cannot move an element out of its array
+   |             ^^^^^^^^^^^ this value's type moves
+   |
+   = help: move the whole array, or read only parts that copy
+
+[T0018]: cannot mutably borrow constant `LIMIT`
+   --> src/main.peep:45:10
+   |
+44 | fn constant() {
+45 |     bump(&mut LIMIT); //~ error[T0018]: cannot mutably borrow constant `LIMIT`
+   |          ^^^^^^^^^^
+
+[T0037]: a temporary value is gone while a reference to it is still in use
+   --> src/main.peep:54:5
+   |
+51 |     {
+52 |         let kept = &num();
+   |                    ------ reference made here
+53 |         r = kept;
+54 |     } //~ error[T0037]: a temporary value is gone while a reference to it is still in use
+   |     ^ gone here
+55 |     //~ help: a temporary lasts until its statement ends, or as long as the variable a `let` or `=` gives it to
+56 |     println(r.*);
+   |             --- reference used later here
+   |
+   = help: a temporary lasts until its statement ends, or as long as the variable a `let` or `=` gives it to
+
+[T0037]: a temporary value is gone while a reference to it is still in use
+   --> src/main.peep:65:5
+   |
+62 |     let mut r = &x;
+63 |     for v in view(&make()) { //~ label: reference made here
+   |                   ------- reference made here
+64 |         r = v;
+65 |     } //~ error[T0037]: a temporary value is gone while a reference to it is still in use
+   |     ^ gone here
+66 |     println(r.*);
+   |             --- reference used later here
+   |
+   = help: a temporary lasts until its statement ends, or as long as the variable a `let` or `=` gives it to
+
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:70:19
+   |
+69 | fn too_big() {
+70 |     let r: &u8 = &300; //~ error[L0003]: literal `300` does not fit `u8`
+   |                   ^^^
+
+[T0007]: cannot assign to a temporary value
+   --> src/main.peep:74:5
+   |
+73 | fn written() {
+74 |     make()[0] = 5; //~ error[T0007]: cannot assign to a temporary value
+   |     ^^^^^^^^^
+
+[T0004]: cannot take address of a temporary value
+   --> src/main.peep:75:13
+   |
+74 |     make()[0] = 5; //~ error[T0007]: cannot assign to a temporary value
+75 |     let p = @make()[0]; //~ error[T0004]: cannot take address of a temporary value
+   |             ^^^^^^^^^^
+
+[T0007]: cannot assign to `id(&x).*` through shared reference `id(&x)`
+   --> src/main.peep:80:5
+   |
+79 |     let x = 1;
+80 |     id(&x).* = 7; //~ error[T0007]: cannot assign to `id(&x).*` through shared reference `id(&x)`
+   |     ^^^^^^^^
+   |
+   = help: make `id(&x)` a `&mut` reference
+
+[T0007]: cannot mutably borrow `id(&x).*` through shared reference `id(&x)`
+   --> src/main.peep:82:18
+   |
+81 |     //~ help: make `id(&x)` a `&mut` reference
+82 |     let m = &mut id(&x).*; //~ error[T0007]: cannot mutably borrow `id(&x).*` through shared reference `id(&x)`
+   |                  ^^^^^^^^
+   |
+   = help: make `id(&x)` a `&mut` reference
+
+[T0007]: cannot take the address of `id(&x).*` through shared reference `id(&x)`
+   --> src/main.peep:83:14
+   |
+82 |     let m = &mut id(&x).*; //~ error[T0007]: cannot mutably borrow `id(&x).*` through shared reference `id(&x)`
+83 |     let p = @id(&x).*; //~ error[T0007]: cannot take the address of `id(&x).*` through shared reference `id(&x)`
+   |              ^^^^^^^^
+   |
+   = help: make `id(&x)` a `&mut` reference
+
+[T0007]: cannot assign to `view(&a)[0]` through shared slice `view(&a)`
+   --> src/main.peep:85:5
+   |
+84 |     let a = [3]i32{1, 2, 3};
+85 |     view(&a)[0] = 1; //~ error[T0007]: cannot assign to `view(&a)[0]` through shared slice `view(&a)`
+   |     ^^^^^^^^^^^
+   |
+   = help: make `view(&a)` a `&mut []` slice
+
+[T0007]: cannot mutably borrow the elements of shared slice `view(&a)`
+   --> src/main.peep:86:18
+   |
+85 |     view(&a)[0] = 1; //~ error[T0007]: cannot assign to `view(&a)[0]` through shared slice `view(&a)`
+86 |     let s = &mut view(&a)[0..1]; //~ error[T0007]: cannot mutably borrow the elements of shared slice `view(&a)`
+   |                  ^^^^^^^^
+   |
+   = help: make `view(&a)` a `&mut []` slice
+
+Compilation failed with 13 error(s)

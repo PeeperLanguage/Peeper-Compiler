@@ -1,0 +1,18 @@
+[M0002]: modules import each other in a cycle
+  --> src/geo.peep:1:1
+  |
+1 | import "negative_import_cycle:shapes"; //~ error[M0002]: modules import each other in a cycle
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `negative_import_cycle:geo` imports `negative_import_cycle:shapes`
+
+  --> src/main.peep:3:1
+  |
+2 | // each import of the ring.
+3 | import "negative_import_cycle:geo"; //~ label: `negative_import_cycle:main` imports `negative_import_cycle:geo`, closing the cycle
+  | ----------------------------------- `negative_import_cycle:main` imports `negative_import_cycle:geo`, closing the cycle
+
+  --> src/shapes.peep:1:1
+  |
+1 | import "negative_import_cycle:main"; //~ label: `negative_import_cycle:shapes` imports `negative_import_cycle:main`
+  | ------------------------------------ `negative_import_cycle:shapes` imports `negative_import_cycle:main`
+
+Compilation failed with 1 error(s)

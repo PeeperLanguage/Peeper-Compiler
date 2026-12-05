@@ -1,0 +1,64 @@
+[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+  --> src/main.peep:4:15
+  |
+3 | #[extern("puts")]
+4 | fn puts(text: &str) -> i32; //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+  |               ^^^^
+
+[T0004]: operator `==` cannot be applied to `&str`
+  --> src/main.peep:8:16
+  |
+7 |     let s = "ab";
+8 |     let same = s == "ab"; //~ error[T0004]: operator `==` cannot be applied to `&str`
+  |                ^^^^^^^^^
+
+[T0004]: `&str` cannot be indexed
+  --> src/main.peep:9:17
+  |
+8 |     let same = s == "ab"; //~ error[T0004]: operator `==` cannot be applied to `&str`
+9 |     let first = s[0]; //~ error[T0004]: `&str` cannot be indexed
+  |                 ^
+
+[T0004]: operator `+` cannot be applied to `&str`
+   --> src/main.peep:10:18
+   |
+ 9 |     let first = s[0]; //~ error[T0004]: `&str` cannot be indexed
+10 |     let joined = s + s; //~ error[T0004]: operator `+` cannot be applied to `&str`
+   |                  ^^^^^
+
+[T0010]: `&str` has no field `size`
+   --> src/main.peep:11:18
+   |
+10 |     let joined = s + s; //~ error[T0004]: operator `+` cannot be applied to `&str`
+11 |     let size = s.size; //~ error[T0010]: `&str` has no field `size`
+   |                  ^^^^
+
+[T0001]: mismatched types: expected `&cstr`, found `&str`
+   --> src/main.peep:12:25
+   |
+11 |     let size = s.size; //~ error[T0010]: `&str` has no field `size`
+12 |     let c_text: &cstr = "x"; //~ error[T0001]: mismatched types: expected `&cstr`, found `&str`
+   |                         ^^^
+
+[T0001]: mismatched types: expected `&str`, found `&cstr`
+   --> src/main.peep:13:24
+   |
+12 |     let c_text: &cstr = "x"; //~ error[T0001]: mismatched types: expected `&cstr`, found `&str`
+13 |     let viewed: &str = c"x"; //~ error[T0001]: mismatched types: expected `&str`, found `&cstr`
+   |                        ^^^^
+
+[T0001]: mismatched types: expected `&[]u8`, found `&str`
+   --> src/main.peep:14:24
+   |
+13 |     let viewed: &str = c"x"; //~ error[T0001]: mismatched types: expected `&str`, found `&cstr`
+14 |     let bytes: &[]u8 = s; //~ error[T0001]: mismatched types: expected `&[]u8`, found `&str`
+   |                        ^
+
+[T0002]: unknown type `string`
+   --> src/main.peep:15:16
+   |
+14 |     let bytes: &[]u8 = s; //~ error[T0001]: mismatched types: expected `&[]u8`, found `&str`
+15 |     let owned: string = "x"; //~ error[T0002]: unknown type `string`
+   |                ^^^^^^
+
+Compilation failed with 9 error(s)

@@ -1,0 +1,10 @@
+[T0035]: cannot move out of a reference or pointer
+   --> src/main.peep:17:25
+   |
+16 | fn moved(h: &mut Holder) -> i32 {
+17 |     let s: &mut Shape = h.shape; //~ error[T0035]: cannot move out of a reference or pointer
+   |                         ^^^^^^^ this value's type moves
+   |
+   = help: lend it again with `&mut h.shape.*`, or `&h.shape.*` to only read
+
+Compilation failed with 1 error(s)

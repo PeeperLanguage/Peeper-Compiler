@@ -1,0 +1,110 @@
+[P0011]: `str` is text of any length, so it has no fixed size
+   --> src/main.peep:12:13
+   |
+11 |     let p = @x;
+12 |     size_of(str); //~ error[P0011]: `str` is text of any length, so it has no fixed size
+   |             ^^^ use `&str` for text
+
+[P0011]: `cstr` is C text of any length, so it has no fixed size
+   --> src/main.peep:13:13
+   |
+12 |     size_of(str); //~ error[P0011]: `str` is text of any length, so it has no fixed size
+13 |     size_of(cstr); //~ error[P0011]: `cstr` is C text of any length, so it has no fixed size
+   |             ^^^^ use `&cstr` for C text
+
+[T0043]: owned interfaces as type arguments are not supported
+   --> src/main.peep:14:13
+   |
+13 |     size_of(cstr); //~ error[P0011]: `cstr` is C text of any length, so it has no fixed size
+14 |     size_of(Shape); //~ error[T0043]: owned interfaces as type arguments are not supported
+   |             ^^^^^
+
+[T0021]: `x` is a value, not a type
+   --> src/main.peep:15:13
+   |
+14 |     size_of(Shape); //~ error[T0043]: owned interfaces as type arguments are not supported
+15 |     size_of(x); //~ error[T0021]: `x` is a value, not a type
+   |             ^
+
+[T0021]: `1 + 2` is a value, not a type
+   --> src/main.peep:16:13
+   |
+15 |     size_of(x); //~ error[T0021]: `x` is a value, not a type
+16 |     size_of(1 + 2); //~ error[T0021]: `1 + 2` is a value, not a type
+   |             ^^^^^
+
+[T0006]: `size_of` takes 1 argument, but 2 were given
+   --> src/main.peep:17:5
+   |
+16 |     size_of(1 + 2); //~ error[T0021]: `1 + 2` is a value, not a type
+17 |     size_of(Node, Node); //~ error[T0006]: `size_of` takes 1 argument, but 2 were given
+   |     ^^^^^^^^^^^^^^^^^^^
+
+[T0004]: `Node` is a type, not a value
+   --> src/main.peep:17:19
+   |
+16 |     size_of(1 + 2); //~ error[T0021]: `1 + 2` is a value, not a type
+17 |     size_of(Node, Node); //~ error[T0006]: `size_of` takes 1 argument, but 2 were given
+   |                   ^^^^
+
+[T0006]: `align_of` takes 1 argument, but 0 were given
+   --> src/main.peep:19:5
+   |
+18 |     //~ error[T0004]: `Node` is a type, not a value
+19 |     align_of(); //~ error[T0006]: `align_of` takes 1 argument, but 0 were given
+   |     ^^^^^^^^^^
+
+[T0021]: `main` is a value, not a type
+   --> src/main.peep:20:13
+   |
+19 |     align_of(); //~ error[T0006]: `align_of` takes 1 argument, but 0 were given
+20 |     size_of(main); //~ error[T0021]: `main` is a value, not a type
+   |             ^^^^
+
+[T0002]: unknown type `Missing`
+   --> src/main.peep:21:13
+   |
+20 |     size_of(main); //~ error[T0021]: `main` is a value, not a type
+21 |     size_of(Missing); //~ error[T0002]: unknown type `Missing`
+   |             ^^^^^^^
+
+[T0004]: `*Node` is a type, not a value
+   --> src/main.peep:22:13
+   |
+21 |     size_of(Missing); //~ error[T0002]: unknown type `Missing`
+22 |     let q = *Node; //~ error[T0004]: `*Node` is a type, not a value
+   |             ^^^^^
+
+[T0004]: `*p` is a type, not a value
+   --> src/main.peep:23:13
+   |
+22 |     let q = *Node; //~ error[T0004]: `*Node` is a type, not a value
+23 |     println(*p); //~ error[T0004]: `*p` is a type, not a value
+   |             ^^
+   |
+   = help: write `p.*` to use the value `p` points to
+
+[T0004]: `rawptr` is a type, not a value
+   --> src/main.peep:25:13
+   |
+24 |     //~ help: write `p.*` to use the value `p` points to
+25 |     let r = rawptr + 1; //~ error[T0004]: `rawptr` is a type, not a value
+   |             ^^^^^^
+
+[T0004]: `[4]i32` is a type, not a value
+   --> src/main.peep:26:13
+   |
+25 |     let r = rawptr + 1; //~ error[T0004]: `rawptr` is a type, not a value
+26 |     let s = [4]i32; //~ error[T0004]: `[4]i32` is a type, not a value
+   |             ^^^^^^
+
+[T0004]: `*p` is a type, not a value
+   --> src/main.peep:27:5
+   |
+26 |     let s = [4]i32; //~ error[T0004]: `[4]i32` is a type, not a value
+27 |     *p = 5; //~ error[T0004]: `*p` is a type, not a value
+   |     ^^
+   |
+   = help: write `p.*` to use the value `p` points to
+
+Compilation failed with 15 error(s)

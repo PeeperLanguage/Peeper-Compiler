@@ -1,0 +1,164 @@
+== main.peep:6:46 hover
+```peeper
+import "declared_names_and_members:utils" as u
+```
+== main.peep:6:46 definition
+src/utils.peep:1:1
+== main.peep:9:12 hover
+```peeper
+T: type
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 9*
+== main.peep:9:12 definition
+src/main.peep:9:12
+== main.peep:12:4 hover
+```peeper
+struct Box<T> { value: T }
+
+fn Box<T>::get(&self) -> i32 { /* ... */ }
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 9*
+== main.peep:12:4 definition
+src/main.peep:9:8
+== main.peep:12:8 hover
+```peeper
+T: type
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 12*
+== main.peep:12:8 definition
+src/main.peep:12:8
+== main.peep:19:10 hover
+```peeper
+T: type
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 19*
+== main.peep:19:10 definition
+src/main.peep:19:10
+== main.peep:19:43 hover
+```peeper
+left: &T
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 19*
+== main.peep:19:43 definition
+src/main.peep:19:13
+== main.peep:26:15 hover
+```peeper
+T: type
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 26*
+== main.peep:26:15 definition
+src/main.peep:26:15
+== main.peep:32:8 hover
+```peeper
+fn area(&self, scale: i32) -> i32
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 32*
+== main.peep:32:8 definition
+src/main.peep:32:8
+== main.peep:32:20 hover
+```peeper
+scale: i32
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 32*
+== main.peep:32:20 definition
+src/main.peep:32:20
+== main.peep:32:14 hover
+```peeper
+self: &Shape
+```
+
+---
+
+ The value a type's function is called on: its first parameter.
+
+ `self` takes the value, `mut self` takes it to change it, `&self` borrows it, and `&mut self` borrows it to change it. Its type is the type the function belongs to, so none is written after it.
+
+ ```peeper
+ fn Point::sum(&self) -> i32 {
+     return self.x + self.y;
+ }
+ ```
+== main.peep:39:17 hover
+```peeper
+side: i32
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 39*
+== main.peep:39:17 definition
+src/main.peep:39:17
+== main.peep:43:17 hover
+```peeper
+side: i32
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 39*
+== main.peep:43:17 definition
+src/main.peep:39:17
+== main.peep:47:25 hover
+```peeper
+value: i32
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 47*
+== main.peep:47:25 definition
+src/main.peep:47:25
+== main.peep:51:18 hover
+```peeper
+fn area(&self, scale: i32) -> i32
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 32*
+== main.peep:51:18 definition
+src/main.peep:32:8
+== main.peep:56:17 hover
+```peeper
+x: i32
+```
+
+---
+
+*in* `declared_names_and_members:utils` *· line 2*
+== main.peep:56:17 definition
+src/utils.peep:2:15
+== main.peep:61:28 hover
+```peeper
+side: i32
+```
+
+---
+
+*in* `declared_names_and_members:main` *· line 39*
+== main.peep:61:28 definition
+src/main.peep:39:17

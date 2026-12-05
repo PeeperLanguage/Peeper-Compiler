@@ -1,0 +1,71 @@
+[T0001]: a range needs constant ends and step; write the length
+  --> src/main.peep:5:26
+  |
+4 | fn count(n: i32) -> i32 {
+5 |     let unknown = [_]i32{(0..n)...}; //~ error[T0001]: a range needs constant ends and step; write the length
+  |                          ^^^^^^^^^
+
+[T0001]: `[3]i32` needs 3 values, found at least 5
+  --> src/main.peep:6:16
+  |
+5 |     let unknown = [_]i32{(0..n)...}; //~ error[T0001]: a range needs constant ends and step; write the length
+6 |     let over = [3]i32{(0..n)..., 1, 2, 3, 4, 5}; //~ error[T0001]: `[3]i32` needs 3 values, found at least 5
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: `...` here spreads a range, an array or a slice of `f64`, found `range[i32]`
+  --> src/main.peep:7:26
+  |
+6 |     let over = [3]i32{(0..n)..., 1, 2, 3, 4, 5}; //~ error[T0001]: `[3]i32` needs 3 values, found at least 5
+7 |     let floats = [_]f64{(0..3)...}; //~ error[T0001]: `...` here spreads a range, an array or a slice of `f64`, found `range[i32]`
+  |                          ^^^^
+
+[T0001]: `[3]i32` needs 3 values, found 5
+  --> src/main.peep:8:17
+  |
+7 |     let floats = [_]f64{(0..3)...}; //~ error[T0001]: `...` here spreads a range, an array or a slice of `f64`, found `range[i32]`
+8 |     let exact = [3]i32{(0..5)...}; //~ error[T0001]: `[3]i32` needs 3 values, found 5
+  |                 ^^^^^^^^^^^^^^^^^
+
+[T0004]: a range's step must not be zero
+  --> src/main.peep:9:32
+  |
+8 |     let exact = [3]i32{(0..5)...}; //~ error[T0001]: `[3]i32` needs 3 values, found 5
+9 |     let stopped = [_]i32{(0..5:0)...}; //~ error[T0004]: a range's step must not be zero
+  |                                ^
+
+[L0003]: literal `256` does not fit `u8`
+   --> src/main.peep:10:27
+   |
+ 9 |     let stopped = [_]i32{(0..5:0)...}; //~ error[T0004]: a range's step must not be zero
+10 |     let wide = [_]u8{(0..=256)...}; //~ error[L0003]: literal `256` does not fit `u8`
+   |                           ^^^
+
+[T0001]: `[2]i32` needs 2 values, found 3
+   --> src/main.peep:11:15
+   |
+10 |     let wide = [_]u8{(0..=256)...}; //~ error[L0003]: literal `256` does not fit `u8`
+11 |     let few = [2]i32{(0..2)..., 7}; //~ error[T0001]: `[2]i32` needs 2 values, found 3
+   |               ^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: `...` here spreads a range, an array or a slice of `bool`, found `range[i32]`
+   --> src/main.peep:12:26
+   |
+11 |     let few = [2]i32{(0..2)..., 7}; //~ error[T0001]: `[2]i32` needs 2 values, found 3
+12 |     let flags = [_]bool{(0..2)...}; //~ error[T0001]: `...` here spreads a range, an array or a slice of `bool`, found `range[i32]`
+   |                          ^^^^
+
+[P0011]: an array length must fit `usize`, of 64 bits
+   --> src/main.peep:13:24
+   |
+12 |     let flags = [_]bool{(0..2)...}; //~ error[T0001]: `...` here spreads a range, an array or a slice of `bool`, found `range[i32]`
+13 |     let huge = [_]u64{(0..=18446744073709551615)...}; //~ error[P0011]: an array length must fit `usize`, of 64 bits
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+[P0011]: an array length must fit `usize`, of 64 bits
+   --> src/main.peep:14:15
+   |
+13 |     let huge = [_]u64{(0..=18446744073709551615)...}; //~ error[P0011]: an array length must fit `usize`, of 64 bits
+14 |     let sum = [_]u64{(0..=9223372036854775807)..., (0..=9223372036854775807)...}; //~ error[P0011]: an array length must fit `usize`, of 64 bits
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 10 error(s)

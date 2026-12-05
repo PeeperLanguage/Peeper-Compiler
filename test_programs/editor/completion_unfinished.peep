@@ -1,0 +1,24 @@
+// Completion on unfinished code: right after `.` or `::`, before the `;`,
+// it offers the members of the value or type on the left.
+iface Shape {
+    fn area(&self) -> i32
+}
+struct Point { x: i32, y: i32 }
+fn Point::norm(&self) -> i32 {
+    return self.x;
+}
+fn Point::origin() -> Point {
+    return Point::{ x = 0, y = 0 };
+}
+fn main(shape: &Shape) {
+    let p = Point::origin();
+    let s = "text";
+    let a = p.; //~ error[P0002]: expected `identifier`, found `;`
+    //        ^ completion
+    let b = Point::; //~ error[P0002]: expected `identifier`, found `;`
+    //             ^ completion
+    let c = shape.; //~ error[P0002]: expected `identifier`, found `;`
+    //            ^ completion
+    let d = s.; //~ error[P0002]: expected `identifier`, found `;`
+    //        ^ completion
+}

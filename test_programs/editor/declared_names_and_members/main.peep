@@ -1,0 +1,65 @@
+// Hover and definition on declared names and members: an import's alias,
+// the type in `fn Box<T>::get`, each kind of type parameter where declared,
+// a name after `in`; a field where declared, read and given in a literal,
+// in this module and another; an interface method where declared and
+// called; a parameter of a function without a body.
+import "declared_names_and_members:utils" as u;
+//                                           ^ hover
+//                                           ^ definition
+struct Box<T> { value: T }
+//         ^ hover
+//         ^ definition
+fn Box<T>::get(&self) -> i32 {
+// ^ hover
+// ^ definition
+//     ^ hover
+//     ^ definition
+    return 1;
+}
+fn first<T>(left: &T, right: &T) -> &T in left {
+//       ^ hover
+//       ^ definition
+//                                        ^ hover
+//                                        ^ definition
+    return left;
+}
+fn size(const T: type) -> i32 {
+//            ^ hover
+//            ^ definition
+    return u::One();
+}
+iface Shape {
+    fn area(&self, scale: i32) -> i32
+    // ^ hover
+    // ^ definition
+    //             ^ hover
+    //             ^ definition
+    //       ^ hover
+}
+struct Square { side: i32 }
+//              ^ hover
+//              ^ definition
+fn Square::area(&self, scale: i32) -> i32 {
+    return self.side * scale;
+    //          ^ hover
+    //          ^ definition
+}
+#[extern("abs")] fn Abs(value: i32) -> i32;
+//                      ^ hover
+//                      ^ definition
+fn measured(shape: &Shape) -> i32 {
+    return shape.area(2);
+    //           ^ hover
+    //           ^ definition
+}
+fn read(spot: &u::Spot) -> i32 {
+    return spot.x;
+    //          ^ hover
+    //          ^ definition
+}
+fn main() {
+    let square = Square::{ side = 2 };
+    //                     ^ hover
+    //                     ^ definition
+    println(measured(&square));
+}

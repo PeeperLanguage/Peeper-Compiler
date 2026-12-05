@@ -1,0 +1,45 @@
+[T0003]: `i32` is a type; a type parameter can't take its name
+   --> src/main.peep:10:9
+   |
+10 | fn same<i32>(x: i32) -> i32 { //~ error[T0003]: `i32` is a type; a type parameter can't take its name
+   |         ^^^ declared here
+
+[T0003]: `Point` is a type; a type parameter can't take its name
+   --> src/main.peep:14:8
+   |
+ 5 | // are asked for, none included.
+ 6 | struct Point { x: i32 }
+   |        ----- the type is declared here
+...
+14 | fn Box<Point>::get(&self) -> Point { //~ error[T0003]: `Point` is a type; a type parameter can't take its name
+   |        ^^^^^ declared here
+
+[T0003]: `str` is a type; a type parameter can't take its name
+   --> src/main.peep:18:15
+   |
+18 | fn Read(const str: type, x: &str) -> str { //~ error[T0003]: `str` is a type; a type parameter can't take its name
+   |               ^^^ declared here
+
+[T0003]: `Point` is a type; a type parameter can't take its name
+   --> src/main.peep:22:11
+   |
+ 5 | // are asked for, none included.
+ 6 | struct Point { x: i32 }
+   |        ----- the type is declared here
+...
+22 | fn unused<Point>(x: Point) -> Point { //~ error[T0003]: `Point` is a type; a type parameter can't take its name
+   |           ^^^^^ declared here
+
+[T0003]: `bool` is a type; a type parameter can't take its name
+   --> src/main.peep:26:13
+   |
+26 | struct Pair<bool> { first: bool } //~ error[T0003]: `bool` is a type; a type parameter can't take its name
+   |             ^^^^ declared here
+
+[T0003]: `u24` is a type; a declaration can't take its name
+   --> src/main.peep:28:8
+   |
+28 | struct u24 { x: i32 } //~ error[T0003]: `u24` is a type; a declaration can't take its name
+   |        ^^^ declared here
+
+Compilation failed with 6 error(s)
