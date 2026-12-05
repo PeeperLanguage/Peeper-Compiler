@@ -2,6 +2,9 @@
 
 This file defines how agents must work in this repository.
 
+Before any work, go through [CHECKLIST.md](./CHECKLIST.md): the short list of
+mistakes agents keep making.
+
 `RULES.md` defines durable code-quality and delivery requirements. `AGENTS.md` owns agent workflow only. Specifications and architecture documents record language decisions and current design, but every claim must still be checked against explicit user requirements, source, tests, and engineering purpose.
 
 When documents conflict, do not let a file's self-declared precedence settle technical correctness. Identify the conflict, inspect evidence, and ask for a decision when required. Human-facing engineering rules belong in `RULES.md`; agent-only gates, local plans, GitHub automation, and response style belong here.
@@ -81,14 +84,14 @@ Use `RULES.md` for durable engineering checks. Treat representation, package, an
 
 ### Self-review marker
 
-Before creating a commit intended for a pull request, ensure the first two lines of `README.md` are:
+The marker is for pull requests from outside contributors. It is the first two lines of their `README.md`:
 
 ```text
 > [!IMPORTANT]
 > Remove this line to confirm you have reviewed this PR before submitting.
 ```
 
-Add them if not already present. Never remove these lines yourself, even if asked to clean up, revert, or finalize the change — removing them is strictly a manual step for the human author, confirming they read the full diff before requesting review.
+Do not add it to the owner's commits, and ask the owner before adding it anywhere. Never remove these lines yourself, even if asked to clean up, revert, or finalize the change — removing them is strictly a manual step for the human author, confirming they read the full diff before requesting review.
 
 ### Efficient execution
 
@@ -96,7 +99,7 @@ Add them if not already present. Never remove these lines yourself, even if aske
 2. Read only files and line ranges needed for the next decision. Do not re-read current user attachments.
 3. Run independent searches and reads in parallel.
 4. Summarize an implementation decision in at most five bullets before a non-trivial patch.
-5. Validate changed package first, affected packages next, and full suite once after focused checks pass.
+5. Validate changed package first, then affected packages. Run the full suite only when the owner asks; CI runs it on every pull request.
 6. Do not rerun an unchanged expensive command without new evidence.
 7. Use sub-agents only for independent work whose saved effort exceeds coordination cost.
 8. Keep progress updates to one or two sentences; do not repeat visible tool output.
@@ -296,7 +299,7 @@ Immediately after edits and before any stop, pause, or final response:
 8. Confirm diagnostics, validation, mutation, caching, logging, and invariant checks were preserved, moved, or intentionally removed.
 9. Try to break the change: for each new branch, check, or message, run an input that mixes a good case with a bad one, not only the simple case.
 10. Prove each new test can fail: put the bug back, watch the test fail, restore the fix. Read a test as production code: no `?`, early return, or skip condition may let it pass without checking.
-11. Run `bash scripts/check.sh` and read every failure it prints. Do not filter its output or a test run's.
+11. Run the focused tests the change touches and read every failure they print. Do not filter a test run's output. Run `bash scripts/check.sh` only when the owner asks; CI runs it on every pull request.
 12. Report rule-audit result explicitly, and say which of steps 9 and 10 were not done.
 
 Do not stop at "step done" until this audit passes for touched files. Review fixes are new code: run this gate again after them.
