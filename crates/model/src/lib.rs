@@ -4,6 +4,7 @@
 //! (`thir`, `mir`); the crates that build them hold only logic. See
 //! docs/ir-design.md.
 
+pub mod arithmetic;
 pub mod constant;
 pub mod editor_facts;
 pub mod entries;

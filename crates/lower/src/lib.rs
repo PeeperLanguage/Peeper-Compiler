@@ -5,7 +5,6 @@
 //! it names one.
 
 mod aggregates;
-pub mod arithmetic;
 mod c_abi;
 mod expression;
 mod statement;

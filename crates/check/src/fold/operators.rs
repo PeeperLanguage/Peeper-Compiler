@@ -15,6 +15,7 @@
 use std::borrow::Cow;
 
 use bigint::Limbs;
+use model::arithmetic;
 use model::constant::Value;
 use model::mir::Class;
 use model::mir::IntegerOp;
@@ -25,8 +26,6 @@ use tree::operators::UnaryOp;
 
 use eval::operations;
 use eval::operations::RegisterValue;
-use lower::arithmetic::BinaryOperation;
-use lower::arithmetic::binary_operation;
 
 /// `left op right`. Both operands have one type, except that a shift count
 /// has its own integer type (`value << count`). Check only gives an operator
@@ -83,15 +82,15 @@ pub fn binary(
             unreachable!("check gives `{op:?}` operands of types {left_type:?} and {right_type:?}")
         }
     };
-    Ok(match binary_operation(op, left_type) {
-        BinaryOperation::Integer(operation) => {
+    Ok(match arithmetic::binary_operation(op, left_type) {
+        arithmetic::BinaryOperation::Integer(operation) => {
             integer_value(bits, &operations::integer(operation, bits, &left, &right)?)
         }
-        BinaryOperation::Float(operation) => {
+        arithmetic::BinaryOperation::Float(operation) => {
             let value = operations::float(operation, class, left.narrow(), right.narrow());
             Value::Float(operations::float_value(class, value).to_bits())
         }
-        BinaryOperation::Compare {
+        arithmetic::BinaryOperation::Compare {
             comparison,
             swapped,
         } => {

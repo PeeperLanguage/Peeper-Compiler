@@ -8,7 +8,7 @@
 //! src/fold/tests.rs cover them. `MIN / -1` runs through the backend's guard.
 //!
 //! Each binary operator becomes the MIR operation lowering makes of it
-//! (`lower::arithmetic::binary_operation`), written with the instruction
+//! (`model::arithmetic::binary_operation`), written with the instruction
 //! the backend writes for that operation (`integer_instruction`,
 //! `comparison_instruction`, `signed_division`, `cast_instruction`,
 //! `saturating_cast`).
@@ -33,8 +33,7 @@ use llvm::body::integer_instruction;
 use llvm::body::saturating_cast;
 use llvm::body::signed_division;
 use llvm::link::TOOLCHAIN_FOLDER;
-use lower::arithmetic::BinaryOperation;
-use lower::arithmetic::binary_operation;
+use model::arithmetic;
 use model::constant::Value;
 use model::mir::Class;
 use model::mir::IntegerOp;
@@ -184,7 +183,7 @@ struct Case {
 /// operator.
 enum Operation {
     Binary {
-        lowered: BinaryOperation,
+        lowered: arithmetic::BinaryOperation,
         right: Value,
     },
     Unary(UnaryOp),
@@ -193,7 +192,7 @@ enum Operation {
 /// The lines that give `left op right`, of the LLVM type `llvm` and the
 /// class `class`, as `name`, as the backend writes the operation `lowered`.
 fn binary_lines(
-    lowered: BinaryOperation,
+    lowered: arithmetic::BinaryOperation,
     class: Class,
     llvm: &str,
     name: &str,
@@ -201,22 +200,22 @@ fn binary_lines(
     right: &str,
 ) -> String {
     match lowered {
-        BinaryOperation::Integer(
+        arithmetic::BinaryOperation::Integer(
             operation @ (IntegerOp::SignedDivide | IntegerOp::SignedRemainder),
         ) => signed_division(name, operation, &llvm, &left, &right, &""),
-        BinaryOperation::Integer(operation) => {
+        arithmetic::BinaryOperation::Integer(operation) => {
             format!(
                 "  {name} = {} {llvm} {left}, {right}\n",
                 integer_instruction(operation)
             )
         }
-        BinaryOperation::Float(operation) => {
+        arithmetic::BinaryOperation::Float(operation) => {
             format!(
                 "  {name} = {} {llvm} {left}, {right}\n",
                 float_instruction(operation)
             )
         }
-        BinaryOperation::Compare {
+        arithmetic::BinaryOperation::Compare {
             comparison,
             swapped,
         } => {
@@ -299,7 +298,7 @@ fn folding_matches_llvm() {
                     };
                     cases.push(Case {
                         operation: Operation::Binary {
-                            lowered: binary_operation(op, &ty),
+                            lowered: arithmetic::binary_operation(op, &ty),
                             right,
                         },
                         expected: limbs(&value),
@@ -317,7 +316,7 @@ fn folding_matches_llvm() {
                     let is_compare = matches!(
                         case.operation,
                         Operation::Binary {
-                            lowered: BinaryOperation::Compare { .. },
+                            lowered: arithmetic::BinaryOperation::Compare { .. },
                             ..
                         }
                     );
@@ -372,12 +371,15 @@ fn folding_matches_llvm() {
         for _ in 0..300 {
             let left = random.float(float);
             // Each binary operator's operation and right operand, then `-`.
-            let mut cases: Vec<(Option<(BinaryOperation, u64)>, Value)> = FLOAT_BINARY
+            let mut cases: Vec<(Option<(arithmetic::BinaryOperation, u64)>, Value)> = FLOAT_BINARY
                 .iter()
                 .map(|&op| {
                     let right = random.float(float);
                     let value = binary(op, &ty, &Value::Float(left), &ty, &Value::Float(right));
-                    (Some((binary_operation(op, &ty), right)), value.unwrap())
+                    (
+                        Some((arithmetic::binary_operation(op, &ty), right)),
+                        value.unwrap(),
+                    )
                 })
                 .collect();
             cases.push((None, unary(UnaryOp::Negate, &ty, &Value::Float(left))));
@@ -387,7 +389,8 @@ fn folding_matches_llvm() {
                 writeln!(module, "@l{k} = global {llvm} 0x{left:016X}").unwrap();
                 writeln!(module, "@out{k} = global [1 x i64] zeroinitializer").unwrap();
                 writeln!(body, "  %l{k} = load volatile {llvm}, ptr @l{k}").unwrap();
-                let is_compare = matches!(case, Some((BinaryOperation::Compare { .. }, _)));
+                let is_compare =
+                    matches!(case, Some((arithmetic::BinaryOperation::Compare { .. }, _)));
                 let (name, operand) = (format!("%v{k}"), format!("%l{k}"));
                 let lines = match case {
                     None => unary_line(UnaryOp::Negate, class, llvm, &name, &operand),

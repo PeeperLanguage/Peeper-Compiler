@@ -3,6 +3,7 @@
 
 use arena::Id;
 use bigint::Limbs;
+use model::arithmetic;
 use model::constant;
 use model::layout;
 use model::mir;
@@ -14,7 +15,6 @@ use tree::operators;
 
 use crate::Lowering;
 use crate::Value;
-use crate::arithmetic;
 use crate::c_abi;
 
 /// The length of what an index or a slice is taken of: an array's, from
