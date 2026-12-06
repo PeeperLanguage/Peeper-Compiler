@@ -302,7 +302,10 @@ stops for review.
 7. **Reuse per declaration.** Deletes module-level reuse. Positions counted
    from the declaration make comment edits free. A generic copy becomes a
    result of its own, with its reads and errors, made once and shared, which
-   deletes the per-module copies.
+   deletes the per-module copies. A body's results are kept with it, so a
+   reused function is not checked again for a run, which deletes the rule
+   that a reused module's findings are kept whole
+   (`Checker::report_from_body`).
 8. **Editor facts kept, and the reference index.** Deletes the fresh checker
    per request. Adds rename, find references, semantic highlighting and
    document highlights, each with fixture marks.

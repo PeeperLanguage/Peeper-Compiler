@@ -50,8 +50,11 @@ impl Checker<'_, '_> {
 
     /// Reports what checking the body of `copy` found, the diagnostics of
     /// its declaration's module past the first `reported`: a copy's where it
-    /// was made (`Copied::reported_in`), a function's where they are.
+    /// was made (`Copied::reported_in`), a function's where they are. A
+    /// reused module's are kept whole: a function of it is checked again
+    /// only for a run, and finds what they hold.
     fn report_from_body(&mut self, copy: DeclarationCopy, reported: usize) {
+        let module = copy.definition.module.index();
         if copy.arguments != ConstArguments::NONE {
             let copied = &self.tables.work[self.tables.checking.index()].copies[&copy];
             self.report_from_copy(
@@ -60,6 +63,10 @@ impl Checker<'_, '_> {
                 (copied.used_in, copied.used_at),
                 copied.reported_in,
             );
+        } else if self.tables.module_checks[module].reused {
+            self.tables.module_checks[module]
+                .diagnostics
+                .truncate(reported);
         }
     }
 

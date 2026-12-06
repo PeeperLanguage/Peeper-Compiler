@@ -2448,3 +2448,42 @@ fn a_constant_projection_reads_only_the_selected_value() {
     assert_eq!(mir.slots[mir.slots.ids().next().unwrap()].size, 4, "{text}");
     assert!(text.contains("store i32 .0, 37\n"), "{text}");
 }
+
+/// A function of a reused module that an edited module's constant runs is
+/// checked again for the run, and finds what its module's kept results
+/// already hold: each compile after an edit reports as a fresh one does.
+#[test]
+fn a_reused_function_run_by_an_edited_module_reports_once() {
+    let lib = (
+        "app:lib",
+        "fn F() -> usize { return 1; let unreached = 2; }
+         fn G() -> u8 { let x: u8 = 300; return 1; }
+         fn Add<T>(value: T) -> T { return value + 1; }
+         fn H() -> usize { let b = Add(true); return 2; }
+         fn P() -> usize { const Q: usize = F(); return Q; }",
+    );
+    let runs = "import \"app:lib\";
+        const N: usize = lib::F();
+        const M: u8 = lib::G();
+        const K: usize = lib::H();
+        const R: usize = lib::P();";
+    let edits = [
+        format!("{runs}\nfn main() {{}}"),
+        format!("{runs}\nfn main() {{ let a = 1; }}"),
+        format!("{runs}\nfn main() {{ let b = 2; }}"),
+    ];
+    let mut previous = Results::default();
+    for (index, main) in edits.into_iter().enumerate() {
+        let main = ("app:main", main.as_str());
+        let (results, checked) = recompile(&[lib, main], previous);
+        let expected: &[&str] = if index == 0 {
+            &["app:lib", "app:main"]
+        } else {
+            &["app:main"]
+        };
+        assert_eq!(checked, expected);
+        let (fresh, _) = recompile(&[lib, main], Results::default());
+        assert_eq!(messages(&results), messages(&fresh), "after edit {index}");
+        previous = results;
+    }
+}

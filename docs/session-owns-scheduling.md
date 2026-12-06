@@ -168,7 +168,7 @@ session's bodies; its own map of them goes.
 | Crates `check` depends on among `lower`, `flow`, `eval` | 3 | 1 (`eval`'s arithmetic, folding): built |
 | Fields of `Checker` and `TableWork` | 9 + 9 | `Tables` 7 + 7; the view 3: built |
 | Methods of `Checker` | 122 | 115 |
-| Rules about which build reports | 1 | 0 |
+| Rules about which build reports | 1 | 0; a reused module's findings are kept whole until step 7 |
 | A warning of a function another module's constant runs | reported 2 times | 1 |
 | Production lines | | +1287, -982 (about 400 each way respelled) |
 
@@ -210,8 +210,14 @@ Each part keeps every test passing and stops for review.
   - Five tests that ran a constant moved from `check` and `lower` to
     `compile`, where runs are; `check`'s and `lower`'s tests give a checker a
     `Demands` that runs nothing.
-- **Found, not fixed**: a reused module's function that a module checked
-  again runs is built again, and what its body finds is added to the reused
-  module's kept findings: an editor shows the warning twice after an edit
-  of the other module (probe: `lib` with unreachable code, `main` running
-  it, `main` edited). The same happened before this step.
+- **Found after, and fixed**: a reused module's function that a module
+  checked again runs is checked again, as a module keeps no bodies between
+  compiles, and what its body found was added again to the reused module's
+  kept findings: after an edit of `main`, an editor showed `lib`'s warning
+  twice (three times before this step). A reused module's findings are now
+  kept whole (`Checker::report_from_body`; test
+  `a_reused_function_run_by_an_edited_module_reports_once`). This is a rule
+  of module reuse: step 7 keeps a body's results by declaration, so the
+  function is not checked again, and the rule goes. Keeping the MIR in
+  `Results` instead was rejected: an edited struct keeps its type id, so a
+  kept table of debug types would describe its old fields.
