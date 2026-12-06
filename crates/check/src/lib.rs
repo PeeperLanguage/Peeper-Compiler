@@ -17,6 +17,7 @@ mod testing;
 
 use std::sync::Arc;
 
+use base::scope;
 use diagnostics::Diagnostic;
 use flow::loans::LoanSummary;
 use functions::bodies;
@@ -125,16 +126,16 @@ struct ModuleResolution {
     imports: Box<[String]>,
 }
 
-/// What a module's check can read of another module, named so that it
-/// outlives a compile (`Checker::summary`).
+/// What a module's check can read of another module, named by the ids an
+/// editor's loads keep, so that it outlives a compile (`Checker::summary`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum SummaryKey {
-    /// A declaration, by its path: `Point`, `Point::Sum`.
-    Declaration(Box<str>),
-    /// What a name stands for, or that nothing does: `utils`, `Point::Sum`.
-    Name(Box<str>),
-    /// Every name of the module (``) or of a type's functions (`Point::`).
-    Names(Box<str>),
+    Declaration(DefId),
+    /// What a name of the owner stands for, or that nothing does: `utils`
+    /// of the module, `Sum` of `Point`.
+    Name(scope::Owner, Box<str>),
+    /// Every name of the owner: the module's, or a type's functions.
+    Names(scope::Owner),
 }
 
 /// Where the check of one declaration is.

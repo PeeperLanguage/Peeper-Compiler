@@ -922,6 +922,29 @@ fn a_declaration_written_again_keeps_its_slot() {
     assert!(messages(&results).is_empty(), "{:?}", messages(&results));
 }
 
+/// A name declared twice keeps its first declaration, so a module that
+/// reads it is not checked again when a second one is written: only the
+/// module that declares both is, and reports it.
+#[test]
+fn a_second_declaration_of_a_name_keeps_its_readers() {
+    let first = load(&[LIB, USER, USES]);
+    let (results, _) = checked_modules(&first, Results::default());
+    let lib = (
+        "app:lib",
+        "fn Ten() -> i32 { return 10; }\nfn Two() -> i32 { return 2; }\nfn Two() -> i32 { return 3; }",
+    );
+    let second = load_after(&[lib, USER, USES], project::Load::Reuse(&first));
+    let (results, checked) = checked_modules(&second, results);
+    assert_eq!(checked, ["app:lib"]);
+    let reused: Vec<&str> = results.reused().map(|file| file.path.as_str()).collect();
+    assert!(
+        reused.iter().any(|path| path.ends_with("user.peep")),
+        "{reused:?}"
+    );
+    let (fresh, _) = checked_modules(&second, Results::default());
+    assert_eq!(messages(&results), messages(&fresh));
+}
+
 #[test]
 fn a_signature_edit_checks_its_importers() {
     let (first, _) = recompile(&[UTILS, OTHER, MAIN], Results::default());

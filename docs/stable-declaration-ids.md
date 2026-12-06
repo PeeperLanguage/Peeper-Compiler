@@ -1,6 +1,6 @@
 # Design page: stable declaration ids
 
-Status: **approved 2026-12-06; parts 1 and 2 built.** Step 2 of
+Status: **approved and built, 2026-12-06.** Step 2 of
 [target-architecture.md](target-architecture.md).
 
 ## 1. The problem
@@ -104,9 +104,13 @@ hot paths.
 - In `compile::run`, the split into kept-in-place and moved modules; in
   `Checker::reuse`, the `table_kept` parameter and the table reset. A
   module's previous checks are found by its id, with its table.
-- The string paths in `SummaryKey::Declaration`, which becomes a `DefId`.
-  `SummaryKey::Name` and `Names` stay names: a lookup may find nothing,
-  and a name that appears later must invalidate it.
+- The string paths in `SummaryKey::Declaration`, which becomes a `DefId`,
+  and the owner text of `SummaryKey::Name` and `Names` (`Point::`), which
+  becomes a `scope::Owner`. The names themselves stay names: a lookup may
+  find nothing, and a name that appears later must invalidate it. Two
+  declarations of one path no longer share a key, so their fingerprints are
+  no longer merged: a reader of the first is not checked again when a
+  second is written.
 
 Correction to the target page: `resolution_changed` stays. It discards
 results when an import starts resolving to another module, which stable
