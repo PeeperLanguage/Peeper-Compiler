@@ -1,0 +1,22 @@
+//@ dump: ll
+
+// A debugger sees an interface, borrowed or owned, as two words: the address
+// of the value it views, then the table of that value's methods.
+iface Shape {
+    fn area(&self) -> i32
+}
+
+struct Square { side: i32 }
+fn Square::area(&self) -> i32 { return self.side * self.side; }
+
+fn area_of(shape: &Shape) -> i32 {
+    return shape.area();
+}
+
+fn main() {
+    let owned: Shape = Square::{ side = 2 };
+    let area = area_of(&owned);
+    if area != 4 {
+        panic "wrong area";
+    }
+}

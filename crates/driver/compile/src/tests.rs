@@ -976,9 +976,14 @@ fn a_compile_for_another_target_reuses_nothing() {
     let (first, _) = checked_modules(&loaded, Results::default());
     let i686 = machine::Machine::named("i686-linux").unwrap();
     let mut checked = Vec::new();
-    run(&loaded, i686, first, &mut |CheckedFunction { module, .. }| {
-        checked.push(loaded.modules[module.index()].path.clone());
-    });
+    run(
+        &loaded,
+        i686,
+        first,
+        &mut |CheckedFunction { module, .. }| {
+            checked.push(loaded.modules[module.index()].path.clone());
+        },
+    );
     assert_eq!(checked, ["app:main"]);
 }
 

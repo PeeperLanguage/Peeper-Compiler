@@ -1,6 +1,6 @@
 # Design page: type facts from one walk
 
-Status: **approved 2026-12-06; parts 1 and 2 built.** Step 4 of
+Status: **approved and built, 2026-12-06.** Step 4 of
 [target-architecture.md](target-architecture.md).
 
 ## 1. The problem
@@ -77,7 +77,7 @@ pub enum Representation {
     Register(Class),
     /// An address, then a second word: a slice and `&str` (a length), an
     /// interface reference and an owned interface (a method table).
-    TwoWords { first: TypeId, second: TypeId },
+    TwoWords { second: SecondWord },
     /// Fields at offsets, in memory: a struct and a range.
     Record {
         fields: Box<[TypeId]>,
@@ -97,7 +97,7 @@ pub enum Representation {
 ```
 
 - A struct's field types are its record's: one fact, one place. The checker
-  reads them as now, through `Type::members`.
+  reads them through `Types::members`.
 - `Types` is made for one target (`Types::new(&Machine)`), as a record's
   offsets are the target's. `layout` and `field_placed` lose their `target`
   parameter. A compile keeps an earlier table only for the same target, which
@@ -113,7 +113,7 @@ new kind must answer:
 1. `parts`: the types it is made of (as now).
 2. `substitute`'s match: the kind built again from new parts (as now).
 3. `represent` (new): its representation, from its parts' (a repeat of a
-   repeat flattens; a record's fields are laid out by `struct_layout`).
+   repeat flattens; a record's fields are laid out by `record`).
 4. `borrows`: whether a value is a loan (as now).
 5. `is_copy`: its copy rule (as now).
 6. `write_real_text`: its text (as now).
@@ -122,8 +122,19 @@ new kind must answer:
 `field_placed`, `holders_in`, `holds_loans` (whose leaf is a value's own loan:
 what `borrows` gives, or `Some(true)` for an owned interface), lowering's
 `class` (which replaces `layout::held` and `Held`), `add_holders`,
-`constant_shape`, and the layout half of `debug_type`, which still asks a
-kind for a scalar's encoding and a record's field names.
+`constant_shape`'s record arm and its test of what is kept in memory, and the
+offsets and sizes in `debug_type`.
+
+**Debug info is a seventh question** each kind answers (found in part 3). A
+debugger needs what only a kind knows: whether a number is signed and its
+exact width (`i24` and `i32` share a register class, as do `bool` and `i8`),
+a struct's field names, and an array's length at each level (`[2][3]i32` is
+a flat repeat of 6). So `debug_type` keeps one arm per kind, and the lint
+keeps naming it to a new kind; an enum, for one, needs its own debug shape.
+For the same reason `constant_shape`'s array arm stays per level: a constant
+array's value is nested by level, as `a[1][2]` on a constant
+(`model/src/thir.rs`) and lowering's copy of a constant into memory
+(`lower/src/expression.rs`) walk it.
 
 **`hash` goes** (part 1, built): a fingerprint feeds the `TypeId` itself.
 
@@ -164,16 +175,16 @@ kind for a scalar's encoding and a record's field names.
 
 ## 6. Measures
 
-| | Before | Target |
-| --- | --- | --- |
-| Functions a new kind must be named in (the probe) | 11 | 6 |
-| Lines in those functions | 681 | measured after |
-| Functions outside tests that name 3 or more kinds | 44 | measured after |
-| Types named after a kind that hold layout facts | 2 | 0 |
+| | Before | Target | After |
+| --- | --- | --- | --- |
+| Functions a new kind must be named in (the probe) | 11 | 6, then 7 (debug info, section 3) | 7 |
+| Lines in those functions | 681 | | 489 |
+| Functions outside tests that name 3 or more kinds | 44 | fewer | 41 |
+| Types named after a kind that hold layout facts | 2 | 0 | 0 |
 
 ## 7. How it is checked
 
-- The probe run again: only the six fail to compile.
+- The probe run again: only the six, and `debug_type`, fail to compile.
 - Every fixture passes without blessing, the `.ll` and `.mir` dumps included,
   since layouts and debug info do not change. Fixtures under
   `target = "i686-linux"` cover 32-bit widths.
@@ -194,6 +205,14 @@ kind for a scalar's encoding and a record's field names.
    `crates` +439, -493; the probe's 10 are 7 (the six, and `debug_type`);
    functions naming 3 or more kinds 44 → 41; the 50,000-level nesting test
    127 s before, 85 s after.
-3. `debug_type` reads the representation; `constant_shape`'s array arm.
+3. `debug_type` takes a two-word value's offsets and size from
+   `field_placed` and `layout`, not written out by hand; `constant_shape`
+   asks the representation whether a value is kept in memory. Production
+   lines +26, -40. A new fixture,
+   `test_programs/interfaces/ll_interface_debug_info`, shows a borrowed and
+   an owned interface in debug info (none did; it and the slice fixtures
+   fail when the offsets are wrong). `constant_shape`'s depth guard has no
+   test, before or after: only a constant whose type nests thousands deep
+   tells it from the evaluator's own limit.
 
 Each part keeps every test passing and stops for review.

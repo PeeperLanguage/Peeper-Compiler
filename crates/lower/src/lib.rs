@@ -812,7 +812,6 @@ impl<'t> Lowering<'t> {
                 // source does.
                 let base = (depth < DEEPEST_DEBUG_TYPE)
                     .then(|| source::grow_stack(|| self.debug_type(element, depth + 1)));
-                let name = model::program::type_text(self.modules, self.types, ty);
                 let pointer = mir::DebugType::Pointer {
                     name: "".into(),
                     to: base,
@@ -820,52 +819,17 @@ impl<'t> Lowering<'t> {
                 let pointer = self.debug_types.table.push(pointer);
                 let usize = basic("usize", pointer_bits, "DW_ATE_unsigned");
                 let usize = self.debug_types.table.push(usize);
-                let pointer_bytes = self.types.target.pointer_bytes();
-                let members = [
-                    mir::DebugMember {
-                        name: "ptr".into(),
-                        offset: 0,
-                        ty: pointer,
-                    },
-                    mir::DebugMember {
-                        name: "len".into(),
-                        offset: pointer_bytes,
-                        ty: usize,
-                    },
-                ];
-                mir::DebugType::Composite {
-                    name: name.into(),
-                    size: 2 * pointer_bytes,
-                    members: members.into(),
-                }
+                self.debug_two_words(ty, [("ptr", pointer), ("len", usize)])
             }
             // Its address and its methods' table, neither of a known type.
             semantic_types::Type::InterfaceReference { .. }
             | semantic_types::Type::Interface { .. } => {
-                let name = model::program::type_text(self.modules, self.types, ty);
                 let pointer = mir::DebugType::Pointer {
                     name: "".into(),
                     to: None,
                 };
                 let pointer = self.debug_types.table.push(pointer);
-                let pointer_bytes = self.types.target.pointer_bytes();
-                let members = [
-                    mir::DebugMember {
-                        name: "ptr".into(),
-                        offset: 0,
-                        ty: pointer,
-                    },
-                    mir::DebugMember {
-                        name: "table".into(),
-                        offset: pointer_bytes,
-                        ty: pointer,
-                    },
-                ];
-                mir::DebugType::Composite {
-                    name: name.into(),
-                    size: 2 * pointer_bytes,
-                    members: members.into(),
-                }
+                self.debug_two_words(ty, [("ptr", pointer), ("table", pointer)])
             }
             // One node with a range per level, as C's debug info has.
             semantic_types::Type::Array { .. } => {
@@ -922,6 +886,28 @@ impl<'t> Lowering<'t> {
         let id = self.debug_types.table.push(debug_type);
         self.debug_types.of_type.insert(ty, id);
         id
+    }
+
+    /// The debug type of `ty`, a value of two words, with each word's name
+    /// and debug type.
+    fn debug_two_words(
+        &self,
+        ty: semantic_types::TypeId,
+        words: [(&str, mir::DebugTypeId); 2],
+    ) -> mir::DebugType {
+        let name = model::program::type_text(self.modules, self.types, ty);
+        let members = (words.into_iter().enumerate())
+            .map(|(index, (word, debug_type))| mir::DebugMember {
+                name: word.into(),
+                offset: layout::field_placed(self.types, ty, index).0,
+                ty: debug_type,
+            })
+            .collect();
+        mir::DebugType::Composite {
+            name: name.into(),
+            size: layout::layout(self.types, ty).0,
+            members,
+        }
     }
 
     /// The debug type of the struct `name`, of type `ty`, with `fields`:

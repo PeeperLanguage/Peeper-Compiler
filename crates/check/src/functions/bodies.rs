@@ -420,8 +420,8 @@ fn constant_shape(
         .checked_sub(constant::AGGREGATE_VALUE_COST)
         .ok_or(interpreter::AGGREGATE_LIMIT)?;
     let aggregate = matches!(
-        types[ty],
-        Type::Array { .. } | Type::Struct { .. } | Type::Range { .. }
+        types.representation(ty),
+        Some(layout::Representation::Record { .. } | layout::Representation::Repeat { .. })
     );
     if aggregate && depth == 0 {
         return Err(interpreter::AGGREGATE_LIMIT);
