@@ -17,7 +17,6 @@ use model::ModuleId;
 use model::entries;
 use model::program::Module;
 use model::semantic_types::Type;
-use model::semantic_types::TypeId;
 use model::thir::Symbol;
 use rustc_hash::FxHashMap;
 
@@ -227,8 +226,9 @@ impl Checker<'_> {
     /// a type, an editor's facts). Loads that follow each other keep a
     /// declaration's slot wherever it moves in its file, but a program
     /// loaded afresh numbers slots in source order.
-    /// Another declaration it names is fed by its path, not by what it
-    /// holds, which its own fingerprint covers.
+    /// A type is fed by its id: results are reused only with the type table
+    /// they were made in, where an id is one type. A declared type's id is
+    /// its declaration, not what it holds, which its own fingerprint covers.
     fn fingerprint(&self, definition: DefId) -> u64 {
         let module = &self.modules[definition.module.index()];
         let entry = module.declarations.entry(definition.index);
@@ -253,30 +253,17 @@ impl Checker<'_> {
             summary.hash(&mut hasher);
         }
         if let Some(ty) = self.checked_type(definition) {
-            self.hash_type(ty, &mut hasher);
-            // `hash_type` stops at a declared type's name.
+            ty.hash(&mut hasher);
             let parts = match &self.types[ty] {
                 Type::Interface { methods, .. } => Some(&**methods),
                 ty => ty.members().map(|members| members.fields),
             };
-            for &part in parts.into_iter().flatten() {
-                self.hash_type(part, &mut hasher);
-            }
+            parts.hash(&mut hasher);
         }
         if let Some(constant) = self.checked_constant(definition) {
-            self.hash_type(constant.ty, &mut hasher);
+            constant.ty.hash(&mut hasher);
             constant.value.hash(&mut hasher);
         }
         hasher.finish()
-    }
-
-    /// Feeds `ty` to `hasher` by what it is (`Types::hash`): a declared type
-    /// by its module's path and its name.
-    fn hash_type(&self, ty: TypeId, hasher: &mut DefaultHasher) {
-        let modules = self.modules;
-        self.types.hash(ty, hasher, |definition, hasher| {
-            modules[definition.module.index()].path.hash(hasher);
-            model::program::declared_text(modules, definition).hash(hasher);
-        });
     }
 }

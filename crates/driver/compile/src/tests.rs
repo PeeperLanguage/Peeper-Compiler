@@ -945,6 +945,25 @@ fn a_second_declaration_of_a_name_keeps_its_readers() {
     assert_eq!(messages(&results), messages(&fresh));
 }
 
+/// An alias given another type checks again a module that reads a
+/// signature naming it, though the signature's text is the same, as a
+/// fresh compile does.
+#[test]
+fn an_alias_edit_checks_readers_of_a_signature_naming_it() {
+    let lib = ("app:lib", "type M = i32;\nfn F() -> M { return 1; }");
+    let main = (
+        "app:main",
+        "import \"app:lib\";\nfn main() { let a: i32 = lib::F(); }",
+    );
+    let (first, _) = recompile(&[lib, main], Results::default());
+    assert_eq!(messages(&first), Vec::<String>::new());
+    let edited = ("app:lib", "type M = i64;\nfn F() -> M { return 1; }");
+    let (second, checked) = recompile(&[edited, main], first);
+    assert_eq!(checked, ["app:lib", "app:main"]);
+    let (fresh, _) = recompile(&[edited, main], Results::default());
+    assert_eq!(messages(&second), messages(&fresh));
+}
+
 #[test]
 fn a_signature_edit_checks_its_importers() {
     let (first, _) = recompile(&[UTILS, OTHER, MAIN], Results::default());

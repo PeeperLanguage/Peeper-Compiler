@@ -5,7 +5,6 @@ use std::fmt;
 use std::fmt::Display;
 use std::fmt::Write as _;
 use std::hash::Hash;
-use std::hash::Hasher;
 use std::mem;
 use std::ops::Index;
 
@@ -1024,122 +1023,6 @@ impl Types {
         match self.types[id.0 as usize].ty {
             Type::Alias { real, .. } => real,
             _ => id,
-        }
-    }
-
-    /// Feeds the type `id` to `hasher` by what it is, not by its id, which
-    /// differs between compiles: a declared type by what `declaration`
-    /// feeds for it, then what a copy of it is given. A struct's fields and
-    /// an interface's methods are not fed: its declaration holds them.
-    #[deny(
-        clippy::wildcard_enum_match_arm,
-        clippy::match_wildcard_for_single_variants
-    )]
-    // TODO: simplify later
-    pub fn hash<H: Hasher>(
-        &self,
-        id: TypeId,
-        hasher: &mut H,
-        declaration: impl Fn(DefId, &mut H) + Copy,
-    ) {
-        let ty = &self[id];
-        std::mem::discriminant(ty).hash(hasher);
-        match ty {
-            Type::Integer(integer) => integer.hash(hasher),
-            Type::Float(float) => float.hash(hasher),
-            Type::Function {
-                parameters,
-                result,
-                origins,
-                variadic,
-            } => {
-                parameters.len().hash(hasher);
-                for &parameter in parameters {
-                    self.hash(parameter, hasher, declaration);
-                }
-                self.hash(*result, hasher, declaration);
-                origins.hash(hasher);
-                variadic.hash(hasher);
-            }
-            Type::Named {
-                definition,
-                arguments,
-            }
-            | Type::Struct {
-                definition,
-                arguments,
-                ..
-            } => {
-                declaration(*definition, hasher);
-                let given = self.arguments(*arguments);
-                given.len().hash(hasher);
-                for argument in given {
-                    match argument {
-                        ConstArgument::Type(ty) => self.hash(*ty, hasher, declaration),
-                        ConstArgument::Value(value) => {
-                            self.hash_value(value, hasher, declaration);
-                        }
-                    }
-                }
-            }
-            Type::Interface { definition, .. } => declaration(*definition, hasher),
-            Type::Parameter { definition, place } => {
-                declaration(*definition, hasher);
-                place.hash(hasher);
-            }
-            Type::Array { internals, .. } => {
-                // Lengths are any number: the count keeps one from reading as
-                // the type after it.
-                self.array_lengths(id).count().hash(hasher);
-                for length in self.array_lengths(id) {
-                    self.hash_value(length, hasher, declaration);
-                }
-                self.hash(internals.base, hasher, declaration);
-            }
-            Type::Range { element } => self.hash(*element, hasher, declaration),
-            Type::Reference { mutable, target }
-            | Type::Slice {
-                mutable,
-                element: target,
-            }
-            | Type::InterfaceReference {
-                mutable,
-                interface: target,
-            } => {
-                mutable.hash(hasher);
-                // References and pointers nest as deep as the source does.
-                source::grow_stack(|| self.hash(*target, hasher, declaration));
-            }
-            Type::RawPointer { target } => {
-                target.is_some().hash(hasher);
-                if let Some(target) = target {
-                    source::grow_stack(|| self.hash(*target, hasher, declaration));
-                }
-            }
-            Type::Invalid
-            | Type::Undecided
-            | Type::Void
-            | Type::Bool
-            | Type::CString
-            | Type::Str => {}
-            Type::Alias { .. } => unreachable!("indexing looks through aliases"),
-        }
-    }
-
-    /// Feeds `value`, a value a type holds (`values`), to `hasher`, as
-    /// `hash` feeds a type.
-    fn hash_value<H: Hasher>(
-        &self,
-        value: &CheckedConstant,
-        hasher: &mut H,
-        declaration: impl Fn(DefId, &mut H) + Copy,
-    ) {
-        match value {
-            CheckedConstant::Known(constant) => {
-                self.hash(constant.ty, hasher, declaration);
-                constant.value.hash(hasher);
-            }
-            CheckedConstant::PerCopy(ty) => self.hash(*ty, hasher, declaration),
         }
     }
 

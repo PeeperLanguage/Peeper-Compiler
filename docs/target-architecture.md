@@ -289,7 +289,8 @@ stops for review.
 3. **One type table** ([one-type-table.md](one-type-table.md)). Deletes
    `Table`, the parked tables, `use_table`, `reuse_table` and the `bring_in`
    functions; copies stay per module until step 7.
-4. **Type facts from one walk.** Each kind gives its parts and its
+4. **Type facts from one walk** ([type-facts-from-one-walk.md](type-facts-from-one-walk.md)).
+   Each kind gives its parts and its
    representation; the walks replace the per-kind recursion. Measured by
    adding a probe type kind and counting the places it must be handled.
 5. **The session owns scheduling and results.** Deletes the checker fields
