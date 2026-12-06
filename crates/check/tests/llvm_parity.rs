@@ -526,7 +526,8 @@ fn write_conversions(
         }
     }
     // The cast check gives each pair, which lowering and the folder use.
-    let mut table = semantic_types::Types::new(64);
+    let mut table =
+        semantic_types::Types::new(model::machine::Machine::named("x86_64-linux").unwrap());
     let ids: Vec<semantic_types::TypeId> =
         types.iter().map(|ty| table.intern(ty.clone())).collect();
     let mut declared = std::collections::HashSet::new();

@@ -7,6 +7,7 @@ use super::ImplementationId;
 use super::Type;
 use super::TypeId;
 use super::Types;
+use crate::layout;
 
 impl ImplementationId {
     /// Its place in `Types`'s list, which an interface reference's second
@@ -29,14 +30,17 @@ impl Types {
     /// the interface was checked, as its own methods' `&self` is, is the
     /// `&Shape` of after.
     pub fn define_interface(&mut self, named: TypeId, methods: Box<[TypeId]>) {
-        let slot = &mut self.types[named.0 as usize].ty;
-        let Type::Named { definition, .. } = *slot else {
+        let Type::Named { definition, .. } = self.types[named.0 as usize].ty else {
             unreachable!("only a declared name becomes an interface");
         };
-        *slot = Type::Interface {
+        let interface = Type::Interface {
             definition,
             methods,
         };
+        let representation = layout::represent(self, &interface);
+        let entry = &mut self.types[named.0 as usize];
+        entry.ty = interface;
+        entry.representation = representation;
     }
 
     /// The implementation whose functions are `methods`, in its interface's

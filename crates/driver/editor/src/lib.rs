@@ -200,8 +200,8 @@ impl<'p> Found<'p> {
     ) -> Found<'p> {
         let modules = program.modules.as_slice();
         let tree = &modules[module.index()].ast;
-        let types = semantic_types::Types::new(target.pointer_bits);
-        let mut checker = Checker::new(modules, target, types, true);
+        let types = semantic_types::Types::new(target);
+        let mut checker = Checker::new(modules, types, true);
         checker.begin_module(module);
         if program.checkable {
             checker.declare_types(module);

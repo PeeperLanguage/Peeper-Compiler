@@ -15,6 +15,8 @@ use crate::DeclarationCopy;
 use crate::DefId;
 use crate::constant::Value;
 use crate::constant::integer_text;
+use crate::layout;
+use crate::machine::Machine;
 use crate::mir;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,43 +41,6 @@ pub struct ImplementationId(u32);
 pub struct Integer {
     pub signed: bool,
     pub bits: u32,
-}
-
-/// What the compiler works out from a struct's fields, once, so that nothing
-/// walks them again: they nest as deep as the declarations do and can repeat.
-/// None of it is written in the source. `define_struct` makes it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct StructInternals {
-    /// Where each field is from the value's start, in bytes, in field order
-    /// (`layout::field_placed`).
-    pub offsets: Box<[u64]>,
-    /// Its `layout` for the target.
-    pub size: u64,
-    pub align: u64,
-    /// What `holders_in` gives for it, and whether one of those is mutable.
-    pub holders: usize,
-    pub mutable_holder: bool,
-}
-
-/// What the compiler works out from an array's element, once, so that a size
-/// and a copy check need not walk the levels of arrays in arrays, which nest
-/// as deep as the source does. `Types::array` makes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ArrayInternals {
-    /// What the arrays in arrays end in, never an array.
-    pub base: TypeId,
-    /// How many of `base` there are in all; none when a length is each
-    /// copy's (`CheckedConstant::PerCopy`).
-    count: Option<u64>,
-}
-
-impl ArrayInternals {
-    /// How many of `base` there are in all, in a type that is laid out.
-    pub fn laid_out_count(self) -> u64 {
-        // An open type is never laid out: no copy is made from it.
-        self.count
-            .expect("only a type whose lengths are all known is laid out")
-    }
 }
 
 /// A float type: IEEE 754 single or double precision.
@@ -147,17 +112,16 @@ pub enum Type {
         arguments: ConstArguments,
     },
     /// The type a struct declaration makes, or a copy of a generic one for
-    /// its `arguments` (`Type::Named`), with its fields' types in order.
-    /// The declaration and the arguments are its identity, so two structs
-    /// with the same fields differ; the field names stay in the declaration.
-    /// A field held by value has its own struct's type, so the type is
-    /// complete. A raw pointer in a field can reach the struct again, so a
-    /// walk over types stops at pointers or remembers the structs it met.
+    /// its `arguments` (`Type::Named`). Its fields' types, in order, are its
+    /// record's (`Types::members`). The declaration and the arguments are its
+    /// identity, so two structs with the same fields differ; the field names
+    /// stay in the declaration. A field held by value has its own struct's
+    /// type, so the type is complete. A raw pointer in a field can reach the
+    /// struct again, so a walk over types stops at pointers or remembers the
+    /// structs it met.
     Struct {
         definition: DefId,
         arguments: ConstArguments,
-        fields: Box<[TypeId]>,
-        internals: StructInternals,
     },
     /// `[length]element`: `length` values of the `element` type, one after
     /// another.
@@ -165,7 +129,6 @@ pub enum Type {
         element: TypeId,
         /// A `usize` constant.
         length: CheckedConstant,
-        internals: ArrayInternals,
     },
     /// `range[element]`: the integers from a start toward an end, a step
     /// apart, up or down; its fields are `Types::range_fields`, its step's
@@ -372,18 +335,21 @@ pub enum Naming {
 
 /// A type in the `Types` table, with whether it is open: it holds a
 /// `Type::Parameter` or `Type::Undecided`, so what depends on that, as its
-/// size or whether an operator applies to it, each copy decides. Found
-/// from its parts when it is added.
+/// size or whether an operator applies to it, each copy decides; and how a
+/// value of it is laid out (`layout::represent`). Both are found from its
+/// parts when it is added, or when a declared type is defined.
 #[derive(Clone)]
 struct Entry {
     ty: Type,
     open: bool,
+    representation: Option<layout::Representation>,
 }
 
-/// The types of one module's type table, for one compile (`check::Checker`
-/// holds them): a number means a type only in its own table.
+/// The types of a compile, for its target: one table, which a compile of
+/// the same target keeps while it reuses results made with it.
 #[derive(Clone)]
 pub struct Types {
+    pub target: &'static Machine,
     pub usize: TypeId, // as wide as a pointer of the target
     types: Vec<Entry>,
     ids: FxHashMap<Type, TypeId>,
@@ -399,10 +365,11 @@ pub struct Types {
 }
 
 impl Types {
-    /// The fixed types alone, each at its `TypeId` constant, and `usize` of
-    /// `pointer_bits` bits.
-    pub fn new(pointer_bits: u32) -> Types {
+    /// The fixed types alone, each at its `TypeId` constant, and `usize`,
+    /// for `target`.
+    pub fn new(target: &'static Machine) -> Types {
         let mut types = Types {
+            target,
             usize: TypeId::INVALID,
             types: Vec::new(),
             ids: FxHashMap::default(),
@@ -417,7 +384,7 @@ impl Types {
         }
         types.usize = types.intern(Type::Integer(Integer {
             signed: false,
-            bits: pointer_bits,
+            bits: target.pointer_bits,
         }));
         types
     }
@@ -509,9 +476,11 @@ impl Types {
         let open = matches!(ty, Type::Parameter { .. } | Type::Undecided)
             || self.parts(&ty).any(|part| self.is_open(part))
             || self.values(&ty).any(|value| self.value_open(value));
+        let representation = layout::represent(self, &ty);
         self.types.push(Entry {
             ty: ty.clone(),
             open,
+            representation,
         });
         self.ids.insert(ty, id);
         id
@@ -522,7 +491,9 @@ impl Types {
     /// check defines it afresh (`define_struct` and `define_interface` take
     /// a declared name), and one that fails leaves nothing of before.
     pub fn undefine(&mut self, named: TypeId) {
-        let slot = &mut self.types[named.0 as usize].ty;
+        let entry = &mut self.types[named.0 as usize];
+        entry.representation = None;
+        let slot = &mut entry.ty;
         match *slot {
             Type::Struct {
                 definition,
@@ -548,9 +519,14 @@ impl Types {
     /// an alias's type among them, and a struct's fields. A walk over them
     /// that remembers what it met meets each type it can reach once.
     pub fn reached(&self, id: TypeId) -> impl Iterator<Item = TypeId> + '_ {
-        let written = self.written(id);
-        let fields = written.members().map_or(&[][..], |members| members.fields);
-        self.parts(written).chain(fields.iter().copied())
+        let fields = self.members(id).map_or(&[][..], |members| members.fields);
+        self.parts(self.written(id)).chain(fields.iter().copied())
+    }
+
+    /// How a value of the type `id` is laid out (`layout::represent`),
+    /// aliases looked through.
+    pub fn representation(&self, id: TypeId) -> Option<&layout::Representation> {
+        self.types[self.real(id).0 as usize].representation.as_ref()
     }
 
     /// Whether `a` and `b` are one type, aliases looked through.
@@ -561,35 +537,20 @@ impl Types {
     /// `Some(whether one is mutable)` for a type whose values hold loans: a
     /// reference, a slice, an owned interface (on the value it took), or a
     /// struct or array with one in a field or element, however deep.
-    #[deny(
-        clippy::wildcard_enum_match_arm,
-        clippy::match_wildcard_for_single_variants
-    )]
     pub fn holds_loans(&self, id: TypeId) -> Option<bool> {
-        match &self[id] {
-            Type::Struct { internals, .. } => {
-                (internals.holders > 0).then_some(internals.mutable_holder)
-            }
-            Type::Array { internals, .. } => self.holds_loans(internals.base),
-            Type::Interface { .. } => Some(true),
-            // Any other type holds a loan only by being one.
-            other @ (Type::Invalid
-            | Type::Parameter { .. }
-            | Type::Undecided
-            | Type::Void
-            | Type::Bool
-            | Type::Integer(_)
-            | Type::Float(_)
-            | Type::CString
-            | Type::Str
-            | Type::Function { .. }
-            | Type::Alias { .. }
-            | Type::Named { .. }
-            | Type::Range { .. }
-            | Type::Reference { .. }
-            | Type::Slice { .. }
-            | Type::InterfaceReference { .. }
-            | Type::RawPointer { .. }) => other.borrows(),
+        match self.representation(id) {
+            Some(&layout::Representation::Record {
+                holders,
+                mutable_holder,
+                ..
+            }) => (holders > 0).then_some(mutable_holder),
+            Some(&layout::Representation::Repeat { base, .. }) => self.holds_loans(base),
+            Some(
+                layout::Representation::Register(_)
+                | layout::Representation::TwoWords { .. }
+                | layout::Representation::Nothing,
+            )
+            | None => self.own_loan(id),
         }
     }
 
@@ -597,34 +558,32 @@ impl Types {
     /// interfaces a value of the type `id` is: one for each, its fields' for
     /// a struct, its elements' for an array, as no other type holds one. Not
     /// past `usize`.
-    #[deny(
-        clippy::wildcard_enum_match_arm,
-        clippy::match_wildcard_for_single_variants
-    )]
     pub fn holders_in(&self, id: TypeId) -> usize {
+        match self.representation(id) {
+            Some(&layout::Representation::Record { holders, .. }) => holders,
+            Some(&layout::Representation::Repeat { base, count }) => {
+                let count = count.expect("only a type whose lengths are all known is laid out");
+                usize::try_from(count)
+                    .unwrap_or(usize::MAX)
+                    .saturating_mul(self.holders_in(base))
+            }
+            Some(
+                layout::Representation::Register(_)
+                | layout::Representation::TwoWords { .. }
+                | layout::Representation::Nothing,
+            )
+            | None => usize::from(self.own_loan(id).is_some()),
+        }
+    }
+
+    /// The loan a value of the type `id` holds itself, not in a field or an
+    /// element, and whether it is mutable: a reference's, a slice's or an
+    /// interface reference's (`Type::borrows`), or an owned interface's, a
+    /// `&mut` on the value it took.
+    fn own_loan(&self, id: TypeId) -> Option<bool> {
         match &self[id] {
-            Type::Struct { internals, .. } => internals.holders,
-            Type::Array { internals, .. } => usize::try_from(internals.laid_out_count())
-                .unwrap_or(usize::MAX)
-                .saturating_mul(self.holders_in(internals.base)),
-            Type::Interface { .. } => 1,
-            other @ (Type::Invalid
-            | Type::Parameter { .. }
-            | Type::Undecided
-            | Type::Void
-            | Type::Bool
-            | Type::Integer(_)
-            | Type::Float(_)
-            | Type::CString
-            | Type::Str
-            | Type::Function { .. }
-            | Type::Alias { .. }
-            | Type::Named { .. }
-            | Type::Range { .. }
-            | Type::Reference { .. }
-            | Type::Slice { .. }
-            | Type::InterfaceReference { .. }
-            | Type::RawPointer { .. }) => usize::from(other.borrows().is_some()),
+            Type::Interface { .. } => Some(true),
+            other => other.borrows(),
         }
     }
 
@@ -636,13 +595,6 @@ impl Types {
             (&self[place], &self[borrow]),
             (Type::Slice { .. }, Type::Slice { .. })
         )
-    }
-
-    /// `holders_in` for a struct of `fields`, not past `usize`.
-    pub fn holders_in_fields(&self, fields: &[TypeId]) -> usize {
-        (fields.iter())
-            .map(|&field| self.holders_in(field))
-            .fold(0, usize::saturating_add)
     }
 
     /// Whether a value of the type `id` copies when used by value: numbers,
@@ -665,7 +617,13 @@ impl Types {
             Type::Reference { mutable, .. }
             | Type::Slice { mutable, .. }
             | Type::InterfaceReference { mutable, .. } => !mutable,
-            Type::Array { internals, .. } => self.is_copy(internals.base),
+            Type::Array { .. } => {
+                let Some(&layout::Representation::Repeat { base, .. }) = self.representation(id)
+                else {
+                    unreachable!("an array is a repeat")
+                };
+                self.is_copy(base)
+            }
             Type::Struct { .. } | Type::Interface { .. } => false,
             // No value of these is moved: an error, nothing, not yet a value,
             // or one each copy decides for.
@@ -774,7 +732,7 @@ impl Types {
             }
             Type::Array { length, .. } => {
                 let element = next();
-                self.array(element, length)
+                self.intern(Type::Array { element, length })
             }
             Type::Range { .. } => {
                 let element = next();
@@ -1128,11 +1086,13 @@ impl Types {
                 _ = write!(out, "{}", name_of(parameter));
             }
             Type::Undecided => out.push_str("{undecided}"),
-            Type::Array { internals, .. } => {
-                for length in self.array_lengths(id) {
+            Type::Array { .. } => {
+                let mut base = id;
+                while let Type::Array { element, length } = &self[base] {
                     _ = write!(out, "[{}]", self.value_text(length));
+                    base = *element;
                 }
-                self.write_real_text(out, internals.base, name_of);
+                self.write_real_text(out, base, name_of);
             }
             Type::Range { element, .. } => {
                 _ = write!(out, "{}[", builtin::RANGE);

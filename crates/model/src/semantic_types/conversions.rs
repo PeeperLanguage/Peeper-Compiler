@@ -41,7 +41,7 @@ impl Types {
         // A struct given an open type has no copy to hold its members, and a
         // type each copy decides may be a struct: in some copy, each has them.
         let to_interface = |ty: TypeId| {
-            if self[ty].members().is_some() {
+            if self.members(ty).is_some() {
                 Conversion::ToInterface
             } else if self[ty].is_decided_per_copy()
                 || (self.is_open(ty) && matches!(self[ty], Type::Named { .. }))

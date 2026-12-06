@@ -175,7 +175,7 @@ impl builder::ThirBuilder<'_, '_> {
         );
         // `for index in 0..N`, each pass first setting `value`.
         let usize = self.checker.types.usize;
-        let pointer_bits = self.checker.target.pointer_bits;
+        let pointer_bits = self.checker.types.target.pointer_bits;
         let mut constant = |number: u64| {
             let value = Value::Integer(Limbs::new(pointer_bits, &[number]));
             let constant = Expr {

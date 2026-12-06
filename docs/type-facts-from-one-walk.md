@@ -1,6 +1,6 @@
 # Design page: type facts from one walk
 
-Status: **approved 2026-12-06; part 1 built.** Step 4 of
+Status: **approved 2026-12-06; parts 1 and 2 built.** Step 4 of
 [target-architecture.md](target-architecture.md).
 
 ## 1. The problem
@@ -47,12 +47,64 @@ expects are enums and `map[k]v`.
   `find_parameters`, openness, the recursion in `substitute`, and
   `read_types` (step 3).
 - A struct's offsets, size, alignment and loan count are worked out once,
-  when it is defined (`StructInternals`).
+  when it is defined (`StructInternals`), and arrays in arrays are kept flat,
+  their base and total count worked out once (`ArrayInternals`, `05c87253`:
+  50,000 nested levels checked in 0.06 s, not 6 s). Both stay: what changes
+  is where they live.
 - After step 3, a `TypeId` means one type for as long as results are reused.
   A compile keeps results only with the table they were made in
   (`compile::run`: a fresh table reuses nothing).
 
 ## 3. The design
+
+Revised 2026-12-06, after review. The first version kept `StructInternals`
+and `ArrayInternals` inside the shapes (`Record { kept: Option<&StructInternals> }`,
+`Repeat(ArrayInternals)`): layout facts named after language kinds, so a new
+kind would need its own internals. Neither kind keeps them now.
+
+**Kinds keep only language facts.** `Type::Struct` is its declaration and
+arguments; `Type::Array` its element and length. `StructInternals` and
+`ArrayInternals` are deleted.
+
+**Each type's representation is kept beside it**, as its openness already is
+(`Entry { ty, open }`): written once, when the type is made (`intern`) or a
+declared type defined (`define_struct`), and cleared by `undefine`. It is the
+core's only data about a type, and names no kind:
+
+```rust
+pub enum Representation {
+    /// One number: `bool`, integers, floats, `&cstr`, references, raw pointers.
+    Register(Class),
+    /// An address, then a second word: a slice and `&str` (a length), an
+    /// interface reference and an owned interface (a method table).
+    TwoWords { first: TypeId, second: TypeId },
+    /// Fields at offsets, in memory: a struct and a range.
+    Record {
+        fields: Box<[TypeId]>,
+        offsets: Box<[u64]>,
+        size: u64,
+        align: u64,
+        holders: usize,
+        mutable_holder: bool,
+    },
+    /// `count` values of `base` one after another, in memory: an array. A
+    /// repeat of repeats is one repeat, so `base` is never one, and `count`
+    /// is `None` while a length is each copy's.
+    Repeat { base: TypeId, count: Option<u64> },
+    /// No value: an error's type, `void`, a function's.
+    Nothing,
+}
+```
+
+- A struct's field types are its record's: one fact, one place. The checker
+  reads them as now, through `Type::members`.
+- `Types` is made for one target (`Types::new(&Machine)`), as a record's
+  offsets are the target's. `layout` and `field_placed` lose their `target`
+  parameter. A compile keeps an earlier table only for the same target, which
+  also fixes a table kept across a change of target in an editor session.
+- No representation (`None`): a declared name not defined yet, a type
+  parameter, an undecided type, and a range of a non-integer (a copy's error,
+  reported).
 
 **Each kind answers six questions about itself**, one match each, keeping
 `#[deny(clippy::wildcard_enum_match_arm)]` so the compiler names every place a
@@ -60,74 +112,55 @@ new kind must answer:
 
 1. `parts`: the types it is made of (as now).
 2. `substitute`'s match: the kind built again from new parts (as now).
-3. `representation` (new, `layout.rs`): how a value is laid out.
+3. `represent` (new): its representation, from its parts' (a repeat of a
+   repeat flattens; a record's fields are laid out by `struct_layout`).
 4. `borrows`: whether a value is a loan (as now).
 5. `is_copy`: its copy rule (as now).
 6. `write_real_text`: its text (as now).
 
-```rust
-pub enum Representation<'t> {
-    /// One number: `bool`, integers, floats, `&cstr`, references, raw pointers.
-    Register(Class),
-    /// An address, then a second word: a slice and `&str` (a length), an
-    /// interface reference and an owned interface (a method table).
-    TwoWords { first: TypeId, second: TypeId },
-    /// Fields at offsets: a struct (its kept internals) and a range.
-    Record { fields: Cow<'t, [TypeId]>, offsets: Cow<'t, [u64]>, size: u64, align: u64 },
-    /// `count` values of `element`, one after another: an array.
-    Repeat { element: TypeId, count: u64 },
-    /// No value: an error's type, `void`, a function's.
-    Nothing,
-}
-```
+**Walks read the representation**, and name no kind: `layout`,
+`field_placed`, `holders_in`, `holds_loans` (whose leaf is a value's own loan:
+what `borrows` gives, or `Some(true)` for an owned interface), lowering's
+`class` (which replaces `layout::held` and `Held`), `add_holders`,
+`constant_shape`, and the layout half of `debug_type`, which still asks a
+kind for a scalar's encoding and a record's field names.
 
-**Walks over the representation** answer the rest, and name no kind:
-
-- `layout`, `held` and `field_placed`;
-- `holders_in` and `holds_loans`, whose leaf is a value's own loan: what
-  `borrows` gives, or `Some(true)` for an owned interface (the `&mut` on the
-  value it took), as their own arms say today;
-- `add_holders` in `lower` and `constant_shape` in `check`;
-- `debug_type` in `lower`. It still asks a kind for what DWARF wants of it
-  alone: a scalar's encoding (`bool`, signed, unsigned, float) and a record's
-  field names (a struct's from its declaration, a range's fixed names). Sizes,
-  nesting and pointers come from the walk.
-
-**`hash` goes.** A fingerprint feeds the `TypeId` itself. Step 3 keeps one
-table while results are reused, so an id means the same type in both
-compiles. A declared type's id is its declaration and arguments, and its
-fields stay out of the hash, as now: a reader of its fields reads its
-declaration (`read_types`). `Types::hash`, `hash_value` and the paths that
-`summary.rs`'s `hash_type` feeds go with it.
+**`hash` goes** (part 1, built): a fingerprint feeds the `TypeId` itself.
 
 ## 4. What this deletes
 
-- `Types::hash`, `Types::hash_value` and the declaration closure in
-  `summary.rs` (about 110 lines). One of the 11.
-- The per-kind arms of `layout`, `held`, `holds_loans` and `holders_in`.
-  Four of the 11 become walks.
-- The kind arms of `field_placed`, `add_holders` and `constant_shape`, and
-  the layout half of `debug_type`.
+- `Types::hash` and `hash_value` (part 1).
+- `StructInternals`, `ArrayInternals`, `layout::held` and `Held`.
+- The per-kind arms of `layout`, `holds_loans`, `holders_in`, `field_placed`,
+  `add_holders` and `constant_shape`, and the layout half of `debug_type`.
+- The `target` parameter of `layout` and `field_placed` at their callers.
 
 ## 5. Hard cases
 
 - **An array of structs holding slices**:
-  `Repeat { Record { .., TwoWords } }`. Layout, holders, constant shape and
-  debug info all come from the one walk. No code names the pair.
+  `Repeat { base: struct }`, whose record holds a `TwoWords`. Layout,
+  holders, constant shape and debug info all come from the one walk. No code
+  names the pair.
+- **A copy named before it is made**: substitution makes `[3]Box<i32>` while
+  `Box<i32>` is still a name. Its repeat needs only to know that the element
+  is no repeat, which a name never becomes, so it is written then; `Box<i32>`
+  gets its record when the copy defines it, under the same id.
+- **An array's element** is always made first (`resolve_array_type` resolves
+  it as a value type), so a repeat is flat from the start.
 - **An owned interface**: `TwoWords` (address, table), and it holds a `&mut`
   loan though it does not borrow (`borrows` is `None`, as now).
-- **A range**: a `Record` of `range_fields`, offsets worked out by
-  `struct_layout` as now (not kept, so `Cow::Owned`).
+- **A range**: a `Record` of `range_fields`, laid out when it is made.
 - **A raw pointer to a struct with an error** (`Type::Named`): a `Register`.
   The debug pointer to it stays untyped, as now.
-- **Open and undecided types**: no representation. Asking for one is
-  `unreachable!`, as `layout` and `held` are today.
+- **Open types**: an open array is a repeat with no count, so the loan walks
+  answer for generic signatures as now; asking its layout or holder count is
+  `unreachable!`, as now.
 - **Types that point to themselves**: a pointer is a `Register` leaf, so the
   layout and loan walks stop there. `debug_type` follows a pointee to
   `DEEPEST_DEBUG_TYPE`, as now.
-- **The next kind.** An enum is a new representation, a tag and its variants,
-  so it is handled once in each walk. A kind laid out like an existing one,
-  such as `map[k]v` as a pointer, answers only the six questions.
+- **The next kind.** A kind laid out like an existing one, such as `map[k]v`
+  as a pointer, answers only the six questions. An enum is a new
+  representation, a tag and its variants, handled once in each walk.
 
 ## 6. Measures
 
@@ -136,6 +169,7 @@ declaration (`read_types`). `Types::hash`, `hash_value` and the paths that
 | Functions a new kind must be named in (the probe) | 11 | 6 |
 | Lines in those functions | 681 | measured after |
 | Functions outside tests that name 3 or more kinds | 44 | measured after |
+| Types named after a kind that hold layout facts | 2 | 0 |
 
 ## 7. How it is checked
 
@@ -143,17 +177,23 @@ declaration (`read_types`). `Types::hash`, `hash_value` and the paths that
 - Every fixture passes without blessing, the `.ll` and `.mir` dumps included,
   since layouts and debug info do not change. Fixtures under
   `target = "i686-linux"` cover 32-bit widths.
-- The compile and language-server reuse tests pass with fingerprints fed by
-  id. A test edits a struct read only through a signature and compares with a
-  fresh compile.
+- The compile and language-server reuse tests pass.
+- A compile test: a table kept from a compile for another target is not
+  reused.
 
 ## 8. Order
 
 1. Fingerprints by id: `Types::hash` goes. Built: production lines +8,
    -137; the probe's 11 are 10.
-2. `Representation`, and the walks in `model`: `layout`, `held`,
-   `field_placed`, `holders_in`, `holds_loans`.
-3. The walks in `lower` and `check`: `add_holders`, `constant_shape`,
-   `debug_type`.
+2. `Representation` kept beside each type; the internals go; `Types` made for
+   one target; the walks in `model` and lowering's `class`. Built, with
+   `add_holders` and `constant_shape`'s record arm, as the internals they
+   read went. The checker's and lowering's own `target` went too: `Types`
+   holds it. A two-word value says what its second word is
+   (`SecondWord`), as `&str` is made before `usize`. Production lines in
+   `crates` +439, -493; the probe's 10 are 7 (the six, and `debug_type`);
+   functions naming 3 or more kinds 44 → 41; the 50,000-level nesting test
+   127 s before, 85 s after.
+3. `debug_type` reads the representation; `constant_shape`'s array arm.
 
 Each part keeps every test passing and stops for review.

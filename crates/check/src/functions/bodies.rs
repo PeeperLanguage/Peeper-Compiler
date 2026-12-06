@@ -106,7 +106,7 @@ impl Checker<'_> {
             unreachable!("a checked body has a function type")
         };
         let debug_types = &mut self.debug_types;
-        let mir = lower::lower_function(thir, ty, &self.types, self.target, modules, debug_types)?;
+        let mir = lower::lower_function(thir, ty, &self.types, modules, debug_types)?;
         let file = &modules[module].ast.file;
         let diagnostics = &mut self.module_checks[module].diagnostics;
         let types = &self.types;
@@ -130,7 +130,7 @@ impl Checker<'_> {
         let mut found = Vec::new();
         let summary = flow::loans::report_loan_errors(
             mir,
-            self.target.pointer_bytes(),
+            self.types.target.pointer_bytes(),
             &|callee| self.callee_loans(callee),
             &self.modules[module].ast.file,
             &mut found,
@@ -195,7 +195,7 @@ impl Checker<'_> {
         let modules = self.modules;
         let found = flow::loans::report_waiting_loan_errors(
             &waiting,
-            self.target.pointer_bytes(),
+            self.types.target.pointer_bytes(),
             &|callee| self.callee_loans(callee),
             &|copy| &modules[copy.definition.module.index()].ast.file,
         );
@@ -222,7 +222,6 @@ impl Checker<'_> {
         let Ok(result) = constant_shape(
             &self.types,
             ty,
-            self.target,
             constant::MAX_AGGREGATE_DEPTH,
             &mut remaining,
         )
@@ -237,7 +236,6 @@ impl Checker<'_> {
             captures,
             temporaries,
             &self.types,
-            self.target,
             self.modules,
             &mut self.debug_types,
         )?;
@@ -253,7 +251,7 @@ impl Checker<'_> {
         flow::variable_state::report_variable_state_errors(&mir, file, &mut found);
         flow::loans::report_loan_errors(
             &mir,
-            self.target.pointer_bytes(),
+            self.types.target.pointer_bytes(),
             &|callee| match self.callee_loans(callee) {
                 CalleeLoans::Unchecked => CalleeLoans::Signature,
                 checked => checked,
@@ -278,7 +276,7 @@ impl Checker<'_> {
             &mir,
             &result,
             captures.len(),
-            self.target,
+            self.types.target,
             &mir_of,
         ) {
             Ok(value) => value,
@@ -412,7 +410,6 @@ impl Checker<'_> {
 fn constant_shape(
     types: &semantic_types::Types,
     ty: semantic_types::TypeId,
-    target: &model::machine::Machine,
     depth: usize,
     remaining: &mut usize,
 ) -> Result<interpreter::ConstantShape, &'static str> {
@@ -429,7 +426,7 @@ fn constant_shape(
     if aggregate && depth == 0 {
         return Err(interpreter::AGGREGATE_LIMIT);
     }
-    let mut nested = |ty| constant_shape(types, ty, target, depth.saturating_sub(1), remaining);
+    let mut nested = |ty| constant_shape(types, ty, depth.saturating_sub(1), remaining);
     Ok(match &types[ty] {
         Type::Bool => ConstantShape::Bool,
         Type::Integer(integer) => ConstantShape::Integer(integer.bits),
@@ -446,29 +443,17 @@ fn constant_shape(
             }
             ConstantShape::Array {
                 length,
-                stride: layout::layout(types, *element, target).0,
+                stride: layout::layout(types, *element).0,
                 element: Box::new(nested(*element)?),
             }
         }
-        Type::Struct {
-            internals, fields, ..
-        } => ConstantShape::Record(
-            internals
-                .offsets
-                .iter()
-                .copied()
-                .zip(fields)
-                .map(|(offset, &ty)| Ok((offset, nested(ty)?)))
-                .collect::<Result<_, _>>()?,
-        ),
-        Type::Range { element } => {
-            let fields = types.range_fields(*element).map(|(_, ty)| ty);
-            let (offsets, ..) = layout::struct_layout(types, &fields, target);
+        _ if let Some(layout::Representation::Record {
+            fields, offsets, ..
+        }) = types.representation(ty) =>
+        {
             ConstantShape::Record(
-                offsets
-                    .into_iter()
-                    .zip(fields)
-                    .map(|(offset, ty)| Ok((offset, nested(ty)?)))
+                (offsets.iter().copied().zip(fields))
+                    .map(|(offset, &ty)| Ok((offset, nested(ty)?)))
                     .collect::<Result<_, _>>()?,
             )
         }

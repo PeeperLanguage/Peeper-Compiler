@@ -113,7 +113,8 @@ Each step reports these before and after:
    compile errors, 2 before); a node is named in 3 crates (tree, parser,
    semantic), 4 before.
 2. Type facts. Done. `borrows`, `holds_loans` and `holders_in` lost
-   their `_ =>`; `layout::held` (register, two words, memory, nothing)
+   their `_ =>`; `layout::held` (register, two words, memory, nothing; since
+   replaced by `layout::Representation`, kept beside each type)
    replaces lowering's `class` list and `layout::in_memory`; lowering's
    list of types lent again on a move reads `borrows`. A probe `Type`
    variant now stops the build at 8 facts (4 before); facts with a
@@ -149,7 +150,7 @@ Each step reports these before and after:
    `literals.rs` is `expression/literals.rs`, as in the checker. A `bool`
    converts as `Integer::BOOL` in the conversions file and in lowering, so
    its cast is written once. The files that name `mir::Cast` and
-   `layout::held` import their modules (`use model::mir;`), two levels
+   `layout::Representation` import their modules (`use model::mir;`), two levels
    deep, as every other `use`.
 </content>
 </invoke>

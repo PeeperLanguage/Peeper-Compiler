@@ -1,6 +1,5 @@
 //! `[N]T`: arrays, and the arrays in arrays they can be.
 
-use super::ArrayInternals;
 use super::CheckedConstant;
 use super::Constant;
 use super::Type;
@@ -9,22 +8,6 @@ use super::Types;
 use crate::constant::Value;
 
 impl Types {
-    /// The type `[length]element`, `length` a `usize` constant
-    /// (`array_length`), or one each copy gives (`CheckedConstant::PerCopy`).
-    pub fn array(&mut self, element: TypeId, length: CheckedConstant) -> TypeId {
-        let (base, inner) = match self[element] {
-            Type::Array { internals, .. } => (internals.base, internals.count),
-            _ => (self.real(element), Some(1)),
-        };
-        let count = inner.zip(length.known_length());
-        let count = count.map(|(inner, length)| inner.saturating_mul(length));
-        self.intern(Type::Array {
-            element,
-            length,
-            internals: ArrayInternals { base, count },
-        })
-    }
-
     /// The array length `length`, a `usize` constant.
     pub fn array_length(&self, length: u64) -> CheckedConstant {
         let Type::Integer(usize) = self[self.usize] else {

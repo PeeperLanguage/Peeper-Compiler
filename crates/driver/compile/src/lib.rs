@@ -193,7 +193,8 @@ pub fn run(
     let modules = program.modules.as_slice();
     // A previous compile's results and its type table name modules and
     // declarations by the ids an editor's loads keep; a program loaded
-    // afresh with other ids, or whose imports resolve otherwise, reuses
+    // afresh with other ids, or whose imports resolve otherwise, or one
+    // compiled for another target, which lays types out otherwise, reuses
     // none of them.
     let ids_kept = previous.modules.len() <= modules.len()
         && (previous.modules.iter().zip(modules)).all(|(cached, module)| {
@@ -204,10 +205,12 @@ pub fn run(
         (cached.as_ref()).is_some_and(|cached| cached.resolution_changed(modules, module))
     });
     let (types, mut kept) = match previous.types {
-        Some(types) if ids_kept && !resolution_changed => (types, previous.modules),
-        _ => (Types::new(target.pointer_bits), Vec::new()),
+        Some(types) if ids_kept && !resolution_changed && types.target == target => {
+            (types, previous.modules)
+        }
+        _ => (Types::new(target), Vec::new()),
     };
-    let mut checker = Checker::new(modules, target, types, false);
+    let mut checker = Checker::new(modules, types, false);
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
     for &id in &program.order {

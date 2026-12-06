@@ -363,14 +363,14 @@ impl Checker<'_> {
         let Some(element) = self.element_type(element) else {
             return TypeId::INVALID;
         };
-        let ty = self.types.array(element, length);
+        let ty = self.types.intern(Type::Array { element, length });
         if self.types.is_open(ty) {
             return ty;
         }
         if self.reports_too_many_holders(ty, self.types.holders_in(ty), span) {
             return TypeId::INVALID;
         }
-        let (size, _) = layout(&self.types, ty, self.target);
+        let (size, _) = layout(&self.types, ty);
         self.fits_target(ty, size, span)
     }
 
@@ -395,11 +395,11 @@ impl Checker<'_> {
     /// is more bytes than the target allows for a value, which no copy of it
     /// could count.
     pub(crate) fn fits_target(&mut self, ty: TypeId, size: u64, span: Span) -> TypeId {
-        let largest = self.target.largest_object();
+        let largest = self.types.target.largest_object();
         if size <= largest {
             return ty;
         }
-        let (text, target) = (self.type_text(ty), self.target.name);
+        let (text, target) = (self.type_text(ty), self.types.target.name);
         let message = format!(
             "`{text}` is too big for {target}, where a value takes at most {largest} bytes"
         );
@@ -425,11 +425,11 @@ impl Checker<'_> {
     pub(crate) fn length_fits(&mut self, length: &[u64], span: Span) -> bool {
         let usize = Integer {
             signed: false,
-            bits: self.target.pointer_bits,
+            bits: self.types.target.pointer_bits,
         };
         let fits = usize.fits(length, false);
         if !fits {
-            let bits = self.target.pointer_bits;
+            let bits = self.types.target.pointer_bits;
             let message = format!("an array length must fit `usize`, of {bits} bits");
             self.error(diagnostics::INVALID_TYPE, message, span);
         }

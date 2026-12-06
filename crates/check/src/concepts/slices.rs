@@ -59,7 +59,7 @@ pub(crate) fn check_slice_ends(
     range: Id<ast::Expr>,
 ) -> Option<[Option<Id<thir::Expr>>; 2]> {
     // No slice is longer than the largest `usize`.
-    let limit = length.unwrap_or(u64::MAX >> (64 - builder.checker.target.pointer_bits));
+    let limit = length.unwrap_or(u64::MAX >> (64 - builder.checker.types.target.pointer_bits));
     let usize = Some(builder.checker.types.usize);
     let ends = match ends {
         [Some(start), Some(end)] => {

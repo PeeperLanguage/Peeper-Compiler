@@ -205,8 +205,8 @@ import \"app:utils\";";
         module("app:main", main, imports),
     ];
     let target = machine::Machine::named("x86_64-linux").unwrap();
-    let types = semantic_types::Types::new(target.pointer_bits);
-    let mut checker = Checker::new(&modules, target, types, false);
+    let types = semantic_types::Types::new(target);
+    let mut checker = Checker::new(&modules, types, false);
     let main = ModuleId::from_index(1);
     checker.begin_module(main);
     let function = DeclarationCopy {

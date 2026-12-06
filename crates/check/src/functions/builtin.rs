@@ -67,9 +67,10 @@ impl Checker<'_> {
         let (name, file) = model::program::declared_name(self.modules, function.definition);
         let name = name.text(file);
         let fact = type_fact(name).expect("a `#[builtin]` function is one the compiler has");
-        let (size, align) = layout::layout(&self.types, ty, self.target);
-        let number =
-            |value: u64| constant::Value::Integer(Limbs::new(self.target.pointer_bits, &[value]));
+        let (size, align) = layout::layout(&self.types, ty);
+        let number = |value: u64| {
+            constant::Value::Integer(Limbs::new(self.types.target.pointer_bits, &[value]))
+        };
         Some(match (fact, &self.types[ty]) {
             (TypeFact::Size, _) => number(size),
             (TypeFact::Align, _) => number(align),

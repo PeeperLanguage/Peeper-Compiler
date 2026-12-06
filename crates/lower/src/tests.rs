@@ -46,8 +46,8 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
         imports: Vec::new(),
     }];
     let target = Machine::named(target).unwrap();
-    let types = model::semantic_types::Types::new(target.pointer_bits);
-    let mut checker = Checker::new(&modules, target, types, false);
+    let types = model::semantic_types::Types::new(target);
+    let mut checker = Checker::new(&modules, types, false);
     let tree = &modules[0].ast;
     let (index, name) = tree
         .declarations()
@@ -75,15 +75,8 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
         .collect();
     assert!(reported.is_empty(), "{reported:?}");
     let mut debug_types = super::TableDebugTypes::default();
-    let mir = super::lower_function(
-        &body,
-        ty,
-        &checker.types,
-        target,
-        &modules,
-        &mut debug_types,
-    )
-    .expect("the body lowers");
+    let mir = super::lower_function(&body, ty, &checker.types, &modules, &mut debug_types)
+        .expect("the body lowers");
     let name_of =
         |function: DeclarationCopy| model::program::declared_path(&modules, function.definition);
     (mir.text(&file, name_of), mir, debug_types.table)
@@ -141,7 +134,7 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
         span,
     );
     let target = Machine::named("x86_64-linux").unwrap();
-    let mut types = Types::new(target.pointer_bits);
+    let mut types = Types::new(target);
     let open = types.intern(model::semantic_types::Type::Parameter {
         definition: DefId {
             module: ModuleId::from_index(0),
@@ -166,7 +159,6 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
         &captures,
         &temporaries,
         &types,
-        target,
         &[],
         &mut super::TableDebugTypes::default(),
     )

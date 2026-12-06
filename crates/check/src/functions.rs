@@ -518,9 +518,10 @@ impl Checker<'_> {
                 self.not_supported(span, &format!("references to {what} in `extern` functions"))
             }
             semantic_types::Type::Integer(integer)
-                if integer.bits > self.target.widest_c_integer() =>
+                if integer.bits > self.types.target.widest_c_integer() =>
             {
-                let (target, widest) = (self.target.name, self.target.widest_c_integer());
+                let (target, widest) =
+                    (self.types.target.name, self.types.target.widest_c_integer());
                 let message = format!(
                     "C has no `{integer}` on {target}, whose integers have at most {widest} bits"
                 );

@@ -964,6 +964,24 @@ fn an_alias_edit_checks_readers_of_a_signature_naming_it() {
     assert_eq!(messages(&second), messages(&fresh));
 }
 
+/// A compile for another target reuses nothing of one before: its type
+/// table lays types out for the target it was made for.
+#[test]
+fn a_compile_for_another_target_reuses_nothing() {
+    let main = (
+        "app:main",
+        "struct P { x: usize }\nfn main() { let p = P::{ x = 1 }; }",
+    );
+    let loaded = load(&[main]);
+    let (first, _) = checked_modules(&loaded, Results::default());
+    let i686 = machine::Machine::named("i686-linux").unwrap();
+    let mut checked = Vec::new();
+    run(&loaded, i686, first, &mut |CheckedFunction { module, .. }| {
+        checked.push(loaded.modules[module.index()].path.clone());
+    });
+    assert_eq!(checked, ["app:main"]);
+}
+
 #[test]
 fn a_signature_edit_checks_its_importers() {
     let (first, _) = recompile(&[UTILS, OTHER, MAIN], Results::default());

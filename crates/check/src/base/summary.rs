@@ -256,7 +256,7 @@ impl Checker<'_> {
             ty.hash(&mut hasher);
             let parts = match &self.types[ty] {
                 Type::Interface { methods, .. } => Some(&**methods),
-                ty => ty.members().map(|members| members.fields),
+                _ => self.types.members(ty).map(|members| members.fields),
             };
             parts.hash(&mut hasher);
         }

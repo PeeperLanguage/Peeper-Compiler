@@ -5,7 +5,6 @@ use super::Conversion;
 use super::Float;
 use super::Integer;
 use super::Naming;
-use super::StructInternals;
 use super::Type;
 use super::TypeId;
 use super::Types;
@@ -16,7 +15,7 @@ use crate::DeclarationCopy;
 use crate::DefId;
 use crate::ModuleId;
 use crate::constant::Value;
-use crate::layout::layout;
+use crate::layout;
 use crate::machine::Machine;
 use crate::mir;
 
@@ -49,7 +48,7 @@ fn builtin_docs() {
 
 #[test]
 fn fixed_ids_are_the_interned_ids() {
-    let mut types = Types::new(64);
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
     for (index, ty) in builtin::FIXED.iter().enumerate() {
         assert_eq!(types.intern(ty.clone()), TypeId(index as u32));
     }
@@ -89,7 +88,7 @@ fn literals_that_fit() {
 
 #[test]
 fn conversions() {
-    let mut types = Types::new(64);
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
     let shared = types.intern(Type::Reference {
         mutable: false,
         target: TypeId::I32,
@@ -102,7 +101,10 @@ fn conversions() {
         mutable: false,
         target: TypeId::I64,
     });
-    let array = types.array(TypeId::I32, types.array_length(3));
+    let array = types.intern(Type::Array {
+        element: TypeId::I32,
+        length: types.array_length(3),
+    });
     let to_array = types.intern(Type::Reference {
         mutable: false,
         target: array,
@@ -227,7 +229,7 @@ fn conversions() {
 /// where no copy does.
 #[test]
 fn conversions_of_open_types() {
-    let mut types = Types::new(64);
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
     let parameter = types.intern(Type::Parameter {
         definition: DefId {
             module: ModuleId::from_index(0),
@@ -237,7 +239,10 @@ fn conversions_of_open_types() {
     });
     let reference =
         |types: &mut Types, mutable, target| types.intern(Type::Reference { mutable, target });
-    let pair = types.array(parameter, types.array_length(2));
+    let pair = types.intern(Type::Array {
+        element: parameter,
+        length: types.array_length(2),
+    });
     let to_pair = reference(&mut types, false, pair);
     let mutable_parameter = reference(&mut types, true, parameter);
     let shared_parameter = reference(&mut types, false, parameter);
@@ -250,7 +255,10 @@ fn conversions_of_open_types() {
     };
     let parameters = view(&mut types, parameter);
     let numbers = view(&mut types, TypeId::I32);
-    let triple = types.array(TypeId::I32, types.array_length(3));
+    let triple = types.intern(Type::Array {
+        element: TypeId::I32,
+        length: types.array_length(3),
+    });
     let to_triple = reference(&mut types, false, triple);
     // For every copy.
     assert_eq!(
@@ -278,7 +286,10 @@ fn conversions_of_open_types() {
         types.conversion(raw_parameter, raw_i32),
         Conversion::Undecided
     );
-    let bools = types.array(TypeId::BOOL, types.array_length(2));
+    let bools = types.intern(Type::Array {
+        element: TypeId::BOOL,
+        length: types.array_length(2),
+    });
     assert!(types.could_be_same(pair, bools));
     // In none: an array is never a `bool`, and lengths do not change.
     assert_eq!(types.conversion(pair, TypeId::BOOL), Conversion::Never);
@@ -294,7 +305,7 @@ fn conversions_of_open_types() {
 /// known one does not.
 #[test]
 fn per_copy_const_arguments_are_open() {
-    let mut types = Types::new(64);
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
     let per_copy = ConstArgument::Value(CheckedConstant::PerCopy(TypeId::I32));
     let per_copy = types.const_arguments(&[per_copy]);
     assert!(types.arguments_open(per_copy));
@@ -312,7 +323,7 @@ fn per_copy_const_arguments_are_open() {
 /// methods.
 #[test]
 fn interface_references() {
-    let mut types = Types::new(64);
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
     let declaration = |index| DefId {
         module: ModuleId::from_index(0),
         index,
@@ -348,7 +359,8 @@ fn interface_references() {
         definition: declaration(1),
         arguments: ConstArguments::NONE,
     });
-    types.define_struct(square, [TypeId::F64].into(), (vec![0], 8, 8));
+    let record = layout::record(&types, [TypeId::F64].into());
+    types.define_struct(square, record);
     let reference =
         |types: &mut Types, mutable, target| types.intern(Type::Reference { mutable, target });
     let to_square = reference(&mut types, false, square);
@@ -377,13 +389,7 @@ fn interface_references() {
         (types.holders_in(shape), types.holds_loans(shape)),
         (1, Some(true))
     );
-    for machine in ["x86_64-linux", "i686-linux"] {
-        let machine = Machine::named(machine).unwrap();
-        assert_eq!(
-            layout(&types, shape, machine),
-            layout(&types, view, machine)
-        );
-    }
+    assert_eq!(layout::layout(&types, shape), layout::layout(&types, view));
     let text = |ty| {
         types.text(ty, |naming| match naming {
             Naming::Declaration(definition) => ["Shape", "Square"][definition.index as usize],
@@ -401,7 +407,7 @@ fn interface_references() {
 
 #[test]
 fn builtin_names() {
-    let mut types = Types::new(64);
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
     let mut lookup = |name| types.builtin(name);
     assert_eq!(lookup("bool"), Some(TypeId::BOOL));
     assert_eq!(lookup("i32"), Some(TypeId::I32));
@@ -424,18 +430,24 @@ fn builtin_names() {
     }
     assert_eq!(types[u24], integers::integer(false, 24));
     assert_eq!(
-        Types::new(32).builtin("usize"),
+        Types::new(Machine::named("i686-linux").unwrap()).builtin("usize"),
         Some(TypeId::U32),
         "a pointer is 32 bits there"
     );
-    assert_eq!(Types::new(32).usize, TypeId::U32);
-    assert_eq!(Types::new(64).usize, TypeId::U64);
+    assert_eq!(
+        Types::new(Machine::named("i686-linux").unwrap()).usize,
+        TypeId::U32
+    );
+    assert_eq!(
+        Types::new(Machine::named("x86_64-linux").unwrap()).usize,
+        TypeId::U64
+    );
 }
 
 /// A name is a built-in type's whatever the target, as a lookup finds it.
 #[test]
 fn names_a_builtin_type() {
-    let mut types = Types::new(32);
+    let mut types = Types::new(Machine::named("i686-linux").unwrap());
     for name in [
         "bool", "i32", "u24", "usize", "isize", "f64", "cstr", "str", "i8388608", "i0", "u08",
         "i8388609", "u", "i8x", "Point", "range", "void", "",
@@ -447,7 +459,7 @@ fn names_a_builtin_type() {
 
 #[test]
 fn type_text() {
-    let mut types = Types::new(64);
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
     let u24 = types.intern(integers::integer(false, 24));
     let function = types.intern(Type::Function {
         parameters: [TypeId::I32, u24].into(),
@@ -473,18 +485,9 @@ fn type_text() {
         definition: declaration(1),
         real: point,
     });
-    let complete = types.intern(Type::Struct {
-        definition: declaration(0),
-        arguments: ConstArguments::NONE,
-        fields: [TypeId::I32, TypeId::I32].into(),
-        internals: StructInternals {
-            offsets: [0, 4].into(),
-            size: 8,
-            align: 4,
-            holders: 0,
-            mutable_holder: false,
-        },
-    });
+    let record = layout::record(&types, [TypeId::I32, TypeId::I32].into());
+    types.define_struct(point, record);
+    let complete = point;
     let raw = TypeId::RAWPTR;
     let typed = types.intern(Type::RawPointer { target: Some(raw) });
     // A generic struct's copy names what it is given.
@@ -515,7 +518,7 @@ fn type_text() {
 
 #[test]
 fn equal_types_have_equal_ids() {
-    let mut types = Types::new(64);
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
     let u24 = types.intern(integers::integer(false, 24));
     assert_eq!(types.intern(integers::integer(false, 24)), u24);
     assert_ne!(types.intern(integers::integer(true, 24)), u24);
@@ -534,13 +537,20 @@ fn equal_types_have_equal_ids() {
 /// in all: any zero length empties it, and a count past `u64` stays the largest.
 #[test]
 fn arrays_in_arrays_keep_their_base_and_count() {
-    let mut types = Types::new(64);
-    let row = types.array(TypeId::I32, types.array_length(3));
-    let grid = types.array(row, types.array_length(2));
-    let Type::Array { internals, .. } = types[grid] else {
-        panic!("an array");
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
+    let row = types.intern(Type::Array {
+        element: TypeId::I32,
+        length: types.array_length(3),
+    });
+    let grid = types.intern(Type::Array {
+        element: row,
+        length: types.array_length(2),
+    });
+    let repeat_of = |types: &Types, ty| match types.representation(ty) {
+        Some(&layout::Representation::Repeat { base, count }) => (base, count),
+        _ => panic!("an array"),
     };
-    assert_eq!((internals.base, internals.count), (TypeId::I32, Some(6)));
+    assert_eq!(repeat_of(&types, grid), (TypeId::I32, Some(6)));
     assert_eq!(
         (types.array_lengths(grid))
             .map(CheckedConstant::known_length)
@@ -555,28 +565,46 @@ fn arrays_in_arrays_keep_their_base_and_count() {
         },
         real: row,
     });
-    let through_alias = types.array(row_alias, types.array_length(2));
-    let Type::Array { internals, .. } = types[through_alias] else {
-        panic!("an array");
-    };
-    assert_eq!((internals.base, internals.count), (TypeId::I32, Some(6)));
-    let count_of = |types: &Types, ty| match types[ty] {
-        Type::Array { internals, .. } => internals.count,
-        _ => panic!("an array"),
-    };
-    let huge = types.array(TypeId::I32, types.array_length(u64::MAX));
-    let past = types.array(huge, types.array_length(2));
+    let through_alias = types.intern(Type::Array {
+        element: row_alias,
+        length: types.array_length(2),
+    });
+    assert_eq!(repeat_of(&types, through_alias), (TypeId::I32, Some(6)));
+    let count_of = |types: &Types, ty| repeat_of(types, ty).1;
+    let huge = types.intern(Type::Array {
+        element: TypeId::I32,
+        length: types.array_length(u64::MAX),
+    });
+    let past = types.intern(Type::Array {
+        element: huge,
+        length: types.array_length(2),
+    });
     assert_eq!(count_of(&types, past), Some(u64::MAX));
-    let empty = types.array(past, types.array_length(0));
+    let empty = types.intern(Type::Array {
+        element: past,
+        length: types.array_length(0),
+    });
     assert_eq!(count_of(&types, empty), Some(0));
-    let open = types.array(TypeId::I32, CheckedConstant::PerCopy(types.usize));
-    let rows = types.array(open, types.array_length(2));
+    let open = types.intern(Type::Array {
+        element: TypeId::I32,
+        length: CheckedConstant::PerCopy(types.usize),
+    });
+    let rows = types.intern(Type::Array {
+        element: open,
+        length: types.array_length(2),
+    });
     assert_eq!(count_of(&types, rows), None);
     assert!(types.is_open(rows));
     // A length each copy gives is the same hole as a `const` argument's:
     // some copy gives any length, never another element.
-    let three = types.array(TypeId::I32, types.array_length(3));
-    let bools = types.array(TypeId::BOOL, types.array_length(3));
+    let three = types.intern(Type::Array {
+        element: TypeId::I32,
+        length: types.array_length(3),
+    });
+    let bools = types.intern(Type::Array {
+        element: TypeId::BOOL,
+        length: types.array_length(3),
+    });
     assert!(types.could_be_same(open, three));
     assert!(!types.could_be_same(open, bools));
     assert_eq!(types.text(open, |_| ""), "[_]i32");
@@ -586,7 +614,7 @@ fn arrays_in_arrays_keep_their_base_and_count() {
 /// count past `usize` stays the largest.
 #[test]
 fn arrays_hold_each_elements_holders() {
-    let mut types = Types::new(64);
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
     let shared = types.intern(Type::Reference {
         mutable: false,
         target: TypeId::I32,
@@ -595,43 +623,55 @@ fn arrays_hold_each_elements_holders() {
         mutable: true,
         target: TypeId::I32,
     });
-    let pair = types.intern(Type::Struct {
+    let pair = types.intern(Type::Named {
         definition: DefId {
             module: ModuleId::from_index(0),
             index: 0,
         },
         arguments: ConstArguments::NONE,
-        fields: [shared, shared].into(),
-        internals: StructInternals {
-            offsets: [0, 8].into(),
-            size: 16,
-            align: 8,
-            holders: 2,
-            mutable_holder: false,
-        },
     });
-    let refs = types.array(shared, types.array_length(3));
+    let record = layout::record(&types, [shared, shared].into());
+    types.define_struct(pair, record);
+    let refs = types.intern(Type::Array {
+        element: shared,
+        length: types.array_length(3),
+    });
     assert_eq!(
         (types.holders_in(refs), types.holds_loans(refs)),
         (3, Some(false))
     );
-    let row = types.array(mutable, types.array_length(3));
-    let grid = types.array(row, types.array_length(2));
+    let row = types.intern(Type::Array {
+        element: mutable,
+        length: types.array_length(3),
+    });
+    let grid = types.intern(Type::Array {
+        element: row,
+        length: types.array_length(2),
+    });
     assert_eq!(
         (types.holders_in(grid), types.holds_loans(grid)),
         (6, Some(true))
     );
-    let pairs = types.array(pair, types.array_length(2));
+    let pairs = types.intern(Type::Array {
+        element: pair,
+        length: types.array_length(2),
+    });
     assert_eq!(
         (types.holders_in(pairs), types.holds_loans(pairs)),
         (4, Some(false))
     );
-    let numbers = types.array(TypeId::I32, types.array_length(3));
+    let numbers = types.intern(Type::Array {
+        element: TypeId::I32,
+        length: types.array_length(3),
+    });
     assert_eq!(
         (types.holders_in(numbers), types.holds_loans(numbers)),
         (0, None)
     );
-    let huge = types.array(refs, types.array_length(u64::MAX));
+    let huge = types.intern(Type::Array {
+        element: refs,
+        length: types.array_length(u64::MAX),
+    });
     assert_eq!(types.holders_in(huge), usize::MAX);
 }
 
@@ -640,7 +680,7 @@ fn arrays_hold_each_elements_holders() {
 /// grow with every compile.
 #[test]
 fn an_implementation_added_again_is_the_same() {
-    let mut types = Types::new(64);
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
     let method = |index| DeclarationCopy {
         definition: DefId {
             module: ModuleId::from_index(0),

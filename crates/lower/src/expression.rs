@@ -94,7 +94,7 @@ impl Lowering<'_> {
                     };
                     let place = self.place_of(*borrowed, false)?;
                     let borrowed_type = self.types.real(self.thir.exprs[*borrowed].ty);
-                    let (size, _) = layout::layout(self.types, borrowed_type, self.target);
+                    let (size, _) = layout::layout(self.types, borrowed_type);
                     Value::Register(self.borrow(
                         place,
                         Some(size),
@@ -112,7 +112,7 @@ impl Lowering<'_> {
                 thir::ExprKind::Address(addressed) => {
                     let place = self.place_of(*addressed, false)?;
                     let addressed_type = self.types.real(self.thir.exprs[*addressed].ty);
-                    let (size, _) = layout::layout(self.types, addressed_type, self.target);
+                    let (size, _) = layout::layout(self.types, addressed_type);
                     Value::Register(self.emit(mir::InstructionKind::Address { place, size }, span))
                 }
                 thir::ExprKind::Block(block) => {
@@ -186,7 +186,7 @@ impl Lowering<'_> {
                 let elements = match self.types[ty] {
                     semantic_types::Type::Array { element, .. } => {
                         let element = self.types.real(element);
-                        Some((element, layout::layout(self.types, element, self.target).0))
+                        Some((element, layout::layout(self.types, element).0))
                     }
                     _ => None,
                 };
@@ -237,7 +237,7 @@ impl Lowering<'_> {
         span: Span,
     ) -> mir::Operand {
         if let mir::Class::Wide(_) = class {
-            let mut bytes = vec![0; class.bytes(self.target.pointer_bytes()) as usize];
+            let mut bytes = vec![0; class.bytes(self.types.target.pointer_bytes()) as usize];
             value.write_le_bytes(&mut bytes);
             let global = self.global(mir::Global::Bytes(bytes.into()));
             let place = mir::Place {
@@ -338,8 +338,7 @@ impl Lowering<'_> {
             match self.thir.exprs[outer].kind {
                 thir::ExprKind::Field { value, index } => {
                     let ty = self.thir.exprs[value].ty;
-                    let (offset, _) =
-                        model::layout::field_placed(self.types, ty, index as usize, self.target);
+                    let (offset, _) = model::layout::field_placed(self.types, ty, index as usize);
                     steps.push(Ok(mir::Step::Offset(offset)));
                     outer = value;
                 }
@@ -515,7 +514,7 @@ impl Lowering<'_> {
             }
             _ => unreachable!("the checker indexes only an array or a slice"),
         };
-        let (size, _) = layout::layout(self.types, self.types.real(element), self.target);
+        let (size, _) = layout::layout(self.types, self.types.real(element));
         let step = mir::Step::Index {
             index: checked,
             size,
@@ -1008,7 +1007,7 @@ impl Lowering<'_> {
                 let method_place = mir::Place {
                     root: mir::Root::At(table),
                     steps: Box::new([mir::Step::Offset(
-                        u64::from(slot) * self.target.pointer_bytes(),
+                        u64::from(slot) * self.types.target.pointer_bytes(),
                     )]),
                 };
                 let method = self.load(mir::Class::Pointer, method_place, span);
@@ -1046,7 +1045,7 @@ impl Lowering<'_> {
         let c = c_symbol.map(|symbol| {
             let argument_types = (self.thir.children.lists.items(arguments))
                 .map(|argument| self.types.real(self.thir.exprs[argument].ty));
-            c_abi::c_signature(self.types, self.target, symbol, ty, argument_types)
+            c_abi::c_signature(self.types, symbol, ty, argument_types)
         });
         self.mir.signatures.push(mir::Signature {
             parameters: parameters.into(),
@@ -1129,7 +1128,7 @@ impl Lowering<'_> {
                     length, ..
                 } = &self.types[borrowed_type]
                 {
-                    let (size, _) = layout::layout(self.types, borrowed_type, self.target);
+                    let (size, _) = layout::layout(self.types, borrowed_type);
                     let length = mir::Operand::integer(self.usize, length.laid_out_length());
                     (place, Some(size), length)
                 } else {
@@ -1196,7 +1195,7 @@ impl Lowering<'_> {
     /// is checked before a call: its `Hold` after the call keeps the call
     /// from changing the slice before the checked part is taken.
     pub(super) fn lend_checked_slice(&mut self, slice: mir::Place, span: Span) -> mir::Operand {
-        let words = Some(2 * self.target.pointer_bytes());
+        let words = Some(2 * self.types.target.pointer_bytes());
         self.borrow(slice, words, false, &mir::REFERENCE_WORDS, span)
     }
 

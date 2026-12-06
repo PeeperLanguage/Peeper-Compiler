@@ -75,17 +75,16 @@ pub(crate) fn declare_struct_type(
     if checker.types.is_open(named) {
         return named;
     }
-    let (offsets, size, align) =
-        layout::struct_layout(&checker.types, &field_types, checker.target);
+    let record = layout::record(&checker.types, field_types.into());
+    let layout::Representation::Record { size, holders, .. } = record else {
+        unreachable!("`record` makes a record")
+    };
     let mut ty = checker.fits_target(named, size, written.name.span);
-    let holders = checker.types.holders_in_fields(&field_types);
     if checker.reports_too_many_holders(named, holders, written.name.span) {
         ty = semantic_types::TypeId::INVALID;
     }
     if ty != semantic_types::TypeId::INVALID {
-        checker
-            .types
-            .define_struct(named, field_types.into(), (offsets, size, align));
+        checker.types.define_struct(named, record);
     }
     ty
 }
@@ -263,17 +262,13 @@ fn field_index(
         place: index as u32,
     };
     builder.checker.record(name.span, member);
-    let field_type = match builder.checker.types[ty] {
-        semantic_types::Type::Named { arguments, .. } => {
+    let field_type =
+        if let semantic_types::Type::Named { arguments, .. } = builder.checker.types[ty] {
             field_types_given(builder.checker, definition, arguments, name.span)[index]
-        }
-        _ => {
-            builder.checker.types[ty]
-                .members()
-                .expect("a struct has members")
-                .fields[index]
-        }
-    };
+        } else {
+            let members = builder.checker.types.members(ty);
+            members.expect("a struct has members").fields[index]
+        };
     Some((index, field_type))
 }
 

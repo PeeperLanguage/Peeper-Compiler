@@ -164,7 +164,7 @@ impl builder::ThirBuilder<'_, '_> {
                 if ty == semantic_types::TypeId::INVALID || self.checker.types.is_open(ty) {
                     return None;
                 }
-                if self.checker.types[ty].members().is_none() {
+                if self.checker.types.members(ty).is_none() {
                     return Some(false);
                 }
                 // `None` after reporting what the type lacks.

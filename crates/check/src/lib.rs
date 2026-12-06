@@ -26,7 +26,6 @@ use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
-use model::machine::Machine;
 use model::mir;
 
 use model::editor_facts::Fact;
@@ -49,7 +48,6 @@ pub struct Checker<'p> {
     places: FxHashMap<&'p str, ModuleId>,
     pub types: Types,
     pub debug_types: TableDebugTypes,
-    pub target: &'static Machine,
     /// What each module's check works out on its way, by module.
     work: Vec<TableWork>,
     /// The module whose check is running: what it reads and the copies it
@@ -150,13 +148,11 @@ pub(crate) enum State<T> {
 }
 
 impl<'p> Checker<'p> {
-    /// Nothing checked yet of `modules`, for `target`.
-    /// Nothing checked yet of `modules`, for `target`, in the type table
-    /// `types`: a new one, or the one an earlier compile of the program
-    /// kept, whose results this compile may reuse.
+    /// Nothing checked yet of `modules`, in the type table `types`, for its
+    /// target: a new one, or the one an earlier compile of the program kept,
+    /// whose results this compile may reuse.
     pub fn new(
         modules: &'p [model::program::Module],
-        target: &'static Machine,
         types: Types,
         for_editor: bool,
     ) -> Checker<'p> {
@@ -185,7 +181,6 @@ impl<'p> Checker<'p> {
             places,
             types,
             debug_types: TableDebugTypes::default(),
-            target,
             work: (0..modules.len()).map(|_| TableWork::default()).collect(),
             checking: ModuleId::from_index(0),
             facts: for_editor.then(FxHashMap::default),
