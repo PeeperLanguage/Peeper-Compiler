@@ -1,0 +1,252 @@
+//! What the check of each of a module's declarations found, by its slot,
+//! and asking for it: each module-scope declaration is checked once, the
+//! first time anything asks, as its own module's work. Its results are in
+//! the compile's one type table, so any module reads them as they are.
+
+use model::DefId;
+use model::ModuleId;
+use model::editor_facts::FactKind;
+use model::entries;
+use model::semantic_types;
+use model::thir::Symbol;
+use source::Span;
+
+use crate::Checker;
+use crate::State;
+
+/// What the check of each top-level declaration of a module found, by its
+/// slot (`Checker::check_once`). A list holds a slot for each; a slot whose
+/// declaration's kind it does not hold stays `NotStarted`.
+pub(crate) struct Found {
+    /// Each type declaration, alias and function: the type it declares
+    /// (`check_type_declaration`), or the function's type (`check_function`).
+    declared_types: Vec<State<semantic_types::TypeId>>,
+    /// Each module constant: its type and value, `None` when it had an error
+    /// (`check_constant`).
+    constants: Vec<State<Option<semantic_types::Constant>>>,
+}
+
+impl Found {
+    /// Nothing found yet of a module of `declarations` slots.
+    pub(crate) fn new(declarations: usize) -> Found {
+        Found {
+            declared_types: vec![State::NotStarted; declarations],
+            constants: vec![State::NotStarted; declarations],
+        }
+    }
+
+    fn checked_type(&self, index: u32) -> Option<semantic_types::TypeId> {
+        match self.declared_types[index as usize] {
+            State::Done(ty) => Some(ty),
+            State::NotStarted => None,
+        }
+    }
+}
+
+/// A result of a declaration's check, which may name a type
+/// (`Checker::check_once`).
+trait NamesType {
+    fn named_type(&self) -> Option<semantic_types::TypeId>;
+}
+
+impl NamesType for semantic_types::TypeId {
+    fn named_type(&self) -> Option<semantic_types::TypeId> {
+        Some(*self)
+    }
+}
+
+impl NamesType for Option<semantic_types::Constant> {
+    // A constant's value names no type; its type does.
+    fn named_type(&self) -> Option<semantic_types::TypeId> {
+        self.as_ref().map(|constant| constant.ty)
+    }
+}
+
+impl crate::ModuleChecks {
+    /// A declaration's checked type, in the type table its compile kept.
+    pub fn declaration_type(&self, index: u32) -> Option<semantic_types::TypeId> {
+        self.found.checked_type(index)
+    }
+}
+
+impl Checker<'_> {
+    /// The type the type declaration or alias `definition` declares
+    /// (`check_type_declaration`), named at `used_at`.
+    pub fn declared_type(&mut self, definition: DefId, used_at: Span) -> semantic_types::TypeId {
+        self.check_once(
+            definition,
+            used_at,
+            |found| &mut found.declared_types,
+            semantic_types::TypeId::INVALID,
+            Checker::check_type_declaration,
+        )
+    }
+
+    /// The type of the function or method `definition` (`check_function`),
+    /// named at `used_at`.
+    pub fn function_type(&mut self, definition: DefId, used_at: Span) -> semantic_types::TypeId {
+        self.check_once(
+            definition,
+            used_at,
+            |found| &mut found.declared_types,
+            semantic_types::TypeId::INVALID,
+            |checker, definition| checker.check_function(definition, true),
+        )
+    }
+
+    /// The type and value of the constant `definition`, named at `used_at`;
+    /// `None` when it had an error (`check_constant`).
+    pub fn constant(
+        &mut self,
+        definition: DefId,
+        used_at: Span,
+    ) -> Option<semantic_types::Constant> {
+        self.check_once(
+            definition,
+            used_at,
+            |found| &mut found.constants,
+            None,
+            Checker::check_constant,
+        )
+    }
+
+    /// The type the check of `definition` found; `None` before its check,
+    /// or for a declaration of none.
+    pub(crate) fn checked_type(&self, definition: DefId) -> Option<semantic_types::TypeId> {
+        self.module_checks[definition.module.index()]
+            .found
+            .checked_type(definition.index)
+    }
+
+    /// The constant `definition`, once checked without an error.
+    pub(crate) fn checked_constant(&self, definition: DefId) -> Option<&semantic_types::Constant> {
+        let found = &self.module_checks[definition.module.index()].found;
+        match &found.constants[definition.index as usize] {
+            State::Done(constant) => constant.as_ref(),
+            State::NotStarted => None,
+        }
+    }
+
+    /// The result of `definition`, named at `used_at`, in `results`: the
+    /// one already found, `on_cycle` when it is asked for while its check
+    /// runs (a cycle, reported), or else what `check` finds as its module's
+    /// work, kept for the next ask, after its attributes are checked. The
+    /// module that asks, if another, reads what the result's type reaches.
+    fn check_once<T: Clone + NamesType>(
+        &mut self,
+        definition: DefId,
+        used_at: Span,
+        results: for<'m> fn(&'m mut Found) -> &'m mut Vec<State<T>>,
+        on_cycle: T,
+        check: fn(&mut Self, DefId) -> T,
+    ) -> T {
+        self.read_declaration(definition);
+        let (module, index) = (definition.module.index(), definition.index as usize);
+        if let State::Done(result) = &results(&mut self.module_checks[module].found)[index] {
+            let result = result.clone();
+            self.read_types(definition.module, result.named_type());
+            return result;
+        }
+        let mut frames = self.stack.iter();
+        if let Some(start) = frames.position(|frame| frame.definition == definition) {
+            self.report_cycle(start, used_at);
+            return on_cycle;
+        }
+        let asker = self.checking;
+        let reported = self.module_checks[module].diagnostics.len();
+        self.checking = definition.module;
+        let arguments = self.own_arguments(definition);
+        let frame = self.frame(definition, arguments, used_at, true);
+        // A type parameter's name where it is declared means what its uses
+        // do (`resolve_global`).
+        let parameters = model::program::entry(self.modules, definition)
+            .copy_parameters
+            .iter()
+            .copied();
+        let given = parameters.zip(self.types.arguments(arguments));
+        let type_parameters: Vec<(Span, semantic_types::TypeId)> = given
+            .filter_map(|(declared, given)| match (declared, given) {
+                (Some(declared), &semantic_types::ConstArgument::Type(ty)) => Some((declared, ty)),
+                _ => None,
+            })
+            .collect();
+        // A long chain of declarations, each asking for the next, is a deep
+        // recursion here.
+        let result = source::grow_stack(|| {
+            self.in_frame(frame, |checker| {
+                for (declared, ty) in type_parameters {
+                    let symbol = Symbol::TypeArgument { ty, declared };
+                    checker.record(declared, FactKind::Name(symbol));
+                }
+                checker.check_attributes(definition);
+                check(checker, definition)
+            })
+        });
+        self.checking = asker;
+        let checks = &mut self.module_checks[module];
+        // A reused module's diagnostics are those of the check it was
+        // reused from, which found these too.
+        if checks.reused {
+            checks.diagnostics.truncate(reported);
+        }
+        results(&mut checks.found)[index] = State::Done(result.clone());
+        self.read_types(definition.module, result.named_type());
+        result
+    }
+
+    /// Records that the module being checked read the declaration of each
+    /// declared type that `ty`, a result of `from`'s, reaches: in its parts,
+    /// its fields and its signatures, through pointers too. Each was read by
+    /// a module that held it in its own type table before; a change to any
+    /// of them checks that module again.
+    fn read_types(&mut self, from: ModuleId, ty: Option<semantic_types::TypeId>) {
+        if from == self.checking {
+            return;
+        }
+        let mut pending: Vec<semantic_types::TypeId> = ty.into_iter().collect();
+        while let Some(ty) = pending.pop() {
+            if !self.work[self.checking.index()].read_types.insert(ty) {
+                continue;
+            }
+            let definition = match self.types.written(ty) {
+                &semantic_types::Type::Alias { definition, .. } => Some(definition),
+                written => written.definition(),
+            };
+            if let Some(definition) = definition {
+                self.read_declaration(definition);
+            }
+            pending.extend(self.types.reached(ty));
+        }
+    }
+
+    /// Makes `module` the one being checked: what follows reads and makes
+    /// for it.
+    pub fn begin_module(&mut self, module: ModuleId) {
+        self.checking = module;
+    }
+
+    /// Checks each type declaration and alias of `module`. A `*T` only
+    /// names `T`, so a module's structs are complete before any body or
+    /// constant goes through a pointer to one; naming a type checks nothing,
+    /// so a value of a type not checked yet would have the placeholder
+    /// `Type::Named`.
+    pub fn declare_types(&mut self, module: ModuleId) {
+        let modules = self.modules;
+        for (slot, entry) in modules[module.index()].declarations.in_order() {
+            if entry.is_type() || matches!(entry.kind, entries::EntryKind::Alias) {
+                let definition = DefId {
+                    module,
+                    index: slot,
+                };
+                self.declared_type(definition, entry.name.span);
+            }
+        }
+    }
+
+    /// What checking each module found, by module id, and the compile's
+    /// type table their results are in, which a compile that reuses them
+    /// starts from (`Checker::reuse`).
+    pub fn into_checks_and_types(self) -> (Vec<crate::ModuleChecks>, semantic_types::Types) {
+        (self.module_checks, self.types)
+    }
+}

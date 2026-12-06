@@ -392,6 +392,7 @@ pub struct Types {
     /// `ImplementationId`; the checker adds one at the first conversion of
     /// a reference to its struct to a reference to its interface.
     implementations: Vec<Box<[DeclarationCopy]>>,
+    implementation_ids: FxHashMap<Box<[DeclarationCopy]>, ImplementationId>,
     /// Each list of `const` arguments, by `ConstArguments`, the empty one
     /// first.
     argument_lists: Vec<Box<[ConstArgument]>>,
@@ -407,6 +408,7 @@ impl Types {
             types: Vec::new(),
             ids: FxHashMap::default(),
             implementations: Vec::new(),
+            implementation_ids: FxHashMap::default(),
             argument_lists: Vec::new(),
             argument_ids: FxHashMap::default(),
         };
@@ -514,6 +516,42 @@ impl Types {
         });
         self.ids.insert(ty, id);
         id
+    }
+
+    /// Makes the declared struct or interface `named`, defined by an earlier
+    /// compile whose table this one keeps, a declared name again, so its
+    /// check defines it afresh (`define_struct` and `define_interface` take
+    /// a declared name), and one that fails leaves nothing of before.
+    pub fn undefine(&mut self, named: TypeId) {
+        let slot = &mut self.types[named.0 as usize].ty;
+        match *slot {
+            Type::Struct {
+                definition,
+                arguments,
+                ..
+            } => {
+                *slot = Type::Named {
+                    definition,
+                    arguments,
+                }
+            }
+            Type::Interface { definition, .. } => {
+                *slot = Type::Named {
+                    definition,
+                    arguments: ConstArguments::NONE,
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The types a value of `id` holds or names, one level down: its parts,
+    /// an alias's type among them, and a struct's fields. A walk over them
+    /// that remembers what it met meets each type it can reach once.
+    pub fn reached(&self, id: TypeId) -> impl Iterator<Item = TypeId> + '_ {
+        let written = self.written(id);
+        let fields = written.members().map_or(&[][..], |members| members.fields);
+        self.parts(written).chain(fields.iter().copied())
     }
 
     /// Whether `a` and `b` are one type, aliases looked through.

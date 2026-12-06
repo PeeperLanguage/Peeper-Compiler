@@ -52,21 +52,20 @@ impl Checker<'_> {
     }
 
     /// The type the name of the type declaration or alias `definition` stands
-    /// for, named at `used_at`. A type declaration of the module whose table
-    /// is in use makes its type (`Type::Named`, a struct's once checked), so
-    /// naming it checks nothing; another module's is brought in from its
-    /// table once checked there; an alias names its declared type
-    /// (`Type::Alias`).
+    /// for, named at `used_at`. A type declaration of the module being
+    /// checked makes its type (`Type::Named`, a struct's once checked), so
+    /// naming it checks nothing; another module's is checked first, as its
+    /// own module's work; an alias names its declared type (`Type::Alias`).
     pub(crate) fn named_type(&mut self, definition: DefId, used_at: Span) -> TypeId {
         let is_type = model::program::entry(self.modules, definition).is_type();
-        if is_type && definition.module == self.table {
+        if is_type && definition.module == self.checking {
             return self.types.intern(Type::Named {
                 definition,
                 arguments: ConstArguments::NONE,
             });
         }
-        // Another table's type is brought in from its declaration's check,
-        // which its module's compile finished before this one's (`compile`).
+        // Another module's type is its declaration's check, which its
+        // module's compile finished before this one's (`compile`).
         let target = self.declared_type(definition, used_at);
         if is_type || target == TypeId::INVALID {
             return target; // an error was reported
@@ -249,6 +248,20 @@ impl Checker<'_> {
                 definition,
                 arguments,
             } => self.copy_type(
+                DeclarationCopy {
+                    definition,
+                    arguments,
+                },
+                span,
+            ),
+            // A copy is made once a compile (`copy_type`): one an earlier
+            // compile left in the table is made again, as what it is made
+            // from may have changed.
+            Type::Struct {
+                definition,
+                arguments,
+                ..
+            } if arguments != ConstArguments::NONE => self.copy_type(
                 DeclarationCopy {
                     definition,
                     arguments,

@@ -9,7 +9,6 @@ use flow::loans::LoanSummary;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
-use model::ModuleId;
 use model::constant;
 use model::entries;
 use model::layout;
@@ -49,9 +48,13 @@ impl Checker<'_> {
         let module = copy.definition.module.index();
         let signature = self.copy_type(copy, used_at);
         // Decided now: a run at compile time inside this build builds it too.
-        let first = !self.table_work.built_bodies.contains_key(&copy);
+        let first = !self.work[self.checking.index()]
+            .built_bodies
+            .contains_key(&copy);
         if first {
-            self.table_work.built_bodies.insert(copy, Built::Reported);
+            self.work[self.checking.index()]
+                .built_bodies
+                .insert(copy, Built::Reported);
         }
         let reported = self.module_checks[module].diagnostics.len();
         let checked = self.check_body(copy, signature, used_at, thir, false);
@@ -78,7 +81,7 @@ impl Checker<'_> {
     /// was made (`Copied::reported_in`), a function's where they are.
     fn report_from_body(&mut self, copy: DeclarationCopy, reported: usize) {
         if copy.arguments != ConstArguments::NONE {
-            let copied = &self.table_work.copies[&copy];
+            let copied = &self.work[self.checking.index()].copies[&copy];
             self.report_from_copy(
                 copy,
                 reported,
@@ -135,8 +138,7 @@ impl Checker<'_> {
         self.module_checks[module].diagnostics.extend(found);
         match summary {
             Some(summary) => self.record_loan_summary(copy, Some(summary)),
-            None => self
-                .table_work
+            None => self.work[self.checking.index()]
                 .waiting_loan_checks
                 .push((copy, mir.clone())),
         }
@@ -151,7 +153,8 @@ impl Checker<'_> {
             let module = &self.module_checks[definition.module.index()];
             Some(&module.loan_summaries[definition.index as usize])
         } else {
-            (self.table_work.copies.get(&callee)).map(|copied| &copied.loan_summary)
+            (self.work[self.checking.index()].copies.get(&callee))
+                .map(|copied| &copied.loan_summary)
         };
         match summary {
             Some(State::Done(Some(summary))) => CalleeLoans::Summary(summary),
@@ -176,7 +179,7 @@ impl Checker<'_> {
             let module = &mut self.module_checks[definition.module.index()];
             &mut module.loan_summaries[definition.index as usize]
         } else {
-            match self.table_work.copies.get_mut(&copy) {
+            match self.work[self.checking.index()].copies.get_mut(&copy) {
                 Some(copied) => &mut copied.loan_summary,
                 None => return, // removed with its error
             }
@@ -188,7 +191,7 @@ impl Checker<'_> {
     /// (`check_loans`), keeps each one's summary for the calls of it, and
     /// reports what each found: a copy's where it was made.
     pub fn finish_loan_checks(&mut self) {
-        let waiting = std::mem::take(&mut self.table_work.waiting_loan_checks);
+        let waiting = std::mem::take(&mut self.work[self.checking.index()].waiting_loan_checks);
         let modules = self.modules;
         let found = flow::loans::report_waiting_loan_errors(
             &waiting,
@@ -243,7 +246,7 @@ impl Checker<'_> {
             .last()
             .expect("a compile-time demand belongs to a declaration")
             .definition;
-        let table = self.prepare_const_callees(&mir, span)?;
+        self.prepare_const_callees(&mir, span)?;
         let module = self.current_module().index();
         let file = &self.modules[module].ast.file;
         let mut found = Vec::new();
@@ -263,14 +266,16 @@ impl Checker<'_> {
         if failed {
             return None;
         }
-        let mir_of = |_, copy: DeclarationCopy| match self.table_work.built_bodies.get(&copy) {
-            Some(Built::Kept(mir)) => mir.as_deref().map(|body| (body, table)),
+        let mir_of = |copy: DeclarationCopy| match self.work[self.checking.index()]
+            .built_bodies
+            .get(&copy)
+        {
+            Some(Built::Kept(mir)) => mir.as_deref(),
             None | Some(Built::Reported) => None,
         };
         match interpreter::run_function(
             definition,
             &mir,
-            table,
             &result,
             captures.len(),
             self.target,
@@ -278,7 +283,7 @@ impl Checker<'_> {
         ) {
             Ok(value) => value,
             Err(failure) => {
-                self.report_const_failure(body, expression, captures, table, failure);
+                self.report_const_failure(body, expression, captures, failure);
                 None
             }
         }
@@ -290,7 +295,6 @@ impl Checker<'_> {
         body: &thir::Body,
         expression: Id<thir::Expr>,
         captures: &[Id<thir::Variable>],
-        table: ModuleId,
         failure: interpreter::Failure,
     ) {
         let span = body.exprs.span(expression);
@@ -314,7 +318,7 @@ impl Checker<'_> {
                 } => (callee, (function, span)),
             };
             // Another copy of a function being checked is no cycle.
-            if let Some(start) = (self.stack.iter()).position(|frame| frame.is(table, callee)) {
+            if let Some(start) = (self.stack.iter()).position(|frame| frame.copy() == callee) {
                 self.report_cycle(start, span);
                 return;
             }
@@ -343,8 +347,9 @@ impl Checker<'_> {
     }
 
     /// Prepare every possible callee for validation and execution, and record
-    /// its body dependency in the same table where its MIR is cached.
-    fn prepare_const_callees(&mut self, mir: &mir::Body, span: Span) -> Option<ModuleId> {
+    /// its body dependency for the module being checked; `None` when a copy
+    /// grew too deep, reported.
+    fn prepare_const_callees(&mut self, mir: &mir::Body, span: Span) -> Option<()> {
         let mut reached = FxHashSet::default();
         let mut pending: Vec<_> = mir.named_functions().collect();
         while let Some(next) = pending.pop() {
@@ -355,35 +360,34 @@ impl Checker<'_> {
                 continue;
             }
             if !matches!(
-                self.table_work.built_bodies.get(&next),
+                self.work[self.checking.index()].built_bodies.get(&next),
                 Some(Built::Kept(_))
             ) {
                 // Only an executed call to a declaration still being checked is a cycle.
-                if self.stack.iter().any(|frame| frame.is(self.table, next)) {
+                if self.stack.iter().any(|frame| frame.copy() == next) {
                     continue;
                 }
                 let mut thir = thir::Body::default();
                 let body = self.build_function(next, span, &mut thir).flatten();
-                self.table_work
+                self.work[self.checking.index()]
                     .built_bodies
                     .insert(next, Built::Kept(body.map(Box::new)));
             }
-            let Some(Built::Kept(Some(body))) = self.table_work.built_bodies.get(&next) else {
+            let Some(Built::Kept(Some(body))) =
+                self.work[self.checking.index()].built_bodies.get(&next)
+            else {
                 continue;
             };
             pending.extend(body.named_functions());
         }
-        // A generic copy is cached in the caller's table, even while the
-        // checker reads the declaration in the provider's source module.
-        let table = self.table;
-        let dependencies = &mut self.module_checks[table.index()].const_body_dependencies;
+        let dependencies = &mut self.module_checks[self.checking.index()].const_body_dependencies;
         for copy in reached {
             let path = &self.modules[copy.definition.module.index()].ast.file.path;
             if !dependencies.contains(path) {
                 dependencies.push(path.clone());
             }
         }
-        Some(table)
+        Some(())
     }
 
     pub(crate) fn report_runtime_constant_read(&mut self, declared: Span, span: Span) {

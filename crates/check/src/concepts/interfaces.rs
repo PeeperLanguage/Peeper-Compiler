@@ -32,6 +32,9 @@ pub(crate) fn declare_interface_type(
     checker: &mut Checker<'_>,
     definition: DefId,
 ) -> semantic_types::TypeId {
+    // A table kept from an earlier compile holds it defined (`undefine`).
+    let named = checker.declared_name(definition);
+    checker.types.undefine(named);
     let tree = &checker.module().ast;
     let &ast::Decl::Type(written) = checker.declaration(definition) else {
         unreachable!("an interface is a type declaration")
@@ -85,7 +88,6 @@ pub(crate) fn declare_interface_type(
     if methods.iter().any(|&method| invalid(method)) {
         return semantic_types::TypeId::INVALID;
     }
-    let named = checker.declared_name(definition);
     checker.types.define_interface(named, methods.into());
     named
 }

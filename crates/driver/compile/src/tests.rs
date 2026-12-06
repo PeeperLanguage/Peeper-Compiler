@@ -1244,7 +1244,7 @@ fn an_edited_callee_changes_the_runtime_value_of_an_aggregate_constant() {
         });
         assert!(messages(&results).is_empty(), "{:?}", messages(&results));
         let (definition, mir) = mir.expect("the changed constant invalidates main's MIR");
-        let outcome = eval::interpreter::program::run(definition, &mir, x86_64(), &|_, _| None);
+        let outcome = eval::interpreter::program::run(definition, &mir, x86_64(), &|_| None);
         (
             results,
             outcome.ending.expect("main returns its projected value"),
@@ -1613,7 +1613,7 @@ fn a_module_no_longer_imported_keeps_its_id() {
     );
 }
 
-/// A reused module keeps its table when a module is added before it, and
+/// A reused module keeps its checks when a module is added before it, and
 /// what it reported is not reported a second time.
 #[test]
 fn a_module_added_before_a_reused_one_reports_nothing_again() {

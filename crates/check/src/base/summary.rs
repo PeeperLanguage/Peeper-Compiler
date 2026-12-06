@@ -3,9 +3,9 @@
 //! rule by which a compile reuses a module's check: its reads all find the
 //! fingerprints they found before (docs/compile-at-scale.md 6.3).
 //!
-//! A read is recorded for the table in use: a copy of another module's
-//! generic, or a body run at compile time, is checked in the table of the
-//! module that uses it, so what it reads is that module's read.
+//! A read is recorded for the module being checked (`Checker::checking`): a
+//! copy of another module's generic, or a body run at compile time, is made
+//! for the module that uses it, so what it reads is that module's read.
 
 use std::hash::DefaultHasher;
 use std::hash::Hash;
@@ -35,31 +35,52 @@ fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item 
         .map(|import| modules[import.module.index()].ast.file.path.as_str())
 }
 
+impl ModuleChecks {
+    /// Whether the module `module` of `modules`, which this check of a
+    /// compile before is of, resolves its imports otherwise now while its
+    /// text is the same. Then no old check is reused: another module may
+    /// hold copies checked with the old resolution.
+    pub fn resolution_changed(&self, modules: &[Module], module: ModuleId) -> bool {
+        let resolution = self
+            .resolution
+            .as_ref()
+            .expect("a cached check is finished");
+        let new = &modules[module.index()];
+        resolution.path != new.path
+            || (resolution
+                .imports
+                .iter()
+                .map(String::as_str)
+                .ne(resolved_imports(modules, module))
+                && (Arc::ptr_eq(&self.file, &new.ast.file) || self.file.text == new.ast.file.text))
+    }
+}
+
 impl Checker<'_> {
-    /// Records that the table in use read the declaration `definition`.
+    /// Records that the module being checked read the declaration `definition`.
     pub(crate) fn read_declaration(&mut self, definition: DefId) {
-        if definition.module != self.table {
+        if definition.module != self.checking {
             self.read(definition.module, SummaryKey::Declaration(definition));
         }
     }
 
-    /// Records that the table in use looked up `name` of `owner` in
+    /// Records that the module being checked looked up `name` of `owner` in
     /// `module`, found or not.
     pub(crate) fn read_name(&mut self, module: ModuleId, owner: scope::Owner, name: &str) {
-        if module != self.table {
+        if module != self.checking {
             self.read(module, SummaryKey::Name(owner, name.into()));
         }
     }
 
-    /// Records that the table in use read every name of `owner` in
+    /// Records that the module being checked read every name of `owner` in
     /// `module`, as "did you mean" does.
     pub(crate) fn read_names(&mut self, module: ModuleId, owner: scope::Owner) {
-        if module != self.table {
+        if module != self.checking {
             self.read(module, SummaryKey::Names(owner));
         }
     }
 
-    /// Records that the table in use read `key` of `module`, with the
+    /// Records that the module being checked read `key` of `module`, with the
     /// fingerprint `module`'s summary gives it now: a module reads only
     /// modules it imports, which come before it, whose summaries are done.
     fn read(&mut self, module: ModuleId, key: SummaryKey) {
@@ -68,36 +89,12 @@ impl Checker<'_> {
             .get(&key)
             .copied();
         let path = &self.modules[module.index()].ast.file.path;
-        let reads = &mut self.module_checks[self.table.index()].reads;
+        let reads = &mut self.module_checks[self.checking.index()].reads;
         if !reads.contains_key(path) {
             reads.insert(path.clone(), FxHashMap::default());
         }
         let keys = reads.get_mut(path).expect("inserted above");
         keys.entry(key).or_insert(fingerprint);
-    }
-
-    /// Whether to discard old checks before reusing any module. The same
-    /// text can acquire new imports, and another module's table may hold
-    /// copies checked using the old resolution.
-    pub fn resolution_changed<'c>(
-        &self,
-        mut previous: impl Iterator<Item = &'c ModuleChecks>,
-    ) -> bool {
-        previous.any(|old| {
-            let Some(&module) = self.places.get(old.file.path.as_str()) else {
-                return false;
-            };
-            let resolution = old.resolution.as_ref().expect("a cached check is finished");
-            let new = &self.modules[module.index()];
-            resolution.path != new.path
-                || (resolution
-                    .imports
-                    .iter()
-                    .map(String::as_str)
-                    .ne(resolved_imports(self.modules, module))
-                    && (Arc::ptr_eq(&old.file, &new.ast.file)
-                        || old.file.text == new.ast.file.text))
-        })
     }
 
     /// Takes `previous`, the check of `module` in a compile before, in place
@@ -152,7 +149,6 @@ impl Checker<'_> {
         previous.file = file.clone();
         previous.reused = true;
         self.module_checks[index] = previous;
-        self.reuse_table(module);
         true
     }
 
@@ -172,7 +168,7 @@ impl Checker<'_> {
 
     /// What other modules can read of `module`, each with a fingerprint
     /// that changes when what they read does. Asked once its declarations
-    /// are checked, while its table is in use. A name stands for what a
+    /// are checked, while it is the module being checked. A name stands for what a
     /// lookup finds (`scope::name_of`), and changes with the declaration it
     /// finds.
     fn summary(&self, module: ModuleId) -> FxHashMap<SummaryKey, u64> {
@@ -225,10 +221,10 @@ impl Checker<'_> {
     }
 
     /// A hash of what another module can read of the declaration
-    /// `definition`, of the module whose table is in use: its slot, its
+    /// `definition`, of the module being checked: its slot, its
     /// entry, its checked type, value or members, and a function's loan
     /// summary. A reader keeps declarations by their slots (a `DefId` in
-    /// its table, an editor's facts). Loads that follow each other keep a
+    /// a type, an editor's facts). Loads that follow each other keep a
     /// declaration's slot wherever it moves in its file, but a program
     /// loaded afresh numbers slots in source order.
     /// Another declaration it names is fed by its path, not by what it

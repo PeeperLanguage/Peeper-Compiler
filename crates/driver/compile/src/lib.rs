@@ -40,6 +40,8 @@ pub struct Results {
     modules: Vec<Option<ModuleChecks>>,
     /// The modules the compile checked or reused, in the program's order.
     order: Vec<ModuleId>,
+    /// The type table the results are in; `None` before a compile.
+    types: Option<Types>,
     /// A startup error from `run_hosted`, outside the reusable modules.
     entry_error: Option<Diagnostic>,
 }
@@ -83,14 +85,14 @@ impl Results {
 /// dropped after.
 pub struct CheckedFunction<'c> {
     pub function: DeclarationCopy,
-    /// The module whose compile built it, in its type table: its own, or,
-    /// for a copy, one whose bodies call it, each of which builds its own.
+    /// The module whose compile built it: its own, or, for a copy, one
+    /// whose bodies call it, each of which builds its own.
     pub module: ModuleId,
     pub thir: &'c thir::Body,
     /// Its path-checked MIR, `None` when checking it found an error.
     pub mir: Option<mir::Body>,
-    pub types: &'c Types, // `module`'s types so far, which the bodies name
-    pub debug_types: &'c DebugTypes, // `module`'s so far, which `mir` names
+    pub types: &'c Types, // the compile's types so far, which the bodies name
+    pub debug_types: &'c DebugTypes, // the compile's so far, which `mir` names
 }
 
 /// What a program did when `interpret` ran it.
@@ -112,7 +114,7 @@ pub fn interpret(
     let mut bodies = HashMap::new();
     let (results, entry) = run_hosted(program, target, &mut |checked| {
         if let Some(body) = checked.mir {
-            bodies.insert((checked.module, checked.function), body);
+            bodies.insert(checked.function, body);
         }
     });
     let Some((main, _)) = entry else {
@@ -122,16 +124,8 @@ pub fn interpret(
         definition: main,
         arguments: ConstArguments::NONE,
     };
-    // A function given nothing is built in its own module's table; a copy
-    // in the table of the module whose body calls it (`CheckedFunction::module`).
-    let mir_of = |caller, function: DeclarationCopy| {
-        let table = match function.arguments {
-            ConstArguments::NONE => function.definition.module,
-            _ => caller,
-        };
-        bodies.get(&(table, function)).map(|body| (body, table))
-    };
-    let main_body = &bodies[&(main.module, main_function)];
+    let mir_of = |function: DeclarationCopy| bodies.get(&function);
+    let main_body = &bodies[&main_function];
     let outcome = eval::interpreter::program::run(main, main_body, target, &mir_of);
     let mut output = outcome.output;
     let exit_code = match outcome.ending {
@@ -197,20 +191,23 @@ pub fn run(
         return Results::default();
     }
     let modules = program.modules.as_slice();
-    let mut checker = Checker::new(modules, target, false);
-    // A previous compile's results name modules and declarations by the ids
-    // an editor's loads keep; a program loaded afresh with other ids, or
-    // whose imports resolve otherwise, reuses none of them.
+    // A previous compile's results and its type table name modules and
+    // declarations by the ids an editor's loads keep; a program loaded
+    // afresh with other ids, or whose imports resolve otherwise, reuses
+    // none of them.
     let ids_kept = previous.modules.len() <= modules.len()
         && (previous.modules.iter().zip(modules)).all(|(cached, module)| {
             (cached.as_ref()).is_none_or(|cached| cached.file.path == module.ast.file.path)
         });
-    let previous_checks = previous.modules.iter().flatten();
-    let mut kept = if ids_kept && !checker.resolution_changed(previous_checks) {
-        previous.modules
-    } else {
-        Vec::new()
+    let resolution_changed = (previous.modules.iter().enumerate()).any(|(index, cached)| {
+        let module = ModuleId::from_index(index);
+        (cached.as_ref()).is_some_and(|cached| cached.resolution_changed(modules, module))
+    });
+    let (types, mut kept) = match previous.types {
+        Some(types) if ids_kept && !resolution_changed => (types, previous.modules),
+        _ => (Types::new(target.pointer_bits), Vec::new()),
     };
+    let mut checker = Checker::new(modules, target, types, false);
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
     for &id in &program.order {
@@ -218,7 +215,7 @@ pub fn run(
         if cached.is_some_and(|cached| checker.reuse(id, cached)) {
             continue;
         }
-        checker.use_table(id);
+        checker.begin_module(id);
         checker.declare_types(id);
         compile_module(&mut checker, id, &mut thir, use_output);
         checker.finish_module(id);
@@ -227,12 +224,14 @@ pub fn run(
     for id in &program.order {
         reached[id.index()] = true;
     }
-    let checks = checker.into_module_checks().into_iter().zip(reached);
+    let (checks, types) = checker.into_checks_and_types();
+    let checks = checks.into_iter().zip(reached);
     Results {
         modules: checks
             .map(|(checks, reached)| reached.then_some(checks))
             .collect(),
         order: program.order.clone(),
+        types: Some(types),
         entry_error: None,
     }
 }
@@ -301,9 +300,10 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
         results.entry_error = Some(no_entry_point(Span::at(0)));
         return None;
     };
-    let (types, signature) = (results.checks(entry))
+    let signature = (results.checks(entry))
         .declaration_type(main.index)
         .expect("a fresh compile checked the entry signature");
+    let types = (results.types.as_ref()).expect("a compile that checked keeps its types");
     let exit_code = match &types[signature] {
         Type::Function { result, .. } if takes_nothing => match types.real(*result) {
             TypeId::VOID => Some(false),

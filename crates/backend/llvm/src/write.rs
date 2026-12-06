@@ -99,8 +99,8 @@ impl FunctionQueue {
 
     /// Sends the functions kept so far, with what they name, to a worker.
     fn send(&mut self) {
-        // The next module's functions are of its own table. A release build
-        // adds none, so this is empty.
+        // A batch carries the compile's debug types so far, which its
+        // functions' ids index. A release build adds none, so this is empty.
         let debug_types = std::mem::take(&mut self.debug_types);
         let Some(module) = self.module.filter(|_| !self.functions.is_empty()) else {
             return;

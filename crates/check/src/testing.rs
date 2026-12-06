@@ -70,12 +70,10 @@ pub(crate) fn with_checker<T>(
         module("app:main", &text, imports),
     ];
     let file = modules[1].ast.file.clone();
-    let mut checker = Checker::new(
-        &modules,
-        machine::Machine::named("x86_64-linux").unwrap(),
-        false,
-    );
-    checker.use_table(main_id);
+    let target = machine::Machine::named("x86_64-linux").unwrap();
+    let types = semantic_types::Types::new(target.pointer_bits);
+    let mut checker = Checker::new(&modules, target, types, false);
+    checker.begin_module(main_id);
     let result = work(&mut checker, main_id);
     let reported = checker
         .module_checks
@@ -122,11 +120,9 @@ pub(crate) fn with_functions<T>(
             _ => None,
         })
         .collect();
-    let mut checker = Checker::new(
-        &modules,
-        machine::Machine::named("x86_64-linux").unwrap(),
-        false,
-    );
+    let target = machine::Machine::named("x86_64-linux").unwrap();
+    let types = semantic_types::Types::new(target.pointer_bits);
+    let mut checker = Checker::new(&modules, target, types, false);
     let result = work(&mut checker, &functions);
     let reported = (checker.module_checks.iter())
         .flat_map(|module| &module.diagnostics)

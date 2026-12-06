@@ -40,6 +40,9 @@ pub(crate) fn declare_struct_type(
     definition: DefId,
     written: ast::TypeDecl,
 ) -> semantic_types::TypeId {
+    // A table kept from an earlier compile holds it defined (`undefine`).
+    let named = checker.declared_name(definition);
+    checker.types.undefine(named);
     let tree = &checker.module().ast;
     let mut field_types = Vec::with_capacity(fields.len());
     let name_of = |field: Id<ast::Field>| tree.children.fields[field].name;
@@ -69,7 +72,6 @@ pub(crate) fn declare_struct_type(
     if field_types.contains(&semantic_types::TypeId::INVALID) {
         return semantic_types::TypeId::INVALID;
     }
-    let named = checker.declared_name(definition);
     if checker.types.is_open(named) {
         return named;
     }
@@ -290,8 +292,11 @@ pub(crate) fn field_types_given<'c>(
         definition,
         arguments,
     };
-    if checker.table_work.open_struct_fields.contains_key(&given) {
-        return &checker.table_work.open_struct_fields[&given];
+    if checker.work[checker.checking.index()]
+        .open_struct_fields
+        .contains_key(&given)
+    {
+        return &checker.work[checker.checking.index()].open_struct_fields[&given];
     }
     let frame = checker.frame(definition, arguments, span, false);
     let fields = checker.in_frame(frame, |checker| {
@@ -306,8 +311,7 @@ pub(crate) fn field_types_given<'c>(
             .map(|field| checker.resolve_value_type(tree.children.fields[field].ty))
             .collect()
     });
-    checker
-        .table_work
+    checker.work[checker.checking.index()]
         .open_struct_fields
         .entry(given)
         .or_insert(fields)

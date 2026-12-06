@@ -39,9 +39,9 @@ use source::Span;
 
 /// Checks a program's declarations. Each module-scope declaration is
 /// checked once, the first time anything asks for it. `modules` and
-/// `module_checks` are indexed by `ModuleId`. `types`, `debug_types` and
-/// `table_work` are those of `table`'s type table; every other module's
-/// table is parked (`base::tables::OwnTable`).
+/// `module_checks` are indexed by `ModuleId`. `types` is the one type table
+/// of every module, which a compile that reuses this one's results starts
+/// from (`into_checks_and_types`).
 pub struct Checker<'p> {
     pub modules: &'p [model::program::Module],
     pub module_checks: Vec<ModuleChecks>,
@@ -50,22 +50,29 @@ pub struct Checker<'p> {
     pub types: Types,
     pub debug_types: TableDebugTypes,
     pub target: &'static Machine,
-    table_work: TableWork,
-    table: ModuleId,
+    /// What each module's check works out on its way, by module.
+    work: Vec<TableWork>,
+    /// The module whose check is running: what it reads and the copies it
+    /// makes are its, though a declaration of another module may be
+    /// checked for it.
+    checking: ModuleId,
     /// What each declaration's check found about its text, by
     /// declaration; `None` unless the checker is an editor's (`new`).
     facts: Option<FxHashMap<DefId, Vec<Fact>>>,
-    /// Outermost first; the innermost's table is in use. A declaration
-    /// asked for again while on it depends on itself.
+    /// Outermost first. A declaration asked for again while on it depends
+    /// on itself.
     stack: Vec<Frame>,
 }
 
-/// What checking keeps by the type numbers of one table.
+/// What one module's check works out on its way, by type and by copy, not
+/// kept for the next compile. Each module makes the copies it uses, so it
+/// records what they read and reports what they find.
 #[derive(Default)]
 struct TableWork {
     interface_conformance: FxHashMap<(TypeId, TypeId), conformance::Conformance>,
-    /// Keyed by the type's own module and its number there.
-    brought: FxHashMap<(ModuleId, TypeId), TypeId>,
+    /// Each type whose declarations the module has read (`read_types`), so
+    /// each is walked once.
+    read_types: FxHashSet<TypeId>,
     built_bodies: FxHashMap<DeclarationCopy, bodies::Built>,
     copies: FxHashMap<DeclarationCopy, generics::copies::Copied>,
     /// Exact types without a checked `where` or a scheduled body.
@@ -84,9 +91,6 @@ struct TableWork {
 /// A declaration being checked.
 struct Frame {
     definition: DefId,
-    /// Its own module, or for a copy or a compile-time body, the module
-    /// it is made for.
-    table: ModuleId,
     /// A copy's arguments; in a generic declaration's own check, its type
     /// parameters themselves; else `ConstArguments::NONE`.
     arguments: ConstArguments,
@@ -105,9 +109,9 @@ pub struct ModuleChecks {
     resolution: Option<ModuleResolution>,
     /// Taken from a compile before, not checked in this one.
     pub reused: bool,
-    own_table: base::tables::OwnTable,
-    /// Modules whose function bodies were needed to check or run const
-    /// expressions in this table, including bodies of generic copies.
+    found: base::found::Found,
+    /// Modules whose function bodies were needed to check or run its const
+    /// expressions, including bodies of generic copies.
     const_body_dependencies: Vec<String>,
     /// What its check read of each module before it, by that module's
     /// path: each key with the fingerprint it had, `None` when it named
@@ -147,14 +151,15 @@ pub(crate) enum State<T> {
 
 impl<'p> Checker<'p> {
     /// Nothing checked yet of `modules`, for `target`.
+    /// Nothing checked yet of `modules`, for `target`, in the type table
+    /// `types`: a new one, or the one an earlier compile of the program
+    /// kept, whose results this compile may reuse.
     pub fn new(
         modules: &'p [model::program::Module],
         target: &'static Machine,
+        types: Types,
         for_editor: bool,
     ) -> Checker<'p> {
-        // The first module's table is in use; every other is made when first
-        // used (`use_table`), unless a compile that reuses the module gives
-        // it the one it kept (`reuse`).
         let module_checks = (0..modules.len())
             .map(|index| {
                 let declarations = modules[index].declarations.slots();
@@ -162,7 +167,7 @@ impl<'p> Checker<'p> {
                     file: modules[index].ast.file.clone(),
                     resolution: None,
                     reused: false,
-                    own_table: base::tables::OwnTable::new(declarations),
+                    found: base::found::Found::new(declarations),
                     const_body_dependencies: Vec::new(),
                     reads: FxHashMap::default(),
                     summary: FxHashMap::default(),
@@ -178,11 +183,11 @@ impl<'p> Checker<'p> {
             modules,
             module_checks,
             places,
-            types: Types::new(target.pointer_bits),
+            types,
             debug_types: TableDebugTypes::default(),
             target,
-            table_work: TableWork::default(),
-            table: ModuleId::from_index(0),
+            work: (0..modules.len()).map(|_| TableWork::default()).collect(),
+            checking: ModuleId::from_index(0),
             facts: for_editor.then(FxHashMap::default),
             stack: Vec::new(),
         }

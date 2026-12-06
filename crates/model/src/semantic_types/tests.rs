@@ -12,6 +12,7 @@ use super::Types;
 use super::builtin;
 use super::integers;
 use crate::ConstArguments;
+use crate::DeclarationCopy;
 use crate::DefId;
 use crate::ModuleId;
 use crate::constant::Value;
@@ -632,4 +633,27 @@ fn arrays_hold_each_elements_holders() {
     );
     let huge = types.array(refs, types.array_length(u64::MAX));
     assert_eq!(types.holders_in(huge), usize::MAX);
+}
+
+/// An implementation added again, as each compile that keeps the type table
+/// of the one before adds it, is the one already there: the table does not
+/// grow with every compile.
+#[test]
+fn an_implementation_added_again_is_the_same() {
+    let mut types = Types::new(64);
+    let method = |index| DeclarationCopy {
+        definition: DefId {
+            module: ModuleId::from_index(0),
+            index,
+        },
+        arguments: ConstArguments::NONE,
+    };
+    let first = types.add_implementation([method(1), method(2)].into());
+    let other = types.add_implementation([method(3)].into());
+    assert_eq!(
+        types.add_implementation([method(1), method(2)].into()),
+        first
+    );
+    assert_ne!(first, other);
+    assert_eq!(types.implementation(first), [method(1), method(2)]);
 }

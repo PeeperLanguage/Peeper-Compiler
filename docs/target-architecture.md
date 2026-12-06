@@ -286,9 +286,9 @@ stops for review.
    Deletes the place in the reuse fingerprint, the kept-in-place and moved
    logic in `compile::run`, and the string paths in
    `SummaryKey::Declaration`.
-3. **One type table.** Deletes `Table`, `OwnTable`, `use_table`,
-   `reuse_table`, the `bring_in` functions, `brought`, the per-module copies
-   and the repeat filter in `Results::diagnostics`.
+3. **One type table** ([one-type-table.md](one-type-table.md)). Deletes
+   `Table`, the parked tables, `use_table`, `reuse_table` and the `bring_in`
+   functions; copies stay per module until step 7.
 4. **Type facts from one walk.** Each kind gives its parts and its
    representation; the walks replace the per-kind recursion. Measured by
    adding a probe type kind and counting the places it must be handled.
@@ -299,7 +299,9 @@ stops for review.
    `flow` and slicing names out of the source. `flow`, `eval` and `llvm` depend
    on `mir` alone.
 7. **Reuse per declaration.** Deletes module-level reuse. Positions counted
-   from the declaration make comment edits free.
+   from the declaration make comment edits free. A generic copy becomes a
+   result of its own, with its reads and errors, made once and shared, which
+   deletes the per-module copies.
 8. **Editor facts kept, and the reference index.** Deletes the fresh checker
    per request. Adds rename, find references, semantic highlighting and
    document highlights, each with fixture marks.

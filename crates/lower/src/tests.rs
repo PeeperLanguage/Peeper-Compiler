@@ -46,7 +46,8 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
         imports: Vec::new(),
     }];
     let target = Machine::named(target).unwrap();
-    let mut checker = Checker::new(&modules, target, false);
+    let types = model::semantic_types::Types::new(target.pointer_bits);
+    let mut checker = Checker::new(&modules, target, types, false);
     let tree = &modules[0].ast;
     let (index, name) = tree
         .declarations()

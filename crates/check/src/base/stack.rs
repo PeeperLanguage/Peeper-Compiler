@@ -18,12 +18,6 @@ use crate::Checker;
 use crate::Frame;
 
 impl Frame {
-    /// Whether it is `copy` of `table`, whose arguments' numbers are that
-    /// table's.
-    pub(crate) fn is(&self, table: ModuleId, copy: DeclarationCopy) -> bool {
-        self.table == table && self.copy() == copy
-    }
-
     /// The declaration, or copy of one, it is.
     pub(crate) fn copy(&self) -> DeclarationCopy {
         DeclarationCopy {
@@ -34,8 +28,8 @@ impl Frame {
 }
 
 impl<'p> Checker<'p> {
-    /// A frame for checking `definition` given `arguments` in the table in
-    /// use, asked for at `used_at`.
+    /// A frame for checking `definition` given `arguments`, asked for at
+    /// `used_at`.
     pub(crate) fn frame(
         &self,
         definition: DefId,
@@ -45,7 +39,6 @@ impl<'p> Checker<'p> {
     ) -> Frame {
         Frame {
             definition,
-            table: self.table,
             arguments,
             used_at,
             records_facts,
@@ -64,7 +57,9 @@ impl<'p> Checker<'p> {
     /// declaration's own check (`own_arguments`) is none.
     pub(crate) fn in_copy(&self) -> bool {
         let frame = self.stack.last().expect("a declaration is being checked");
-        self.table_work.copies.contains_key(&frame.copy())
+        self.work[self.checking.index()]
+            .copies
+            .contains_key(&frame.copy())
     }
 
     /// Whether the declaration being checked is a generic declaration's own

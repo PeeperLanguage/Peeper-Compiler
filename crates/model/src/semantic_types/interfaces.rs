@@ -39,12 +39,18 @@ impl Types {
         };
     }
 
-    /// Adds the implementation whose functions are `methods`, in its
-    /// interface's order: a generic type's copy's are copies too
-    /// (`fn Box<T>::name`).
+    /// The implementation whose functions are `methods`, in its interface's
+    /// order, added the first time: a generic type's copy's are copies too
+    /// (`fn Box<T>::name`). One kept from compile to compile is not added
+    /// again.
     pub fn add_implementation(&mut self, methods: Box<[DeclarationCopy]>) -> ImplementationId {
-        self.implementations.push(methods);
-        ImplementationId::from_index(self.implementations.len() - 1)
+        if let Some(&id) = self.implementation_ids.get(&methods) {
+            return id;
+        }
+        let id = ImplementationId::from_index(self.implementations.len());
+        self.implementations.push(methods.clone());
+        self.implementation_ids.insert(methods, id);
+        id
     }
 
     /// The functions of the implementation `id`, in its interface's order.

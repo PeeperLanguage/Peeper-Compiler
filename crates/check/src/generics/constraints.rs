@@ -56,8 +56,8 @@ impl Checker<'_> {
                 }
             }
         }
-        let used =
-            (self.table_work.copies.get(&copy)).map(|copied| (copied.used_in, copied.used_at));
+        let used = (self.work[self.checking.index()].copies.get(&copy))
+            .map(|copied| (copied.used_in, copied.used_at));
         let made = used.map_or(String::new(), |_| {
             let name = model::program::copy_name(self.modules, &self.types, copy);
             format!(" for `{name}`")

@@ -37,14 +37,14 @@ pub(crate) enum Owner {
 
 impl<'p> Checker<'p> {
     /// What `name` of `owner` stands for in `module` alone (`name_of`),
-    /// read for the table in use (`read_name`).
+    /// read for the module being checked (`read_name`).
     pub(crate) fn name_in(&mut self, module: ModuleId, owner: Owner, name: &str) -> Option<Symbol> {
         self.read_name(module, owner, name);
         name_of(self.modules, module, owner, name)
     }
 
     /// Every name of `owner` in `module` with what it stands for (`names_of`),
-    /// read for the table in use (`read_names`).
+    /// read for the module being checked (`read_names`).
     pub(crate) fn names_in(
         &mut self,
         module: ModuleId,
