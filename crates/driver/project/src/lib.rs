@@ -447,27 +447,41 @@ pub fn load(
     });
 
     let (order, cycles) = sort_modules(&modules);
-    // The order holds every module: the sort visits each.
-    let ids: HashMap<String, ModuleId> = order
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(index, path)| (path, ModuleId::from_index(index)))
+    // Each path keeps the id the load before gave it, so results kept by id
+    // still name it; a new path takes the next id, in the program's order.
+    let kept = previous.iter().flat_map(|previous| &previous.modules);
+    let mut ids: HashMap<String, ModuleId> = (kept.enumerate())
+        .map(|(index, module)| (module.path.clone(), ModuleId::from_index(index)))
         .collect();
+    for path in &order {
+        let next = ModuleId::from_index(ids.len());
+        ids.entry(path.clone()).or_insert(next);
+    }
     let mut diagnostics = cycles;
     diagnostics.extend(unlisted_library);
     let mut checkable = !diagnostics.iter().any(Diagnostic::is_error);
-    let modules = order
-        .iter()
-        .filter_map(|path| modules.remove(path))
-        .map(|mut loaded| {
-            checkable &= loaded.imports_complete;
-            diagnostics.append(&mut loaded.diagnostics);
-            loaded.into_module(&ids)
+    let mut by_id: Vec<Option<model::program::Module>> = ids.values().map(|_| None).collect();
+    // The order holds every module: the sort visits each.
+    for path in &order {
+        let mut loaded = modules
+            .remove(path)
+            .expect("the order holds each loaded module once");
+        checkable &= loaded.imports_complete;
+        diagnostics.append(&mut loaded.diagnostics);
+        by_id[ids[path].index()] = Some(loaded.into_module(&ids));
+    }
+    // A module the load before had and this one did not reach keeps its id.
+    let modules = (by_id.into_iter().enumerate())
+        .map(|(index, module)| {
+            module.unwrap_or_else(|| {
+                let previous = previous.expect("an id this load did not give is the load before's");
+                previous.modules[index].clone()
+            })
         })
         .collect();
     Program {
         modules,
+        order: order.iter().map(|path| ids[path]).collect(),
         diagnostics,
         checkable,
         root: project.root.clone(),

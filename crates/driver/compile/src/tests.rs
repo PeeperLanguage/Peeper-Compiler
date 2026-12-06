@@ -8,6 +8,7 @@ use super::reported;
 use super::run;
 use check::ModuleChecks;
 use diagnostics::Diagnostic;
+use model::ModuleId;
 use model::machine;
 use source::Span;
 use tree::ast;
@@ -546,8 +547,13 @@ fn hosted_compile_builds_main_after_its_module_moves() {
     let main = ("app:main", "fn main() -> i32 { return 7; }");
     let before = load(&[main]);
     let previous = run(&before, x86_64(), Results::default(), &mut |_| {});
-    let program = load(&[("app:aaa", "fn Extra() {}"), main]);
-    assert_ne!(program.entry, before.entry);
+    let program = load_after(
+        &[("app:aaa", "fn Extra() {}"), main],
+        project::Load::Reuse(&before),
+    );
+    // `main`'s module keeps its id, though another comes before it now.
+    assert_eq!(program.entry, before.entry);
+    assert_ne!(program.order.first(), program.entry.as_ref());
     let incremental = run(&program, x86_64(), previous, &mut |_| {});
     assert!(
         incremental
@@ -1489,11 +1495,11 @@ fn a_kept_table_names_no_declaration_that_moved() {
     );
 }
 
-/// A kept table names modules by their places in the program's order, so
-/// once an import puts a new module before them, no module keeps its table:
-/// `maker` is reused, and `main` finds `Point` in what it made.
+/// A module an import adds before others takes a new id, so the others
+/// keep theirs and their tables: `maker` is reused, and `main` finds
+/// `Point` in what it made.
 #[test]
-fn a_kept_table_is_dropped_when_modules_move() {
+fn a_module_added_before_others_keeps_their_tables() {
     let point = ("app:point", "struct Point { x: i32 }");
     let maker = (
         "app:maker",
@@ -1503,15 +1509,25 @@ fn a_kept_table_is_dropped_when_modules_move() {
         "app:main",
         "import \"app:maker\";\nfn main() { let wrong: i32 = maker::Make(); }",
     );
-    let (first, _) = recompile(&[point, maker, main], Results::default());
+    let before = load(&[point, maker, main]);
+    let (first, _) = checked_modules(&before, Results::default());
     let added = ("app:added", "struct Other { y: bool }");
     let importing = (
         "app:main",
         "import \"app:added\";\nimport \"app:maker\";\nfn main() { let wrong: i32 = maker::Make(); }",
     );
     let program = [added, point, maker, importing];
-    let (second, checked) = recompile(&program, first);
+    let after = load_after(&program, project::Load::Reuse(&before));
+    let (second, checked) = checked_modules(&after, first);
     assert_eq!(checked, ["app:main"]);
+    let reused: Vec<&str> = second.reused().map(|file| file.path.as_str()).collect();
+    assert_eq!(
+        reused,
+        [
+            "/peeper-build-test/src/point.peep",
+            "/peeper-build-test/src/maker.peep"
+        ]
+    );
     let (fresh, _) = recompile(&program, Results::default());
     assert_eq!(messages(&second), messages(&fresh));
     assert!(
@@ -1521,24 +1537,78 @@ fn a_kept_table_is_dropped_when_modules_move() {
     );
 }
 
-/// A reused module whose table is not kept has its declarations checked
-/// again as other modules ask for them; what that finds again is not
-/// reported a second time.
+/// A program loaded afresh, whose ids are not the ones a previous compile
+/// named modules by, reuses none of that compile's results: here `a` and `b`
+/// swap ids, and `main`, whose text is as it was, would read one as the other.
 #[test]
-fn a_reused_module_without_its_table_reports_nothing_again() {
+fn a_program_loaded_afresh_with_other_ids_reuses_nothing() {
+    let a = ("app:a", "struct A { x: i32 }");
+    let b = ("app:b", "struct B { y: bool }");
+    let main = (
+        "app:main",
+        "import \"app:a\";\nimport \"app:b\";\nfn main(first: a::A, second: b::B) {}",
+    );
+    let (first, _) = recompile(&[a, b, main], Results::default());
+    let a_imports_b = ("app:a", "import \"app:b\";\nstruct A { x: i32 }");
+    let program = [a_imports_b, b, main];
+    let (second, _) = recompile(&program, first);
+    assert_eq!(second.reused().count(), 0);
+    let (fresh, _) = recompile(&program, Results::default());
+    assert_eq!(messages(&second), messages(&fresh));
+}
+
+/// A module the load no longer reaches keeps its id but is not checked, so
+/// nothing reports from it; imported again, it has that id.
+#[test]
+fn a_module_no_longer_imported_keeps_its_id() {
+    let side = ("app:side", "fn Side() { let wrong: bool = 1; }");
+    let with_side = ("app:main", "import \"app:side\";\nfn main() {}");
+    let first = load(&[side, with_side]);
+    let (results, _) = checked_modules(&first, Results::default());
+    assert_eq!(
+        messages(&results),
+        ["mismatched types: expected `bool`, found `i32`"]
+    );
+    let alone = ("app:main", "fn main() {}");
+    let second = load_after(&[alone], project::Load::Reuse(&first));
+    assert_eq!((second.modules.len(), second.order.len()), (2, 1));
+    let (results, _) = checked_modules(&second, results);
+    assert!(messages(&results).is_empty(), "{:?}", messages(&results));
+    let third = load_after(&[side, with_side], project::Load::Reuse(&second));
+    let id_of = |program: &model::program::Program| {
+        let found = program
+            .order
+            .iter()
+            .find(|id| program.modules[id.index()].path == "app:side");
+        found.copied()
+    };
+    assert_eq!(id_of(&third), id_of(&first));
+    let (results, _) = checked_modules(&third, results);
+    assert_eq!(
+        messages(&results),
+        ["mismatched types: expected `bool`, found `i32`"]
+    );
+}
+
+/// A reused module keeps its table when a module is added before it, and
+/// what it reported is not reported a second time.
+#[test]
+fn a_module_added_before_a_reused_one_reports_nothing_again() {
     let point = ("app:point", "struct Point { x: Missing }");
     let main = (
         "app:main",
         "import \"app:point\";\nfn main(point: point::Point) {}",
     );
-    let (first, _) = recompile(&[point, main], Results::default());
+    let before = load(&[point, main]);
+    let (first, _) = checked_modules(&before, Results::default());
     let added = ("app:added", "struct Other { y: bool }");
     let importing = (
         "app:main",
         "import \"app:added\";\nimport \"app:point\";\nfn main(point: point::Point) {}",
     );
     let program = [added, point, importing];
-    let (second, _) = recompile(&program, first);
+    let after = load_after(&program, project::Load::Reuse(&before));
+    let (second, _) = checked_modules(&after, first);
     let reused: Vec<&str> = second.reused().map(|file| file.path.as_str()).collect();
     assert_eq!(reused, ["/peeper-build-test/src/point.peep"]);
     let (fresh, _) = recompile(&program, Results::default());
@@ -1598,7 +1668,7 @@ fn copies_report_once_to_the_calling_module() {
         "mismatched types: expected `i32`, found `bool`".to_string(),
         vec!["true ".to_string()],
     );
-    let own = found(&mut results.modules[0].diagnostics.iter());
+    let own = found(&mut results.checks(ModuleId::from_index(0)).diagnostics.iter());
     assert_eq!(own, std::slice::from_ref(&wrong_whatever_its_types));
     assert_eq!(
         found(&mut results.diagnostics()),
@@ -1717,7 +1787,7 @@ fn a_false_constraint_is_reported_at_each_call() {
             })
             .collect()
     };
-    assert_eq!(found(&results.modules[0]), []);
+    assert_eq!(found(results.checks(ModuleId::from_index(0))), []);
     let at = |call: &str| {
         (
             "`T: Number` is false for `Largest<bool>`".to_string(),
@@ -1728,7 +1798,7 @@ fn a_false_constraint_is_reported_at_each_call() {
         )
     };
     assert_eq!(
-        found(&results.modules[1]),
+        found(results.checks(ModuleId::from_index(1))),
         [at("true, false"), at("false, true")]
     );
 }
@@ -2134,21 +2204,21 @@ fn a_name_read_through_an_import_follows_the_import() {
     assert_eq!(messages(&second), ["unknown name `Run` in module `Thing`"]);
 }
 
-/// A module reused at another place in the program's order declares its
-/// types again (`declare_types`); what that reports stays once, as a fresh
-/// compile reports it.
+/// A module reused after an import adds a module before it reports its
+/// type parameters' errors once, as a fresh compile reports them.
 #[test]
-fn a_moved_reused_module_reports_its_type_parameters_once() {
+fn a_reused_module_after_an_added_one_reports_its_type_parameters_once() {
     let lib = ("app:lib", "struct Pair<bool> { first: bool }");
     let extra = ("app:extra", "fn Extra() {}");
     let main = |text: &'static str| ("app:main", text);
     let before = "import \"app:lib\";\nfn main() {}";
-    let (first, _) = recompile(&[lib, main(before)], Results::default());
+    let loaded = load(&[lib, main(before)]);
+    let (first, _) = checked_modules(&loaded, Results::default());
     let taken = "`bool` is a type; a type parameter can't take its name";
     assert_eq!(messages(&first), [taken]);
     let after = "import \"app:extra\";\nimport \"app:lib\";\nfn main() {}";
     let program = [extra, lib, main(after)];
-    let (second, _) = recompile(&program, first);
+    let (second, _) = checked_modules(&load_after(&program, project::Load::Reuse(&loaded)), first);
     let reused: Vec<&str> = second.reused().map(|file| file.path.as_str()).collect();
     assert!(
         reused.iter().any(|path| path.ends_with("lib.peep")),
@@ -2193,11 +2263,9 @@ fn incremental_check_follows_remapped_packages() {
     project.packages.insert("dep".to_string(), second_dep);
     let after = project::load(&project, &open, project::Load::Reuse(&before));
     assert!(after.checkable);
-    let old = after
-        .modules
-        .iter()
-        .position(|module| module.path == "old:api");
-    assert!(old.unwrap() < after.entry.unwrap().index());
+    let place = |id: ModuleId| after.order.iter().position(|&placed| placed == id);
+    let old = (after.order.iter()).find(|id| after.modules[id.index()].path == "old:api");
+    assert!(place(*old.unwrap()) < place(after.entry.unwrap()));
     let incremental = compile(&after, first);
     let fresh = compile(&after, Results::default());
     assert_eq!(messages(&fresh), ["unknown name `Run` in module `api`"]);

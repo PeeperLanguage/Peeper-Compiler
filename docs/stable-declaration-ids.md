@@ -1,6 +1,6 @@
 # Design page: stable declaration ids
 
-Status: **approved 2026-12-06; part 1 built.** Step 2 of
+Status: **approved 2026-12-06; parts 1 and 2 built.** Step 2 of
 [target-architecture.md](target-architecture.md).
 
 ## 1. The problem
@@ -70,9 +70,22 @@ coordinator gives module ids when it orders the modules. Nothing is shared
 while workers run.
 
 **Iterating.** Code that visits every module or declaration walks
-`Program::order` or `Module::order`. Indexing by id is unchanged, so the 79
-places that read `modules[definition.module.index()]` stay as they are; the
-19 module walks and the walks over a module's entries move to `order`.
+`Program::order` or `Declarations::in_order`. Indexing by id is unchanged,
+so the 79 places that read `modules[definition.module.index()]` stay as
+they are. Walks that must skip a module this load did not reach use
+`order`: the compile, its diagnostics, `Program::module_of` and the
+editor's lookup of a file. Lists made per module id by the backends (objects,
+dumps) stay by id: a module not reached has nothing to write, and a build
+loads afresh anyway.
+
+**Reuse.** A compile's `Results` hold checks by module id, `None` for a
+module it did not reach, and the order it went in; its diagnostics follow
+that order. The next compile takes a module's checks by its id. Results
+whose ids are not this program's, as after a fresh load, reuse nothing,
+as results kept across a change of import resolution reuse nothing
+(`resolution_changed`). A module's reads are trusted only of modules this
+compile has finished, by checking or reusing them: the compile goes in
+the program's order, so those are the modules before it.
 
 Rejected: an opaque session-wide `DefId(u32)` with a table from id to
 module and place. Every declaration access would pay one more lookup, and

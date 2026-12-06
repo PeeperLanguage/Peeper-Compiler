@@ -36,7 +36,10 @@ use tree::ast;
 /// What a compile found, kept for the next compile of the same program.
 #[derive(Default)]
 pub struct Results {
-    modules: Vec<ModuleChecks>, // in the program's order
+    /// By module id; `None` for a module the compile did not reach.
+    modules: Vec<Option<ModuleChecks>>,
+    /// The modules the compile checked or reused, in the program's order.
+    order: Vec<ModuleId>,
     /// A startup error from `run_hosted`, outside the reusable modules.
     entry_error: Option<Diagnostic>,
 }
@@ -47,13 +50,13 @@ impl Results {
     /// finds again what that function's own body reports there. The entry
     /// point's error, if any, comes last.
     pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
-        let modules = self.modules.iter().enumerate();
-        let checked = modules.flat_map(move |(index, module)| {
+        let checked = self.order.iter().enumerate().flat_map(move |(place, id)| {
             let reported = move |diagnostic: &Diagnostic| {
-                let earlier = self.modules[..index].iter();
-                let mut earlier = earlier.flat_map(|module| &module.diagnostics);
+                let earlier = self.order[..place].iter();
+                let mut earlier = earlier.flat_map(|&id| &self.checks(id).diagnostics);
                 earlier.any(|earlier| earlier.reports_same(diagnostic))
             };
+            let module = self.checks(*id);
             (module.diagnostics.iter()).filter(move |diagnostic| !reported(diagnostic))
         });
         checked.chain(&self.entry_error)
@@ -63,8 +66,15 @@ impl Results {
     /// again. Only tests read it: it is how a test outside this crate sees
     /// that an edit leaves the modules it does not touch unchecked.
     pub fn reused(&self) -> impl Iterator<Item = &SourceFile> {
-        let reused = self.modules.iter().filter(|module| module.reused);
+        let reused = self.modules.iter().flatten().filter(|module| module.reused);
         reused.map(|module| &*module.file)
+    }
+
+    /// What the compile found of `module`, one it reached.
+    fn checks(&self, module: ModuleId) -> &ModuleChecks {
+        self.modules[module.index()]
+            .as_ref()
+            .expect("the compile checked each module of its order")
     }
 }
 
@@ -158,7 +168,8 @@ pub fn reported<'a>(
     program: &'a model::program::Program,
     results: &'a Results,
 ) -> impl Iterator<Item = &'a Diagnostic> {
-    let shown = program.checkable && program.modules.iter().all(|module| module.ast.complete);
+    let complete = |id: &ModuleId| program.modules[id.index()].ast.complete;
+    let shown = program.checkable && program.order.iter().all(complete);
     let checked = results.diagnostics().filter(move |_| shown);
     program.diagnostics.iter().chain(checked)
 }
@@ -187,44 +198,41 @@ pub fn run(
     }
     let modules = program.modules.as_slice();
     let mut checker = Checker::new(modules, target, false);
-    // A kept type table is good while its module and every module before it
-    // keep their places; the rest are found by path.
-    let mut kept_in_place = previous.modules;
-    if checker.resolution_changed(&kept_in_place) {
-        kept_in_place.clear();
-    }
-    let kept_places = (kept_in_place.iter().zip(modules))
-        .take_while(|(cached, module)| cached.file.path == module.ast.file.path)
-        .count();
-    let mut moved: HashMap<String, ModuleChecks> = (kept_in_place.drain(kept_places..))
-        .map(|cached| (cached.file.path.clone(), cached))
-        .collect();
-    let mut kept_in_place = kept_in_place.into_iter();
+    // A previous compile's results name modules and declarations by the ids
+    // an editor's loads keep; a program loaded afresh with other ids, or
+    // whose imports resolve otherwise, reuses none of them.
+    let ids_kept = previous.modules.len() <= modules.len()
+        && (previous.modules.iter().zip(modules)).all(|(cached, module)| {
+            (cached.as_ref()).is_none_or(|cached| cached.file.path == module.ast.file.path)
+        });
+    let previous_checks = previous.modules.iter().flatten();
+    let mut kept = if ids_kept && !checker.resolution_changed(previous_checks) {
+        previous.modules
+    } else {
+        Vec::new()
+    };
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
-    for (index, module) in modules.iter().enumerate() {
-        let id = ModuleId::from_index(index);
-        let table_kept = index < kept_places;
-        let cached = if table_kept {
-            kept_in_place.next()
-        } else {
-            moved.remove(&module.ast.file.path)
-        };
-        let reused = cached.is_some_and(|cached| checker.reuse(id, cached, table_kept));
-        // A kept table holds what each type declaration declares.
-        if !(reused && table_kept) {
-            checker.use_table(id);
-            // Reused or not: a reused module's bodies are not checked, but
-            // others may go through a pointer to its structs.
-            checker.declare_types(id);
+    for &id in &program.order {
+        let cached = kept.get_mut(id.index()).and_then(Option::take);
+        if cached.is_some_and(|cached| checker.reuse(id, cached)) {
+            continue;
         }
-        if !reused {
-            compile_module(&mut checker, id, &mut thir, use_output);
-            checker.finish_module(id);
-        }
+        checker.use_table(id);
+        checker.declare_types(id);
+        compile_module(&mut checker, id, &mut thir, use_output);
+        checker.finish_module(id);
     }
+    let mut reached = vec![false; modules.len()];
+    for id in &program.order {
+        reached[id.index()] = true;
+    }
+    let checks = checker.into_module_checks().into_iter().zip(reached);
     Results {
-        modules: checker.into_module_checks(),
+        modules: checks
+            .map(|(checks, reached)| reached.then_some(checks))
+            .collect(),
+        order: program.order.clone(),
         entry_error: None,
     }
 }
@@ -248,6 +256,7 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
     let checked = results
         .modules
         .iter()
+        .flatten()
         .flat_map(|checks| &checks.diagnostics);
     if !program.checkable
         || program
@@ -292,7 +301,7 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
         results.entry_error = Some(no_entry_point(Span::at(0)));
         return None;
     };
-    let (types, signature) = results.modules[entry.index()]
+    let (types, signature) = (results.checks(entry))
         .declaration_type(main.index)
         .expect("a fresh compile checked the entry signature");
     let exit_code = match &types[signature] {

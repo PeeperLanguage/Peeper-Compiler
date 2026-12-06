@@ -159,9 +159,9 @@ fn checks_at<'a, 'p>(
 ) -> impl Iterator<Item = Found<'p>> + 'a {
     programs.iter().filter_map(move |program| {
         let modules = program.modules.as_slice();
-        let index = (modules.iter()).position(|module| Path::new(&module.ast.file.path) == file)?;
-        let module = ModuleId::from_index(index);
-        let file = &modules[index].ast.file;
+        let holds_file = |id: &&ModuleId| Path::new(&modules[id.index()].ast.file.path) == file;
+        let module = *program.order.iter().find(holds_file)?;
+        let file = &modules[module.index()].ast.file;
         let offset = file.utf16_offset(line, column) as u32;
         Some(Found::check(program, module, offset, target))
     })

@@ -32,6 +32,7 @@ use tree::ast::Tree;
 /// One source file, read and parsed. Its source file is `ast.file`. What
 /// `load` read never changes; what a compile finds, its scope included, is
 /// kept by the compile (`check::Checker`).
+#[derive(Clone)]
 pub struct Module {
     pub path: String,         // import path, such as "myapp:utils/file" or "core:global"
     pub ast: Arc<Tree>,       // shared with the next load while its text stays the same
@@ -230,6 +231,7 @@ impl ImportId {
 }
 
 /// One resolved import of a module.
+#[derive(Clone)]
 pub struct Import {
     pub kind: ImportKind,
     pub module: ModuleId, // the imported module
@@ -270,9 +272,15 @@ impl Import {
 
 /// Every module reachable from an entry file.
 pub struct Program {
-    /// Each module after the modules it imports; outside cycles, the same
-    /// order every run.
+    /// Each module by its id, which a load that follows another keeps for
+    /// its path. A module the load before had and this one did not reach
+    /// keeps its id and that load's module, so its path keeps the id, but it
+    /// is not in `order`: walk `order`, never this list.
     pub modules: Vec<Module>,
+    /// Each module of this load after the modules it imports; outside
+    /// cycles, the same order every run. A program loaded afresh gives its
+    /// modules the ids of this order.
+    pub order: Vec<ModuleId>,
     /// What loading found: import cycles first, then each module's errors,
     /// in the program's order. One list for the whole program, because every
     /// load reads every module again; what a compile finds is kept per
@@ -297,8 +305,8 @@ pub struct Program {
 impl Program {
     /// The module read from `file`.
     pub fn module_of(&self, file: &Path) -> Option<&Module> {
-        self.modules
-            .iter()
+        (self.order.iter())
+            .map(|id| &self.modules[id.index()])
             .find(|module| Path::new(&module.ast.file.path) == file)
     }
 }

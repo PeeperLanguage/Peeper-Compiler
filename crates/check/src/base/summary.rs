@@ -27,7 +27,6 @@ use crate::ModuleResolution;
 use crate::State;
 use crate::SummaryKey;
 use crate::base::scope;
-use crate::base::tables;
 
 fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item = &str> {
     modules[module.index()]
@@ -63,25 +62,29 @@ impl Checker<'_> {
 
     /// Records that the table in use read `key` of `module`, with the
     /// fingerprint `module`'s summary gives it now: a module reads only
-    /// modules before it, whose summaries are done.
+    /// modules it imports, which come before it, whose summaries are done.
     fn read(&mut self, module: ModuleId, key: SummaryKey) {
-        let (earlier, rest) = self.module_checks.split_at_mut(self.table.index());
-        let read = (earlier.get(module.index())).expect("a module reads only modules before it");
-        let reads = &mut rest[0].reads;
-        let path = &read.file.path;
+        let fingerprint = self.module_checks[module.index()]
+            .summary
+            .get(&key)
+            .copied();
+        let path = &self.modules[module.index()].ast.file.path;
+        let reads = &mut self.module_checks[self.table.index()].reads;
         if !reads.contains_key(path) {
             reads.insert(path.clone(), FxHashMap::default());
         }
         let keys = reads.get_mut(path).expect("inserted above");
-        keys.entry(key)
-            .or_insert_with_key(|key| read.summary.get(key).copied());
+        keys.entry(key).or_insert(fingerprint);
     }
 
     /// Whether to discard old checks before reusing any module. The same
     /// text can acquire new imports, and another module's table may hold
     /// copies checked using the old resolution.
-    pub fn resolution_changed(&self, previous: &[ModuleChecks]) -> bool {
-        previous.iter().any(|old| {
+    pub fn resolution_changed<'c>(
+        &self,
+        mut previous: impl Iterator<Item = &'c ModuleChecks>,
+    ) -> bool {
+        previous.any(|old| {
             let Some(&module) = self.places.get(old.file.path.as_str()) else {
                 return false;
             };
@@ -102,23 +105,25 @@ impl Checker<'_> {
     /// of this compile's, when it still holds: the module's text is the
     /// same, each of its reads finds the fingerprint it found, and the
     /// modules whose bodies its const expressions depend on and whose files
-    /// its diagnostics point into are reused. Its type table comes too when
-    /// `table_kept`: while it and every module before it have the places
-    /// they had then, by which the table names modules and declarations.
+    /// its diagnostics point into are reused. Its type table comes too: the
+    /// ids it names modules and declarations by are kept from load to load.
     /// Gives whether it did. Asked once each module before it is done.
-    pub fn reuse(
-        &mut self,
-        module: ModuleId,
-        mut previous: ModuleChecks,
-        table_kept: bool,
-    ) -> bool {
+    pub fn reuse(&mut self, module: ModuleId, mut previous: ModuleChecks) -> bool {
         let index = module.index();
         let file = &self.modules[index].ast.file;
         // A file the loader kept is the same one, read again.
         if !Arc::ptr_eq(&previous.file, file) && previous.file.text != file.text {
             return false;
         }
-        let place = |path: &str| (self.places.get(path)).filter(|place| place.index() < index);
+        // A module before it, in the program's order, is done: reused, or
+        // checked and finished.
+        let place = |path: &str| {
+            let place = self.places.get(path)?;
+            self.module_checks[place.index()]
+                .resolution
+                .is_some()
+                .then_some(place)
+        };
         // A reused module's summary is the one its readers found.
         let reads_unchanged = previous.reads.iter().all(|(path, read)| {
             place(path).is_some_and(|place| {
@@ -147,9 +152,6 @@ impl Checker<'_> {
         }
         previous.file = file.clone();
         previous.reused = true;
-        if !table_kept {
-            previous.own_table = tables::OwnTable::new(self.modules[index].declarations.slots());
-        }
         self.module_checks[index] = previous;
         self.reuse_table(module);
         true
