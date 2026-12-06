@@ -37,15 +37,15 @@ use crate::base::scope;
 // lifetime, as Rust does.
 const MOST_HOLDERS: usize = 4_096;
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// The name the type declaration `definition`, being checked, gives its
     /// type: with what its copy is given, for a type with type parameters
     /// (`copy_type`).
     pub(crate) fn declared_name(&mut self, definition: DefId) -> TypeId {
-        let frame = (self.stack.last()).expect("a declaration is being checked");
+        let frame = (self.tables.stack.last()).expect("a declaration is being checked");
         debug_assert_eq!(frame.definition, definition);
         let arguments = frame.arguments;
-        self.types.intern(Type::Named {
+        self.tables.types.intern(Type::Named {
             definition,
             arguments,
         })
@@ -58,8 +58,8 @@ impl Checker<'_> {
     /// own module's work; an alias names its declared type (`Type::Alias`).
     pub(crate) fn named_type(&mut self, definition: DefId, used_at: Span) -> TypeId {
         let is_type = model::program::entry(self.modules, definition).is_type();
-        if is_type && definition.module == self.checking {
-            return self.types.intern(Type::Named {
+        if is_type && definition.module == self.tables.checking {
+            return self.tables.types.intern(Type::Named {
                 definition,
                 arguments: ConstArguments::NONE,
             });
@@ -70,7 +70,7 @@ impl Checker<'_> {
         if is_type || target == TypeId::INVALID {
             return target; // an error was reported
         }
-        self.types.intern(Type::Alias {
+        self.tables.types.intern(Type::Alias {
             definition,
             real: target,
         })
@@ -108,7 +108,7 @@ impl Checker<'_> {
         {
             return TypeId::INVALID;
         }
-        self.types.intern(Type::Named {
+        self.tables.types.intern(Type::Named {
             definition,
             arguments: ConstArguments::NONE,
         })
@@ -237,11 +237,11 @@ impl Checker<'_> {
     /// copy of one, is checked (`copy_type`); one given an open type
     /// (`open_struct`) is not copied.
     pub(crate) fn value_type_at(&mut self, resolved: TypeId, span: Span) -> TypeId {
-        match self.types[resolved] {
+        match self.tables.types[resolved] {
             Type::Named {
                 definition,
                 arguments,
-            } if self.types.is_open(resolved) => {
+            } if self.tables.types.is_open(resolved) => {
                 self.open_struct(resolved, definition, arguments, span)
             }
             Type::Named {
@@ -274,7 +274,7 @@ impl Checker<'_> {
 
     /// Whether `ty` is an interface, checked or only named.
     pub(crate) fn is_interface(&self, ty: TypeId) -> bool {
-        match self.types[ty] {
+        match self.tables.types[ty] {
             Type::Interface { .. } => true,
             Type::Named { definition, .. } => model::program::entry(self.modules, definition)
                 .methods()
@@ -287,10 +287,10 @@ impl Checker<'_> {
     /// pointer that holds or reaches it, so `[2]Meters` is `[2]f64` under an
     /// alias; `None` when it is invalid.
     pub(crate) fn element_type(&self, element: TypeId) -> Option<TypeId> {
-        if self.types[element] == Type::Invalid {
+        if self.tables.types[element] == Type::Invalid {
             return None;
         }
-        Some(self.types.real(element))
+        Some(self.tables.types.real(element))
     }
 
     /// The target of a raw pointer type `*target` written at `span`: no
@@ -316,7 +316,7 @@ impl Checker<'_> {
         loans: impl Fn(&Types, TypeId) -> Option<bool>,
     ) -> Option<TypeId> {
         let target = self.element_type(target)?;
-        if loans(&self.types, target).is_none() {
+        if loans(&self.tables.types, target).is_none() {
             return Some(target);
         }
         let what = self.loan_holder_text(target);
@@ -326,7 +326,7 @@ impl Checker<'_> {
 
     /// What `ty`, which holds loans, is, in a message: "slices".
     pub(crate) fn loan_holder_text(&self, ty: TypeId) -> &'static str {
-        match self.types[ty] {
+        match self.tables.types[ty] {
             Type::Reference { .. } => "references",
             Type::Slice { .. } => "slices",
             Type::InterfaceReference { .. } => "interface references",
@@ -340,13 +340,16 @@ impl Checker<'_> {
     /// interface reference to an interface.
     pub(crate) fn reference_type(&mut self, mutable: bool, target: TypeId) -> TypeId {
         if self.is_interface(target) {
-            return self.types.intern(Type::InterfaceReference {
+            return self.tables.types.intern(Type::InterfaceReference {
                 mutable,
                 interface: target,
             });
         }
         match self.element_type(target) {
-            Some(target) => self.types.intern(Type::Reference { mutable, target }),
+            Some(target) => self
+                .tables
+                .types
+                .intern(Type::Reference { mutable, target }),
             None => TypeId::INVALID,
         }
     }
@@ -363,14 +366,14 @@ impl Checker<'_> {
         let Some(element) = self.element_type(element) else {
             return TypeId::INVALID;
         };
-        let ty = self.types.intern(Type::Array { element, length });
-        if self.types.is_open(ty) {
+        let ty = self.tables.types.intern(Type::Array { element, length });
+        if self.tables.types.is_open(ty) {
             return ty;
         }
-        if self.reports_too_many_holders(ty, self.types.holders_in(ty), span) {
+        if self.reports_too_many_holders(ty, self.tables.types.holders_in(ty), span) {
             return TypeId::INVALID;
         }
-        let (size, _) = layout(&self.types, ty);
+        let (size, _) = layout(&self.tables.types, ty);
         self.fits_target(ty, size, span)
     }
 
@@ -395,11 +398,11 @@ impl Checker<'_> {
     /// is more bytes than the target allows for a value, which no copy of it
     /// could count.
     pub(crate) fn fits_target(&mut self, ty: TypeId, size: u64, span: Span) -> TypeId {
-        let largest = self.types.target.largest_object();
+        let largest = self.tables.types.target.largest_object();
         if size <= largest {
             return ty;
         }
-        let (text, target) = (self.type_text(ty), self.types.target.name);
+        let (text, target) = (self.type_text(ty), self.tables.types.target.name);
         let message = format!(
             "`{text}` is too big for {target}, where a value takes at most {largest} bytes"
         );
@@ -412,7 +415,7 @@ impl Checker<'_> {
         if element == TypeId::INVALID {
             return element;
         }
-        if let Some(range) = self.types.range(element) {
+        if let Some(range) = self.tables.types.range(element) {
             return range;
         }
         let found = self.type_text(element);
@@ -425,11 +428,11 @@ impl Checker<'_> {
     pub(crate) fn length_fits(&mut self, length: &[u64], span: Span) -> bool {
         let usize = Integer {
             signed: false,
-            bits: self.types.target.pointer_bits,
+            bits: self.tables.types.target.pointer_bits,
         };
         let fits = usize.fits(length, false);
         if !fits {
-            let bits = self.types.target.pointer_bits;
+            let bits = self.tables.types.target.pointer_bits;
             let message = format!("an array length must fit `usize`, of {bits} bits");
             self.error(diagnostics::INVALID_TYPE, message, span);
         }
@@ -466,13 +469,13 @@ impl Checker<'_> {
                     let resolved = self.resolve_type(argument);
                     let span = self.module().ast.types.span(argument);
                     let resolved = self.type_argument(resolved, span);
-                    given.push(ConstArgument::Type(self.types.real(resolved)));
+                    given.push(ConstArgument::Type(self.tables.types.real(resolved)));
                 }
                 if given.contains(&ConstArgument::Type(TypeId::INVALID)) {
                     return TypeId::INVALID; // reported
                 }
-                let arguments = self.types.const_arguments(&given);
-                return self.types.intern(Type::Named {
+                let arguments = self.tables.types.const_arguments(&given);
+                return self.tables.types.intern(Type::Named {
                     definition,
                     arguments,
                 });
@@ -503,9 +506,9 @@ impl Checker<'_> {
             // value (`text_view`). A `const` type parameter given `&str`
             // stands for the reference, which is the same type.
             Some(Symbol::Builtin(text))
-                if matches!(self.types[text], Type::Str | Type::CString) =>
+                if matches!(self.tables.types[text], Type::Str | Type::CString) =>
             {
-                let (what, view) = match self.types[text] {
+                let (what, view) = match self.tables.types[text] {
                     Type::Str => ("text", "&str"),
                     _ => ("C text", "&cstr"),
                 };
@@ -545,7 +548,7 @@ impl Checker<'_> {
         let Some(Symbol::Builtin(text)) = self.resolve_global(name) else {
             return None;
         };
-        if !matches!(self.types[text], Type::Str | Type::CString) {
+        if !matches!(self.tables.types[text], Type::Str | Type::CString) {
             return None;
         }
         self.record(target, FactKind::Name(Symbol::Builtin(text)));
@@ -654,7 +657,11 @@ impl Checker<'_> {
                 // has one (`check_function`). An owner that is not a struct
                 // was reported by `project`'s `module_names`.
                 ast::Type::Owner => {
-                    let frame = self.stack.last().expect("a declaration is being checked");
+                    let frame = self
+                        .tables
+                        .stack
+                        .last()
+                        .expect("a declaration is being checked");
                     let (definition, given) = (frame.definition, frame.arguments);
                     let declaration = self.declaration(definition);
                     let (owner, owner_parameters) = match declaration {
@@ -665,7 +672,7 @@ impl Checker<'_> {
                         }) => (owner, signature.owner_parameters.len()),
                         // An interface's method: `self` is the interface.
                         ast::Decl::Type(_) => {
-                            return self.types.intern(Type::Named {
+                            return self.tables.types.intern(Type::Named {
                                 definition,
                                 arguments: ConstArguments::NONE,
                             });
@@ -683,9 +690,9 @@ impl Checker<'_> {
                     // `Box<T>` in `fn Box<T>::name`: its arguments are
                     // what the copy is given for the owner's parameters,
                     // which come first (`copy_parameters`).
-                    let given = self.types.arguments(given)[..owner_parameters].to_vec();
-                    let arguments = self.types.const_arguments(&given);
-                    return self.types.intern(Type::Named {
+                    let given = self.tables.types.arguments(given)[..owner_parameters].to_vec();
+                    let arguments = self.tables.types.const_arguments(&given);
+                    return self.tables.types.intern(Type::Named {
                         definition: owner,
                         arguments,
                     });
@@ -745,7 +752,7 @@ impl Checker<'_> {
                 | ast::Type::Variadic { mutable, element } => {
                     let element = self.resolve_value_type(element);
                     return match self.element_type(element) {
-                        Some(element) => self.types.intern(Type::Slice { mutable, element }),
+                        Some(element) => self.tables.types.intern(Type::Slice { mutable, element }),
                         None => TypeId::INVALID,
                     };
                 }

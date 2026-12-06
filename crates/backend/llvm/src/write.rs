@@ -63,7 +63,7 @@ impl FunctionQueue {
         &mut self,
         module: ModuleId,
         copy: DeclarationCopy,
-        body: mir::Body,
+        body: Arc<mir::Body>,
         symbol_of: impl Fn(DeclarationCopy) -> String,
         debug_name: impl FnOnce() -> (String, Span),
         debug_types: &DebugTypes,

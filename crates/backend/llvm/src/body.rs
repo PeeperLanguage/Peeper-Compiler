@@ -8,6 +8,7 @@
 use std::fmt;
 use std::fmt::Display;
 use std::fmt::Write;
+use std::sync::Arc;
 
 use arena::Id;
 use model::ConstArguments;
@@ -37,7 +38,8 @@ pub(crate) struct Defined {
     /// Where its name is declared, for its line in a debugger; empty in a
     /// release build.
     pub(crate) declared_at: Span,
-    pub(crate) body: mir::Body,
+    /// Shared with the compile, which keeps it for runs at compile time.
+    pub(crate) body: Arc<mir::Body>,
 }
 
 impl Module<'_> {

@@ -14,19 +14,24 @@ use source::Span;
 
 use crate::Checker;
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// Records the fact `kind` about the text at `span` in the module being
     /// checked, when facts are recorded (`new`), unless its declaration's
     /// are not (`Frame::records_facts`) or it is a copy (`in_copy`),
     /// whose facts are of what it is given only.
     pub(crate) fn record(&mut self, span: Span, kind: FactKind) {
-        let Some(frame) = self.stack.last().filter(|_| self.facts.is_some()) else {
+        let Some(frame) = self
+            .tables
+            .stack
+            .last()
+            .filter(|_| self.tables.facts.is_some())
+        else {
             return;
         };
         let definition = frame.definition;
         if frame.records_facts
             && !self.in_copy()
-            && let Some(facts) = &mut self.facts
+            && let Some(facts) = &mut self.tables.facts
         {
             facts
                 .entry(definition)
@@ -40,7 +45,7 @@ impl Checker<'_> {
     /// (`constraints_hold`); none for a copy, which records none and whose
     /// body is not the one they name.
     pub fn function_facts(&mut self, function: DeclarationCopy) -> Vec<Fact> {
-        let facts = self.facts.as_mut();
+        let facts = self.tables.facts.as_mut();
         (function.arguments == ConstArguments::NONE)
             .then(|| facts?.remove(&function.definition))
             .flatten()
@@ -53,13 +58,13 @@ impl Checker<'_> {
     /// so no name among them stands for a local; then each import's alias,
     /// naming the module the loader found for it.
     pub fn other_facts(&mut self, module: ModuleId) -> Vec<Fact> {
-        let mut rest: Vec<(DefId, Vec<Fact>)> = (self.facts.as_mut())
+        let mut rest: Vec<(DefId, Vec<Fact>)> = (self.tables.facts.as_mut())
             .map(|facts| (facts.extract_if(|definition, _| definition.module == module)).collect())
             .unwrap_or_default();
         rest.sort_unstable_by_key(|(definition, _)| definition.index);
         let checked = &self.modules[module.index()];
         let aliases = (checked.imports.iter().enumerate())
-            .filter(|_| self.facts.is_some())
+            .filter(|_| self.tables.facts.is_some())
             .filter_map(|(index, import)| {
                 let alias = import.kind.declaration(&checked.ast)?.alias?;
                 let resolved = ImportId {

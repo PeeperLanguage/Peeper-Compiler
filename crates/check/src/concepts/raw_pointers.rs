@@ -14,7 +14,7 @@ use crate::Checker;
 
 /// The type `rawptr`, or `*target`, written at `span`.
 pub(crate) fn resolve_pointer_type(
-    checker: &mut Checker<'_>,
+    checker: &mut Checker<'_, '_>,
     target: Option<Id<ast::Type>>,
     span: Span,
 ) -> semantic_types::TypeId {
@@ -28,16 +28,19 @@ pub(crate) fn resolve_pointer_type(
     // program needs it.
     let pointee = checker.resolve_type(written);
     match checker.written_pointer_target(pointee, span) {
-        Some(target) => checker.types.intern(semantic_types::Type::RawPointer {
-            target: Some(target),
-        }),
+        Some(target) => checker
+            .tables
+            .types
+            .intern(semantic_types::Type::RawPointer {
+                target: Some(target),
+            }),
         None => semantic_types::TypeId::INVALID,
     }
 }
 
 /// `@place`, written at `span`.
 pub(crate) fn check_raw_address(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     place: Id<ast::Expr>,
     span: Span,
 ) -> thir::Expr {

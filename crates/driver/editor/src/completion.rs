@@ -86,12 +86,9 @@ impl<'p> Found<'p> {
                     .filter(|&expr| exprs.span(expr).end == dot.start);
                 let receiver = ending.min_by_key(|&expr| exprs.span(expr).start)?;
                 let ty = exprs[receiver].ty;
-                let owner = self.checker.types[ty].pointee().unwrap_or(ty);
-                (
-                    self.checker.member_names(ty, self.module),
-                    Some(owner),
-                    None,
-                )
+                let owner = self.tables.types[ty].pointee().unwrap_or(ty);
+                let module = self.module;
+                (self.checker().member_names(ty, module), Some(owner), None)
             }
             Some((TokenKind::ColonColon, colons)) => {
                 let preceding = tokens.partition_point(|token| token.span.end <= colons.start);
@@ -103,7 +100,8 @@ impl<'p> Found<'p> {
                             editor_facts::FactKind::Name(_) | editor_facts::FactKind::PathType(_)
                         )
                 })?;
-                let (names, owner) = self.checker.path_names(head, self.module);
+                let module = self.module;
+                let (names, owner) = self.checker().path_names(head, module);
                 let left = tokens.partition_point(|token| token.span.end <= head.span.start);
                 // Only the first path segment accepts owner type arguments.
                 let first = left == 0 || tokens[left - 1].kind != TokenKind::ColonColon;
@@ -115,6 +113,7 @@ impl<'p> Found<'p> {
                 (names.into_iter().map(named).collect(), owner, separator)
             }
             _ => {
+                let globals = self.checker().global_names(definition);
                 let body = &self.body;
                 let locals = (locals_at(body, word.start).into_iter().rev()).map(|local| {
                     (
@@ -122,10 +121,7 @@ impl<'p> Found<'p> {
                         thir::Symbol::Local(local),
                     )
                 });
-                let names = locals
-                    .chain(self.checker.global_names(definition))
-                    .map(named)
-                    .collect();
+                let names = locals.chain(globals).map(named).collect();
                 (names, None, None)
             }
         };
@@ -259,7 +255,7 @@ impl<'p> Found<'p> {
             return None;
         }
         let [owner, callable] = match definition {
-            Some(definition) if self.program.checkable => self.checker.needs_type_arguments(
+            Some(definition) if self.program.checkable => self.checker().needs_type_arguments(
                 definition,
                 site.owner_type,
                 usize::from(site.receiver),

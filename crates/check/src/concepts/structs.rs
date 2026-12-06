@@ -27,7 +27,10 @@ use crate::Checker;
 
 /// The type a struct type written at `span` names: none yet, as only a
 /// declared struct is checked.
-pub(crate) fn resolve_struct_type(checker: &mut Checker<'_>, span: Span) -> semantic_types::TypeId {
+pub(crate) fn resolve_struct_type(
+    checker: &mut Checker<'_, '_>,
+    span: Span,
+) -> semantic_types::TypeId {
     checker.not_supported(span, "struct types")
 }
 
@@ -35,14 +38,14 @@ pub(crate) fn resolve_struct_type(checker: &mut Checker<'_>, span: Span) -> sema
 /// `fields`, declares, its fields laid out for the target. Given an open
 /// type, as in its own check, it stays a name: each copy is laid out.
 pub(crate) fn declare_struct_type(
-    checker: &mut Checker<'_>,
+    checker: &mut Checker<'_, '_>,
     fields: List<ast::Field>,
     definition: DefId,
     written: ast::TypeDecl,
 ) -> semantic_types::TypeId {
     // A table kept from an earlier compile holds it defined (`undefine`).
     let named = checker.declared_name(definition);
-    checker.types.undefine(named);
+    checker.tables.types.undefine(named);
     let tree = &checker.module().ast;
     let mut field_types = Vec::with_capacity(fields.len());
     let name_of = |field: Id<ast::Field>| tree.children.fields[field].name;
@@ -72,10 +75,10 @@ pub(crate) fn declare_struct_type(
     if field_types.contains(&semantic_types::TypeId::INVALID) {
         return semantic_types::TypeId::INVALID;
     }
-    if checker.types.is_open(named) {
+    if checker.tables.types.is_open(named) {
         return named;
     }
-    let record = layout::record(&checker.types, field_types.into());
+    let record = layout::record(&checker.tables.types, field_types.into());
     let layout::Representation::Record { size, holders, .. } = record else {
         unreachable!("`record` makes a record")
     };
@@ -84,7 +87,7 @@ pub(crate) fn declare_struct_type(
         ty = semantic_types::TypeId::INVALID;
     }
     if ty != semantic_types::TypeId::INVALID {
-        checker.types.define_struct(named, record);
+        checker.tables.types.define_struct(named, record);
     }
     ty
 }
@@ -93,7 +96,7 @@ pub(crate) fn declare_struct_type(
 /// the struct type `expected`: a struct value with each field set once.
 /// A field that is unknown, set twice or missing is reported.
 pub(crate) fn check_struct_literal(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     written: Option<Id<ast::Type>>,
     fields: List<ast::FieldValue>,
     span: Span,
@@ -105,7 +108,7 @@ pub(crate) fn check_struct_literal(
         // A struct, or one given an open type (`open_struct`).
         (None, Some(expected))
             if matches!(
-                builder.checker.types[expected],
+                builder.checker.tables.types[expected],
                 semantic_types::Type::Struct { .. } | semantic_types::Type::Named { .. }
             ) =>
         {
@@ -114,7 +117,7 @@ pub(crate) fn check_struct_literal(
         // Reported where it was written, or one each copy decides.
         (None, Some(expected))
             if expected == semantic_types::TypeId::INVALID
-                || builder.checker.types[expected].is_decided_per_copy() =>
+                || builder.checker.tables.types[expected].is_decided_per_copy() =>
         {
             expected
         }
@@ -126,9 +129,9 @@ pub(crate) fn check_struct_literal(
         }
     };
     let (semantic_types::Type::Struct { definition, .. }
-    | semantic_types::Type::Named { definition, .. }) = builder.checker.types[ty]
+    | semantic_types::Type::Named { definition, .. }) = builder.checker.tables.types[ty]
     else {
-        let open = builder.checker.types[ty].is_decided_per_copy();
+        let open = builder.checker.tables.types[ty].is_decided_per_copy();
         if ty != semantic_types::TypeId::INVALID && !open {
             let message = format!(
                 "expected a struct type, found `{}`",
@@ -211,7 +214,7 @@ pub(crate) fn check_struct_literal(
 
 /// `place.name`: the field `name` of `place`, a checked struct in a place.
 pub(crate) fn check_field(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     place: Id<thir::Expr>,
     name: Ident,
 ) -> thir::Expr {
@@ -234,12 +237,12 @@ pub(crate) fn check_field(
 /// copy holding its fields' types: they are read with what it is given
 /// (`field_types_given`).
 fn field_index(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     ty: semantic_types::TypeId,
     name: Ident,
 ) -> Option<(usize, semantic_types::TypeId)> {
     let (semantic_types::Type::Struct { definition, .. }
-    | semantic_types::Type::Named { definition, .. }) = builder.checker.types[ty]
+    | semantic_types::Type::Named { definition, .. }) = builder.checker.tables.types[ty]
     else {
         unreachable!("only a struct has fields")
     };
@@ -263,10 +266,10 @@ fn field_index(
     };
     builder.checker.record(name.span, member);
     let field_type =
-        if let semantic_types::Type::Named { arguments, .. } = builder.checker.types[ty] {
+        if let semantic_types::Type::Named { arguments, .. } = builder.checker.tables.types[ty] {
             field_types_given(builder.checker, definition, arguments, name.span)[index]
         } else {
-            let members = builder.checker.types.members(ty);
+            let members = builder.checker.tables.types.members(ty);
             members.expect("a struct has members").fields[index]
         };
     Some((index, field_type))
@@ -278,7 +281,7 @@ fn field_index(
 /// for each `arguments`. For a struct given an open type, which has no
 /// copy to hold them.
 pub(crate) fn field_types_given<'c>(
-    checker: &'c mut Checker<'_>,
+    checker: &'c mut Checker<'_, '_>,
     definition: DefId,
     arguments: ConstArguments,
     span: Span,
@@ -287,11 +290,11 @@ pub(crate) fn field_types_given<'c>(
         definition,
         arguments,
     };
-    if checker.work[checker.checking.index()]
+    if checker.tables.work[checker.tables.checking.index()]
         .open_struct_fields
         .contains_key(&given)
     {
-        return &checker.work[checker.checking.index()].open_struct_fields[&given];
+        return &checker.tables.work[checker.tables.checking.index()].open_struct_fields[&given];
     }
     let frame = checker.frame(definition, arguments, span, false);
     let fields = checker.in_frame(frame, |checker| {
@@ -306,7 +309,7 @@ pub(crate) fn field_types_given<'c>(
             .map(|field| checker.resolve_value_type(tree.children.fields[field].ty))
             .collect()
     });
-    checker.work[checker.checking.index()]
+    checker.tables.work[checker.tables.checking.index()]
         .open_struct_fields
         .entry(given)
         .or_insert(fields)

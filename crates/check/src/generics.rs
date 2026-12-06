@@ -22,7 +22,7 @@ use tree::ast;
 use crate::Checker;
 use crate::base::builder;
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// The value type the argument `argument` is read as where a parameter
     /// takes a type: a type the parser read (`ast::Expr::Type`), or a value
     /// spelled like a type, a name, a path, `&x`, `&mut x` or `range[x]`.
@@ -59,7 +59,8 @@ impl Checker<'_> {
         first: usize,
         span: Span,
     ) -> Vec<Option<semantic_types::TypeId>> {
-        let semantic_types::Type::Function { parameters, .. } = &self.types[signature] else {
+        let semantic_types::Type::Function { parameters, .. } = &self.tables.types[signature]
+        else {
             unreachable!("a function's type is a function type")
         };
         let mut patterns = parameters.clone().into_iter().skip(first);
@@ -86,8 +87,8 @@ impl Checker<'_> {
         if let Some(owner_type) = owner_type
             && !found.is_empty()
         {
-            let arguments = self.types[self.types.real(owner_type)].arguments();
-            for (found, given) in found.iter_mut().zip(self.types.arguments(arguments)) {
+            let arguments = self.tables.types[self.tables.types.real(owner_type)].arguments();
+            for (found, given) in found.iter_mut().zip(self.tables.types.arguments(arguments)) {
                 if let semantic_types::ConstArgument::Type(ty) = *given {
                     *found = Some(ty);
                 }
@@ -113,7 +114,7 @@ fn inference_inputs<'a>(
         })
 }
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// A generic body checked on its own is never lowered. Only uses
     /// evaluated at compile time need a function copy during that check.
     pub(crate) fn defers_function_copies(&self) -> bool {
@@ -250,7 +251,7 @@ impl builder::ThirBuilder<'_, '_> {
         // A type parameter no parameter's type names, only the call can give.
         let mut named = vec![false; names.len()];
         for &ty in parameter_types.iter().flatten() {
-            let found = (self.checker.types).parameters_named(ty, definition, names.len());
+            let found = (self.checker.tables.types).parameters_named(ty, definition, names.len());
             for (named, found) in named.iter_mut().zip(found) {
                 *named |= found;
             }
@@ -259,7 +260,7 @@ impl builder::ThirBuilder<'_, '_> {
         // nothing, after an error, the parameter itself (`own_arguments`),
         // so a `const` value's type below still reads each place it names.
         let own = self.checker.own_arguments(definition);
-        let own = self.checker.types.arguments(own).to_vec();
+        let own = self.checker.tables.types.arguments(own).to_vec();
         let mut given = Vec::with_capacity(own.len());
         for ((name, found), named) in names.iter().zip(types_found).zip(named) {
             if let Some(ty) = found {
@@ -292,7 +293,7 @@ impl builder::ThirBuilder<'_, '_> {
                 let ty = self.written_type_argument(argument);
                 failed |= ty == semantic_types::TypeId::INVALID;
                 given.push(semantic_types::ConstArgument::Type(
-                    self.checker.types.real(ty),
+                    self.checker.tables.types.real(ty),
                 ));
                 continue;
             }
@@ -317,7 +318,7 @@ impl builder::ThirBuilder<'_, '_> {
         }
         let copy = DeclarationCopy {
             definition,
-            arguments: self.checker.types.const_arguments(&given),
+            arguments: self.checker.tables.types.const_arguments(&given),
         };
         let ty = self
             .checker
@@ -344,7 +345,7 @@ impl builder::ThirBuilder<'_, '_> {
                 break;
             }
             if place >= arguments.len()
-                || !(self.checker.types)
+                || !(self.checker.tables.types)
                     .parameters_named(parameter_type, definition, types_found.len())
                     .contains(&true)
             {
@@ -363,7 +364,7 @@ impl builder::ThirBuilder<'_, '_> {
                 failed = true;
             }
             failed |= checked.ty == semantic_types::TypeId::INVALID; // reported
-            (self.checker.types).find_parameters(
+            (self.checker.tables.types).find_parameters(
                 parameter_type,
                 checked.ty,
                 definition,
@@ -389,9 +390,10 @@ impl builder::ThirBuilder<'_, '_> {
         // before it, each one it may name (`signature_type`).
         let mut before = given.to_vec();
         before.extend_from_slice(&own[given.len()..]);
-        let before = self.checker.types.const_arguments(&before);
+        let before = self.checker.tables.types.const_arguments(&before);
         let ty = self
             .checker
+            .tables
             .types
             .substitute(value_type, definition, before);
         let checked = self.check_in_constant(|builder| match checked_early {

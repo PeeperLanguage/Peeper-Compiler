@@ -17,6 +17,7 @@ source.workspace = true
 
 [dev-dependencies]
 check.workspace = true
+eval.workspace = true
 parser.workspace = true
 project.workspace = true
 

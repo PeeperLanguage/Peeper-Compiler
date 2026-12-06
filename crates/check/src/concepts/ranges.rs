@@ -17,13 +17,13 @@ use tree::ast;
 /// constant zero. With an invalid `step_type`, after an error in the
 /// ends, it is checked only for its own errors.
 fn check_range_step(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     step: Option<Id<ast::Expr>>,
     step_type: semantic_types::TypeId,
     range_span: Span,
 ) -> Id<thir::Expr> {
     let Some(step) = step else {
-        let one = match builder.checker.types[step_type] {
+        let one = match builder.checker.tables.types[step_type] {
             semantic_types::Type::Integer(unsigned) => thir::Expr {
                 ty: step_type,
                 kind: thir::ExprKind::Constant(constant::Value::Integer(Limbs::new(
@@ -58,7 +58,7 @@ fn check_range_step(
 /// and not a constant zero (`check_range_step`). A range without both
 /// ends is not supported.
 pub(crate) fn check_range(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     written: ast::WrittenRange,
     span: Span,
     expected: Option<semantic_types::TypeId>,
@@ -75,7 +75,7 @@ pub(crate) fn check_range(
             .not_supported(span, "ranges without both ends");
         return thir::Expr::INVALID;
     };
-    let hint = expected.and_then(|ty| match builder.checker.types[ty] {
+    let hint = expected.and_then(|ty| match builder.checker.tables.types[ty] {
         semantic_types::Type::Range { element, .. } => Some(element),
         _ => None,
     });
@@ -84,7 +84,7 @@ pub(crate) fn check_range(
         .checker
         .range_type(builder.body.exprs[start].ty, span);
     // A range of an open type has the step each copy finds.
-    let types = &builder.checker.types;
+    let types = &builder.checker.tables.types;
     let step_type = match types[ty] {
         semantic_types::Type::Range { element } if !types.is_open(element) => {
             types.range_step(element)

@@ -7,7 +7,7 @@ use source::Span;
 use super::inference_inputs;
 use crate::Checker;
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// Whether the owner and callable each need an explicit list, assuming
     /// the argument slots are filled with matching values.
     pub fn needs_type_arguments(
@@ -33,7 +33,8 @@ impl Checker<'_> {
             }
             let types = self.call_parameter_types(definition, signature, first, span);
             for (_, _, pattern) in inference_inputs(parameters, &types) {
-                self.types
+                self.tables
+                    .types
                     .find_parameters(pattern, pattern, definition, &mut found);
                 if found.iter().all(Option::is_some) {
                     return Some([false, false]);

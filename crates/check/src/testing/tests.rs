@@ -206,7 +206,9 @@ import \"app:utils\";";
     ];
     let target = machine::Machine::named("x86_64-linux").unwrap();
     let types = semantic_types::Types::new(target);
-    let mut checker = Checker::new(&modules, types, false);
+    let mut tables = crate::Tables::new(&modules, types, false);
+    let mut no_runs = super::NoRuns;
+    let mut checker = Checker::new(&modules, &mut tables, &mut no_runs);
     let main = ModuleId::from_index(1);
     checker.begin_module(main);
     let function = DeclarationCopy {
@@ -220,7 +222,7 @@ import \"app:utils\";";
     let name = tree.decls[tree.declarations().nth(2).unwrap()].name().span;
     let signature = checker.function_type(function.definition, name);
     assert!(checker.check_body(function, signature, name, &mut thir::Body::default(), false));
-    let reported: Vec<&str> = (checker.module_checks.iter())
+    let reported: Vec<&str> = (checker.tables.module_checks.iter())
         .flat_map(|module| &module.diagnostics)
         .map(|diagnostic| diagnostic.message.as_str())
         .collect();

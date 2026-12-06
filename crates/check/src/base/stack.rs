@@ -27,7 +27,7 @@ impl Frame {
     }
 }
 
-impl<'p> Checker<'p> {
+impl<'p> Checker<'_, 'p> {
     /// A frame for checking `definition` given `arguments`, asked for at
     /// `used_at`.
     pub(crate) fn frame(
@@ -47,17 +47,21 @@ impl<'p> Checker<'p> {
 
     /// What `check` finds with `frame` on top of the stack.
     pub(crate) fn in_frame<T>(&mut self, frame: Frame, check: impl FnOnce(&mut Self) -> T) -> T {
-        self.stack.push(frame);
+        self.tables.stack.push(frame);
         let result = check(self);
-        self.stack.pop();
+        self.tables.stack.pop();
         result
     }
 
     /// Whether the declaration being checked is a copy (`copy_type`). A
     /// declaration's own check (`own_arguments`) is none.
     pub(crate) fn in_copy(&self) -> bool {
-        let frame = self.stack.last().expect("a declaration is being checked");
-        self.work[self.checking.index()]
+        let frame = self
+            .tables
+            .stack
+            .last()
+            .expect("a declaration is being checked");
+        self.tables.work[self.tables.checking.index()]
             .copies
             .contains_key(&frame.copy())
     }
@@ -66,7 +70,7 @@ impl<'p> Checker<'p> {
     /// check (`own_arguments`): neither a copy nor a declaration without
     /// type or `const` parameters.
     pub(crate) fn in_own_check(&self) -> bool {
-        let frame = (self.stack.last()).expect("a declaration is being checked");
+        let frame = (self.tables.stack.last()).expect("a declaration is being checked");
         frame.arguments != ConstArguments::NONE && !self.in_copy()
     }
 
@@ -75,7 +79,7 @@ impl<'p> Checker<'p> {
     /// declaration names the next.
     pub(crate) fn report_cycle(&mut self, start: usize, closing: Span) {
         let modules = self.modules;
-        let cycle = &self.stack[start..];
+        let cycle = &self.tables.stack[start..];
         let first = cycle[0].definition;
         let (first_name, first_file) = model::program::declared_name(modules, first);
         let kind = |definition| &model::program::entry(modules, definition).kind;
@@ -132,7 +136,7 @@ impl<'p> Checker<'p> {
                 && (earlier.labels.iter().zip(labels).rev().skip(1))
                     .all(|(a, b)| a.span == b.span && Arc::ptr_eq(&a.file, &b.file))
         };
-        let found = &mut self.module_checks[first.module.index()].diagnostics;
+        let found = &mut self.tables.module_checks[first.module.index()].diagnostics;
         if !found.iter().any(same_path) {
             found.push(diagnostic);
         }
@@ -140,7 +144,7 @@ impl<'p> Checker<'p> {
 
     /// The module being checked: the innermost declaration's.
     pub(crate) fn current_module(&self) -> ModuleId {
-        let frame = self.stack.last();
+        let frame = self.tables.stack.last();
         frame
             .expect("a declaration is being checked")
             .definition

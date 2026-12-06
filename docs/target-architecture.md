@@ -293,7 +293,7 @@ stops for review.
    Each kind gives its parts and its
    representation; the walks replace the per-kind recursion. Measured by
    adding a probe type kind and counting the places it must be handled.
-5. **The session owns scheduling and results.** Deletes the checker fields
+5. **The session owns scheduling and results** ([session-owns-scheduling.md](session-owns-scheduling.md)). Deletes the checker fields
    listed in section 4, and `check`'s dependencies on `lower`, `flow` and
    `eval`.
 6. **Diagnostics by origin, and a `mir` crate.** Deletes the source files in

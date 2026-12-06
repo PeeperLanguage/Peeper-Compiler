@@ -43,6 +43,27 @@ pub(crate) fn module(
     }
 }
 
+/// What a checking test gives a checker: no run at compile time.
+pub(crate) struct NoRuns;
+
+impl crate::Demands<'_> for NoRuns {
+    fn evaluate(
+        &mut self,
+        _: &mut crate::Tables<'_>,
+        _: DefId,
+        _: &thir::Body,
+        _: arena::Id<thir::Expr>,
+        _: &[arena::Id<thir::Variable>],
+        _: &[arena::Id<thir::Variable>],
+    ) -> Result<Option<model::constant::Value>, eval::interpreter::Failure> {
+        unreachable!("a checking test runs nothing at compile time")
+    }
+
+    fn loans_fingerprint(&self, _: DefId) -> u64 {
+        0
+    }
+}
+
 /// A diagnostic as its code, message and the text of its first label.
 pub(crate) type Reported = (&'static str, String, String);
 
@@ -72,10 +93,12 @@ pub(crate) fn with_checker<T>(
     let file = modules[1].ast.file.clone();
     let target = machine::Machine::named("x86_64-linux").unwrap();
     let types = semantic_types::Types::new(target);
-    let mut checker = Checker::new(&modules, types, false);
+    let mut tables = crate::Tables::new(&modules, types, false);
+    let mut no_runs = NoRuns;
+    let mut checker = Checker::new(&modules, &mut tables, &mut no_runs);
     checker.begin_module(main_id);
     let result = work(&mut checker, main_id);
-    let reported = checker
+    let reported = tables
         .module_checks
         .iter()
         .flat_map(|module| &module.diagnostics)
@@ -84,7 +107,7 @@ pub(crate) fn with_checker<T>(
             (diagnostic.code.id, diagnostic.message.clone(), text)
         })
         .collect();
-    (result, checker.types, reported)
+    (result, tables.types, reported)
 }
 
 /// `expected` as `Reported`s, to compare with what was reported.
@@ -122,9 +145,12 @@ pub(crate) fn with_functions<T>(
         .collect();
     let target = machine::Machine::named("x86_64-linux").unwrap();
     let types = semantic_types::Types::new(target);
-    let mut checker = Checker::new(&modules, types, false);
-    let result = work(&mut checker, &functions);
-    let reported = (checker.module_checks.iter())
+    let mut tables = crate::Tables::new(&modules, types, false);
+    let result = work(
+        &mut Checker::new(&modules, &mut tables, &mut NoRuns),
+        &functions,
+    );
+    let reported = (tables.module_checks.iter())
         .flat_map(|module| &module.diagnostics)
         .map(|diagnostic| {
             let label = file.slice(diagnostic.labels[0].span).to_string();
@@ -157,7 +183,7 @@ pub(crate) fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
                 let mut body = thir::Body::default();
                 let signature = checker.function_type(definition, span);
                 assert!(checker.check_body(copy, signature, span, &mut body, true));
-                body.text(&checker.types, &file, name)
+                body.text(&checker.tables.types, &file, name)
             })
             .collect()
     })

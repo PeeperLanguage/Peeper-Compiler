@@ -19,7 +19,7 @@ use tree::operators::UnaryOp;
 use crate::base::builder;
 use crate::expression::unsuffixed_literal;
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// The number literal at `number`, or its negation written at `negated`
     /// (`-128`, which fits `i8` where `128` does not). It takes its suffix's
     /// type, else the type `expected` if it can (`takes_type`), else `i32` or
@@ -32,7 +32,7 @@ impl builder::ThirBuilder<'_, '_> {
     ) -> Expr {
         let tree = &self.checker.module().ast;
         let literal = literal::numeric::split(tree.file.slice(number));
-        let types = &mut self.checker.types;
+        let types = &mut self.checker.tables.types;
         let ty = if literal.suffix.is_empty() {
             match expected {
                 Some(ty) if takes_type(&literal, &types[ty]) => ty,
@@ -49,7 +49,7 @@ impl builder::ThirBuilder<'_, '_> {
         };
         self.checker.record(number, FactKind::Literal(ty));
         let negative = negated.is_some();
-        let value = match self.checker.types[ty] {
+        let value = match self.checker.tables.types[ty] {
             Type::Integer(integer) => {
                 let magnitude = literal.integer_value();
                 integer.fits(&magnitude, negative).then(|| {
@@ -109,7 +109,7 @@ impl builder::ThirBuilder<'_, '_> {
         if checked.ty == TypeId::INVALID {
             return Expr::INVALID;
         }
-        let ty = self.checker.types[checked.ty].clone();
+        let ty = self.checker.tables.types[checked.ty].clone();
         let fits = |ty: &Type| match op {
             UnaryOp::Negate => ty.is_number(),
             UnaryOp::LogicalNot => *ty == Type::Bool,
@@ -199,9 +199,9 @@ impl builder::ThirBuilder<'_, '_> {
         {
             let folded = crate::fold::operators::binary(
                 op,
-                &self.checker.types[left.ty],
+                &self.checker.tables.types[left.ty],
                 left_value,
-                &self.checker.types[right.ty],
+                &self.checker.tables.types[right.ty],
                 right_value,
             )
             .expect("known traps were reported before folding");
@@ -230,7 +230,7 @@ impl builder::ThirBuilder<'_, '_> {
         right_operand: Id<ast::Expr>,
         span: Span,
     ) -> Option<Expr> {
-        let left_type = self.checker.types[left].clone();
+        let left_type = self.checker.tables.types[left].clone();
         let shift = matches!(op, BinaryOp::ShiftLeft | BinaryOp::ShiftRight);
         // `rawptr + usize` is the address that many bytes further on.
         let pointer_offset =
@@ -266,7 +266,7 @@ impl builder::ThirBuilder<'_, '_> {
             self.check_expr(right_operand, unknown)
         } else {
             let right_type = if pointer_offset {
-                self.checker.types.usize
+                self.checker.tables.types.usize
             } else {
                 left
             };
@@ -278,12 +278,15 @@ impl builder::ThirBuilder<'_, '_> {
                     let checker = &self.checker;
                     let fixable = unsuffixed_literal(&checker.module().ast, left_operand).filter(
                         |&literal| {
-                            takes_type(&literal::numeric::split(literal), &checker.types[found])
+                            takes_type(
+                                &literal::numeric::split(literal),
+                                &checker.tables.types[found],
+                            )
                         },
                     );
                     if let Some(literal) = fixable {
                         // The suffix names the type itself, not an alias.
-                        let found = checker.type_text(checker.types.real(found));
+                        let found = checker.type_text(checker.tables.types.real(found));
                         let help =
                             format!("write `{literal}{found}` to give the left literal that type");
                         mismatch = mismatch.help(help, Vec::new());
@@ -303,11 +306,11 @@ impl builder::ThirBuilder<'_, '_> {
             return None;
         }
         let right_span = self.checker.module().ast.exprs.span(right_operand);
-        let right_type = &self.checker.types[right.ty];
+        let right_type = &self.checker.tables.types[right.ty];
         if shift && !matches!(right_type, Type::Integer(_)) && !right_type.is_decided_per_copy() {
             let count = self.checker.type_text(right.ty);
             let message = format!("a shift count must be an integer, found `{count}`");
-            let types = &self.checker.types;
+            let types = &self.checker.tables.types;
             let diagnostic = self.type_error(
                 diagnostics::INVALID_OPERATION,
                 message,
@@ -344,7 +347,7 @@ impl builder::ThirBuilder<'_, '_> {
             "operator `{op}` cannot be applied to `{}`",
             self.checker.type_text(ty)
         );
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         let diagnostic = self.type_error(
             diagnostics::INVALID_OPERATION,
             message,
@@ -374,13 +377,13 @@ impl builder::ThirBuilder<'_, '_> {
         }
         let value_span = self.checker.module().ast.exprs.span(value);
         let found = checked.ty;
-        let conversion = self.checker.types.conversion(found, to);
+        let conversion = self.checker.tables.types.conversion(found, to);
         if let Some(converted) = self.convert(checked, value_span, to, conversion) {
             return converted;
         }
         let (found_text, to_text) = self.checker.type_texts(found, to);
         let message = format!("`{found_text}` cannot be converted to `{to_text}`");
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         let diagnostic = self.type_error(
             diagnostics::INVALID_CAST,
             message,

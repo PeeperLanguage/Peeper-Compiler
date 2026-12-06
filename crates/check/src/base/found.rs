@@ -69,7 +69,7 @@ impl crate::ModuleChecks {
     }
 }
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// The type the type declaration or alias `definition` declares
     /// (`check_type_declaration`), named at `used_at`.
     pub fn declared_type(&mut self, definition: DefId, used_at: Span) -> semantic_types::TypeId {
@@ -113,14 +113,14 @@ impl Checker<'_> {
     /// The type the check of `definition` found; `None` before its check,
     /// or for a declaration of none.
     pub(crate) fn checked_type(&self, definition: DefId) -> Option<semantic_types::TypeId> {
-        self.module_checks[definition.module.index()]
+        self.tables.module_checks[definition.module.index()]
             .found
             .checked_type(definition.index)
     }
 
     /// The constant `definition`, once checked without an error.
     pub(crate) fn checked_constant(&self, definition: DefId) -> Option<&semantic_types::Constant> {
-        let found = &self.module_checks[definition.module.index()].found;
+        let found = &self.tables.module_checks[definition.module.index()].found;
         match &found.constants[definition.index as usize] {
             State::Done(constant) => constant.as_ref(),
             State::NotStarted => None,
@@ -142,19 +142,19 @@ impl Checker<'_> {
     ) -> T {
         self.read_declaration(definition);
         let (module, index) = (definition.module.index(), definition.index as usize);
-        if let State::Done(result) = &results(&mut self.module_checks[module].found)[index] {
+        if let State::Done(result) = &results(&mut self.tables.module_checks[module].found)[index] {
             let result = result.clone();
             self.read_types(definition.module, result.named_type());
             return result;
         }
-        let mut frames = self.stack.iter();
+        let mut frames = self.tables.stack.iter();
         if let Some(start) = frames.position(|frame| frame.definition == definition) {
             self.report_cycle(start, used_at);
             return on_cycle;
         }
-        let asker = self.checking;
-        let reported = self.module_checks[module].diagnostics.len();
-        self.checking = definition.module;
+        let asker = self.tables.checking;
+        let reported = self.tables.module_checks[module].diagnostics.len();
+        self.tables.checking = definition.module;
         let arguments = self.own_arguments(definition);
         let frame = self.frame(definition, arguments, used_at, true);
         // A type parameter's name where it is declared means what its uses
@@ -163,7 +163,7 @@ impl Checker<'_> {
             .copy_parameters
             .iter()
             .copied();
-        let given = parameters.zip(self.types.arguments(arguments));
+        let given = parameters.zip(self.tables.types.arguments(arguments));
         let type_parameters: Vec<(Span, semantic_types::TypeId)> = given
             .filter_map(|(declared, given)| match (declared, given) {
                 (Some(declared), &semantic_types::ConstArgument::Type(ty)) => Some((declared, ty)),
@@ -182,8 +182,8 @@ impl Checker<'_> {
                 check(checker, definition)
             })
         });
-        self.checking = asker;
-        let checks = &mut self.module_checks[module];
+        self.tables.checking = asker;
+        let checks = &mut self.tables.module_checks[module];
         // A reused module's diagnostics are those of the check it was
         // reused from, which found these too.
         if checks.reused {
@@ -200,29 +200,32 @@ impl Checker<'_> {
     /// a module that held it in its own type table before; a change to any
     /// of them checks that module again.
     fn read_types(&mut self, from: ModuleId, ty: Option<semantic_types::TypeId>) {
-        if from == self.checking {
+        if from == self.tables.checking {
             return;
         }
         let mut pending: Vec<semantic_types::TypeId> = ty.into_iter().collect();
         while let Some(ty) = pending.pop() {
-            if !self.work[self.checking.index()].read_types.insert(ty) {
+            if !self.tables.work[self.tables.checking.index()]
+                .read_types
+                .insert(ty)
+            {
                 continue;
             }
-            let definition = match self.types.written(ty) {
+            let definition = match self.tables.types.written(ty) {
                 &semantic_types::Type::Alias { definition, .. } => Some(definition),
                 written => written.definition(),
             };
             if let Some(definition) = definition {
                 self.read_declaration(definition);
             }
-            pending.extend(self.types.reached(ty));
+            pending.extend(self.tables.types.reached(ty));
         }
     }
 
     /// Makes `module` the one being checked: what follows reads and makes
     /// for it.
     pub fn begin_module(&mut self, module: ModuleId) {
-        self.checking = module;
+        self.tables.checking = module;
     }
 
     /// Checks each type declaration and alias of `module`. A `*T` only
@@ -242,7 +245,9 @@ impl Checker<'_> {
             }
         }
     }
+}
 
+impl crate::Tables<'_> {
     /// What checking each module found, by module id, and the compile's
     /// type table their results are in, which a compile that reuses them
     /// starts from (`Checker::reuse`).

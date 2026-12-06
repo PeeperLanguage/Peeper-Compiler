@@ -2347,3 +2347,104 @@ fn incremental_check_uses_a_new_prelude() {
     let (third, _) = recompile(&[main], second);
     assert_eq!(messages(&third), ["unknown name `Run`"]);
 }
+
+/// The THIR text of each function of the one module `text`, in order, and
+/// what the compile reported. The bodies name no function.
+fn checked_bodies(text: &str) -> (Vec<String>, Vec<String>) {
+    let program = load(&[("app:main", text)]);
+    let main = program.entry.expect("`app:main` is the entry module");
+    let file = &program.modules[main.index()].ast.file;
+    let mut bodies = Vec::new();
+    let results = run(&program, x86_64(), Results::default(), &mut |checked| {
+        if checked.module == main {
+            let unnamed = |_| -> &str { unreachable!("the bodies name no function") };
+            bodies.push(checked.thir.text(checked.types, file, unnamed));
+        }
+    });
+    (bodies, messages(&results))
+}
+
+/// A constant indexed by a constant reads the value the run gives, with
+/// no temporary.
+#[test]
+fn a_constant_index_reads_a_value_without_a_temporary() {
+    let (bodies, reported) =
+        checked_bodies("fn f() { const a = [2]i32{1, 2}; const last = a[1]; let kept = last; }");
+    assert!(reported.is_empty(), "{reported:?}");
+    assert_eq!(bodies, ["    let kept.0 = 2:i32\n"]);
+}
+
+/// A C string a compile-time run gives back is its text, read up to the
+/// zero byte that ends it, as C reads it.
+#[test]
+fn a_run_gives_back_a_c_string_without_its_end() {
+    let (bodies, reported) = checked_bodies(
+        "fn hello() -> &cstr { return c\"hello\"; }
+         fn g() {
+             const Greeting = hello();
+             let greeting = Greeting;
+         }",
+    );
+    assert!(reported.is_empty(), "{reported:?}");
+    assert_eq!(bodies[1], "    let greeting.0 = c\"hello\"\n");
+}
+
+/// A function that another module's constant runs is built once, by its
+/// own module, so what its body has wrong is reported once.
+#[test]
+fn a_function_another_module_runs_reports_once() {
+    let found = diagnostics(&[
+        (
+            "app:lib",
+            "fn F() -> usize { return 1; let unreached = 2; }",
+        ),
+        (
+            "app:main",
+            "import \"app:lib\";
+             const N: usize = lib::F();
+             fn main() {}",
+        ),
+    ]);
+    let unreachable = (found.iter()).filter(|(_, message, _)| message == "unreachable code");
+    assert_eq!(unreachable.count(), 1, "{found:?}");
+}
+
+/// The MIR text and the MIR of `main` of the one module `text`, which must
+/// compile without errors.
+fn main_mir(text: &str) -> (String, std::sync::Arc<model::mir::Body>) {
+    let program = load(&[("app:main", text)]);
+    let mut main = None;
+    let results = run(&program, x86_64(), Results::default(), &mut |checked| {
+        let path = model::program::declared_path(&program.modules, checked.function.definition);
+        if path == "main" {
+            main = checked.mir;
+        }
+    });
+    assert!(messages(&results).is_empty(), "{:?}", messages(&results));
+    let mir = main.expect("`main` lowers");
+    let file = &program.modules[program.entry.unwrap().index()].ast.file;
+    let name_of = |function: model::DeclarationCopy| {
+        model::program::declared_path(&program.modules, function.definition)
+    };
+    (mir.text(file, name_of), mir)
+}
+
+#[test]
+fn a_const_call_result_field_does_not_move_from_an_enclosing_slot() {
+    let (text, _) = main_mir(include_str!(
+        "../../../../test_programs/constants/run_const_call_result_field.peep"
+    ));
+    assert!(text.contains("return 37"), "{text}");
+}
+
+#[test]
+fn a_constant_projection_reads_only_the_selected_value() {
+    let (text, mir) = main_mir(
+        "struct Point { x: i32, y: i32 }
+         const Points = [2]Point{.{ x = 1, y = 2 }, .{ x = 37, y = 4 }};
+         fn main() -> i32 { return Points[1].x; }",
+    );
+    assert_eq!(mir.slots.len(), 1, "{text}");
+    assert_eq!(mir.slots[mir.slots.ids().next().unwrap()].size, 4, "{text}");
+    assert!(text.contains("store i32 .0, 37\n"), "{text}");
+}

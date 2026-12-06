@@ -63,7 +63,7 @@ impl EntryCount {
     }
 }
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// The string literal at `span`, a `&str` or with its `c` a `&cstr` (`ty`):
     /// its bytes.
     pub(crate) fn string_literal(&mut self, span: Span, ty: TypeId) -> Expr {
@@ -78,7 +78,7 @@ impl builder::ThirBuilder<'_, '_> {
     /// `none`, written at `span`: the null raw pointer of the type
     /// `expected`, which must be a raw pointer type.
     pub(super) fn check_none(&mut self, span: Span, expected: Option<TypeId>) -> Expr {
-        match expected.map(|ty| (ty, &self.checker.types[ty])) {
+        match expected.map(|ty| (ty, &self.checker.tables.types[ty])) {
             Some((ty, Type::RawPointer { .. })) => Expr {
                 ty,
                 kind: ExprKind::Constant(Value::Null),
@@ -138,7 +138,7 @@ impl builder::ThirBuilder<'_, '_> {
                     let coerced = self
                         .coerce(checked, entry, element)
                         .unwrap_or_else(|mismatch| {
-                            let types = &self.checker.types;
+                            let types = &self.checker.tables.types;
                             let viewed = match types[found] {
                                 Type::Reference { target, .. } => target,
                                 _ => found,
@@ -185,7 +185,7 @@ impl builder::ThirBuilder<'_, '_> {
         value: Id<Expr>,
         alone_in: Option<TypeId>,
     ) -> Diagnostic {
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         let spread = "add `...` to spread its values";
         // `...` takes the whole expression before it, so nothing is wrapped.
         let fixes = self.append_fixes(written, "...", Precedence::Lowest);
@@ -243,7 +243,7 @@ impl builder::ThirBuilder<'_, '_> {
         span: Span,
     ) -> Id<Expr> {
         let tree = &self.checker.module().ast;
-        let element = self.checker.types[parameter]
+        let element = self.checker.tables.types[parameter]
             .elements()
             .map_or(TypeId::INVALID, |(element, _)| element);
         let (parts, count) = if let [only] = *values
@@ -252,7 +252,7 @@ impl builder::ThirBuilder<'_, '_> {
             let written = tree.unparenthesized(spread);
             let spread = self.add_spread(written, element);
             if matches!(
-                self.checker.types[self.body.exprs[spread].ty],
+                self.checker.tables.types[self.body.exprs[spread].ty],
                 Type::Slice { .. } | Type::Reference { .. }
             ) {
                 let slice = self.body.exprs[spread].clone();
@@ -326,7 +326,7 @@ impl builder::ThirBuilder<'_, '_> {
                 None
             }
             (None, None) if per_copy => {
-                let length = CheckedConstant::PerCopy(self.checker.types.usize);
+                let length = CheckedConstant::PerCopy(self.checker.tables.types.usize);
                 Some(self.checker.array_type(element, length, written))
             }
             (None, None) => {
@@ -336,7 +336,7 @@ impl builder::ThirBuilder<'_, '_> {
                 {
                     return None;
                 }
-                let length = self.checker.types.array_length(known as u64);
+                let length = self.checker.tables.types.array_length(known as u64);
                 Some(self.checker.array_type(element, length, written))
             }
             (Some((ty, length)), later) => {
@@ -361,7 +361,7 @@ impl builder::ThirBuilder<'_, '_> {
     /// The written `values` of a spread into `element`s, checked.
     fn add_spread(&mut self, values: Id<ast::Expr>, element: TypeId) -> Id<Expr> {
         // Only an integer element has ranges, whose ends then take its type.
-        let hint = self.checker.types.range(element);
+        let hint = self.checker.tables.types.range(element);
         self.add_expr(values, hint)
     }
 
@@ -381,7 +381,7 @@ impl builder::ThirBuilder<'_, '_> {
     ) -> Option<(Id<Expr>, EntryCount)> {
         let span = self.body.exprs.span(spread);
         let ty = self.body.exprs[spread].ty;
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         // An element of a type each copy decides may be one in some copy.
         let gives = |from: TypeId| {
             element == TypeId::INVALID
@@ -423,7 +423,7 @@ impl builder::ThirBuilder<'_, '_> {
                 // Read only, as Rust's `<[T; N]>::try_from(&*s)`, so a
                 // `&mut []` in a variable is usable after.
                 if mutable && let ExprKind::Variable(_) = self.body.exprs[spread].kind {
-                    let shared = self.checker.types.intern(Type::Slice {
+                    let shared = self.checker.tables.types.intern(Type::Slice {
                         mutable: false,
                         element: from,
                     });

@@ -22,7 +22,7 @@ use tree::ast::Ident;
 /// The type `[length]element`, written at `span`: the length is a whole
 /// number without a suffix that an array can hold.
 pub(crate) fn resolve_array_type(
-    checker: &mut Checker<'_>,
+    checker: &mut Checker<'_, '_>,
     length: Span,
     element: Id<ast::Type>,
     span: Span,
@@ -37,7 +37,7 @@ pub(crate) fn resolve_array_type(
         return semantic_types::TypeId::INVALID;
     }
     let element = checker.resolve_value_type(element);
-    let length = checker.types.array_length(value[0]);
+    let length = checker.tables.types.array_length(value[0]);
     checker.array_type(element, length, span)
 }
 
@@ -48,7 +48,7 @@ pub(crate) fn resolve_array_type(
 /// now, is counted when the program runs, so its literal needs a written
 /// length, which the entries known now must not already pass.
 pub(crate) fn check_array_literal(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     ty: ast::ArrayLiteralType,
     entries: List<ast::Expr>,
     span: Span,
@@ -69,7 +69,7 @@ pub(crate) fn check_array_literal(
                 ty if ty == semantic_types::TypeId::INVALID => {
                     (semantic_types::TypeId::INVALID, None, span)
                 }
-                ty => match builder.checker.types[ty].elements() {
+                ty => match builder.checker.tables.types[ty].elements() {
                     Some((element, Some(length))) => (element, Some((ty, length)), span),
                     _ => unreachable!(
                         "an array literal's written type is an array type with its length written"
@@ -98,7 +98,7 @@ pub(crate) fn check_array_literal(
 /// only field. An array's type gives it, so the array is not read where
 /// computing it runs nothing.
 pub(crate) fn check_length(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
     viewed: semantic_types::TypeId,
     field: Ident,
@@ -128,7 +128,8 @@ pub(crate) fn check_length(
             }
             thir::ExprKind::Index { array, index }
                 if matches!(builder.body.exprs[index].kind, thir::ExprKind::Constant(_))
-                    && !builder.checker.types[builder.body.exprs[array].ty].is_slice_shaped() =>
+                    && !builder.checker.tables.types[builder.body.exprs[array].ty]
+                        .is_slice_shaped() =>
             {
                 part = array;
             }
@@ -140,13 +141,13 @@ pub(crate) fn check_length(
     // runs: read from the value, so through the reference to it, as an
     // array's that must still be computed.
     if runs_nothing
-        && let semantic_types::Type::Array { length, .. } = &builder.checker.types[viewed]
+        && let semantic_types::Type::Array { length, .. } = &builder.checker.tables.types[viewed]
     {
         return crate::expression::constant_expr(Some(length.clone()));
     }
     let value = builder.through_pointer(value, builder.body.exprs.span(value));
     thir::Expr {
-        ty: builder.checker.types.usize,
+        ty: builder.checker.tables.types.usize,
         kind: thir::ExprKind::Length(value),
     }
 }
@@ -156,12 +157,12 @@ pub(crate) fn check_length(
 /// must be inside an array; a slice's must be at least 0 and fit a `u64`,
 /// and is checked when the program runs.
 pub(crate) fn check_element(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     array: Id<thir::Expr>,
     index: Id<thir::Expr>,
 ) -> thir::Expr {
     let ty = builder.body.exprs[array].ty;
-    let (element, length) = builder.checker.types[ty]
+    let (element, length) = builder.checker.tables.types[ty]
         .elements()
         .expect("only an array or a slice is indexed");
     let Some(integer) = builder.integer_index(index) else {
@@ -194,7 +195,7 @@ pub(crate) fn check_element(
         thir::ExprKind::Constant(Value::Aggregate(_))
     ) || builder
         .body
-        .constant_value(&kind, &builder.checker.types)
+        .constant_value(&kind, &builder.checker.tables.types)
         .is_none()
     {
         builder.place_variable(start);
@@ -231,15 +232,6 @@ mod tests {
             bodies,
             ["    let b.1 = [4]i32{ 1:i32, (a.0)..., 4:i32 }\n    let c.2 = invalid\n"]
         );
-    }
-
-    #[test]
-    fn a_constant_index_reads_a_value_without_a_temporary() {
-        let (bodies, reported) = testing::bodies(
-            "fn f() { const a = [2]i32{1, 2}; const last = a[1]; let kept = last; }",
-        );
-        assert!(reported.is_empty(), "{reported:?}");
-        assert_eq!(bodies, ["    let kept.0 = 2:i32\n"]);
     }
 
     /// A temporary is stored where it is computed, and each one a `let`'s

@@ -22,7 +22,7 @@ use tree::ast::Ident;
 
 use crate::base::builder;
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// `close_block` for a loop's `body`, in which `break` and `continue`
     /// are allowed.
     pub(super) fn check_loop_body(
@@ -67,14 +67,14 @@ impl builder::ThirBuilder<'_, '_> {
         body: Id<ast::Block>,
     ) -> Stmt {
         let ty = self.body.exprs[range].ty;
-        let element = match self.checker.types[ty] {
+        let element = match self.checker.tables.types[ty] {
             Type::Range { element, .. } => element,
-            _ if self.checker.types.is_open(ty) => TypeId::UNDECIDED,
+            _ if self.checker.tables.types.is_open(ty) => TypeId::UNDECIDED,
             _ => TypeId::INVALID,
         };
         let enclosing = self.open_block(body);
         let index = index.map(|index| {
-            let usize = self.checker.types.usize;
+            let usize = self.checker.tables.types.usize;
             self.declare_loop_variable(usize, index)
         });
         let value = value.map(|value| self.declare_loop_variable(element, value));
@@ -112,7 +112,7 @@ impl builder::ThirBuilder<'_, '_> {
     ) -> Option<Stmt> {
         self.reborrow_in_place(iterable);
         let (items_type, span) = (self.body.exprs[iterable].ty, self.body.exprs.span(iterable));
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         let (array, borrow) = match types[items_type] {
             Type::Reference { target, mutable } => (target, Some(mutable)),
             Type::Slice { mutable, .. } => (items_type, Some(mutable)),
@@ -129,7 +129,7 @@ impl builder::ThirBuilder<'_, '_> {
             }
             (TypeId::INVALID, Some(0))
         });
-        if borrow.is_none() && !self.checker.types.is_copy(element) {
+        if borrow.is_none() && !self.checker.tables.types.is_copy(element) {
             let file = &self.checker.module().ast.file;
             let array_text = self.checker.type_text(array);
             let element_text = self.checker.type_text(element);
@@ -174,8 +174,8 @@ impl builder::ThirBuilder<'_, '_> {
             span,
         );
         // `for index in 0..N`, each pass first setting `value`.
-        let usize = self.checker.types.usize;
-        let pointer_bits = self.checker.types.target.pointer_bits;
+        let usize = self.checker.tables.types.usize;
+        let pointer_bits = self.checker.tables.types.target.pointer_bits;
         let mut constant = |number: u64| {
             let value = Value::Integer(Limbs::new(pointer_bits, &[number]));
             let constant = Expr {
@@ -204,7 +204,7 @@ impl builder::ThirBuilder<'_, '_> {
         };
         let range = self.body.add(
             Expr {
-                ty: (self.checker.types.range(usize)).expect("`usize` is an integer"),
+                ty: (self.checker.tables.types.range(usize)).expect("`usize` is an integer"),
                 kind: ExprKind::Range {
                     start,
                     end,
@@ -262,7 +262,9 @@ impl builder::ThirBuilder<'_, '_> {
             kind: ExprKind::Variable(items),
         };
         let mut place = self.body.add(read, span);
-        if let Type::Reference { target, .. } = self.checker.types[self.body.variables[items].ty] {
+        if let Type::Reference { target, .. } =
+            self.checker.tables.types[self.body.variables[items].ty]
+        {
             let referred = Expr {
                 ty: target,
                 kind: ExprKind::Dereference(place),

@@ -22,7 +22,7 @@ pub(crate) enum Conformance {
     Implemented(semantic_types::ImplementationId),
 }
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// The functions of the type `ty` that are the methods of the interface
     /// `interface`, for a value of `ty` used as one of the interface at
     /// `span`: for each method, `ty`'s function of its name and type, `self`
@@ -37,7 +37,7 @@ impl Checker<'_> {
         defer_copies: bool,
     ) -> Option<Conformance> {
         let pair = (ty, interface);
-        if let Some(&found) = self.work[self.checking.index()]
+        if let Some(&found) = self.tables.work[self.tables.checking.index()]
             .interface_conformance
             .get(&pair)
             && (defer_copies || matches!(found, Conformance::Implemented(_)))
@@ -51,14 +51,14 @@ impl Checker<'_> {
             )
         };
         let (semantic_types::Type::Named { definition, .. }
-        | semantic_types::Type::Interface { definition, .. }) = self.types[interface]
+        | semantic_types::Type::Interface { definition, .. }) = self.tables.types[interface]
         else {
             unreachable!("an interface reference refers to an interface")
         };
         if self.declared_type(definition, span) == semantic_types::TypeId::INVALID {
             return None;
         }
-        let semantic_types::Type::Interface { methods, .. } = &self.types[interface] else {
+        let semantic_types::Type::Interface { methods, .. } = &self.tables.types[interface] else {
             unreachable!("a checked interface is `Type::Interface`")
         };
         let signatures = methods.clone();
@@ -112,15 +112,15 @@ impl Checker<'_> {
         }
         let Some(methods) = found else {
             return Some(
-                *self.work[self.checking.index()]
+                *self.tables.work[self.tables.checking.index()]
                     .interface_conformance
                     .entry(pair)
                     .or_insert(Conformance::SignatureOnly),
             );
         };
         let implementation =
-            Conformance::Implemented(self.types.add_implementation(methods.into()));
-        self.work[self.checking.index()]
+            Conformance::Implemented(self.tables.types.add_implementation(methods.into()));
+        self.tables.work[self.tables.checking.index()]
             .interface_conformance
             .insert(pair, implementation);
         Some(implementation)
@@ -135,7 +135,7 @@ impl Checker<'_> {
         expected: semantic_types::TypeId,
     ) -> String {
         let same_shape = matches!(
-            (&self.types[actual], &self.types[expected]),
+            (&self.tables.types[actual], &self.tables.types[expected]),
             (
                 semantic_types::Type::Function { parameters, result, variadic, .. },
                 semantic_types::Type::Function {
@@ -155,8 +155,8 @@ impl Checker<'_> {
                 "its `{name}` is `{actual_text}`, but `{interface_text}` needs `{expected_text}`"
             );
         }
-        let actual_origins = self.types.origins(actual);
-        let expected_origins = self.types.origins(expected);
+        let actual_origins = self.tables.types.origins(actual);
+        let expected_origins = self.tables.types.origins(expected);
         if actual_origins != expected_origins {
             if !message.is_empty() {
                 message.push_str("; ");
@@ -191,7 +191,7 @@ impl Checker<'_> {
         let arguments = if owner_parameters == 0 {
             ConstArguments::NONE
         } else {
-            self.types[ty].arguments()
+            self.tables.types[ty].arguments()
         };
         let copy = DeclarationCopy {
             definition: function,
@@ -213,20 +213,20 @@ impl Checker<'_> {
             result,
             origins,
             variadic,
-        } = self.types[signature].clone()
+        } = self.tables.types[signature].clone()
         else {
             unreachable!("a method's type is a function type")
         };
-        parameters[0] = match self.types[parameters[0]] {
+        parameters[0] = match self.tables.types[parameters[0]] {
             semantic_types::Type::InterfaceReference { mutable, .. } => {
-                self.types.intern(semantic_types::Type::Reference {
+                self.tables.types.intern(semantic_types::Type::Reference {
                     mutable,
                     target: ty,
                 })
             }
             _ => ty, // `self` taken whole
         };
-        self.types.intern(semantic_types::Type::Function {
+        self.tables.types.intern(semantic_types::Type::Function {
             parameters,
             result,
             origins,
@@ -271,7 +271,8 @@ mod tests {
                     let signature = checker.function_type(definition, span);
                     assert!(checker.check_body(copy, signature, span, &mut body, false));
                     assert!(!body.has_errors);
-                    let cache = &checker.work[checker.checking.index()].interface_conformance;
+                    let cache =
+                        &checker.tables.work[checker.tables.checking.index()].interface_conformance;
                     assert_eq!(cache.len(), 2);
                     let ready = cache
                         .values()
@@ -295,7 +296,7 @@ mod tests {
                         assert_eq!(first, second);
                     }
                     assert_eq!(
-                        checker.next_copy().map(|copy| copy.definition),
+                        checker.tables.next_copy().map(|copy| copy.definition),
                         materialized.then_some(method.0)
                     );
                 }

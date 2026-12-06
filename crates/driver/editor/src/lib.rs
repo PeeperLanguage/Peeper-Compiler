@@ -17,6 +17,8 @@ use std::sync::Arc;
 
 use arena::Id;
 use check::Checker;
+use check::Tables;
+use compile::session::Session;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
@@ -142,7 +144,8 @@ struct Found<'p> {
     module: ModuleId,
     offset: u32,                // the place, in the module's text
     declaration: Option<DefId>, // the one holding the place, checked
-    checker: Checker<'p>,
+    tables: Tables<'p>,
+    session: Session<'p>,
     body: thir::Body, // the checked function's; empty for another declaration
     facts: Vec<editor_facts::Fact>,
 }
@@ -201,7 +204,9 @@ impl<'p> Found<'p> {
         let modules = program.modules.as_slice();
         let tree = &modules[module.index()].ast;
         let types = semantic_types::Types::new(target);
-        let mut checker = Checker::new(modules, types, true);
+        let mut tables = Tables::new(modules, types, true);
+        let mut session = Session::new(modules);
+        let mut checker = Checker::new(modules, &mut tables, &mut session);
         checker.begin_module(module);
         if program.checkable {
             checker.declare_types(module);
@@ -254,10 +259,16 @@ impl<'p> Found<'p> {
             module,
             offset,
             declaration,
-            checker,
+            tables,
+            session,
             body,
             facts,
         }
+    }
+
+    /// A checker over this check's tables.
+    fn checker(&mut self) -> Checker<'_, 'p> {
+        Checker::new(&self.program.modules, &mut self.tables, &mut self.session)
     }
 
     fn module(&self) -> &'p Module {
@@ -268,7 +279,7 @@ impl<'p> Found<'p> {
     /// check did not find, as after an error.
     fn known_type(&self, ty: semantic_types::TypeId) -> Option<String> {
         (ty != semantic_types::TypeId::INVALID)
-            .then(|| model::program::type_text(&self.program.modules, &self.checker.types, ty))
+            .then(|| model::program::type_text(&self.program.modules, &self.tables.types, ty))
     }
 
     /// The first name whose span `holds`, with what it stands for, a local's
@@ -349,7 +360,7 @@ impl<'p> Found<'p> {
         let text = token.kind.text();
         let shown = match fact.map(|fact| fact.kind) {
             Some(editor_facts::FactKind::Literal(ty)) => {
-                model::program::type_text(&self.program.modules, &self.checker.types, ty)
+                model::program::type_text(&self.program.modules, &self.tables.types, ty)
             }
             Some(editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(
                 variable,
@@ -431,7 +442,7 @@ impl<'p> Found<'p> {
             editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(constant))) => {
                 let text = match &self.body.constants[constant].value {
                     Some(semantic_types::CheckedConstant::Known(constant)) => Some(
-                        markdown::ConstantText::new(modules, constant, &self.checker.types),
+                        markdown::ConstantText::new(modules, constant, &self.tables.types),
                     ),
                     // Each copy gives the value.
                     Some(semantic_types::CheckedConstant::PerCopy(_)) | None => None,
@@ -482,7 +493,7 @@ impl<'p> Found<'p> {
                 | thir::Symbol::Type(definition),
             ) => Some(self.declared_hover(definition, None)),
             editor_facts::FactKind::Copy { function, ty } => {
-                let copy = markdown::copy_signature(modules, function, ty, &self.checker.types);
+                let copy = markdown::copy_signature(modules, function, ty, &self.tables.types);
                 Some(self.declared_hover(function.definition, Some(&copy)))
             }
             editor_facts::FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
@@ -533,12 +544,12 @@ impl<'p> Found<'p> {
         let declared = tree.decls[declaration].name().span;
         let constant = match tree.decls[declaration] {
             ast::Decl::Const { .. } if self.program.checkable => {
-                self.checker.constant(definition, declared)
+                self.checker().constant(definition, declared)
             }
             _ => None,
         };
         let constant = (constant.as_ref())
-            .map(|constant| markdown::ConstantText::new(modules, constant, &self.checker.types));
+            .map(|constant| markdown::ConstantText::new(modules, constant, &self.tables.types));
         let elsewhere = declared_in.path != self.module().path;
         markdown::declaration_hover(
             tree,

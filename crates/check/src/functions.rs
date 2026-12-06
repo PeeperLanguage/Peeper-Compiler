@@ -77,7 +77,7 @@ impl FunctionKind {
     };
 }
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// The type of the module's function or method `definition`. Checking
     /// a closed signature without making a copy does not ask its `where`.
     pub(crate) fn check_function(
@@ -125,12 +125,12 @@ impl Checker<'_> {
         };
         let first_const = generics::first_copy_parameter(tree, signature);
         let module = definition.module.index();
-        let reported = self.module_checks[module].diagnostics.len();
+        let reported = self.tables.module_checks[module].diagnostics.len();
         let ty = self.signature_type(name, signature, owner.is_some(), kind, check_constraints);
         // A copy's signature differs only by what it is given: an error in
         // the function's own is in each copy's.
         let failed = || {
-            let found = &self.module_checks[module].diagnostics[reported..];
+            let found = &self.tables.module_checks[module].diagnostics[reported..];
             found.iter().any(Diagnostic::is_error)
         };
         if ty == semantic_types::TypeId::INVALID || first_const.is_some() && failed() {
@@ -183,7 +183,7 @@ impl Checker<'_> {
                     | builtin::TypeFact::IsPointer => (semantic_types::TypeId::BOOL, "bool"),
                     builtin::TypeFact::Size
                     | builtin::TypeFact::Align
-                    | builtin::TypeFact::Bits => (self.types.usize, "usize"),
+                    | builtin::TypeFact::Bits => (self.tables.types.usize, "usize"),
                 };
                 let mut parameters = (tree.children.lists.items(signature.parameters))
                     .map(|parameter| tree.children.params[parameter]);
@@ -192,7 +192,7 @@ impl Checker<'_> {
                     (Some(parameter), None)
                         if parameter.constant && matches!(tree.types[parameter.ty], ast::Type::Type)
                 );
-                let result = match &self.types[ty] {
+                let result = match &self.tables.types[ty] {
                     semantic_types::Type::Function { result, .. } => *result,
                     _ => unreachable!("a function's type is a function type"),
                 };
@@ -286,9 +286,12 @@ impl Checker<'_> {
                 }
                 // A call gives the value's type its parameters before the
                 // value's own (`copy_called`): a type it names comes first.
-                let frame = (self.stack.last()).expect("a declaration is being checked");
+                let frame = (self.tables.stack.last()).expect("a declaration is being checked");
                 let count = model::program::copy_parameters(tree, signature).count();
-                let named = self.types.parameters_named(ty, frame.definition, count);
+                let named = self
+                    .tables
+                    .types
+                    .parameters_named(ty, frame.definition, count);
                 if named[copy_place - 1..].contains(&true) {
                     let message = "a `const` value's type names only the type parameters before it";
                     return self.error(diagnostics::INVALID_DECLARATION, message, span);
@@ -341,7 +344,7 @@ impl Checker<'_> {
             return semantic_types::TypeId::INVALID;
         }
         let parameters = parameters.into();
-        self.types.intern(semantic_types::Type::Function {
+        self.tables.types.intern(semantic_types::Type::Function {
             parameters,
             result,
             origins,
@@ -369,8 +372,8 @@ impl Checker<'_> {
         }
         // Whether an open type holds references, each copy decides, and
         // checks its `in` again; here an `in` is checked only as names.
-        let copies_decide = self.types.is_open(result) && !signature.origins.is_empty();
-        if self.types.holds_loans(result).is_none() && !copies_decide {
+        let copies_decide = self.tables.types.is_open(result) && !signature.origins.is_empty();
+        if self.tables.types.holds_loans(result).is_none() && !copies_decide {
             if let Some(origin) = names.next() {
                 let span = tree.children.names.span(origin);
                 self.error(
@@ -384,7 +387,7 @@ impl Checker<'_> {
         }
         // A struct may hold shared references too, so any parameter may be
         // where they come from; the body's returns are checked by the loans.
-        let mutable = self.types[result].borrows() == Some(true);
+        let mutable = self.tables.types[result].borrows() == Some(true);
         let mut origins: Vec<u32> = Vec::new();
         for origin in names {
             let span = tree.children.names.span(origin);
@@ -405,8 +408,8 @@ impl Checker<'_> {
                 )),
                 Some(position) if parameters[position] == semantic_types::TypeId::INVALID => None,
                 // `Some(whether it can lend mutably)` for a parameter that lends.
-                Some(position) => match self.types.holds_loans(parameters[position]) {
-                    None if self.types.is_open(parameters[position]) => {
+                Some(position) => match self.tables.types.holds_loans(parameters[position]) {
+                    None if self.tables.types.is_open(parameters[position]) => {
                         origins.push(position as u32);
                         None
                     }
@@ -418,7 +421,7 @@ impl Checker<'_> {
                     )),
                     Some(false) if mutable => Some((
                         diagnostics::INVALID_RETURN,
-                        if self.types[parameters[position]].borrows().is_some() {
+                        if self.tables.types[parameters[position]].borrows().is_some() {
                             format!("a `&mut` result cannot borrow from shared reference `{name}`")
                         } else {
                             format!(
@@ -444,7 +447,8 @@ impl Checker<'_> {
         if signature.origins.is_empty() {
             origins = (0..parameters.len())
                 .filter(|&position| {
-                    self.types
+                    self.tables
+                        .types
                         .holds_loans(parameters[position])
                         .is_some_and(|source| source || !mutable)
                 })
@@ -456,7 +460,7 @@ impl Checker<'_> {
                 } else {
                     "reference or slice"
                 };
-                let message = if self.types[result].borrows().is_some() {
+                let message = if self.tables.types[result].borrows().is_some() {
                     format!("a {kind} result needs a {kind} parameter to borrow from")
                 } else if self.is_interface(result) {
                     let ty = self.type_text(result);
@@ -491,7 +495,7 @@ impl Checker<'_> {
             return resolved;
         }
         let span = self.module().ast.types.span(ty);
-        match self.types[resolved] {
+        match self.tables.types[resolved] {
             // shortcut: structs, arrays, ranges, slices and `&str` pass as
             // LLVM values, which the C ABI does not match; allow structs and
             // arrays when its aggregate rules are written (a range, slice or
@@ -512,16 +516,18 @@ impl Checker<'_> {
             }
             // C could keep what the target holds, which no loan would follow.
             semantic_types::Type::Reference { target, .. }
-                if self.types.holds_loans(target).is_some() =>
+                if self.tables.types.holds_loans(target).is_some() =>
             {
                 let what = self.loan_holder_text(target);
                 self.not_supported(span, &format!("references to {what} in `extern` functions"))
             }
             semantic_types::Type::Integer(integer)
-                if integer.bits > self.types.target.widest_c_integer() =>
+                if integer.bits > self.tables.types.target.widest_c_integer() =>
             {
-                let (target, widest) =
-                    (self.types.target.name, self.types.target.widest_c_integer());
+                let (target, widest) = (
+                    self.tables.types.target.name,
+                    self.tables.types.target.widest_c_integer(),
+                );
                 let message = format!(
                     "C has no `{integer}` on {target}, whose integers have at most {widest} bits"
                 );

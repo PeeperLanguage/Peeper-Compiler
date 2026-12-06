@@ -35,7 +35,7 @@ pub(crate) enum Owner {
     Type(DefId),
 }
 
-impl<'p> Checker<'p> {
+impl<'p> Checker<'_, 'p> {
     /// What `name` of `owner` stands for in `module` alone (`name_of`),
     /// read for the module being checked (`read_name`).
     pub(crate) fn name_in(&mut self, module: ModuleId, owner: Owner, name: &str) -> Option<Symbol> {
@@ -85,7 +85,11 @@ impl<'p> Checker<'p> {
     /// body); else what it stands for around the declaration
     /// (`resolve_around`).
     pub(crate) fn resolve_global(&mut self, name: &str) -> Option<Symbol> {
-        let frame = self.stack.last().expect("a declaration is being checked");
+        let frame = self
+            .tables
+            .stack
+            .last()
+            .expect("a declaration is being checked");
         if frame.arguments != ConstArguments::NONE {
             let file = &self.module().ast.file;
             let found = (model::program::entry(self.modules, frame.definition)
@@ -96,7 +100,7 @@ impl<'p> Checker<'p> {
             .find(|(_, parameter)| parameter.is_some_and(|written| file.slice(written) == name));
             if let Some((place, Some(declared))) = found
                 && let semantic_types::ConstArgument::Type(ty) =
-                    self.types.arguments(frame.arguments)[place]
+                    self.tables.types.arguments(frame.arguments)[place]
             {
                 return Some(Symbol::TypeArgument { ty, declared });
             }
@@ -108,7 +112,7 @@ impl<'p> Checker<'p> {
     /// built-in type, which no declaration takes the name of; else a name in
     /// the module's scope; else an exported name of the prelude.
     fn resolve_around(&mut self, name: &str) -> Option<Symbol> {
-        if let Some(builtin) = self.types.builtin(name) {
+        if let Some(builtin) = self.tables.types.builtin(name) {
             return Some(Symbol::Builtin(builtin));
         }
         if let Some(symbol) = self.name_in(self.current_module(), Owner::Module, name) {
@@ -272,7 +276,7 @@ impl<'p> Checker<'p> {
             (Some(Symbol::Type(definition)), None) => self.named_type(definition, head_span),
             _ => return None,
         };
-        let owner = self.functions_of(self.types.real(ty))?;
+        let owner = self.functions_of(self.tables.types.real(ty))?;
         Some((owner.module, Owner::Type(owner), Some(ty)))
     }
 
@@ -280,7 +284,7 @@ impl<'p> Checker<'p> {
     /// `ty` has; `None` for a type with none. Calls with a dot, paths and
     /// interfaces all find a type's functions through it.
     pub(crate) fn functions_of(&self, ty: semantic_types::TypeId) -> Option<DefId> {
-        (self.types[ty].definition())
+        (self.tables.types[ty].definition())
             .filter(|&owner| model::program::entry(self.modules, owner).is_type())
     }
 

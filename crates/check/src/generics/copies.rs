@@ -9,7 +9,6 @@ use std::sync;
 use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
-use flow::loans::LoanSummary;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
@@ -22,7 +21,6 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
-use crate::State;
 use crate::concepts::structs;
 
 /// A copy of a declaration with type or `const` parameters
@@ -46,8 +44,6 @@ pub(crate) struct Copied {
     /// The use it was made for, a call or a type, in the module `used_in`.
     pub(crate) used_in: ModuleId,
     pub(crate) used_at: Span,
-    /// A function copy's loan summary, as `ModuleChecks::loan_summaries`.
-    pub(crate) loan_summary: State<Option<LoanSummary>>,
 }
 
 /// A declaration that keeps making new copies of itself, even indirectly,
@@ -57,7 +53,7 @@ const RECURSIVE_COPY_LIMIT: u32 = 64;
 /// recursive limit. Hitting this bound does not imply recursion.
 const COPY_NESTING_LIMIT: u32 = 256;
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// The signature a call or interface method uses for `copy`. Only open
     /// arguments need a projected signature. For closed runtime uses in a
     /// generic own check, check the exact signature but not its `where`.
@@ -71,23 +67,25 @@ impl Checker<'_> {
         if copy.arguments == ConstArguments::NONE {
             return self.function_type(copy.definition, used_at);
         }
-        if self.types.arguments_open(copy.arguments) {
+        if self.tables.types.arguments_open(copy.arguments) {
             let pattern = self.function_type(copy.definition, used_at);
             return self
+                .tables
                 .types
                 .substitute(pattern, copy.definition, copy.arguments);
         }
         if !defer_copies {
             return self.copy_type(copy, used_at);
         }
-        if let Some(&ty) = self.work[self.checking.index()]
+        if let Some(&ty) = self.tables.work[self.tables.checking.index()]
             .deferred_signatures
             .get(&copy)
         {
             return ty;
         }
-        if let Some(&Copied { ty: Some(ty), .. }) =
-            self.work[self.checking.index()].copies.get(&copy)
+        if let Some(&Copied { ty: Some(ty), .. }) = self.tables.work[self.tables.checking.index()]
+            .copies
+            .get(&copy)
         {
             return ty;
         }
@@ -95,12 +93,17 @@ impl Checker<'_> {
         if own == semantic_types::TypeId::INVALID {
             return own;
         }
-        if let Some(start) = self.stack.iter().position(|frame| frame.copy() == copy) {
+        if let Some(start) = self
+            .tables
+            .stack
+            .iter()
+            .position(|frame| frame.copy() == copy)
+        {
             self.report_cycle(start, used_at);
             return semantic_types::TypeId::INVALID;
         }
         let user = self.current_module();
-        let reported = self.module_checks[copy.definition.module.index()]
+        let reported = self.tables.module_checks[copy.definition.module.index()]
             .diagnostics
             .len();
         let frame = self.frame(copy.definition, copy.arguments, used_at, false);
@@ -111,7 +114,7 @@ impl Checker<'_> {
         });
         self.report_from_copy(copy, reported, (user, used_at), user);
         if ty != semantic_types::TypeId::INVALID {
-            self.work[self.checking.index()]
+            self.tables.work[self.tables.checking.index()]
                 .deferred_signatures
                 .insert(copy, ty);
         }
@@ -144,33 +147,47 @@ impl Checker<'_> {
         if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
             return own;
         }
-        if let Some(&Copied { ty, .. }) = self.work[self.checking.index()].copies.get(&copy) {
+        if let Some(&Copied { ty, .. }) = self.tables.work[self.tables.checking.index()]
+            .copies
+            .get(&copy)
+        {
             // No type yet: asked for again inside its own check, as a
             // `where` or a field can.
             return ty.unwrap_or_else(|| {
-                let mut frames = self.stack.iter();
+                let mut frames = self.tables.stack.iter();
                 let start = (frames.position(|frame| frame.copy() == copy))
                     .expect("a copy without a type is being checked");
                 self.report_cycle(start, used_at);
                 semantic_types::TypeId::INVALID
             });
         }
-        let made_inside = self.stack.last().expect("a use is being checked").copy();
-        let (depth, parent, root, reported_in) =
-            match self.work[self.checking.index()].copies.get(&made_inside) {
-                Some(inside) => (
-                    inside.depth + 1,
-                    Some(made_inside),
-                    inside.root,
-                    inside.reported_in,
-                ),
-                None => (1, None, copy, self.current_module()),
-            };
+        let made_inside = self
+            .tables
+            .stack
+            .last()
+            .expect("a use is being checked")
+            .copy();
+        let (depth, parent, root, reported_in) = match self.tables.work
+            [self.tables.checking.index()]
+        .copies
+        .get(&made_inside)
+        {
+            Some(inside) => (
+                inside.depth + 1,
+                Some(made_inside),
+                inside.root,
+                inside.reported_in,
+            ),
+            None => (1, None, copy, self.current_module()),
+        };
         if depth > RECURSIVE_COPY_LIMIT {
             let recursive = self.repeats_copy_definition(copy.definition, parent, root, depth);
             if recursive || depth > COPY_NESTING_LIMIT {
                 // Report once at the use that exceeded a limit, then stop this root.
-                if !self.work[self.checking.index()].roots_too_deep.insert(root) {
+                if !self.tables.work[self.tables.checking.index()]
+                    .roots_too_deep
+                    .insert(root)
+                {
                     return semantic_types::TypeId::INVALID;
                 }
                 let name = model::program::declared_path(self.modules, copy.definition);
@@ -187,21 +204,22 @@ impl Checker<'_> {
             }
         }
         let used_in = self.current_module();
-        self.work[self.checking.index()].copies.insert(
-            copy,
-            Copied {
-                ty: None,
-                depth,
-                parent,
-                root,
-                reported_in,
-                used_in,
-                used_at,
-                loan_summary: State::NotStarted,
-            },
-        );
+        self.tables.work[self.tables.checking.index()]
+            .copies
+            .insert(
+                copy,
+                Copied {
+                    ty: None,
+                    depth,
+                    parent,
+                    root,
+                    reported_in,
+                    used_in,
+                    used_at,
+                },
+            );
         let module = copy.definition.module.index();
-        let reported = self.module_checks[module].diagnostics.len();
+        let reported = self.tables.module_checks[module].diagnostics.len();
         let frame = self.frame(copy.definition, copy.arguments, used_at, true);
         // A type's copies are checked inside each other's fields.
         let ty =
@@ -210,17 +228,23 @@ impl Checker<'_> {
         self.report_from_copy(copy, reported, (user, used_at), user);
         if ty == semantic_types::TypeId::INVALID {
             // Not kept: another use that asks for it is told why as well.
-            self.work[self.checking.index()].copies.remove(&copy);
+            self.tables.work[self.tables.checking.index()]
+                .copies
+                .remove(&copy);
             return ty;
         }
-        let copied = (self.work[self.checking.index()].copies.get_mut(&copy))
-            .expect("the copy was just made");
+        let copied = (self.tables.work[self.tables.checking.index()]
+            .copies
+            .get_mut(&copy))
+        .expect("the copy was just made");
         copied.ty = Some(ty);
         if has_body {
-            self.work[self.checking.index()]
+            self.tables.work[self.tables.checking.index()]
                 .deferred_signatures
                 .remove(&copy);
-            self.work[self.checking.index()].copies_to_build.push(copy);
+            self.tables.work[self.tables.checking.index()]
+                .copies_to_build
+                .push(copy);
         }
         ty
     }
@@ -239,7 +263,10 @@ impl Checker<'_> {
             let Some(ancestor) = parent else { break };
             // A failed signature may have removed an ancestor. Don't follow
             // a copy remade at a different place in the expansion.
-            let Some(copied) = self.work[self.checking.index()].copies.get(&ancestor) else {
+            let Some(copied) = self.tables.work[self.tables.checking.index()]
+                .copies
+                .get(&ancestor)
+            else {
                 break;
             };
             if copied.depth != ancestor_depth || copied.root != root {
@@ -284,28 +311,6 @@ impl Checker<'_> {
         named
     }
 
-    /// A copy of a function whose body the compile has not built
-    /// (`build_function`), the newest first; building one may make more.
-    /// One grown from a root that hit a copy limit is skipped.
-    pub fn next_copy(&mut self) -> Option<DeclarationCopy> {
-        while let Some(copy) = self.work[self.checking.index()].copies_to_build.pop() {
-            if !self.grew_too_deep(copy) {
-                return Some(copy);
-            }
-        }
-        None
-    }
-
-    /// Whether `copy` grew from a root that already hit a copy limit:
-    /// its body is not built.
-    pub(crate) fn grew_too_deep(&self, copy: DeclarationCopy) -> bool {
-        (self.work[self.checking.index()].copies.get(&copy)).is_some_and(|copied| {
-            self.work[self.checking.index()]
-                .roots_too_deep
-                .contains(&copied.root)
-        })
-    }
-
     /// What the declaration `definition` is checked with outside any copy
     /// (`Entry::copy_parameters`): each parameter that stands for a
     /// type, `<T>` or `const T: type`, is itself (`Type::Parameter`), so
@@ -322,15 +327,14 @@ impl Checker<'_> {
         let given: Vec<semantic_types::ConstArgument> = (parameters.iter().zip(0..))
             .map(|(parameter, place)| {
                 let ty = match parameter {
-                    Some(_) => {
-                        (self.types).intern(semantic_types::Type::Parameter { definition, place })
-                    }
+                    Some(_) => (self.tables.types)
+                        .intern(semantic_types::Type::Parameter { definition, place }),
                     None => semantic_types::TypeId::INVALID,
                 };
                 semantic_types::ConstArgument::Type(ty)
             })
             .collect();
-        self.types.const_arguments(&given)
+        self.tables.types.const_arguments(&given)
     }
 
     /// The types `written` at `span` after `name`, the type declaration
@@ -391,15 +395,15 @@ impl Checker<'_> {
     ) {
         let modules = self.modules;
         let definition = copy.definition;
-        let found = &mut self.module_checks[definition.module.index()].diagnostics;
+        let found = &mut self.tables.module_checks[definition.module.index()].diagnostics;
         if found.len() == reported {
             return;
         }
         let found: Vec<Diagnostic> = found.drain(reported..).collect();
 
-        let name = model::program::copy_name(modules, &self.types, copy);
+        let name = model::program::copy_name(modules, &self.tables.types, copy);
         let file = &modules[used_in.index()].ast.file;
-        let into = &mut self.module_checks[into.index()].diagnostics;
+        let into = &mut self.tables.module_checks[into.index()].diagnostics;
         for diagnostic in found {
             if into.iter().any(|earlier| earlier.reports_same(&diagnostic)) {
                 continue;
@@ -418,7 +422,7 @@ impl Checker<'_> {
     }
 }
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// Makes the fact that the name ending at `name_end` is a function
     /// (`record`) the fact that its call there made `copy`, of the type
     /// `ty`. Only a body checked once has it: a copy has no facts, and a
@@ -430,13 +434,17 @@ impl Checker<'_> {
         copy: DeclarationCopy,
         ty: semantic_types::TypeId,
     ) {
-        let frame = self.stack.last().expect("a declaration is being checked");
+        let frame = self
+            .tables
+            .stack
+            .last()
+            .expect("a declaration is being checked");
         if frame.arguments != ConstArguments::NONE {
             return;
         }
         let definition = frame.definition;
         let names_it = |kind| matches!(kind, editor_facts::FactKind::Name(thir::Symbol::Function(named)) if named == copy.definition);
-        let facts = self.facts.as_mut();
+        let facts = self.tables.facts.as_mut();
         let Some(facts) = facts.and_then(|facts| facts.get_mut(&definition)) else {
             return; // none are recorded
         };
@@ -445,5 +453,26 @@ impl Checker<'_> {
         if let Some(fact) = facts.find(|fact| fact.span.end == name_end && names_it(fact.kind)) {
             fact.kind = editor_facts::FactKind::Copy { function: copy, ty };
         }
+    }
+}
+
+impl crate::Tables<'_> {
+    /// A copy of a function whose body the compile has not built, the
+    /// newest first; building one may make more. One grown from a root that
+    /// hit a copy limit is skipped.
+    pub fn next_copy(&mut self) -> Option<DeclarationCopy> {
+        while let Some(copy) = self.work[self.checking.index()].copies_to_build.pop() {
+            if !self.grew_too_deep(copy) {
+                return Some(copy);
+            }
+        }
+        None
+    }
+
+    /// Whether `copy` grew from a root that already hit a copy limit:
+    /// its body is not built.
+    pub fn grew_too_deep(&self, copy: DeclarationCopy) -> bool {
+        let work = &self.work[self.checking.index()];
+        (work.copies.get(&copy)).is_some_and(|copied| work.roots_too_deep.contains(&copied.root))
     }
 }

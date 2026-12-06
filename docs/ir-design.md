@@ -109,8 +109,8 @@ enum variants, function types) are `model` data, written by check.
 
 A `project::Module` holds only what loading read and never changes. What a
 compile finds (each module's `Scope`, types, declaration results, diagnostics)
-is kept apart, in `check::Checker`, in vectors indexed by `ModuleId`, and
-everything links by id. `Checker::new` collects every module's scope, after
+is kept apart, in `check::Tables`, in vectors indexed by `ModuleId`, and
+everything links by id. `Tables::new` collects every module's scope, after
 every module is loaded. So its checks take `&mut self` and nothing needs a `RefCell`:
 holding a type across a check is a compile error, not a run-time panic. A
 scope holds declarations; a name it
@@ -292,10 +292,11 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   at each use on the path (the checker keeps a stack of the declarations being
   checked and where each was named); the other declarations of the cycle become
   silently invalid.
-- `check::Checker` holds the tables and checks each declaration once
-  (`check_once`). The `compile` crate runs a compile: it walks the
-  modules, reuses unchanged ones and lowers each body. `Checker::new`
-  collects the scopes of all modules before any is checked.
+- `check::Tables` holds the tables; a `check::Checker`, a short view over
+  them, checks each declaration once (`check_once`). The `compile` crate
+  runs a compile: its session owns the tables, walks the modules, reuses
+  unchanged ones and lowers each body. `Tables::new` collects the scopes of
+  all modules before any is checked.
   Programs with a missing module or an import cycle are not checked. One
   with a syntax hole is checked, for an editor's facts, but what the check
   finds is reported only once the hole is filled (`compile::reported`).
@@ -307,14 +308,15 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   contract of `architecture.md`.
 - Every declaration is checked, used or not, so errors in unused code are still
   reported (unlike Zig).
-- A function's body is built (THIR, MIR, the path checks) by
-  `Checker::build_function`, for the compile's walk and for a call run at
-  compile time; check calls `lower` and `flow` itself (owner, 2026-10-26).
-  Its first build reports what its checks find; a later one finds the same
-  and drops it. MIR built for a run is kept in `TableWork::built_bodies` for the
-  next run; the compile's walk still hands its MIR on and keeps none. A run
-  first builds every function it may reach, except one still being checked,
-  then only reads the table. A run that calls a function still being checked
+- A function's body is built (THIR, MIR, the path checks) once per compile
+  by the compile's session (`compile::session`), for the compile's walk or
+  for a call run at compile time, whichever comes first; a check asks the
+  session for a run through `check::Demands`, and `check` no longer calls
+  `lower` or `flow` (session-owns-scheduling.md, 2026-12-06, which replaces
+  the owner's 2026-10-26 choice that check call them). The session keeps
+  every body's MIR, and a body a run built before the walk reached it keeps
+  its THIR until the walk hands it on. A run first builds every function it
+  may reach, except one still being checked, then only reads the session. A run that calls a function still being checked
   (its body asks, through a constant, for a run that reaches it) is a cycle
   (T0013); one that only may call it is not.
 

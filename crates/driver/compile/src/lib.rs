@@ -1,7 +1,8 @@
 //! A compile of a program: checks every declaration, each once, in the
 //! order declarations ask for each other (docs/ir-design.md), and lowers each
-//! function. What each declaration's check finds is kept in `check::Checker`,
-//! so a declaration is checked the first time anything needs it.
+//! function. What each declaration's check finds is kept in `check::Tables`,
+//! so a declaration is checked the first time anything needs it; what the
+//! phases after checking make of each body is kept in the `session`.
 //!
 //! A compile can reuse what the previous one found: each module's check
 //! (`check::ModuleChecks`) is kept, and the next compile takes it in place
@@ -9,13 +10,16 @@
 //! THIR and MIR are rebuilt.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use check::Checker;
 use check::ModuleChecks;
+use check::Tables;
 use diagnostics::Diagnostic;
 use eval::interpreter::Failure;
 use eval::interpreter::program::Stream;
 use eval::interpreter::program::Written;
+use flow::loans::LoanSummary;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
@@ -29,15 +33,19 @@ use model::semantic_types::Types;
 use model::thir;
 use runtime_abi::abi::PANIC_EXIT_CODE;
 use runtime_abi::messages::panic_text;
+use rustc_hash::FxHashMap;
+use session::Session;
 use source::SourceFile;
 use source::Span;
 use tree::ast;
+
+pub mod session;
 
 /// What a compile found, kept for the next compile of the same program.
 #[derive(Default)]
 pub struct Results {
     /// By module id; `None` for a module the compile did not reach.
-    modules: Vec<Option<ModuleChecks>>,
+    modules: Vec<Option<ModuleResults>>,
     /// The modules the compile checked or reused, in the program's order.
     order: Vec<ModuleId>,
     /// The type table the results are in; `None` before a compile.
@@ -68,16 +76,27 @@ impl Results {
     /// again. Only tests read it: it is how a test outside this crate sees
     /// that an edit leaves the modules it does not touch unchecked.
     pub fn reused(&self) -> impl Iterator<Item = &SourceFile> {
-        let reused = self.modules.iter().flatten().filter(|module| module.reused);
-        reused.map(|module| &*module.file)
+        let reused = self
+            .modules
+            .iter()
+            .flatten()
+            .filter(|module| module.checks.reused);
+        reused.map(|module| &*module.checks.file)
     }
 
     /// What the compile found of `module`, one it reached.
     fn checks(&self, module: ModuleId) -> &ModuleChecks {
-        self.modules[module.index()]
-            .as_ref()
+        &(self.modules[module.index()].as_ref())
             .expect("the compile checked each module of its order")
+            .checks
     }
+}
+
+/// What a compile found of one module.
+struct ModuleResults {
+    checks: ModuleChecks,
+    /// What each of its functions lends a caller (`Session`).
+    loan_summaries: FxHashMap<DeclarationCopy, Option<LoanSummary>>,
 }
 
 /// A function with a body, or a copy of one with `const T: type`
@@ -90,7 +109,7 @@ pub struct CheckedFunction<'c> {
     pub module: ModuleId,
     pub thir: &'c thir::Body,
     /// Its path-checked MIR, `None` when checking it found an error.
-    pub mir: Option<mir::Body>,
+    pub mir: Option<Arc<mir::Body>>,
     pub types: &'c Types, // the compile's types so far, which the bodies name
     pub debug_types: &'c DebugTypes, // the compile's so far, which `mir` names
 }
@@ -124,8 +143,8 @@ pub fn interpret(
         definition: main,
         arguments: ConstArguments::NONE,
     };
-    let mir_of = |function: DeclarationCopy| bodies.get(&function);
-    let main_body = &bodies[&main_function];
+    let mir_of = |function: DeclarationCopy| bodies.get(&function).map(|body| &**body);
+    let main_body = &*bodies[&main_function];
     let outcome = eval::interpreter::program::run(main, main_body, target, &mir_of);
     let mut output = outcome.output;
     let exit_code = match outcome.ending {
@@ -173,9 +192,10 @@ pub fn reported<'a>(
 /// for the same `target`, or `Results::default()`) whose text is unchanged
 /// and whose reads find what they found keeps its diagnostics, and its
 /// bodies are not checked again. Each function with a body goes to
-/// `use_output` in declaration order, module by module, as soon as it is
-/// built, then dropped except its MIR, which is `use_output`'s: nothing here
-/// holds every function's bodies at once. Integers as wide as a pointer (`isize`, `usize`) have
+/// `use_output` in declaration order, module by module, once it is built;
+/// its THIR is dropped then, and its MIR, shared with `use_output`, is kept
+/// to the compile's end for runs at compile time. Integers as wide as a
+/// pointer (`isize`, `usize`) have
 /// `target`'s `pointer_bits` bits. A program with a missing module or an
 /// import cycle (`Program::checkable`) is not checked: its errors would
 /// follow from those, so it finds nothing. `use_output` is a `dyn`, so that this and
@@ -198,11 +218,11 @@ pub fn run(
     // none of them.
     let ids_kept = previous.modules.len() <= modules.len()
         && (previous.modules.iter().zip(modules)).all(|(cached, module)| {
-            (cached.as_ref()).is_none_or(|cached| cached.file.path == module.ast.file.path)
+            (cached.as_ref()).is_none_or(|cached| cached.checks.file.path == module.ast.file.path)
         });
     let resolution_changed = (previous.modules.iter().enumerate()).any(|(index, cached)| {
         let module = ModuleId::from_index(index);
-        (cached.as_ref()).is_some_and(|cached| cached.resolution_changed(modules, module))
+        (cached.as_ref()).is_some_and(|cached| cached.checks.resolution_changed(modules, module))
     });
     let (types, mut kept) = match previous.types {
         Some(types) if ids_kept && !resolution_changed && types.target == target => {
@@ -210,28 +230,38 @@ pub fn run(
         }
         _ => (Types::new(target), Vec::new()),
     };
-    let mut checker = Checker::new(modules, types, false);
+    let mut tables = Tables::new(modules, types, false);
+    let mut session = Session::new(modules);
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
     for &id in &program.order {
         let cached = kept.get_mut(id.index()).and_then(Option::take);
-        if cached.is_some_and(|cached| checker.reuse(id, cached)) {
+        let mut checker = Checker::new(modules, &mut tables, &mut session);
+        if let Some(cached) = cached
+            && checker.reuse(id, cached.checks)
+        {
+            session.reuse_loan_summaries(id, cached.loan_summaries);
             continue;
         }
         checker.begin_module(id);
         checker.declare_types(id);
-        compile_module(&mut checker, id, &mut thir, use_output);
-        checker.finish_module(id);
+        compile_module(&mut tables, &mut session, id, &mut thir, use_output);
+        Checker::new(modules, &mut tables, &mut session).finish_module(id);
     }
     let mut reached = vec![false; modules.len()];
     for id in &program.order {
         reached[id.index()] = true;
     }
-    let (checks, types) = checker.into_checks_and_types();
-    let checks = checks.into_iter().zip(reached);
+    let (checks, types) = tables.into_checks_and_types();
+    let found = (checks.into_iter().zip(session.into_loan_summaries())).zip(reached);
     Results {
-        modules: checks
-            .map(|(checks, reached)| reached.then_some(checks))
+        modules: found
+            .map(|((checks, loan_summaries), reached)| {
+                reached.then_some(ModuleResults {
+                    checks,
+                    loan_summaries,
+                })
+            })
             .collect(),
         order: program.order.clone(),
         types: Some(types),
@@ -259,7 +289,7 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
         .modules
         .iter()
         .flatten()
-        .flat_map(|checks| &checks.diagnostics);
+        .flat_map(|module| &module.checks.diagnostics);
     if !program.checkable
         || program
             .diagnostics
@@ -323,13 +353,15 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
 
 /// Checks each function and constant of `module` where it is declared, used
 /// or not, and gives each, with its MIR for a function, to `use_output`.
-fn compile_module(
-    checker: &mut Checker,
+fn compile_module<'p>(
+    tables: &mut Tables<'p>,
+    session: &mut Session<'p>,
     module: ModuleId,
     thir: &mut thir::Body,
     use_output: &mut dyn FnMut(CheckedFunction),
 ) {
-    let loaded = &checker.modules[module.index()];
+    let modules = session.modules();
+    let loaded = &modules[module.index()];
     let tree = &loaded.ast;
     for (slot, entry) in loaded.declarations.in_order() {
         let definition = DefId {
@@ -337,65 +369,36 @@ fn compile_module(
             index: slot,
         };
         let declaration = entry.declaration;
+        let function = DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        };
         match tree.decls[declaration] {
             // A call makes a copy, built below. Its own body is checked with
             // each type parameter standing for itself (`Type::Parameter`),
             // where what each copy decides reports nothing: what the body has
             // wrong whatever its types are is reported here, once, though no
             // call copies it.
-            ast::Decl::Function(function)
-                if check::generics::first_copy_parameter(tree, function.signature).is_some() =>
+            ast::Decl::Function(declared)
+                if check::generics::first_copy_parameter(tree, declared.signature).is_some() =>
             {
-                let name = function.name.span;
+                let name = declared.name.span;
+                let mut checker = Checker::new(modules, tables, session);
                 let signature = checker.function_type(definition, name);
-                let function = DeclarationCopy {
-                    definition,
-                    arguments: ConstArguments::NONE,
-                };
                 checker.check_body(function, signature, name, thir, false);
             }
-            ast::Decl::Function(_) => {
-                let function = DeclarationCopy {
-                    definition,
-                    arguments: ConstArguments::NONE,
-                };
-                build_function(checker, module, function, thir, use_output);
+            ast::Decl::Function(_) => session.hand_on(tables, function, thir, use_output),
+            ast::Decl::Const { name, .. } => {
+                _ = Checker::new(modules, tables, session).constant(definition, name.span);
             }
-            ast::Decl::Const { name, .. } => _ = checker.constant(definition, name.span),
             ast::Decl::Type(_) | ast::Decl::Alias(_) => {} // checked by `run`
         }
     }
     // The copies the module's bodies made, and those their bodies made.
-    while let Some(copy) = checker.next_copy() {
-        build_function(checker, module, copy, thir, use_output);
+    while let Some(copy) = tables.next_copy() {
+        session.hand_on(tables, copy, thir, use_output);
     }
-    checker.finish_loan_checks();
-}
-
-/// Builds `function`, in the compile of `module`, and gives it with its MIR
-/// to `use_output`; nothing when it has no body or its signature has an
-/// error.
-fn build_function(
-    checker: &mut Checker,
-    module: ModuleId,
-    function: DeclarationCopy,
-    thir: &mut thir::Body,
-    use_output: &mut dyn FnMut(CheckedFunction),
-) {
-    let span = model::program::declared_name(checker.modules, function.definition)
-        .0
-        .span;
-    let Some(mir) = checker.build_function(function, span, thir) else {
-        return;
-    };
-    use_output(CheckedFunction {
-        function,
-        module,
-        thir,
-        mir,
-        types: &checker.types,
-        debug_types: &checker.debug_types.table,
-    });
+    session.finish_loan_checks(tables);
 }
 
 #[cfg(test)]

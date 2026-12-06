@@ -279,7 +279,6 @@ fn errors_are_located() {
                 let y = utils::Nope;
                 let z = nothing(missing);
                 const C = 1; C = 2;
-                const D: i32 = p;
                 let n;
                 if 1 {}
                 break;
@@ -327,11 +326,6 @@ fn errors_are_located() {
         ("T0002", "unknown name `nothing`", "nothing"),
         ("T0002", "unknown name `missing`", "missing"),
         ("T0018", "cannot assign to constant `C`", "C"),
-        (
-            "T0004",
-            "the value of a constant must be known at compile time",
-            "p",
-        ),
         ("P0007", "`n` needs a type or a value", "n"),
         (
             "T0001",
@@ -398,7 +392,7 @@ fn notes(text: &str) -> Vec<(String, Option<String>)> {
                 first.map(|note| note.text.clone()),
             )
         };
-        checker.module_checks[main.index()]
+        checker.tables.module_checks[main.index()]
             .diagnostics
             .iter()
             .map(note)
@@ -548,19 +542,4 @@ fn a_panic_message_is_a_string_literal() {
     assert_eq!(found[0], (refused, "a"));
     assert_eq!(found[1], (refused, "c\"stop\""));
     assert_eq!(found[2].1, "missing");
-}
-
-/// A C string a compile-time run gives back is its text, read up to the
-/// zero byte that ends it, as C reads it.
-#[test]
-fn a_run_gives_back_a_c_string_without_its_end() {
-    let (bodies, found) = bodies(
-        "fn hello() -> &cstr { return c\"hello\"; }
-         fn g() {
-             const Greeting = hello();
-             let greeting = Greeting;
-         }",
-    );
-    assert!(found.is_empty(), "{found:?}");
-    assert_eq!(bodies[1], "    let greeting.0 = c\"hello\"\n");
 }

@@ -30,10 +30,10 @@ pub(crate) fn argument_count_message(
     )
 }
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// The type `ty` as a message names it (`Types::text`).
     pub(crate) fn type_text(&self, ty: TypeId) -> String {
-        model::program::type_text(self.modules, &self.types, ty)
+        model::program::type_text(self.modules, &self.tables.types, ty)
     }
 
     /// Both types as a message names them, with each one's module when two
@@ -49,8 +49,8 @@ impl Checker<'_> {
             name(naming)
         };
         let texts = (
-            self.types.text(first, plain),
-            self.types.text(second, plain),
+            self.tables.types.text(first, plain),
+            self.tables.types.text(second, plain),
         );
         let written = written.into_inner();
         let clash = |&one: &DefId| {
@@ -71,20 +71,22 @@ impl Checker<'_> {
             Naming::Parameter { .. } => name(naming).to_owned(),
         };
         (
-            self.types.text(first, with_module),
-            self.types.text(second, with_module),
+            self.tables.types.text(first, with_module),
+            self.tables.types.text(second, with_module),
         )
     }
 
     /// Adds `diagnostic` to what the module being checked reported.
-    pub(crate) fn report(&mut self, diagnostic: Diagnostic) {
+    pub fn report(&mut self, diagnostic: Diagnostic) {
         let module = self.current_module().index();
-        self.module_checks[module].diagnostics.push(diagnostic);
+        self.tables.module_checks[module]
+            .diagnostics
+            .push(diagnostic);
     }
 
     /// Reports the error `message` at `span` of the module, and gives the type
     /// of an error already reported, so nothing more is reported about it.
-    pub(crate) fn error(&mut self, code: Code, message: impl Into<String>, span: Span) -> TypeId {
+    pub fn error(&mut self, code: Code, message: impl Into<String>, span: Span) -> TypeId {
         let diagnostic = Diagnostic::new(code, message).label(&self.module().ast.file, span, "");
         self.report(diagnostic);
         TypeId::INVALID

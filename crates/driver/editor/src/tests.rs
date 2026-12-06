@@ -144,7 +144,7 @@ where
     let model::editor_facts::FactKind::Name(super::thir::Symbol::Constant(_)) = fact.kind else {
         panic!("expected a constant, got {fact:?}");
     };
-    let module_checks = found.checker.module_checks.iter();
+    let module_checks = found.tables.module_checks.iter();
     let mut reported = module_checks.flat_map(|checks| &checks.diagnostics);
     assert!(!reported.any(|diagnostic| diagnostic.code == diagnostics::EVALUATION_FAILED));
     let (source, span) = found.definition_of(fact).expect("Answer has a definition");

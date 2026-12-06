@@ -19,7 +19,7 @@ use tree::ast;
 use crate::base::builder;
 use crate::base::scope;
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// `callee(arguments)`, written at `span`; a pipe gives its value as the
     /// first of `arguments`. Only a module's function, by
     /// its name or its path, can be called, or with a dot, `x.name(arguments)`,
@@ -167,7 +167,8 @@ impl builder::ThirBuilder<'_, '_> {
             found => found,
         };
         let not_const = |&(place, _): &(usize, Id<ast::Expr>)| !const_places.contains(&place);
-        let signature = found.map(|(callee, ty)| (callee, ty, self.checker.types[ty].clone()));
+        let signature =
+            found.map(|(callee, ty)| (callee, ty, self.checker.tables.types[ty].clone()));
         let Some((
             callee,
             signature,
@@ -214,7 +215,7 @@ impl builder::ThirBuilder<'_, '_> {
         let mut checked: Vec<num::NonZeroU32> = Vec::with_capacity(parameters.len());
         if let Some(place) = receiver {
             // `self` takes the value itself; `&self` and `&mut self` borrow it.
-            let argument = match self.checker.types[parameters[0]] {
+            let argument = match self.checker.tables.types[parameters[0]] {
                 semantic_types::Type::Reference { mutable, .. }
                 | semantic_types::Type::InterfaceReference { mutable, .. } => {
                     let span = self.body.exprs.span(place);
@@ -256,7 +257,7 @@ impl builder::ThirBuilder<'_, '_> {
         // A call given an open type, as in a generic body's own check, runs
         // in each copy only.
         let runs_now = !matches!(callee, Callee::Function(function)
-            if self.checker.types.arguments_open(function.arguments));
+            if self.checker.tables.types.arguments_open(function.arguments));
         if let Callee::Function(function) = callee
             && runs_now
             && model::program::entry(self.checker.modules, function.definition).is_builtin()
@@ -267,7 +268,7 @@ impl builder::ThirBuilder<'_, '_> {
             };
             let ty = match value {
                 constant::Value::Bool(_) => semantic_types::TypeId::BOOL,
-                _ => self.checker.types.usize,
+                _ => self.checker.tables.types.usize,
             };
             let kind = thir::ExprKind::Constant(value);
             return thir::Expr { ty, kind };
@@ -334,13 +335,13 @@ impl builder::ThirBuilder<'_, '_> {
     ) -> Option<Option<(Id<thir::Expr>, Callee, semantic_types::TypeId)>> {
         let value = self.add_expr(value, None);
         let ty = self.body.exprs[value].ty;
-        let interface = match self.checker.types[ty] {
+        let interface = match self.checker.tables.types[ty] {
             semantic_types::Type::InterfaceReference { interface, .. } => Some(interface),
             semantic_types::Type::Interface { .. } => Some(ty),
             _ => None,
         };
         if let Some(interface) = interface
-            && let Some(definition) = self.checker.types[interface].definition()
+            && let Some(definition) = self.checker.tables.types[interface].definition()
             && let text = name.text(&self.checker.module().ast.file)
             && (self.checker)
                 .name_in(definition.module, scope::Owner::Type(definition), text)
@@ -350,7 +351,7 @@ impl builder::ThirBuilder<'_, '_> {
         }
         let place = self.through_pointer(value, self.body.exprs.span(value));
         let ty = self.body.exprs[place].ty;
-        if self.checker.types[ty].is_decided_per_copy() {
+        if self.checker.tables.types[ty].is_decided_per_copy() {
             return Some(None);
         }
         let Some(definition) = self.checker.functions_of(ty) else {
@@ -387,7 +388,8 @@ impl builder::ThirBuilder<'_, '_> {
         name: ast::Ident,
     ) -> Option<(Id<thir::Expr>, Callee, semantic_types::TypeId)> {
         let (semantic_types::Type::Named { definition, .. }
-        | semantic_types::Type::Interface { definition, .. }) = self.checker.types[interface]
+        | semantic_types::Type::Interface { definition, .. }) =
+            self.checker.tables.types[interface]
         else {
             unreachable!("an interface reference refers to an interface")
         };
@@ -420,22 +422,24 @@ impl builder::ThirBuilder<'_, '_> {
             place: slot as u32,
         };
         self.checker.record(name.span, member);
-        let semantic_types::Type::Interface { methods, .. } = &self.checker.types[interface] else {
+        let semantic_types::Type::Interface { methods, .. } = &self.checker.tables.types[interface]
+        else {
             unreachable!("a checked interface is `Type::Interface`")
         };
         let signature = methods[slot];
-        let semantic_types::Type::Function { parameters, .. } = &self.checker.types[signature]
+        let semantic_types::Type::Function { parameters, .. } =
+            &self.checker.tables.types[signature]
         else {
             unreachable!("a method's type is a function type")
         };
         let callee = Callee::Method(slot as u32);
         let semantic_types::Type::InterfaceReference { .. } =
-            self.checker.types[self.body.exprs[value].ty]
+            self.checker.tables.types[self.body.exprs[value].ty]
         else {
             return Some((value, callee, signature)); // an interface, the place itself
         };
         if !matches!(
-            self.checker.types[parameters[0]],
+            self.checker.tables.types[parameters[0]],
             semantic_types::Type::InterfaceReference { .. }
         ) {
             let message =

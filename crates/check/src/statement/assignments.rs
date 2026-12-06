@@ -16,7 +16,7 @@ use tree::operators::BinaryOp;
 
 use crate::base::builder;
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// The value of `return value;`, checked against the function's result.
     pub(super) fn check_return_value(
         &mut self,

@@ -13,10 +13,12 @@ model.workspace = true
 tree.workspace = true
 check.workspace = true
 eval.workspace = true
+flow.workspace = true
 lower.workspace = true
 parser.workspace = true
 runtime_abi.workspace = true
 source.workspace = true
+rustc-hash.workspace = true
 
 [dev-dependencies]
 project.workspace = true

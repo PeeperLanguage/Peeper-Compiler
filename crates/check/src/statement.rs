@@ -32,7 +32,7 @@ use tree::ast::Ident;
 use crate::Checker;
 use crate::base::builder;
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// Puts in `body` the THIR of the function `copy`, given its checked
     /// `signature` and use at `used_at`. Records facts when `records_facts`
     /// (`Frame`) and sets `has_errors` when the body has an error (`Body`);
@@ -55,10 +55,10 @@ impl Checker<'_> {
             arguments,
         } = copy;
         let module = definition.module.index();
-        let reported = self.module_checks[module].diagnostics.len();
+        let reported = self.tables.module_checks[module].diagnostics.len();
         let Type::Function {
             parameters, result, ..
-        } = &self.types[signature]
+        } = &self.tables.types[signature]
         else {
             return false; // the signature's error was reported
         };
@@ -114,7 +114,7 @@ impl Checker<'_> {
         // leaves here: an invalid expression, with nothing reported again.
         body.has_errors = parameters.contains(&TypeId::INVALID)
             || result == TypeId::INVALID
-            || self.module_checks[module].diagnostics[reported..]
+            || self.tables.module_checks[module].diagnostics[reported..]
                 .iter()
                 .any(Diagnostic::is_error)
             || (body.exprs.ids()).any(|id| matches!(body.exprs[id].kind, ExprKind::Invalid));
@@ -122,12 +122,12 @@ impl Checker<'_> {
     }
 }
 
-impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
+impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// Links signature facts to the parameters that actually bound in the
     /// body, in source order, and records accepted `const` value parameters
     /// that had no signature fact. Rejected parameters remain signature facts.
     fn record_body_parameters(&mut self, definition: model::DefId) {
-        let Some(by_declaration) = &mut self.checker.facts else {
+        let Some(by_declaration) = &mut self.checker.tables.facts else {
             return;
         };
         if let Some(facts) = by_declaration.get_mut(&definition) {
@@ -175,7 +175,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
     ) {
         let tree = &self.checker.module().ast;
         // Empty, so nothing is allocated, for a function without `const` parameters.
-        let given = self.checker.types.arguments(arguments).to_vec();
+        let given = self.checker.tables.types.arguments(arguments).to_vec();
         // The type parameters come first (`copy_parameters`).
         let mut given = given.into_iter().skip(signature.type_parameter_count());
         let mut types = types.iter();
@@ -210,7 +210,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
                     constant
                 } else {
                     let frame =
-                        (self.checker.stack.last()).expect("a declaration is being checked");
+                        (self.checker.tables.stack.last()).expect("a declaration is being checked");
                     let (definition, used_at) = (frame.definition, frame.used_at);
                     let ty = self.checker.const_value_type(definition, place, used_at);
                     CheckedConstant::PerCopy(ty)
@@ -554,7 +554,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
                     if let Some(control) = control {
                         let checked = self.check_expr(control, None);
                         let control_span = tree.exprs.span(control);
-                        if let Type::Range { .. } = self.checker.types[checked.ty] {
+                        if let Type::Range { .. } = self.checker.tables.types[checked.ty] {
                             let range = self.body.add(checked, control_span);
                             break 'checked self.check_for_range(None, None, range, body?);
                         }
@@ -577,7 +577,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
                     body,
                 } => {
                     let iterable = self.add_expr(iterable, None);
-                    let types = &self.checker.types;
+                    let types = &self.checker.tables.types;
                     let ty = self.body.exprs[iterable].ty;
                     let walked = if let Type::Reference { target, .. } = types[ty] {
                         target

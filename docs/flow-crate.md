@@ -15,9 +15,9 @@ summaries of the functions it calls and gives the function's own
 
 ## 1. Who calls it, what it gives
 
-The checker runs the four checks on each function's MIR
-(`lower_function` in `crates/check/src/functions/bodies.rs`; the loan
-check from `check_loans` there, and `finish_loan_checks` at a module's end).
+The compile's session runs the four checks on each function's MIR
+(`Session::build` in `crates/driver/compile/src/session.rs`, the loan
+check there too, and `finish_loan_checks` at a module's end).
 
 ```mermaid
 flowchart LR

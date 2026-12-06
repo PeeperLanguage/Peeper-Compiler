@@ -12,7 +12,7 @@ use source::Span;
 
 use crate::base::builder;
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// A `&place` or `&mut place` reference to the checked place `place`.
     /// `&mut` needs a place that can be written.
     pub(crate) fn check_borrow(&mut self, mutable: bool, place: Id<Expr>) -> Expr {
@@ -43,7 +43,7 @@ impl builder::ThirBuilder<'_, '_> {
     /// which nothing is written.
     pub(crate) fn check_lending(&mut self, ty: TypeId, place: Id<Expr>) {
         let (variable, decider) = self.make_place(place);
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         let decider = if types.lends_slice_elements(self.body.exprs[place].ty, ty) {
             decider
                 .filter(|&decider| !self.writes_through(decider))
@@ -64,7 +64,7 @@ impl builder::ThirBuilder<'_, '_> {
         let Some(target) = self.checker.reached_through_pointer(target, span) else {
             return Expr::INVALID;
         };
-        let ty = self.checker.types.intern(Type::RawPointer {
+        let ty = self.checker.tables.types.intern(Type::RawPointer {
             target: Some(target),
         });
         let (start, decider) = self.place_root(place);
@@ -135,7 +135,8 @@ impl builder::ThirBuilder<'_, '_> {
     /// any, else the nearest reference, slice or that raw pointer. A slice's
     /// element is behind the slice, as a reference's target is behind it.
     pub(crate) fn place_root(&self, place: Id<Expr>) -> (Id<Expr>, Option<Id<Expr>>) {
-        let pointer = |reference: Id<Expr>| &self.checker.types[self.body.exprs[reference].ty];
+        let pointer =
+            |reference: Id<Expr>| &self.checker.tables.types[self.body.exprs[reference].ty];
         let shared = |reference| pointer(reference).borrows() == Some(false);
         let mut root = place;
         let mut deciding = None;
@@ -170,7 +171,7 @@ impl builder::ThirBuilder<'_, '_> {
         match self.body.exprs[expr].kind {
             ExprKind::Length(value)
                 if matches!(
-                    self.checker.types[self.body.exprs[value].ty],
+                    self.checker.tables.types[self.body.exprs[value].ty],
                     Type::Slice { .. }
                 ) =>
             {
@@ -184,7 +185,7 @@ impl builder::ThirBuilder<'_, '_> {
     /// Whether the `decider` of a place (`place_root`) lets it be written: a
     /// `&mut`, a `&mut []` or a raw pointer.
     pub(crate) fn writes_through(&self, decider: Id<Expr>) -> bool {
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         let ty = self.body.exprs[decider].ty;
         types[ty].borrows() == Some(true) || matches!(types[ty], Type::RawPointer { .. })
     }
@@ -209,7 +210,7 @@ impl builder::ThirBuilder<'_, '_> {
                 return;
             }
             let ty = self.body.exprs[decider].ty;
-            let types = &self.checker.types;
+            let types = &self.checker.tables.types;
             let holder = file.slice(self.body.exprs.span(decider));
             let (kind, writable) = match types[ty] {
                 Type::Slice { .. } => ("slice", "`&mut []` slice"),
@@ -263,7 +264,7 @@ impl builder::ThirBuilder<'_, '_> {
             ty,
             kind: ExprKind::Variable(_) | ExprKind::Field { .. },
         } = self.body.exprs[expr]
-            && self.checker.types[ty].borrows() == Some(true)
+            && self.checker.tables.types[ty].borrows() == Some(true)
         {
             let span = self.body.exprs.span(expr);
             let reference = self.body.exprs[expr].clone();
@@ -277,7 +278,7 @@ impl builder::ThirBuilder<'_, '_> {
     /// already checked, borrows its place itself as `to`; a slice lends its
     /// own elements.
     pub(crate) fn reborrow(&mut self, reference: Expr, span: Span, to: TypeId) -> Expr {
-        let place = match (&reference.kind, &self.checker.types[reference.ty]) {
+        let place = match (&reference.kind, &self.checker.tables.types[reference.ty]) {
             (ExprKind::Borrow(_) | ExprKind::Slice { .. }, _) => {
                 return Expr {
                     ty: to,

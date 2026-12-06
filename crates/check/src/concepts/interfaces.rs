@@ -17,7 +17,7 @@ use crate::Checker;
 /// The type an interface type written at `span` names: none yet, as only a
 /// declared interface is checked.
 pub(crate) fn resolve_interface_type(
-    checker: &mut Checker<'_>,
+    checker: &mut Checker<'_, '_>,
     span: Span,
 ) -> semantic_types::TypeId {
     checker.not_supported(span, "interface types")
@@ -29,12 +29,12 @@ pub(crate) fn resolve_interface_type(
 /// Invalid when a method has an error or is declared twice, as a struct
 /// is when a field has an error.
 pub(crate) fn declare_interface_type(
-    checker: &mut Checker<'_>,
+    checker: &mut Checker<'_, '_>,
     definition: DefId,
 ) -> semantic_types::TypeId {
     // A table kept from an earlier compile holds it defined (`undefine`).
     let named = checker.declared_name(definition);
-    checker.types.undefine(named);
+    checker.tables.types.undefine(named);
     let tree = &checker.module().ast;
     let &ast::Decl::Type(written) = checker.declaration(definition) else {
         unreachable!("an interface is a type declaration")
@@ -76,7 +76,7 @@ pub(crate) fn declare_interface_type(
         let kind = &functions::FunctionKind::INTERFACE_METHOD;
         methods.push(checker.signature_type(method.name, method.signature, true, kind, true));
     }
-    let invalid = |ty: semantic_types::TypeId| match &checker.types[ty] {
+    let invalid = |ty: semantic_types::TypeId| match &checker.tables.types[ty] {
         semantic_types::Type::Function {
             parameters, result, ..
         } => {
@@ -88,6 +88,6 @@ pub(crate) fn declare_interface_type(
     if methods.iter().any(|&method| invalid(method)) {
         return semantic_types::TypeId::INVALID;
     }
-    checker.types.define_interface(named, methods.into());
+    checker.tables.types.define_interface(named, methods.into());
     named
 }

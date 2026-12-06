@@ -50,7 +50,7 @@ pub(crate) fn type_fact(name: &str) -> Option<TypeFact> {
     }
 }
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// What the `#[builtin]` function `function`, a copy for the type it
     /// is given, answers at `span`: the
     /// fact of that type its name asks for. `None` for a type the fact is
@@ -60,18 +60,19 @@ impl Checker<'_> {
         function: DeclarationCopy,
         span: Span,
     ) -> Option<constant::Value> {
-        let &[semantic_types::ConstArgument::Type(ty)] = self.types.arguments(function.arguments)
+        let &[semantic_types::ConstArgument::Type(ty)] =
+            self.tables.types.arguments(function.arguments)
         else {
             unreachable!("a `#[builtin]` function takes one type")
         };
         let (name, file) = model::program::declared_name(self.modules, function.definition);
         let name = name.text(file);
         let fact = type_fact(name).expect("a `#[builtin]` function is one the compiler has");
-        let (size, align) = layout::layout(&self.types, ty);
+        let (size, align) = layout::layout(&self.tables.types, ty);
         let number = |value: u64| {
-            constant::Value::Integer(Limbs::new(self.types.target.pointer_bits, &[value]))
+            constant::Value::Integer(Limbs::new(self.tables.types.target.pointer_bits, &[value]))
         };
-        Some(match (fact, &self.types[ty]) {
+        Some(match (fact, &self.tables.types[ty]) {
             (TypeFact::Size, _) => number(size),
             (TypeFact::Align, _) => number(align),
             (TypeFact::Bits, semantic_types::Type::Integer(integer)) => {

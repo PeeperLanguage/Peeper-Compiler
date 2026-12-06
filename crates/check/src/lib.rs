@@ -17,16 +17,16 @@ mod testing;
 
 use std::sync::Arc;
 
+use arena::Id;
 use base::scope;
 use diagnostics::Diagnostic;
-use flow::loans::LoanSummary;
-use functions::bodies;
-use lower::TableDebugTypes;
+use eval::interpreter;
 use model::ConstArguments;
 use model::DeclarationCopy;
 use model::DefId;
 use model::ModuleId;
-use model::mir;
+use model::constant;
+use model::thir;
 
 use model::editor_facts::Fact;
 use model::semantic_types::TypeId;
@@ -36,18 +36,16 @@ use rustc_hash::FxHashSet;
 use source::SourceFile;
 use source::Span;
 
-/// Checks a program's declarations. Each module-scope declaration is
-/// checked once, the first time anything asks for it. `modules` and
-/// `module_checks` are indexed by `ModuleId`. `types` is the one type table
-/// of every module, which a compile that reuses this one's results starts
-/// from (`into_checks_and_types`).
-pub struct Checker<'p> {
-    pub modules: &'p [model::program::Module],
+/// The tables a compile's checks fill: what each declaration's check
+/// found, by module, the one type table of every module, which a compile
+/// that reuses this one's results starts from (`into_checks_and_types`),
+/// and what the checks under way hold. The session owns them; a `Checker`
+/// borrows them for each request.
+pub struct Tables<'p> {
     pub module_checks: Vec<ModuleChecks>,
     /// Each module by its file's path.
     places: FxHashMap<&'p str, ModuleId>,
     pub types: Types,
-    pub debug_types: TableDebugTypes,
     /// What each module's check works out on its way, by module.
     work: Vec<TableWork>,
     /// The module whose check is running: what it reads and the copies it
@@ -55,11 +53,43 @@ pub struct Checker<'p> {
     /// checked for it.
     checking: ModuleId,
     /// What each declaration's check found about its text, by
-    /// declaration; `None` unless the checker is an editor's (`new`).
+    /// declaration; `None` unless the tables are an editor's (`new`).
     facts: Option<FxHashMap<DefId, Vec<Fact>>>,
     /// Outermost first. A declaration asked for again while on it depends
     /// on itself.
     stack: Vec<Frame>,
+}
+
+/// Checks a program's declarations, each module-scope one once, the first
+/// time anything asks for it, into the session's `tables`. `modules` and
+/// the tables' module checks are indexed by `ModuleId`. It keeps nothing
+/// between requests: what a check needs of the phases after it, it asks
+/// the session (`demands`).
+pub struct Checker<'s, 'p> {
+    pub modules: &'p [model::program::Module],
+    tables: &'s mut Tables<'p>,
+    demands: &'s mut dyn Demands<'p>,
+}
+
+/// What a check asks of the session that runs it.
+pub trait Demands<'p> {
+    /// The value of `expression` of `body`, checked for `definition`, run
+    /// at compile time with the given `captures` and `temporaries`
+    /// (`thir::Body::expression_variables`), through `tables`. `Ok(None)`
+    /// when what stopped it is reported already.
+    fn evaluate(
+        &mut self,
+        tables: &mut Tables<'p>,
+        definition: DefId,
+        body: &thir::Body,
+        expression: Id<thir::Expr>,
+        captures: &[Id<thir::Variable>],
+        temporaries: &[Id<thir::Variable>],
+    ) -> Result<Option<constant::Value>, interpreter::Failure>;
+
+    /// A fingerprint of what callers know of the function `function`'s
+    /// loans, which changes when that does.
+    fn loans_fingerprint(&self, function: DefId) -> u64;
 }
 
 /// What one module's check works out on its way, by type and by copy, not
@@ -71,7 +101,6 @@ struct TableWork {
     /// Each type whose declarations the module has read (`read_types`), so
     /// each is walked once.
     read_types: FxHashSet<TypeId>,
-    built_bodies: FxHashMap<DeclarationCopy, bodies::Built>,
     copies: FxHashMap<DeclarationCopy, generics::copies::Copied>,
     /// Exact types without a checked `where` or a scheduled body.
     deferred_signatures: FxHashMap<DeclarationCopy, TypeId>,
@@ -82,8 +111,6 @@ struct TableWork {
     /// No copy grown from these is built any more: each nesting level
     /// could double the copies.
     roots_too_deep: FxHashSet<DeclarationCopy>,
-    /// Bodies whose loan check waits for a body they call.
-    waiting_loan_checks: Vec<(DeclarationCopy, mir::Body)>,
 }
 
 /// A declaration being checked.
@@ -117,9 +144,6 @@ pub struct ModuleChecks {
     reads: FxHashMap<String, FxHashMap<SummaryKey, Option<u64>>>,
     summary: FxHashMap<SummaryKey, u64>,
     pub diagnostics: Vec<Diagnostic>,
-    /// By declaration place; `Done(None)` when no summary will come (no
-    /// body, or an error first).
-    loan_summaries: Vec<State<Option<LoanSummary>>>,
 }
 
 /// Stable identities of a module and the files its imports resolved to.
@@ -147,7 +171,7 @@ pub(crate) enum State<T> {
     Done(T),
 }
 
-impl<'p> Checker<'p> {
+impl<'p> Tables<'p> {
     /// Nothing checked yet of `modules`, in the type table `types`, for its
     /// target: a new one, or the one an earlier compile of the program kept,
     /// whose results this compile may reuse.
@@ -155,7 +179,7 @@ impl<'p> Checker<'p> {
         modules: &'p [model::program::Module],
         types: Types,
         for_editor: bool,
-    ) -> Checker<'p> {
+    ) -> Tables<'p> {
         let module_checks = (0..modules.len())
             .map(|index| {
                 let declarations = modules[index].declarations.slots();
@@ -168,23 +192,56 @@ impl<'p> Checker<'p> {
                     reads: FxHashMap::default(),
                     summary: FxHashMap::default(),
                     diagnostics: Vec::new(),
-                    loan_summaries: vec![State::NotStarted; declarations],
                 }
             })
             .collect();
         let places = (modules.iter().enumerate())
             .map(|(index, module)| (module.ast.file.path.as_str(), ModuleId::from_index(index)))
             .collect();
-        Checker {
-            modules,
+        Tables {
             module_checks,
             places,
             types,
-            debug_types: TableDebugTypes::default(),
             work: (0..modules.len()).map(|_| TableWork::default()).collect(),
             checking: ModuleId::from_index(0),
             facts: for_editor.then(FxHashMap::default),
             stack: Vec::new(),
+        }
+    }
+}
+
+impl Tables<'_> {
+    /// The module whose check is running: a copy it makes is its own.
+    pub fn checking(&self) -> ModuleId {
+        self.checking
+    }
+
+    /// Whether the declaration of `copy`, or the copy itself, is being
+    /// checked: a run that calls it would depend on itself.
+    pub fn is_checking(&self, copy: DeclarationCopy) -> bool {
+        self.stack.iter().any(|frame| frame.copy() == copy)
+    }
+
+    /// Whether the module being checked made `copy`, a copy of a
+    /// declaration with type or `const` parameters: one with an error is
+    /// not kept.
+    pub fn made_copy(&self, copy: DeclarationCopy) -> bool {
+        self.work[self.checking.index()].copies.contains_key(&copy)
+    }
+}
+
+impl<'s, 'p> Checker<'s, 'p> {
+    /// Checks of `modules` into `tables`, asking `demands` for what only
+    /// the phases after checking give.
+    pub fn new(
+        modules: &'p [model::program::Module],
+        tables: &'s mut Tables<'p>,
+        demands: &'s mut dyn Demands<'p>,
+    ) -> Checker<'s, 'p> {
+        Checker {
+            modules,
+            tables,
+            demands,
         }
     }
 }

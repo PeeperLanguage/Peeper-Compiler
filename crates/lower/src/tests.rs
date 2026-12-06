@@ -47,7 +47,9 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
     }];
     let target = Machine::named(target).unwrap();
     let types = model::semantic_types::Types::new(target);
-    let mut checker = Checker::new(&modules, types, false);
+    let mut tables = check::Tables::new(&modules, types, false);
+    let mut no_runs = NoRuns;
+    let mut checker = Checker::new(&modules, &mut tables, &mut no_runs);
     let tree = &modules[0].ast;
     let (index, name) = tree
         .declarations()
@@ -69,17 +71,39 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
     let ty = checker.copy_type(main, name);
     let mut body = thir::Body::default();
     assert!(checker.check_body(main, ty, name, &mut body, true));
-    let reported: Vec<String> = (checker.module_checks.iter())
+    let reported: Vec<String> = (tables.module_checks.iter())
         .flat_map(|module| &module.diagnostics)
         .map(|diagnostic| diagnostic.message.clone())
         .collect();
     assert!(reported.is_empty(), "{reported:?}");
     let mut debug_types = super::TableDebugTypes::default();
-    let mir = super::lower_function(&body, ty, &checker.types, &modules, &mut debug_types)
+    let mir = super::lower_function(&body, ty, &tables.types, &modules, &mut debug_types)
         .expect("the body lowers");
     let name_of =
         |function: DeclarationCopy| model::program::declared_path(&modules, function.definition);
     (mir.text(&file, name_of), mir, debug_types.table)
+}
+
+/// What these tests give a checker: their programs run nothing at compile
+/// time.
+struct NoRuns;
+
+impl check::Demands<'_> for NoRuns {
+    fn evaluate(
+        &mut self,
+        _: &mut check::Tables<'_>,
+        _: DefId,
+        _: &thir::Body,
+        _: Id<thir::Expr>,
+        _: &[Id<thir::Variable>],
+        _: &[Id<thir::Variable>],
+    ) -> Result<Option<model::constant::Value>, eval::interpreter::Failure> {
+        unreachable!("a lowering test runs nothing at compile time")
+    }
+
+    fn loans_fingerprint(&self, _: DefId) -> u64 {
+        0
+    }
 }
 
 #[test]
@@ -225,27 +249,6 @@ fn integers_are_registers_and_variables_are_slots() {
     fall off at `}`
 "
     );
-}
-
-#[test]
-fn a_const_call_result_field_does_not_move_from_an_enclosing_slot() {
-    let text = lowered(include_str!(
-        "../../../test_programs/constants/run_const_call_result_field.peep"
-    ));
-    assert!(text.contains("return 37"), "{text}");
-}
-
-#[test]
-fn a_constant_projection_reads_only_the_selected_value() {
-    let (text, mir, _) = lower_main(
-        "struct Point { x: i32, y: i32 }
-         const Points = [2]Point{.{ x = 1, y = 2 }, .{ x = 37, y = 4 }};
-         fn main() -> i32 { return Points[1].x; }",
-        "x86_64-linux",
-    );
-    assert_eq!(mir.slots.len(), 1, "{text}");
-    assert_eq!(mir.slots[mir.slots.ids().next().unwrap()].size, 4, "{text}");
-    assert!(text.contains("store i32 .0, 37\n"), "{text}");
 }
 
 #[test]

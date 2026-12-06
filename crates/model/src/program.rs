@@ -31,7 +31,7 @@ use tree::ast::Tree;
 
 /// One source file, read and parsed. Its source file is `ast.file`. What
 /// `load` read never changes; what a compile finds, its scope included, is
-/// kept by the compile (`check::Checker`).
+/// kept by the compile (`check::Tables`).
 #[derive(Clone)]
 pub struct Module {
     pub path: String,         // import path, such as "myapp:utils/file" or "core:global"

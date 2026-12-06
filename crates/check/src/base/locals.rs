@@ -11,7 +11,7 @@ use tree::ast;
 
 use crate::base::builder;
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// `let mut name: ty = value;`. The variable is declared after its value is
     /// checked, so the value cannot use it, and is visible from
     /// `visible_from` (`thir::Variable::visible_from`).
@@ -128,12 +128,12 @@ impl builder::ThirBuilder<'_, '_> {
         check: impl FnOnce(&mut Self) -> thir::Expr,
     ) -> thir::Expr {
         let module = self.checker.current_module().index();
-        let reported = self.checker.module_checks[module].diagnostics.len();
+        let reported = self.checker.tables.module_checks[module].diagnostics.len();
 
         let outer = std::mem::replace(&mut self.in_constant, true);
         let checked = check(self);
         self.in_constant = outer;
-        if self.checker.module_checks[module].diagnostics[reported..]
+        if self.checker.tables.module_checks[module].diagnostics[reported..]
             .iter()
             .any(Diagnostic::is_error)
         {
@@ -159,8 +159,8 @@ impl builder::ThirBuilder<'_, '_> {
             thir::ExprKind::Invalid => None, // reported
             _ => {
                 let ty = checked.ty;
-                let per_copy =
-                    self.checker.types.is_open(ty) || self.body.holds_undecided(&checked.kind);
+                let per_copy = self.checker.tables.types.is_open(ty)
+                    || self.body.holds_undecided(&checked.kind);
                 let (captures, temporaries) =
                     self.body.expression_variables(&checked.kind, !per_copy);
                 if per_copy {

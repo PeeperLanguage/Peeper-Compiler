@@ -23,16 +23,16 @@ use crate::concepts::arrays;
 use crate::concepts::slices;
 use crate::concepts::structs;
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// `value.field`: a field of a struct, or of the struct a reference or
     /// typed raw pointer points to; or `len`, an array's, a slice's or a
     /// `&str`'s, read without going through a reference to it.
     pub(super) fn check_field(&mut self, value: Id<ast::Expr>, field: Ident) -> Expr {
         let value = self.add_expr(value, None);
         let ty = self.body.exprs[value].ty;
-        let viewed = self.checker.types[ty].pointee().unwrap_or(ty);
+        let viewed = self.checker.tables.types[ty].pointee().unwrap_or(ty);
         let span = self.body.exprs.span(value);
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         // `&str` has a length as a slice does: an address, then a length.
         if types[viewed].elements().is_some() || types[viewed].is_slice_shaped() {
             return arrays::check_length(self, value, viewed, field);
@@ -80,8 +80,8 @@ impl builder::ThirBuilder<'_, '_> {
         let array = self.add_expr(array, None);
         let array = self.through_pointer(array, self.body.exprs.span(array));
         let ty = self.body.exprs[array].ty;
-        let index = self.add_expr(index, Some(self.checker.types.usize));
-        let types = &self.checker.types;
+        let index = self.add_expr(index, Some(self.checker.tables.types.usize));
+        let types = &self.checker.tables.types;
         if types[ty].elements().is_some() {
             if let Type::Range { .. } = types[self.body.exprs[index].ty] {
                 let index_span = self.body.exprs.span(index);
@@ -107,7 +107,7 @@ impl builder::ThirBuilder<'_, '_> {
     /// reported here for a type that is not an integer.
     pub(crate) fn integer_index(&mut self, index: Id<Expr>) -> Option<Integer> {
         let ty = self.body.exprs[index].ty;
-        match self.checker.types[ty] {
+        match self.checker.tables.types[ty] {
             Type::Integer(integer) => Some(integer),
             Type::Invalid => None,
             _ => {
@@ -158,7 +158,7 @@ impl builder::ThirBuilder<'_, '_> {
         let array_span = self.body.exprs.span(array);
         // shortcut: a slice through a raw pointer holds no loan; allow it,
         // as `&p.*` is, when a program needs it.
-        if let Type::RawPointer { .. } = self.checker.types[self.body.exprs[array].ty] {
+        if let Type::RawPointer { .. } = self.checker.tables.types[self.body.exprs[array].ty] {
             self.checker
                 .not_supported(array_span, "slices taken through raw pointers");
             return Expr::INVALID;
@@ -166,7 +166,7 @@ impl builder::ThirBuilder<'_, '_> {
         // Written `r[i..j]`, so a message names that, as `r[i]`.
         let array = self.through_pointer(array, tree.exprs.span(indexed));
         let ty = self.body.exprs[array].ty;
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         if types[ty].elements().is_some() {
             return slices::check_slice(self, mutable, array, ty, [start, end], inclusive, range);
         }
@@ -188,7 +188,7 @@ impl builder::ThirBuilder<'_, '_> {
     pub(super) fn check_dereference(&mut self, reference: Id<ast::Expr>, span: Span) -> Expr {
         let reference = self.add_expr(reference, None);
         let ty = self.body.exprs[reference].ty;
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         if let Some(target) = types[ty].pointee() {
             return self.dereference(reference, target);
         }
@@ -220,7 +220,7 @@ impl builder::ThirBuilder<'_, '_> {
     /// pointer, added at `span`: a field or an element is reached through
     /// the pointer, and a reference lent again lends what it refers to.
     pub(crate) fn through_pointer(&mut self, value: Id<Expr>, span: Span) -> Id<Expr> {
-        let Some(target) = self.checker.types[self.body.exprs[value].ty].pointee() else {
+        let Some(target) = self.checker.tables.types[self.body.exprs[value].ty].pointee() else {
             return value;
         };
         let referred = self.dereference(value, target);
@@ -234,7 +234,7 @@ impl builder::ThirBuilder<'_, '_> {
         // `Node`): reaching through it uses the target as a value, invalid
         // for a struct with an error, where lowering stops.
         let target = self.checker.value_type_at(target, span);
-        let ty = match self.checker.types[self.body.exprs[reference].ty] {
+        let ty = match self.checker.tables.types[self.body.exprs[reference].ty] {
             Type::RawPointer { .. } if target != TypeId::INVALID => {
                 let held = self.checker.reached_through_pointer(target, span);
                 held.unwrap_or(TypeId::INVALID)

@@ -10,7 +10,7 @@ use model::thir::Symbol;
 use super::Owner;
 use crate::Checker;
 
-impl<'p> Checker<'p> {
+impl<'p> Checker<'_, 'p> {
     /// The names `resolve_global` finds in `definition`, with what each
     /// stands for, nearest first: its type
     /// parameters, of no type in its own check, then the built-in types,
@@ -26,6 +26,7 @@ impl<'p> Checker<'p> {
         let mut names: Vec<(&'p str, Symbol)> = parameters.collect();
         for name in model::semantic_types::builtin::builtin_names() {
             let ty = self
+                .tables
                 .types
                 .builtin(name)
                 .expect("a built-in name names a type");
@@ -69,11 +70,13 @@ impl<'p> Checker<'p> {
         ty: TypeId,
         module: ModuleId,
     ) -> Vec<(&'p str, Option<editor_facts::FactKind>)> {
-        let viewed = self.types[ty].pointee().unwrap_or(ty);
-        if self.types[viewed].elements().is_some() || self.types[viewed].is_slice_shaped() {
+        let viewed = self.tables.types[ty].pointee().unwrap_or(ty);
+        if self.tables.types[viewed].elements().is_some()
+            || self.tables.types[viewed].is_slice_shaped()
+        {
             return vec![("len", None)];
         }
-        let Some(owner) = self.types[viewed].definition() else {
+        let Some(owner) = self.tables.types[viewed].definition() else {
             return Vec::new();
         };
         let modules = self.modules;

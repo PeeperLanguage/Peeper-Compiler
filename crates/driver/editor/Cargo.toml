@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 arena.workspace = true
 check.workspace = true
+compile.workspace = true
 lexer.workspace = true
 model.workspace = true
 source.workspace = true

@@ -14,7 +14,7 @@ use tree::ast;
 use crate::Checker;
 use crate::base::builder;
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// Whether the constraints of `signature`, after `where`, hold for what
     /// is being checked, whose parameters are of the types `parameters`
     /// (`constraint_value`). Its `const` values are declared as in a body.
@@ -26,7 +26,7 @@ impl Checker<'_> {
         signature: ast::Signature,
         parameters: &[semantic_types::TypeId],
     ) -> bool {
-        let frame = (self.stack.last()).expect("a declaration is being checked");
+        let frame = (self.tables.stack.last()).expect("a declaration is being checked");
         let (arguments, copy) = (frame.arguments, frame.copy());
         let known = !self.in_own_check();
         let module = copy.definition.module.index();
@@ -45,21 +45,26 @@ impl Checker<'_> {
         let mut holds = true;
         let mut false_ones = Vec::new();
         for constraint in constraints {
-            let reported = builder.checker.module_checks[module].diagnostics.len();
+            let reported = builder.checker.tables.module_checks[module]
+                .diagnostics
+                .len();
             match builder.constraint_value(constraint) {
                 Some(true) => {}
                 Some(false) => false_ones.push(constraint),
                 None if known => holds = false, // reported
                 None => {
-                    let found = &builder.checker.module_checks[module].diagnostics[reported..];
+                    let found =
+                        &builder.checker.tables.module_checks[module].diagnostics[reported..];
                     holds &= !found.iter().any(Diagnostic::is_error);
                 }
             }
         }
-        let used = (self.work[self.checking.index()].copies.get(&copy))
-            .map(|copied| (copied.used_in, copied.used_at));
+        let used = (self.tables.work[self.tables.checking.index()]
+            .copies
+            .get(&copy))
+        .map(|copied| (copied.used_in, copied.used_at));
         let made = used.map_or(String::new(), |_| {
-            let name = model::program::copy_name(self.modules, &self.types, copy);
+            let name = model::program::copy_name(self.modules, &self.tables.types, copy);
             format!(" for `{name}`")
         });
         for constraint in false_ones {
@@ -80,7 +85,7 @@ impl Checker<'_> {
     }
 }
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// Whether `constraint`, after a function's `where`, holds: its subject,
     /// a type, implements the interface its bound names, or the function its
     /// bound names gives `true` when called at compile time with the subject
@@ -161,10 +166,10 @@ impl builder::ThirBuilder<'_, '_> {
                 }
                 let ty = self.written_type_argument(subject);
                 // Reported, or each copy knows it.
-                if ty == semantic_types::TypeId::INVALID || self.checker.types.is_open(ty) {
+                if ty == semantic_types::TypeId::INVALID || self.checker.tables.types.is_open(ty) {
                     return None;
                 }
-                if self.checker.types.members(ty).is_none() {
+                if self.checker.tables.types.members(ty).is_none() {
                     return Some(false);
                 }
                 // `None` after reporting what the type lacks.

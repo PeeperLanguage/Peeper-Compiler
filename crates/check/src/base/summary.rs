@@ -23,7 +23,6 @@ use rustc_hash::FxHashMap;
 use crate::Checker;
 use crate::ModuleChecks;
 use crate::ModuleResolution;
-use crate::State;
 use crate::SummaryKey;
 use crate::base::scope;
 
@@ -55,10 +54,10 @@ impl ModuleChecks {
     }
 }
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// Records that the module being checked read the declaration `definition`.
     pub(crate) fn read_declaration(&mut self, definition: DefId) {
-        if definition.module != self.checking {
+        if definition.module != self.tables.checking {
             self.read(definition.module, SummaryKey::Declaration(definition));
         }
     }
@@ -66,7 +65,7 @@ impl Checker<'_> {
     /// Records that the module being checked looked up `name` of `owner` in
     /// `module`, found or not.
     pub(crate) fn read_name(&mut self, module: ModuleId, owner: scope::Owner, name: &str) {
-        if module != self.checking {
+        if module != self.tables.checking {
             self.read(module, SummaryKey::Name(owner, name.into()));
         }
     }
@@ -74,7 +73,7 @@ impl Checker<'_> {
     /// Records that the module being checked read every name of `owner` in
     /// `module`, as "did you mean" does.
     pub(crate) fn read_names(&mut self, module: ModuleId, owner: scope::Owner) {
-        if module != self.checking {
+        if module != self.tables.checking {
             self.read(module, SummaryKey::Names(owner));
         }
     }
@@ -83,12 +82,12 @@ impl Checker<'_> {
     /// fingerprint `module`'s summary gives it now: a module reads only
     /// modules it imports, which come before it, whose summaries are done.
     fn read(&mut self, module: ModuleId, key: SummaryKey) {
-        let fingerprint = self.module_checks[module.index()]
+        let fingerprint = self.tables.module_checks[module.index()]
             .summary
             .get(&key)
             .copied();
         let path = &self.modules[module.index()].ast.file.path;
-        let reads = &mut self.module_checks[self.checking.index()].reads;
+        let reads = &mut self.tables.module_checks[self.tables.checking.index()].reads;
         if !reads.contains_key(path) {
             reads.insert(path.clone(), FxHashMap::default());
         }
@@ -113,8 +112,8 @@ impl Checker<'_> {
         // A module before it, in the program's order, is done: reused, or
         // checked and finished.
         let place = |path: &str| {
-            let place = self.places.get(path)?;
-            self.module_checks[place.index()]
+            let place = self.tables.places.get(path)?;
+            self.tables.module_checks[place.index()]
                 .resolution
                 .is_some()
                 .then_some(place)
@@ -122,7 +121,7 @@ impl Checker<'_> {
         // A reused module's summary is the one its readers found.
         let reads_unchanged = previous.reads.iter().all(|(path, read)| {
             place(path).is_some_and(|place| {
-                let checks = &self.module_checks[place.index()];
+                let checks = &self.tables.module_checks[place.index()];
                 checks.reused
                     || (read.iter())
                         .all(|(key, fingerprint)| checks.summary.get(key) == fingerprint.as_ref())
@@ -132,7 +131,7 @@ impl Checker<'_> {
         // diagnostic depends on the text of the files it points into.
         let reused = |path: &String| {
             *path == file.path
-                || place(path).is_some_and(|place| self.module_checks[place.index()].reused)
+                || place(path).is_some_and(|place| self.tables.module_checks[place.index()].reused)
         };
         let pointed = previous.diagnostics.iter().flat_map(|diagnostic| {
             let fixes = diagnostic.notes.iter().flat_map(|note| note.fixes());
@@ -147,7 +146,7 @@ impl Checker<'_> {
         }
         previous.file = file.clone();
         previous.reused = true;
-        self.module_checks[index] = previous;
+        self.tables.module_checks[index] = previous;
         true
     }
 
@@ -156,8 +155,8 @@ impl Checker<'_> {
     /// what a module before it reported, so that what a reused module keeps
     /// depends on nothing another module found.
     pub fn finish_module(&mut self, module: ModuleId) {
-        self.module_checks[module.index()].summary = self.summary(module);
-        self.module_checks[module.index()].resolution = Some(ModuleResolution {
+        self.tables.module_checks[module.index()].summary = self.summary(module);
+        self.tables.module_checks[module.index()].resolution = Some(ModuleResolution {
             path: self.modules[module.index()].path.clone(),
             imports: resolved_imports(self.modules, module)
                 .map(str::to_owned)
@@ -245,18 +244,13 @@ impl Checker<'_> {
         if let entries::EntryKind::Function(_) = entry.kind {
             // Without a summary, as when the body has an error, callers lend
             // what the signature names; with one they may lend less.
-            let checked = &self.module_checks[definition.module.index()];
-            let summary = match &checked.loan_summaries[definition.index as usize] {
-                State::Done(summary) => summary.as_ref(),
-                State::NotStarted => None,
-            };
-            summary.hash(&mut hasher);
+            self.demands.loans_fingerprint(definition).hash(&mut hasher);
         }
         if let Some(ty) = self.checked_type(definition) {
             ty.hash(&mut hasher);
-            let parts = match &self.types[ty] {
+            let parts = match &self.tables.types[ty] {
                 Type::Interface { methods, .. } => Some(&**methods),
-                _ => self.types.members(ty).map(|members| members.fields),
+                _ => self.tables.types.members(ty).map(|members| members.fields),
             };
             parts.hash(&mut hasher);
         }
