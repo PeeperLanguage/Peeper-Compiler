@@ -34,13 +34,14 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
     let (ast, parse) = parser::parse(&file);
     assert!(parse.is_empty(), "{parse:?}");
     let entries = project::entries::module_entries(&ast);
-    let (names, name_errors) = project::names::module_names(&ast, &entries);
+    let declarations = model::entries::Declarations::new(entries, &file, None);
+    let (names, name_errors) = project::names::module_names(&ast, &declarations);
     assert!(name_errors.is_empty(), "{name_errors:?}");
     let modules = [model::program::Module {
         path: "app:main".to_string(),
         names: Arc::new(names),
         stamp: None,
-        entries: entries.into(),
+        declarations: Arc::new(declarations),
         ast: Arc::new(ast),
         imports: Vec::new(),
     }];

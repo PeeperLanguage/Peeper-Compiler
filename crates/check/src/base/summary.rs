@@ -148,7 +148,7 @@ impl Checker<'_> {
         previous.file = file.clone();
         previous.reused = true;
         if !table_kept {
-            previous.own_table = tables::OwnTable::new(self.modules[index].entries.len());
+            previous.own_table = tables::OwnTable::new(self.modules[index].declarations.slots());
         }
         self.module_checks[index] = previous;
         self.reuse_table(module);
@@ -178,10 +178,10 @@ impl Checker<'_> {
     fn summary(&self, module: ModuleId) -> FxHashMap<SummaryKey, u64> {
         let modules = self.modules;
         let mut summary = FxHashMap::default();
-        for index in 0..modules[module.index()].entries.len() {
+        for (slot, _) in modules[module.index()].declarations.in_order() {
             let definition = DefId {
                 module,
-                index: index as u32,
+                index: slot,
             };
             let path = model::program::declared_path(modules, definition);
             let fingerprint = self.fingerprint(definition);
@@ -245,15 +245,17 @@ impl Checker<'_> {
     }
 
     /// A hash of what another module can read of the declaration
-    /// `definition`, of the module whose table is in use: its place, its
+    /// `definition`, of the module whose table is in use: its slot, its
     /// entry, its checked type, value or members, and a function's loan
-    /// summary. A reader keeps declarations by their places (a `DefId` in
-    /// its table, an editor's facts), so a declaration that moves changes.
+    /// summary. A reader keeps declarations by their slots (a `DefId` in
+    /// its table, an editor's facts). Loads that follow each other keep a
+    /// declaration's slot wherever it moves in its file, but a program
+    /// loaded afresh numbers slots in source order.
     /// Another declaration it names is fed by its path, not by what it
     /// holds, which its own fingerprint covers.
     fn fingerprint(&self, definition: DefId) -> u64 {
         let module = &self.modules[definition.module.index()];
-        let entry = &module.entries[definition.index as usize];
+        let entry = module.declarations.entry(definition.index);
         let file = &module.ast.file;
         let mut hasher = DefaultHasher::new();
         definition.index.hash(&mut hasher);
@@ -261,7 +263,8 @@ impl Checker<'_> {
         // Another module's use builds a copy of a generic function or type
         // from its text.
         if !entry.copy_parameters.is_empty() {
-            file.slice(entry.declaration).hash(&mut hasher);
+            file.slice(module.ast.decls.span(entry.declaration))
+                .hash(&mut hasher);
         }
         if let entries::EntryKind::Function(_) = entry.kind {
             // Without a summary, as when the body has an error, callers lend

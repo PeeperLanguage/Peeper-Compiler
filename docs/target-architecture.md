@@ -60,8 +60,12 @@ The causes, from the code:
 | Declarations a warm hover checks | the one under the cursor and all it reads, fresh | 0 |
 | Protocols between the compiler and editors | 2 (LSP, playground JSON) | 1 |
 | Test fixtures run through the language server | a sweep with no expected output | all, with the same diagnostics as the CLI |
+| Fields the checker holds (`Checker`, `TableWork`) | 10 + 9 | only what one declaration's check needs |
+| Methods of `Checker` | 129 | measured at each step; most go in steps 3 to 5 |
+| Crates that depend on `model`, which holds every phase's data | 12 | only those that read checked types |
 
-Each step in section 5 measures its rows before and after.
+Each step in section 5 measures its rows before and after. The last three
+rows say whether the code got simpler, not only faster.
 
 ## 3. What must work
 
@@ -278,9 +282,10 @@ stops for review.
    language-server comparison. This replaces the hand-written editor tests the
    marks cover (`lsp/src/tests.rs`, 2049 lines; `editor/src/tests.rs`, 389).
    It protects every later step.
-2. **Stable declaration ids.** Deletes the kept-in-place and moved logic in
-   `compile::run`, `resolution_changed`, and the string paths in
-   `SummaryKey`.
+2. **Stable declaration ids** ([stable-declaration-ids.md](stable-declaration-ids.md)).
+   Deletes the place in the reuse fingerprint, the kept-in-place and moved
+   logic in `compile::run`, and the string paths in
+   `SummaryKey::Declaration`.
 3. **One type table.** Deletes `Table`, `OwnTable`, `use_table`,
    `reuse_table`, the `bring_in` functions, `brought`, the per-module copies
    and the repeat filter in `Results::diagnostics`.

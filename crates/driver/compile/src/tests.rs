@@ -21,6 +21,20 @@ fn x86_64() -> &'static machine::Machine {
 /// `peeper check` loads it from `app:main`, with every file given as open
 /// editor text so nothing is read from disk. Loading must find no error.
 fn load(modules: &[(&str, &str)]) -> model::program::Program {
+    let program = load_after(modules, project::Load::Fresh);
+    let reported: Vec<&str> = program
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect();
+    assert!(program.checkable, "{reported:?}");
+    program
+}
+
+/// The program of `modules` as `load` makes it, loaded as `load` says: as
+/// an editor loads it, after the program before, it keeps that program's
+/// declaration slots. It may have errors.
+fn load_after(modules: &[(&str, &str)], load: project::Load) -> model::program::Program {
     let folder = |package: &str| match package {
         "core" => PathBuf::from("/peeper-build-test/libs/core/src"),
         _ => PathBuf::from("/peeper-build-test/src"),
@@ -45,14 +59,7 @@ fn load(modules: &[(&str, &str)]) -> model::program::Program {
         root: PathBuf::from("/peeper-build-test"),
         name: "app".to_string(),
     };
-    let program = project::load(&project, &open_files, project::Load::Fresh);
-    let reported: Vec<&str> = program
-        .diagnostics
-        .iter()
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect();
-    assert!(program.checkable, "{reported:?}");
-    program
+    project::load(&project, &open_files, load)
 }
 
 /// A prelude with what `print` calls, for a program that prints.
@@ -783,10 +790,14 @@ fn an_invalid_declaration_lowers_nothing_using_it() {
 /// gives what it found and the paths of the modules whose bodies were
 /// checked, which every module of these tests has.
 fn recompile(modules: &[(&str, &str)], previous: Results) -> (Results, Vec<String>) {
-    let loaded = load(modules);
+    checked_modules(&load(modules), previous)
+}
+
+/// Compiles `loaded` after `previous`, as `recompile` does.
+fn checked_modules(loaded: &model::program::Program, previous: Results) -> (Results, Vec<String>) {
     let mut checked: Vec<String> = Vec::new();
     let results = run(
-        &loaded,
+        loaded,
         x86_64(),
         previous,
         &mut |CheckedFunction { module, .. }| {
@@ -854,6 +865,55 @@ fn a_body_edit_checks_only_its_module() {
             "/peeper-build-test/src/main.peep"
         ]
     );
+}
+
+/// The modules of the slot tests: `user` reads `lib::Two` alone.
+const LIB: (&str, &str) = (
+    "app:lib",
+    "fn Ten() -> i32 { return 10; }\nfn Two() -> i32 { return 2; }",
+);
+const USER: (&str, &str) = (
+    "app:user",
+    "import \"app:lib\";\nfn Use() -> i32 { return lib::Two(); }",
+);
+const USES: (&str, &str) = (
+    "app:main",
+    "import \"app:user\";\nfn main() { let x = user::Use(); }",
+);
+
+/// A declaration keeps its slot when another is written above it, so a
+/// module that reads it is not checked again: only its own module is.
+#[test]
+fn a_declaration_moved_down_keeps_its_readers() {
+    let first = load(&[LIB, USER, USES]);
+    let (results, _) = checked_modules(&first, Results::default());
+    let lib = (
+        "app:lib",
+        "fn Zero() -> i32 { return 0; }\nfn Ten() -> i32 { return 10; }\nfn Two() -> i32 { return 2; }",
+    );
+    let second = load_after(&[lib, USER, USES], project::Load::Reuse(&first));
+    let (results, checked) = checked_modules(&second, results);
+    assert_eq!(checked, ["app:lib"]);
+    assert!(messages(&results).is_empty(), "{:?}", messages(&results));
+}
+
+/// A declaration removed, across a load that is not checked, and written
+/// again takes its slot back: what was found before still holds, so the
+/// program, as it was, is not checked again.
+#[test]
+fn a_declaration_written_again_keeps_its_slot() {
+    let first = load(&[LIB, USER, USES]);
+    let (results, _) = checked_modules(&first, Results::default());
+    let lib = (
+        "app:lib",
+        "import \"app:missing\";\nfn Ten() -> i32 { return 10; }",
+    );
+    let unchecked = load_after(&[lib, USER, USES], project::Load::Reuse(&first));
+    assert!(!unchecked.checkable);
+    let third = load_after(&[LIB, USER, USES], project::Load::Reuse(&unchecked));
+    let (results, checked) = checked_modules(&third, results);
+    assert!(checked.is_empty(), "{checked:?}");
+    assert!(messages(&results).is_empty(), "{:?}", messages(&results));
 }
 
 #[test]
@@ -1006,10 +1066,12 @@ fn an_importer_is_checked_again_only_for_what_it_read() {
     }
 }
 
-/// A module keeps another module's declarations by their places (a `DefId`
-/// in its type table, an editor's facts), so it is checked again when a
-/// declaration it read moves, though nothing else of it changed; a body
-/// edit or a declaration added after it keeps the places.
+/// A module keeps another module's declarations by their slots (a `DefId`
+/// in its type table, an editor's facts). A program loaded afresh gives
+/// slots in source order, so a module is checked again when a declaration
+/// it read moves, though nothing else of it changed; a body edit or a
+/// declaration added after it keeps the slots. A load after the program
+/// before keeps them anyway (`a_declaration_moved_down_keeps_its_readers`).
 #[test]
 fn a_module_is_checked_again_when_a_declaration_it_read_moves() {
     let main = (

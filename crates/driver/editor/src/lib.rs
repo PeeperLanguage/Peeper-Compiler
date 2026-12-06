@@ -206,13 +206,16 @@ impl<'p> Found<'p> {
             checker.declare_types(module);
         }
         let mut body = thir::Body::default();
-        let declared = tree.declarations().enumerate().find(|&(_, declaration)| {
-            let span = tree.decls.span(declaration);
-            span.start <= offset && offset <= span.end
-        });
-        let declaration = declared.map(|(index, _)| DefId {
+        let declarations = modules[module.index()].declarations.in_order();
+        let declared = declarations
+            .map(|(slot, entry)| (slot, entry.declaration))
+            .find(|&(_, declaration)| {
+                let span = tree.decls.span(declaration);
+                span.start <= offset && offset <= span.end
+            });
+        let declaration = declared.map(|(slot, _)| DefId {
             module,
-            index: index as u32,
+            index: slot,
         });
         let facts = match declared.zip(declaration) {
             _ if !program.checkable => Vec::new(),
@@ -290,12 +293,13 @@ impl<'p> Found<'p> {
             });
         }
         let tree = &self.module().ast;
-        let mut declarations = tree.declarations().enumerate();
-        let (index, declaration) =
-            declarations.find(|&(_, declaration)| holds(tree.decls[declaration].name().span))?;
+        let mut declarations = self.module().declarations.in_order();
+        let (slot, entry) =
+            declarations.find(|&(_, entry)| holds(tree.decls[entry.declaration].name().span))?;
+        let declaration = entry.declaration;
         let definition = DefId {
             module: self.module,
-            index: index as u32,
+            index: slot,
         };
         Some(editor_facts::Fact {
             span: tree.decls[declaration].name().span,
@@ -388,7 +392,7 @@ impl<'p> Found<'p> {
             }
             editor_facts::FactKind::Member { owner, place } => {
                 let tree = &self.program.modules[owner.module.index()].ast;
-                let name = match member(tree, owner, place)? {
+                let name = match member(&self.program.modules, owner, place)? {
                     Member::Field(field) => tree.children.fields[field].name,
                     Member::Method(method) => tree.decls[method].name(),
                 };
@@ -459,7 +463,7 @@ impl<'p> Found<'p> {
                 let declared_in = &modules[owner.module.index()];
                 let tree = &declared_in.ast;
                 let path = &declared_in.path;
-                Some(match member(tree, owner, place)? {
+                Some(match member(modules, owner, place)? {
                     Member::Field(field) => {
                         let declared = tree.children.fields[field].name.span;
                         let shown = tree.file.slice(tree.children.fields.span(field));
@@ -524,7 +528,7 @@ impl<'p> Found<'p> {
         let modules = self.program.modules.as_slice();
         let declared_in = &modules[definition.module.index()];
         let tree = &declared_in.ast;
-        let declaration = tree.declaration(definition.index);
+        let declaration = declared_in.declarations.entry(definition.index).declaration;
         let declared = tree.decls[declaration].name().span;
         let constant = match tree.decls[declaration] {
             ast::Decl::Const { .. } if self.program.checkable => {
@@ -552,10 +556,11 @@ enum Member {
     Method(Id<ast::Decl>), // of an interface
 }
 
-/// The member at `place` of the type declaration `owner`, written in `tree`
+/// The member at `place` of the type declaration `owner` of `modules`
 /// (`editor_facts::FactKind::Member`); `None` past its last.
-fn member(tree: &ast::Tree, owner: DefId, place: u32) -> Option<Member> {
-    let &ast::Decl::Type(written) = &tree.decls[tree.declaration(owner.index)] else {
+fn member(modules: &[Module], owner: DefId, place: u32) -> Option<Member> {
+    let tree = &modules[owner.module.index()].ast;
+    let &ast::Decl::Type(written) = model::program::declaration(modules, owner) else {
         unreachable!("a member's owner is a type declaration")
     };
     let lists = &tree.children.lists;

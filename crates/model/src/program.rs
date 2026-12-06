@@ -15,9 +15,8 @@ use crate::DeclarationCopy;
 use crate::DefId;
 use crate::ModuleId;
 use crate::constant::Value;
+use crate::entries::Declarations;
 use crate::entries::Entry;
-use crate::entries::EntryKind;
-use crate::entries::FunctionEntry;
 use crate::entries::Names;
 use crate::entries::Runs;
 use crate::semantic_types::CheckedConstant;
@@ -38,9 +37,9 @@ pub struct Module {
     pub ast: Arc<Tree>,       // shared with the next load while its text stays the same
     pub imports: Vec<Import>, // in source order; the implicit prelude import last, in every module but the prelude
     /// What other modules and later phases read of each top-level
-    /// declaration, by its place (`entry`): `entries::module_entries` of
+    /// declaration, by its slot (`entry`): `entries::module_entries` of
     /// `ast`, shared with the next load with it.
-    pub entries: Arc<[Entry]>,
+    pub declarations: Arc<Declarations>,
     /// Its declarations by name: `project`'s `module_names` of `ast`,
     /// shared with the next load with it.
     pub names: Arc<Names>,
@@ -59,13 +58,15 @@ pub struct FileStamp {
 /// What other modules and later phases read of the declaration
 /// `definition` of `modules`: its entry.
 pub fn entry(modules: &[Module], definition: DefId) -> &Entry {
-    &modules[definition.module.index()].entries[definition.index as usize]
+    modules[definition.module.index()]
+        .declarations
+        .entry(definition.index)
 }
 
 /// The declaration `definition` of `modules` names.
 pub fn declaration(modules: &[Module], definition: DefId) -> &ast::Decl {
     let tree = &modules[definition.module.index()].ast;
-    &tree.decls[tree.declaration(definition.index)]
+    &tree.decls[entry(modules, definition).declaration]
 }
 
 /// The text of the name the declaration `definition` of `modules` declares.
@@ -95,14 +96,8 @@ pub fn is_exported(name: &str) -> bool {
 /// The name of the declaration `definition` of `modules` as a program calls
 /// it: its own name, or `Owner::name` for a function of the type `Owner`.
 pub fn declared_path(modules: &[Module], definition: DefId) -> String {
-    let (name, file) = declared_name(modules, definition);
-    let name = name.text(file);
-    match &entry(modules, definition).kind {
-        EntryKind::Function(FunctionEntry {
-            owner: Some(owner), ..
-        }) => format!("{}::{name}", owner.text(file)),
-        _ => name.to_string(),
-    }
+    let file = &modules[definition.module.index()].ast.file;
+    entry(modules, definition).declared_path(file)
 }
 
 /// The type `ty` of `types` as a message names it, each declared type by the

@@ -260,10 +260,8 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
     }
     let module = &program.modules[entry.index()];
     let tree = &module.ast;
-    let main = tree
-        .declarations()
-        .enumerate()
-        .find_map(|(index, declaration)| match tree.decls[declaration] {
+    let main = (module.declarations.in_order()).find_map(|(slot, declared)| {
+        match tree.decls[declared.declaration] {
             ast::Decl::Function(function)
                 if function.owner.is_none()
                     && function.body.is_some()
@@ -272,7 +270,7 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
                 Some((
                     DefId {
                         module: entry,
-                        index: index as u32,
+                        index: slot,
                     },
                     function.name.span,
                     // A type or `const T: type` parameter is not among its type's.
@@ -281,7 +279,8 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
                 ))
             }
             _ => None,
-        });
+        }
+    });
     let no_entry_point = |span: Span| {
         Diagnostic::new(
             diagnostics::INVALID_ENTRY_POINT,
@@ -318,12 +317,14 @@ fn compile_module(
     thir: &mut thir::Body,
     use_output: &mut dyn FnMut(CheckedFunction),
 ) {
-    let tree = &checker.modules[module.index()].ast;
-    for (index, declaration) in tree.declarations().enumerate() {
+    let loaded = &checker.modules[module.index()];
+    let tree = &loaded.ast;
+    for (slot, entry) in loaded.declarations.in_order() {
         let definition = DefId {
             module,
-            index: index as u32,
+            index: slot,
         };
+        let declaration = entry.declaration;
         match tree.decls[declaration] {
             // A call makes a copy, built below. Its own body is checked with
             // each type parameter standing for itself (`Type::Parameter`),

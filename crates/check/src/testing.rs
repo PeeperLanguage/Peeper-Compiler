@@ -30,13 +30,14 @@ pub(crate) fn module(
     let (ast, parse) = parser::parse(&file);
     assert!(parse.is_empty(), "{parse:?}");
     let entries = project::entries::module_entries(&ast);
-    let (names, name_errors) = project::names::module_names(&ast, &entries);
+    let declarations = model::entries::Declarations::new(entries, &file, None);
+    let (names, name_errors) = project::names::module_names(&ast, &declarations);
     assert!(name_errors.is_empty(), "{name_errors:?}");
     model::program::Module {
         path: path.to_string(),
         names: Arc::new(names),
         stamp: None,
-        entries: entries.into(),
+        declarations: Arc::new(declarations),
         ast: Arc::new(ast),
         imports,
     }
@@ -106,12 +107,17 @@ pub(crate) fn with_functions<T>(
     let modules = [module("app:main", text, Vec::new())];
     let tree = &modules[0].ast;
     let file = tree.file.clone();
-    let functions: Vec<(DefId, Span)> = (tree.declarations().enumerate())
-        .filter_map(|(index, declaration)| match tree.decls[declaration] {
+    let functions: Vec<(DefId, Span)> = (modules[0].declarations.in_order())
+        .filter_map(|(slot, entry)| match tree.decls[entry.declaration] {
             ast::Decl::Function(function) => {
                 let module = ModuleId::from_index(0);
-                let index = index as u32;
-                Some((DefId { module, index }, function.name.span))
+                Some((
+                    DefId {
+                        module,
+                        index: slot,
+                    },
+                    function.name.span,
+                ))
             }
             _ => None,
         })

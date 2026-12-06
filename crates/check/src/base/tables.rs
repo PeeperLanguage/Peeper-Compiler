@@ -264,11 +264,11 @@ impl Checker<'_> {
     /// placeholder `Type::Named`.
     pub fn declare_types(&mut self, module: ModuleId) {
         let modules = self.modules;
-        for (index, entry) in modules[module.index()].entries.iter().enumerate() {
+        for (slot, entry) in modules[module.index()].declarations.in_order() {
             if entry.is_type() || matches!(entry.kind, entries::EntryKind::Alias) {
                 let definition = DefId {
                     module,
-                    index: index as u32,
+                    index: slot,
                 };
                 self.declared_type(definition, entry.name.span);
             }

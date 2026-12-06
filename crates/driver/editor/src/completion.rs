@@ -45,7 +45,11 @@ impl<'p> Found<'p> {
         let tree = &self.module().ast;
         let file = &tree.file;
         let offset = self.offset;
-        let declaration = tree.declaration(definition.index);
+        let declaration = self
+            .module()
+            .declarations
+            .entry(definition.index)
+            .declaration;
         let declared = tree.decls.span(declaration);
         let (word, before, tokens) = completion_word(file, declared, offset)?;
         let implicit = if include_arguments {
@@ -155,7 +159,7 @@ impl<'p> Found<'p> {
             None => (NameKind::Field, None),
             Some(editor_facts::FactKind::Member { owner, place }) => {
                 let tree = &modules[owner.module.index()].ast;
-                match crate::member(tree, owner, place) {
+                match crate::member(modules, owner, place) {
                     Some(Member::Field(field)) => {
                         let declared = tree.children.fields.span(field);
                         (NameKind::Field, Some(crate::one_line(&tree.file, declared)))
@@ -179,7 +183,7 @@ impl<'p> Found<'p> {
                         NameKind::Function
                     };
                     let tree = &modules[function.module.index()].ast;
-                    let declaration = tree.declaration(function.index);
+                    let declaration = model::program::entry(modules, function).declaration;
                     snippet = self.call_snippet(name, tree, declaration, site, Some(function));
                     (
                         kind,
@@ -326,8 +330,10 @@ impl<'p> Found<'p> {
 
     /// The head of the declaration `definition` on one line (`crate::head`).
     fn declared_head(&self, definition: DefId) -> String {
-        let tree = &self.program.modules[definition.module.index()].ast;
-        let head = crate::head(tree, tree.declaration(definition.index));
+        let modules = &self.program.modules;
+        let tree = &modules[definition.module.index()].ast;
+        let declaration = model::program::entry(modules, definition).declaration;
+        let head = crate::head(tree, declaration);
         crate::one_line(&tree.file, head)
     }
 }

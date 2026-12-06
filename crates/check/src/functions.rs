@@ -544,16 +544,15 @@ mod tests {
     fn declared_types(text: &str) -> (Vec<String>, Vec<testing::Reported>) {
         let (found, types, reported) = testing::with_checker(text, |checker, main| {
             let tree = &checker.modules[main.index()].ast;
-            let found: Vec<semantic_types::TypeId> = tree
-                .declarations()
-                .enumerate()
-                .map(|(index, declaration)| {
+            let declarations = &checker.modules[main.index()].declarations;
+            let found: Vec<semantic_types::TypeId> = (declarations.in_order())
+                .map(|(slot, entry)| {
                     let definition = DefId {
                         module: main,
-                        index: index as u32,
+                        index: slot,
                     };
                     // As a compile asks, so a use does not report it again.
-                    let written = tree.decls[declaration];
+                    let written = tree.decls[entry.declaration];
                     let name_span = written.name().span;
                     match written {
                         ast::Decl::Function(_) => checker.function_type(definition, name_span),

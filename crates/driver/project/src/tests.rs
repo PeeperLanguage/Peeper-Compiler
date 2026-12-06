@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use model::program::Import;
 use model::program::Module;
+use source::SourceFile;
 
 use super::*;
 use crate::packages::resolve;
@@ -719,7 +720,7 @@ fn keeps_the_trees_of_unchanged_files() {
     let second = load(&project, &open, Load::Reuse(&first));
     let kept = |path| {
         let (old, new) = (module_named(&first, path), module_named(&second, path));
-        let same_entries = Arc::ptr_eq(&old.entries, &new.entries);
+        let same_entries = Arc::ptr_eq(&old.declarations, &new.declarations);
         assert_eq!(Arc::ptr_eq(&old.ast, &new.ast), same_entries, "{path}");
         same_entries
     };
@@ -889,4 +890,37 @@ fn path_of_a_file() {
         resolve(&project.packages, "myapp:a.b.peep"),
         Ok(("myapp:a.b".to_string(), project.root.join("src/a.b.peep")))
     );
+}
+
+/// A declaration's key, its declared path and which of the declarations
+/// with that path it is, keeps one slot while loads follow each other: a
+/// declaration moved keeps its slot, a new one takes a new slot, and one
+/// removed and written again takes its own back, so the same text always
+/// gives the same slots.
+#[test]
+fn a_key_keeps_its_slot_while_loads_follow_each_other() {
+    let load = |text: &str, previous: Option<(&model::entries::Declarations, &SourceFile)>| {
+        let file = Arc::new(SourceFile::new("main.peep", text));
+        let (tree, _) = parser::parse(&file);
+        let entries = crate::entries::module_entries(&tree);
+        (
+            model::entries::Declarations::new(entries, &file, previous),
+            file,
+        )
+    };
+    let slots = |(declarations, file): &(model::entries::Declarations, Arc<SourceFile>)| {
+        let in_order = declarations.in_order();
+        in_order
+            .map(|(slot, entry)| (entry.declared_path(file), slot))
+            .collect::<Vec<_>>()
+    };
+    let first = load("fn Ten() {}\nfn Two() {}\nfn Two() {}\n", None);
+    let second = load("fn Ten() {}\n", Some((&first.0, &first.1)));
+    let third = load(
+        "fn Zero() {}\nfn Two() {}\nfn Two() {}\nfn Ten() {}\n",
+        Some((&second.0, &second.1)),
+    );
+    let expected = [("Zero", 3), ("Two", 1), ("Two", 2), ("Ten", 0)];
+    let expected = expected.map(|(path, slot)| (path.to_string(), slot));
+    assert_eq!(slots(&third), expected);
 }

@@ -156,7 +156,7 @@ impl<'p> Checker<'p> {
         // it the one it kept (`reuse`).
         let module_checks = (0..modules.len())
             .map(|index| {
-                let declarations = modules[index].entries.len();
+                let declarations = modules[index].declarations.slots();
                 ModuleChecks {
                     file: modules[index].ast.file.clone(),
                     resolution: None,

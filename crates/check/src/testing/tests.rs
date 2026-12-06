@@ -219,7 +219,7 @@ import \"app:utils\";";
         arguments: ConstArguments::NONE,
     };
     let tree = &modules[1].ast;
-    let name = tree.decls[tree.declaration(2)].name().span;
+    let name = tree.decls[tree.declarations().nth(2).unwrap()].name().span;
     let signature = checker.function_type(function.definition, name);
     assert!(checker.check_body(function, signature, name, &mut thir::Body::default(), false));
     let reported: Vec<&str> = (checker.module_checks.iter())

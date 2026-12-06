@@ -12,7 +12,7 @@ use source::Span;
 use tree::ast;
 use tree::ast::Tree;
 
-/// The entry of each top-level declaration of `tree`, by its place.
+/// The entry of each top-level declaration of `tree`, in source order.
 pub fn module_entries(tree: &Tree) -> Vec<entries::Entry> {
     let entry = |declaration| {
         let declared = tree.decls[declaration];
@@ -35,7 +35,7 @@ pub fn module_entries(tree: &Tree) -> Vec<entries::Entry> {
         };
         entries::Entry {
             name: declared.name(),
-            declaration: tree.decls.span(declaration),
+            declaration,
             copy_parameters,
             kind,
         }

@@ -200,7 +200,7 @@ impl Checker<'_> {
     /// it had an error. Its value is checked as a body's `const` is, with no
     /// variables in scope.
     pub(crate) fn check_constant(&mut self, definition: DefId) -> Option<Constant> {
-        let declaration = self.module().ast.declaration(definition.index);
+        let declaration = model::program::entry(self.modules, definition).declaration;
         let mut body = Body::default();
         let checked = builder::ThirBuilder::new(self, &mut body, TypeId::VOID)
             .check_const_statement(declaration);

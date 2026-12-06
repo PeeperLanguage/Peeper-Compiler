@@ -309,9 +309,10 @@ pub fn load(
     };
     let entry_path =
         (project.entry.as_ref()).map(|entry| import_path_of(&project.packages, entry).0);
-    // A file that gave a diagnostic is parsed again, which gives it again; an
-    // unreadable file's has no place, but its tree is not complete.
-    let unchanged: HashMap<&str, &model::program::Module> =
+    // Each module of the load before, by file, and whether its tree may be
+    // taken. A file that gave a diagnostic is parsed again, which gives it
+    // again; an unreadable file's has no place, but its tree is not complete.
+    let previous_modules: HashMap<&str, (&model::program::Module, bool)> =
         previous.map_or_else(HashMap::new, |previous| {
             let labels = previous
                 .diagnostics
@@ -319,13 +320,16 @@ pub fn load(
                 .flat_map(|diagnostic| &diagnostic.labels);
             let reported: HashSet<&str> = labels.map(|label| label.file.path.as_str()).collect();
             (previous.modules.iter())
-                .filter(|module| {
-                    module.ast.complete && !reported.contains(module.ast.file.path.as_str())
+                .map(|module| {
+                    let path = module.ast.file.path.as_str();
+                    (
+                        path,
+                        (module, module.ast.complete && !reported.contains(path)),
+                    )
                 })
-                .map(|module| (module.ast.file.path.as_str(), module))
                 .collect()
         });
-    let unchanged = &unchanged;
+    let previous_modules = &previous_modules;
     let mut modules = HashMap::new();
     let (send_job, jobs) = mpsc::channel::<Job>();
     let jobs = Mutex::new(jobs);
@@ -367,7 +371,13 @@ pub fn load(
         for file in starts {
             let (path, in_package) = import_path_of(&project.packages, &file);
             if seen.insert(path.clone()) {
-                found.push(Job::new(path, file, !in_package, open_files, unchanged));
+                found.push(Job::new(
+                    path,
+                    file,
+                    !in_package,
+                    open_files,
+                    previous_modules,
+                ));
             }
         }
         // A module of the project that an editor has open is checked even
@@ -375,7 +385,13 @@ pub fn load(
         for file in open_files.keys().filter(|file| is_source_file(file)) {
             let (path, in_package) = import_path_of(&project.packages, file);
             if in_package && seen.insert(path.clone()) {
-                found.push(Job::new(path, file.clone(), false, open_files, unchanged));
+                found.push(Job::new(
+                    path,
+                    file.clone(),
+                    false,
+                    open_files,
+                    previous_modules,
+                ));
             }
         }
         // The jobs done on this thread: with no workers, every one; else a
@@ -416,7 +432,13 @@ pub fn load(
                 if seen.insert(path.clone()) {
                     let file =
                         file_of(&project.packages, path).expect("an import's package is known");
-                    found.push(Job::new(path.clone(), file, false, open_files, unchanged));
+                    found.push(Job::new(
+                        path.clone(),
+                        file,
+                        false,
+                        open_files,
+                        previous_modules,
+                    ));
                 }
             }
             modules.insert(loaded.path.clone(), loaded);
