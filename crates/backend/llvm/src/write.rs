@@ -9,11 +9,10 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::mpsc;
 
-use model::DeclarationCopy;
-use model::ModuleId;
-use model::machine::Machine;
-use model::mir;
-use model::mir::DebugTypes;
+use ids::DeclarationCopy;
+use ids::ModuleId;
+use machine::Machine;
+use mir::DebugTypes;
 use rustc_hash::FxHashMap;
 use source::SourceFile;
 use source::Span;

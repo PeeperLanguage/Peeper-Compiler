@@ -1,5 +1,5 @@
 //! Constant values, as the MIR and a compile-time run hold them; a
-//! constant with its type is `semantic_types::Constant`.
+//! constant with its type is `model`'s `semantic_types::Constant`.
 
 use std::sync::Arc;
 

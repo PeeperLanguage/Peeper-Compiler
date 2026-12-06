@@ -11,10 +11,6 @@ use diagnostics::Diagnostic;
 use source::SourceFile;
 use source::Span;
 
-use crate::DeclarationCopy;
-use crate::DefId;
-use crate::ModuleId;
-use crate::constant::Value;
 use crate::entries::Declarations;
 use crate::entries::Entry;
 use crate::entries::Names;
@@ -25,6 +21,10 @@ use crate::semantic_types::Constant;
 use crate::semantic_types::Naming;
 use crate::semantic_types::TypeId;
 use crate::semantic_types::Types;
+use ids::DeclarationCopy;
+use ids::DefId;
+use ids::ModuleId;
+use mir::constant;
 use tree::ast;
 use tree::ast::Ident;
 use tree::ast::Tree;
@@ -182,7 +182,7 @@ pub fn copy_symbol(modules: &[Module], types: &Types, copy: DeclarationCopy) -> 
     }
     let text = |argument: &ConstArgument| match argument {
         ConstArgument::Value(CheckedConstant::Known(Constant {
-            value: Value::Float(bits),
+            value: constant::Value::Float(bits),
             ..
         })) => format!("{bits:#x}"),
         _ => types.argument_text(argument, qualified),

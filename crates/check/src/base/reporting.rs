@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use diagnostics::Code;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
-use model::DefId;
+use ids::DefId;
 use model::semantic_types::Naming;
 use model::semantic_types::TypeId;
 use source::Span;

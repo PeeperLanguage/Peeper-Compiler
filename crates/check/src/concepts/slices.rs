@@ -6,7 +6,7 @@
 
 use crate::base::builder;
 use arena::Id;
-use model::constant::Value;
+use mir::constant;
 use model::semantic_types;
 use model::thir;
 use tree::ast;
@@ -81,7 +81,9 @@ pub(crate) fn check_slice_ends(
             continue;
         };
         let integer = builder.integer_index(end)?;
-        let thir::ExprKind::Constant(Value::Integer(value)) = &builder.body.exprs[end].kind else {
+        let thir::ExprKind::Constant(constant::Value::Integer(value)) =
+            &builder.body.exprs[end].kind
+        else {
             *before = None;
             continue;
         };

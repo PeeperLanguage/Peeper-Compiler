@@ -7,8 +7,7 @@ use std::sync::Arc;
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use model::DeclarationCopy;
-use model::mir;
+use ids::DeclarationCopy;
 use source::SourceFile;
 use source::Span;
 

@@ -22,7 +22,7 @@ use diagnostics::Severity;
 use diagnostics::printer;
 use eval::interpreter::program::Stream;
 use eval::interpreter::program::Written;
-use model::machine::Machine;
+use machine::Machine;
 use project::manifest;
 use serde_json::Value;
 use serde_json::json;

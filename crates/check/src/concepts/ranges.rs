@@ -6,7 +6,7 @@
 use crate::base::builder;
 use arena::Id;
 use bigint::Limbs;
-use model::constant;
+use mir::constant;
 use model::semantic_types;
 use model::thir;
 use source::Span;

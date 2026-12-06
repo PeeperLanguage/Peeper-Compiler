@@ -7,13 +7,12 @@ use std::sync::Arc;
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use model::mir;
-use model::mir::AccessKind;
-use model::mir::InstructionKind;
-use model::mir::PlaceRef;
-use model::mir::Root;
-use model::mir::Slot;
-use model::mir::Step;
+use mir::AccessKind;
+use mir::InstructionKind;
+use mir::PlaceRef;
+use mir::Root;
+use mir::Slot;
+use mir::Step;
 use source::SourceFile;
 use source::Span;
 

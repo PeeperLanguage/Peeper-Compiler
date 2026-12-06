@@ -12,7 +12,7 @@ use diagnostics::fix;
 use diagnostics::printer;
 use eval::interpreter::program::Stream;
 use llvm::BuildMode;
-use model::machine::Machine;
+use machine::Machine;
 
 use crate::dump::Dump;
 use crate::dump::Dumps;
@@ -320,7 +320,7 @@ mod tests {
     use super::Command;
     use super::Goal;
     use llvm::BuildMode;
-    use model::machine::Machine;
+    use machine::Machine;
     use project::path_text;
 
     fn temp_dir(test: &str) -> PathBuf {

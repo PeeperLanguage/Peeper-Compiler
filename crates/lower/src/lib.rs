@@ -1,5 +1,5 @@
 //! Lowering checked THIR into the MIR of core concepts
-//! (`model::mir`, docs/feature-free-mir.md): the only phase after
+//! (the `mir` crate, docs/feature-free-mir.md): the only phase after
 //! checking that reads the checker's types. Every language feature is
 //! written here as bytes, offsets, loads, stores and calls; nothing after
 //! it names one.
@@ -17,7 +17,6 @@ use arena::Arena;
 use arena::Id;
 use arena::Lists;
 use model::layout;
-use model::mir;
 use model::program;
 use model::semantic_types;
 use model::thir;
@@ -371,7 +370,7 @@ impl<'t> Lowering<'t> {
     #[inline(always)]
     fn emit(&mut self, kind: mir::InstructionKind, span: Span) -> mir::Operand {
         let instruction = self.mir.instructions.push(
-            model::mir::Instruction {
+            mir::Instruction {
                 kind,
                 debug_scope: self.debug_scope,
             },

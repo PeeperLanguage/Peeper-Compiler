@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use arena::Arena;
 use arena::Id;
-use model::DefId;
+use ids::DefId;
 use model::editor_facts;
 use model::entries;
 use model::semantic_types;

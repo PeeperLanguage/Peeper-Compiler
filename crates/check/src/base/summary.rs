@@ -12,8 +12,8 @@ use std::hash::Hash;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use model::DefId;
-use model::ModuleId;
+use ids::DefId;
+use ids::ModuleId;
 use model::entries;
 use model::program::Module;
 use model::semantic_types::Type;

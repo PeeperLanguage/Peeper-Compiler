@@ -8,7 +8,7 @@ pub(crate) mod calls;
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use model::DefId;
+use ids::DefId;
 use model::editor_facts;
 use model::entries::Runs;
 use model::semantic_types;
@@ -540,7 +540,7 @@ impl Checker<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use model::DefId;
+    use ids::DefId;
     use model::semantic_types;
     use tree::ast;
 

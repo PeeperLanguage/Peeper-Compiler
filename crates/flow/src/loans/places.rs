@@ -4,11 +4,11 @@
 use std::ops::Range;
 
 use arena::Id;
-use model::mir::Operand;
-use model::mir::PlaceRef;
-use model::mir::Root;
-use model::mir::Slot;
-use model::mir::Step;
+use mir::Operand;
+use mir::PlaceRef;
+use mir::Root;
+use mir::Slot;
+use mir::Step;
 
 use crate::loans::holders::Holders;
 

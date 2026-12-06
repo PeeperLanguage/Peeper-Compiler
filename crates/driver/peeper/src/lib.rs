@@ -2,10 +2,9 @@
 //! loading and linking. It is here, not in the command, so the compile
 //! benchmark times the work a build does.
 
+use ids::DeclarationCopy;
 use llvm::BuildMode;
-use model::DeclarationCopy;
-use model::machine::Machine;
-use model::mir;
+use machine::Machine;
 use model::program::Program;
 use model::semantic_types::Types;
 use model::thir;

@@ -2,10 +2,10 @@
 //! expression's type (`editor_facts::Fact`), recorded while an editor's checker
 //! (`Checker::new`) checks.
 
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
-use model::ModuleId;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
+use ids::ModuleId;
 use model::editor_facts::Fact;
 use model::editor_facts::FactKind;
 use model::program::ImportId;

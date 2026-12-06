@@ -1,7 +1,7 @@
 //! Interfaces: the type an interface declaration makes, and the
 //! implementations of it that interface references carry.
 
-use crate::DeclarationCopy;
+use ids::DeclarationCopy;
 
 use super::ImplementationId;
 use super::Type;

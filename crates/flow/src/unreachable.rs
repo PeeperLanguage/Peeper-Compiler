@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use model::mir;
 use source::SourceFile;
 use source::Span;
 

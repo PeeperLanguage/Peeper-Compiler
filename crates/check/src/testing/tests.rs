@@ -2,11 +2,10 @@
 //! one importing the other, written in Peeper and run through the checker's
 //! public calls.
 
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
-use model::ModuleId;
-use model::machine;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
+use ids::ModuleId;
 use model::program;
 use model::semantic_types;
 use model::thir;

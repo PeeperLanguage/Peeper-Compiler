@@ -27,7 +27,7 @@ use lsp_types::OneOf;
 use lsp_types::ServerCapabilities;
 use lsp_types::TextDocumentSyncCapability;
 use lsp_types::TextDocumentSyncKind;
-use model::machine::Machine;
+use machine::Machine;
 
 use crate::server::Server;
 

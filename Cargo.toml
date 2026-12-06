@@ -4,6 +4,7 @@ members = [
     "crates/syntax/*",
     "crates/check",
     "crates/model",
+    "crates/mir",
     "crates/lower",
     "crates/flow",
     "crates/eval",
@@ -32,6 +33,9 @@ literal = { path = "crates/base/literal" }
 tree = { path = "crates/syntax/tree" }
 test_programs = { path = "crates/driver/test_programs" }
 model = { path = "crates/model" }
+ids = { path = "crates/base/ids" }
+machine = { path = "crates/base/machine" }
+mir = { path = "crates/mir" }
 eval = { path = "crates/eval" }
 check = { path = "crates/check" }
 lower = { path = "crates/lower" }

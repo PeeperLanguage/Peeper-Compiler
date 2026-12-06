@@ -21,11 +21,11 @@ use arena::Id;
 use base::scope;
 use diagnostics::Diagnostic;
 use eval::interpreter;
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
-use model::ModuleId;
-use model::constant;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
+use ids::ModuleId;
+use mir::constant;
 use model::thir;
 
 use model::editor_facts::Fact;

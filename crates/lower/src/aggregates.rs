@@ -5,7 +5,6 @@ use arena::Id;
 use arena::List;
 use bigint::Limbs;
 use model::layout;
-use model::mir;
 use model::semantic_types;
 use model::thir;
 use runtime_abi::messages;

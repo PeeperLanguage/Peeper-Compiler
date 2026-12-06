@@ -3,7 +3,7 @@
 
 use arena::Id;
 use bigint::Limbs;
-use model::constant::Value;
+use mir::constant;
 use model::editor_facts::FactKind;
 use model::semantic_types::Conversion;
 use model::semantic_types::Float;
@@ -54,7 +54,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let magnitude = literal.integer_value();
                 integer.fits(&magnitude, negative).then(|| {
                     let value = Limbs::new(integer.bits, &magnitude);
-                    Value::Integer(if negative {
+                    constant::Value::Integer(if negative {
                         bigint::negate(integer.bits, &value)
                     } else {
                         value
@@ -66,7 +66,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     Float::F32 => literal.float_value::<f32>().map(f64::from),
                     Float::F64 => literal.float_value::<f64>(),
                 };
-                value.map(|value| Value::Float(if negative { -value } else { value }.to_bits()))
+                value.map(|value| {
+                    constant::Value::Float(if negative { -value } else { value }.to_bits())
+                })
             }
             _ => unreachable!("a number literal's type is a number type"),
         };
@@ -178,8 +180,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let skips_right = self.in_constant
             && matches!(
                 (op, &left.kind),
-                (BinaryOp::LogicalAnd, ExprKind::Constant(Value::Bool(false)))
-                    | (BinaryOp::LogicalOr, ExprKind::Constant(Value::Bool(true)))
+                (
+                    BinaryOp::LogicalAnd,
+                    ExprKind::Constant(constant::Value::Bool(false))
+                ) | (
+                    BinaryOp::LogicalOr,
+                    ExprKind::Constant(constant::Value::Bool(true))
+                )
             );
         let in_constant = self.in_constant;
         self.in_constant = in_constant && !skips_right;
@@ -195,7 +202,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // An offset of `none` is an address, which cannot be folded.
         if let (ExprKind::Constant(left_value), ExprKind::Constant(right_value)) =
             (&left.kind, &right.kind)
-            && !matches!((op, left_value), (BinaryOp::Add, Value::Null))
+            && !matches!((op, left_value), (BinaryOp::Add, constant::Value::Null))
         {
             let folded = crate::fold::operators::binary(
                 op,

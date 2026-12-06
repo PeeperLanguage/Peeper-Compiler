@@ -1,7 +1,7 @@
 //! Names at an editor cursor, using the same scope rules as checking.
 
-use model::DefId;
-use model::ModuleId;
+use ids::DefId;
+use ids::ModuleId;
 use model::editor_facts;
 use model::entries;
 use model::semantic_types::TypeId;

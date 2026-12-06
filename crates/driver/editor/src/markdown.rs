@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use arena::Id;
-use model::DeclarationCopy;
+use ids::DeclarationCopy;
 use model::semantic_types;
 use source::SourceFile;
 use source::Span;

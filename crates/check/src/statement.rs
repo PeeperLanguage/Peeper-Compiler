@@ -9,9 +9,9 @@ use std::num::NonZeroU32;
 use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::constant::Value;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use mir::constant;
 use model::editor_facts::FactKind;
 use model::semantic_types::CheckedConstant;
 use model::semantic_types::ConstArgument;
@@ -126,7 +126,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// Links signature facts to the parameters that actually bound in the
     /// body, in source order, and records accepted `const` value parameters
     /// that had no signature fact. Rejected parameters remain signature facts.
-    fn record_body_parameters(&mut self, definition: model::DefId) {
+    fn record_body_parameters(&mut self, definition: ids::DefId) {
         let Some(by_declaration) = &mut self.checker.tables.facts else {
             return;
         };
@@ -500,7 +500,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 } => {
                     let condition = self.add_required(condition, TypeId::BOOL);
                     // A copy holds only the branch its constants choose.
-                    let chosen = if let ExprKind::Constant(Value::Bool(taken)) =
+                    let chosen = if let ExprKind::Constant(constant::Value::Bool(taken)) =
                         self.body.exprs[condition].kind
                         && self.checker.in_copy()
                     {

@@ -3,10 +3,9 @@
 
 use arena::Id;
 use bigint::Limbs;
+use mir::constant;
 use model::arithmetic;
-use model::constant;
 use model::layout;
-use model::mir;
 use model::semantic_types;
 use model::thir;
 use runtime_abi::messages;
@@ -816,7 +815,7 @@ impl Lowering<'_> {
                 };
                 let zero = mir::Operand::integer(class, sign);
                 let kind = mir::InstructionKind::Float {
-                    operation: model::mir::FloatOp::Subtract,
+                    operation: mir::FloatOp::Subtract,
                     class,
                     left: zero,
                     right: operand,
@@ -1255,7 +1254,7 @@ impl Lowering<'_> {
             operators::BinaryOp::LogicalAnd => (right_block, join),
             _ => (join, right_block),
         };
-        self.finish(model::mir::Terminator::Branch {
+        self.finish(mir::Terminator::Branch {
             condition: left,
             span: left_span,
             then,
@@ -1265,7 +1264,7 @@ impl Lowering<'_> {
         let right = self.lower_expr(right)?.register();
         self.store(mir::Class::I8, mir::Place::whole(result), right, span);
         self.close_scopes(temporaries, right_span);
-        self.finish(model::mir::Terminator::Jump(join));
+        self.finish(mir::Terminator::Jump(join));
         self.block = join;
         Some(Value::Register(self.load(
             mir::Class::I8,

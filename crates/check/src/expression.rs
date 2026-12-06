@@ -11,7 +11,7 @@ use arena::Id;
 use diagnostics::Code;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
-use model::constant::Value;
+use mir::constant;
 use model::semantic_types::CheckedConstant;
 use model::semantic_types::Constant;
 use model::semantic_types::Conversion;
@@ -350,7 +350,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ast::Expr::None => self.check_none(span, expected),
                 ast::Expr::Bool(value) => Expr {
                     ty: TypeId::BOOL,
-                    kind: ExprKind::Constant(Value::Bool(value)),
+                    kind: ExprKind::Constant(constant::Value::Bool(value)),
                 },
                 ast::Expr::String(kind) => {
                     let ty = match kind {

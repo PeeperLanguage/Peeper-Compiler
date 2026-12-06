@@ -6,7 +6,7 @@
 use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
-use model::constant;
+use mir::constant;
 use model::semantic_types;
 use model::thir;
 use tree::ast;

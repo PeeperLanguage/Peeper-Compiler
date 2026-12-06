@@ -1,6 +1,6 @@
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
 use model::semantic_types::Naming;
 use model::thir::Body;
 use source::SourceFile;

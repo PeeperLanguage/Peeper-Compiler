@@ -15,7 +15,7 @@ use std::process::Command;
 use std::process::Output;
 
 use llvm::link::TOOLCHAIN_FOLDER;
-use model::machine::Machine;
+use machine::Machine;
 use project::canonical_path;
 use project::path_text;
 use test_programs::Mode;

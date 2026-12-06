@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
-use model::constant::Value;
+use mir::constant;
 use model::editor_facts::FactKind;
 use model::semantic_types::CheckedConstant;
 use model::semantic_types::Conversion;
@@ -71,7 +71,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let bytes = literal::value(self.checker.module().ast.file.slice(span));
         Expr {
             ty,
-            kind: ExprKind::Constant(Value::Bytes(bytes.into())),
+            kind: ExprKind::Constant(constant::Value::Bytes(bytes.into())),
         }
     }
 
@@ -81,7 +81,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         match expected.map(|ty| (ty, &self.checker.tables.types[ty])) {
             Some((ty, Type::RawPointer { .. })) => Expr {
                 ty,
-                kind: ExprKind::Constant(Value::Null),
+                kind: ExprKind::Constant(constant::Value::Null),
             },
             Some((_, Type::Invalid)) => Expr::INVALID,
             Some((ty, _)) => {
@@ -451,7 +451,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let uncounted = "a range needs constant ends and step";
         let exprs = &self.body.exprs;
         let constant = |id: Id<Expr>| match &exprs[id].kind {
-            ExprKind::Constant(Value::Integer(limbs)) => Some(limbs),
+            ExprKind::Constant(constant::Value::Integer(limbs)) => Some(limbs),
             _ => None,
         };
         let Type::Range {
@@ -486,15 +486,22 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 };
                 self.body.exprs[spread].kind = ExprKind::Constant(value.value);
             }
-            let ExprKind::Constant(Value::Aggregate(fields)) = &self.body.exprs[spread].kind else {
+            let ExprKind::Constant(constant::Value::Aggregate(fields)) =
+                &self.body.exprs[spread].kind
+            else {
                 unreachable!("a constant range holds its walk")
             };
             use model::semantic_types::ranges::field;
-            let (Value::Integer(distance), Value::Integer(step), Value::Bool(inclusive)) = (
+            let (
+                constant::Value::Integer(distance),
+                constant::Value::Integer(step),
+                constant::Value::Bool(inclusive),
+            ) = (
                 &fields[field::LEFT],
                 &fields[field::STEP],
                 &fields[field::INCLUSIVE],
-            ) else {
+            )
+            else {
                 unreachable!("the shape of a checked range matches its walk")
             };
             integer.count_over(distance, step, *inclusive)?

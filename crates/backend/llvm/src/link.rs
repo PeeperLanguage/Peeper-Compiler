@@ -13,8 +13,8 @@ use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use model::machine::Machine;
-use model::machine::Os;
+use machine::Machine;
+use machine::Os;
 
 use crate::BuildMode;
 use crate::Module;

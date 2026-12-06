@@ -5,9 +5,9 @@
 use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
 use model::editor_facts::FactKind;
 use model::entries::BUILTIN_ATTRIBUTE;
 use model::entries::EXTERN_ATTRIBUTE;

@@ -10,14 +10,12 @@ use std::ops::Index;
 
 use rustc_hash::FxHashMap;
 
-use crate::ConstArguments;
-use crate::DeclarationCopy;
-use crate::DefId;
-use crate::constant::Value;
-use crate::constant::integer_text;
 use crate::layout;
-use crate::machine::Machine;
-use crate::mir;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
+use machine::Machine;
+use mir::constant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TypeId(u32);
@@ -395,9 +393,7 @@ impl Types {
         if let Some(&id) = self.argument_ids.get(list) {
             return id;
         }
-        let id = ConstArguments(
-            u32::try_from(self.argument_lists.len()).expect("fewer than 2^32 lists"),
-        );
+        let id = ConstArguments::from_index(self.argument_lists.len());
         self.argument_lists.push(list.into());
         self.argument_ids.insert(list.into(), id);
         id
@@ -405,7 +401,7 @@ impl Types {
 
     /// What the list `arguments` holds.
     pub fn arguments(&self, arguments: ConstArguments) -> &[ConstArgument] {
-        &self.argument_lists[arguments.0 as usize]
+        &self.argument_lists[arguments.index()]
     }
 
     /// `name<T, 3>`: the function `name` of the copy made for `arguments`,
@@ -1148,7 +1144,7 @@ mod tests;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Constant {
     pub ty: TypeId,
-    pub value: Value,
+    pub value: constant::Value,
 }
 
 /// A constant as a check knows it: a `const` of a body, a `const`
@@ -1170,20 +1166,20 @@ pub enum CheckedConstant {
 /// its own precision when it holds an `f32` exactly (a value that does not
 /// shows in full); a `&str` as a `"..."` literal, a `&cstr` as `c"..."`; `none` for the null
 /// address.
-pub fn value_text<'v>(value: &'v Value, ty: &'v Type) -> impl Display + 'v {
+pub fn value_text<'v>(value: &'v constant::Value, ty: &'v Type) -> impl Display + 'v {
     fmt::from_fn(move |out| match (value, ty) {
-        (Value::Bool(value), _) => write!(out, "{value}"),
-        (Value::Null, _) => out.write_str("none"),
-        (Value::Aggregate(parts), _) => write!(out, "<{} values>", parts.len()),
-        (Value::Bytes(bytes), Type::Str) => write!(out, "\"{}\"", bytes.escape_ascii()),
-        (Value::Bytes(bytes), _) => write!(out, "c\"{}\"", bytes.escape_ascii()),
-        (Value::Float(bits), Type::Float(Float::F32))
+        (constant::Value::Bool(value), _) => write!(out, "{value}"),
+        (constant::Value::Null, _) => out.write_str("none"),
+        (constant::Value::Aggregate(parts), _) => write!(out, "<{} values>", parts.len()),
+        (constant::Value::Bytes(bytes), Type::Str) => write!(out, "\"{}\"", bytes.escape_ascii()),
+        (constant::Value::Bytes(bytes), _) => write!(out, "c\"{}\"", bytes.escape_ascii()),
+        (constant::Value::Float(bits), Type::Float(Float::F32))
             if f64::from(f64::from_bits(*bits) as f32) == f64::from_bits(*bits) =>
         {
             write!(out, "{}", f64::from_bits(*bits) as f32)
         }
-        (Value::Float(bits), _) => write!(out, "{}", f64::from_bits(*bits)),
-        (Value::Integer(limbs), Type::Integer(integer)) => {
+        (constant::Value::Float(bits), _) => write!(out, "{}", f64::from_bits(*bits)),
+        (constant::Value::Integer(limbs), Type::Integer(integer)) => {
             let value = match integer.bits {
                 ..=128 => bigint::extend(integer.bits, integer.signed, limbs, 128),
                 _ => limbs.clone(),
@@ -1193,13 +1189,13 @@ pub fn value_text<'v>(value: &'v Value, ty: &'v Type) -> impl Display + 'v {
             };
             let low = *low as u128 | (*high as u128) << 64;
             if !rest.iter().all(|&limb| limb == 0) {
-                write!(out, "{}", integer_text(&value))
+                write!(out, "{}", constant::integer_text(&value))
             } else if integer.signed && integer.bits <= 128 {
                 write!(out, "{}", low as i128)
             } else {
                 write!(out, "{low}")
             }
         }
-        (Value::Integer(_), _) => unreachable!("an integer constant has an integer type"),
+        (constant::Value::Integer(_), _) => unreachable!("an integer constant has an integer type"),
     })
 }

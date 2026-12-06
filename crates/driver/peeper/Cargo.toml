@@ -7,6 +7,9 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+ids.workspace = true
+machine.workspace = true
+mir.workspace = true
 model.workspace = true
 diagnostics.workspace = true
 lexer.workspace = true

@@ -6,7 +6,7 @@
 
 Status: **done 2026-11-11.** Agreed 2026-11-10 (section 9) and built in
 order B; the old MIR, its lowering and `flow::cleanup` are deleted, and the
-MIR of core concepts is `model::mir`.
+MIR of core concepts is the `mir` crate.
 
 ## 1. The rule this page serves
 

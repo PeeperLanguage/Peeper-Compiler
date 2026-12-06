@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
 use diagnostics::suggest::nearest_name;
-use model::ModuleId;
+use ids::ModuleId;
 use model::entries;
 use model::program::FileStamp;
 use model::program::Import;

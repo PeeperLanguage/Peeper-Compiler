@@ -6,7 +6,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
-use model::machine::Machine;
+use machine::Machine;
 
 use crate::link::call_tool;
 use crate::link::file_error;

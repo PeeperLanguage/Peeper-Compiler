@@ -2,8 +2,7 @@
 //! argument of.
 
 use arena::Id;
-use model::mir;
-use model::mir::InstructionKind;
+use mir::InstructionKind;
 
 use crate::loans::Holder;
 use crate::loans::holders::Holders;

@@ -12,9 +12,9 @@ use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
-use model::ConstArguments;
-use model::DefId;
-use model::ModuleId;
+use ids::ConstArguments;
+use ids::DefId;
+use ids::ModuleId;
 use model::editor_facts;
 use model::program::ImportId;
 use model::program::ImportKind;
@@ -452,8 +452,8 @@ pub(crate) fn nearest<'d, 'f: 'd>(
 
 #[cfg(test)]
 mod tests {
-    use model::DefId;
-    use model::ModuleId;
+    use ids::DefId;
+    use ids::ModuleId;
     use model::program::Import;
     use model::program::ImportId;
     use model::program::ImportKind;

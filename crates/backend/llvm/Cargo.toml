@@ -8,7 +8,9 @@ publish.workspace = true
 
 [dependencies]
 arena.workspace = true
-model.workspace = true
+ids.workspace = true
+machine.workspace = true
+mir.workspace = true
 runtime_abi.workspace = true
 rustc-hash.workspace = true
 source.workspace = true
@@ -18,6 +20,7 @@ toml_edit.workspace = true
 
 [dev-dependencies]
 compile.workspace = true
+model.workspace = true
 project.workspace = true
 
 [lints]

@@ -50,7 +50,6 @@
 use std::marker::PhantomData;
 
 use arena::Id;
-use model::mir;
 
 pub mod loans;
 pub mod missing_return;

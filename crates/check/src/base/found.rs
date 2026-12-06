@@ -3,8 +3,8 @@
 //! first time anything asks, as its own module's work. Its results are in
 //! the compile's one type table, so any module reads them as they are.
 
-use model::DefId;
-use model::ModuleId;
+use ids::DefId;
+use ids::ModuleId;
 use model::editor_facts::FactKind;
 use model::entries;
 use model::semantic_types;

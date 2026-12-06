@@ -8,8 +8,7 @@ use super::reported;
 use super::run;
 use check::ModuleChecks;
 use diagnostics::Diagnostic;
-use model::ModuleId;
-use model::machine;
+use ids::ModuleId;
 use source::Span;
 use tree::ast;
 
@@ -2411,7 +2410,7 @@ fn a_function_another_module_runs_reports_once() {
 
 /// The MIR text and the MIR of `main` of the one module `text`, which must
 /// compile without errors.
-fn main_mir(text: &str) -> (String, std::sync::Arc<model::mir::Body>) {
+fn main_mir(text: &str) -> (String, std::sync::Arc<mir::Body>) {
     let program = load(&[("app:main", text)]);
     let mut main = None;
     let results = run(&program, x86_64(), Results::default(), &mut |checked| {
@@ -2423,7 +2422,7 @@ fn main_mir(text: &str) -> (String, std::sync::Arc<model::mir::Body>) {
     assert!(messages(&results).is_empty(), "{:?}", messages(&results));
     let mir = main.expect("`main` lowers");
     let file = &program.modules[program.entry.unwrap().index()].ast.file;
-    let name_of = |function: model::DeclarationCopy| {
+    let name_of = |function: ids::DeclarationCopy| {
         model::program::declared_path(&program.modules, function.definition)
     };
     (mir.text(file, name_of), mir)

@@ -4,7 +4,6 @@
 
 use tree::operators;
 
-use crate::mir;
 use crate::semantic_types;
 
 /// The MIR operation of a binary operator on two numbers.

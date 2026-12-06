@@ -42,9 +42,11 @@ scheduled per declaration, on demand (Zig, Rust), not module by module.
   arithmetic in `eval`; see "Constant evaluation" for where each one stops.
 - **decided** Scheduling is per declaration, on demand.
 - **decided** LLVM IR is written as text and compiled by clang.
-- **decided** One `model` crate owns the program's data: the syntax tree, the
-  THIR and MIR node types, the type model, definition ids, constant values
-  and operator kinds. What each operation gives on constant values is
+- **decided** The `model` crate owns the checked program's data: the THIR
+  node types and the type model. The MIR and constant values are the `mir`
+  crate's, the ids every phase shares (`ModuleId`, `DefId`) the `ids` crate's,
+  and the target machines the `machine` crate's, so the phases after
+  lowering never see a checked type. What each operation gives on constant values is
   `eval`'s (`eval::operations`; owner, 2026-10-26: "move them to eval");
   check's folder only reads a constant's type into it (`check::fold`), so
   nothing after lowering reads the checker's types. The crates that build them
@@ -83,23 +85,28 @@ that is built once and kept.
 ## Crates
 
 ```
-peeper ─► build ─► project ─► parser ─► syntax ─► arena
-            │                  └─► model ─► syntax
-            ├─► check ─► syntax, model, project, eval, lower, flow   AST -> THIR, signatures, folding; builds bodies
-            ├─► eval ──► model, runtime_abi   what each MIR operation gives; the MIR interpreter
-            ├─► lower ─► syntax, model    THIR -> MIR; path checks
-            └─► llvm ──► model, runtime_abi   MIR -> LLVM text; clang
+peeper ─► compile ─► project ─► parser ─► tree ─► arena
+   │          │                    └─► model ─► mir ─► ids
+   │          ├─► check ─► tree, model, eval   AST -> THIR, signatures, folding
+   │          ├─► lower ─► model, mir          THIR -> MIR
+   │          ├─► flow ──► mir                 path checks
+   │          └─► eval ──► mir, runtime_abi    what each MIR operation gives; the MIR interpreter
+   └─► llvm ──► mir, runtime_abi               MIR -> LLVM text; clang
 ```
 
-The parser writes the tree in `tree`; every later phase reads and writes
-its data in `model`; only `lower` reads THIR, and
-`llvm` and the interpreter read MIR and signatures. Signatures (struct fields,
+The parser writes the tree in `tree`; the checker and lowering read and
+write their data in `model`, and the phases after lowering read only `mir`;
+only `lower` reads THIR, and `llvm` and the interpreter read MIR and its
+signatures. Signatures (struct fields,
 enum variants, function types) are `model` data, written by check.
 
 | crate | owns |
 |---|---|
 | `tree` | the syntax tree (`ast`) and operator kinds (`operators`: `BinaryOp`, `UnaryOp`, `Precedence`) |
-| `model` | data only: `thir` (THIR nodes), `mir` (MIR graphs); `semantic_types` (`TypeId`, the type interner, the built-in types table); `constant` (constant values); `ModuleId`, `DefId`; signatures |
+| `model` | data only: `thir` (THIR nodes); `semantic_types` (`TypeId`, the type interner, the built-in types table); signatures |
+| `mir` | data only: MIR graphs; `constant` (constant values) |
+| `ids` | the ids every phase shares: `ModuleId`, `DefId`, `ConstArguments`, `DeclarationCopy` |
+| `machine` | the machines a program is checked and built for |
 | `check` | the checker: scopes, name lookup, building THIR, writing signatures; the declaration tables (`Checker`); folding operators and `as` on constants (`fold`: `binary`, `unary`, `convert`, `known_trap`) |
 | `eval` | what each MIR operation gives on register values (`operations`), which folding computes with; the MIR interpreter (`interpreter::run_function` for a constant's call, `interpreter::program::run` for a whole program) |
 | `runtime_abi` | what a running program does as seen from outside, shared by `llvm` and `eval`: streams and the exit code, runtime function names, panic messages, number text. The two `runtime/` files the runtime library needs too are read from there by `#[path]`, as that library is built with no crates |
@@ -409,7 +416,7 @@ conversion, an auto reference) are explicit nodes.
 
 ## MIR
 
-One graph per function, of core concepts only (`model::mir`; every
+One graph per function, of core concepts only (the `mir` crate; every
 instruction is in docs/feature-free-mir.md, section 3): registers of a
 machine class (`i8` to `i128`, `f32`, `f64`, `ptr`) and slots of bytes. No
 part of it names a language feature: a struct is a slot with offsets, a
@@ -807,7 +814,7 @@ rewrites the expected files.
 ## LLVM
 
 `crates/backend/llvm` writes one module's LLVM text from its functions'
-MIR of core concepts (`model::mir`), one walk per function (`peeper
+MIR of core concepts (the `mir` crate), one walk per function (`peeper
 -dump ll` shows it). It reads no language type while writing a body: only
 classes, sizes, how each value is passed and the debug types lowering made.
 
@@ -885,7 +892,7 @@ PATH; `scripts/setup.sh` puts the CI-built pack, or an installed LLVM 23, in
 `build/toolchains/native`. `build` names the program after the project or file
 in the current folder; `run` links to a temporary file, runs it and exits with
 its code (a signal gives 128 plus its number). `-target <name>` checks and
-builds for a row of `model::machine::MACHINES`, the host's row otherwise: each
+builds for a row of `machine::MACHINES`, the host's row otherwise: each
 row is a machine's name, clang triple, pointer bits and the alignment of `i64`
 and `f64` in a struct (4 on `i686-linux`, 8 elsewhere), so a new target is a new
 row. Clang gets `--target=<triple>` only for a target that is not the host, and

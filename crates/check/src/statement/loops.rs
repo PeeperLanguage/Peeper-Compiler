@@ -7,7 +7,7 @@ use arena::Id;
 use arena::List;
 use bigint::Limbs;
 use diagnostics::Diagnostic;
-use model::constant::Value;
+use mir::constant;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Block;
@@ -177,7 +177,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let usize = self.checker.tables.types.usize;
         let pointer_bits = self.checker.tables.types.target.pointer_bits;
         let mut constant = |number: u64| {
-            let value = Value::Integer(Limbs::new(pointer_bits, &[number]));
+            let value = constant::Value::Integer(Limbs::new(pointer_bits, &[number]));
             let constant = Expr {
                 ty: usize,
                 kind: ExprKind::Constant(value),

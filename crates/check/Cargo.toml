@@ -7,6 +7,8 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+ids.workspace = true
+mir.workspace = true
 source.workspace = true
 diagnostics.workspace = true
 arena.workspace = true
@@ -18,6 +20,7 @@ literal.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
+machine.workspace = true
 project.workspace = true
 llvm.workspace = true
 parser.workspace = true

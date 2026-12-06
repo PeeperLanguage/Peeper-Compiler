@@ -6,7 +6,7 @@
 
 use crate::functions;
 use diagnostics::Diagnostic;
-use model::DefId;
+use ids::DefId;
 use model::editor_facts;
 use model::semantic_types;
 use source::Span;

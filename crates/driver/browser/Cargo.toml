@@ -12,6 +12,7 @@ editor.workspace = true
 diagnostics.workspace = true
 eval.workspace = true
 lexer.workspace = true
+machine.workspace = true
 model.workspace = true
 project.workspace = true
 serde_json.workspace = true

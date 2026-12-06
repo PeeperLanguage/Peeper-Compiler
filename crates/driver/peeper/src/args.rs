@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use llvm::BuildMode;
-use model::machine::Machine;
+use machine::Machine;
 
 use crate::driver::Goal;
 use crate::dump::Dump;
@@ -223,7 +223,7 @@ mod tests {
     use super::Args;
     use super::parse;
     use llvm::BuildMode;
-    use model::machine::Machine;
+    use machine::Machine;
 
     use crate::driver::Goal;
 

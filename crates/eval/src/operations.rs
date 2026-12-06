@@ -12,7 +12,6 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use bigint::Limbs;
-use model::mir;
 use runtime_abi::messages;
 
 /// What a register holds: up to 128 bits (an integer, a float's bits or an

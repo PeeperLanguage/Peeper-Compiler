@@ -23,7 +23,7 @@ use std::sync::Mutex;
 use std::sync::mpsc;
 
 use diagnostics::Diagnostic;
-use model::ModuleId;
+use ids::ModuleId;
 use model::program::Program;
 use packages::SOURCE_EXTENSION;
 use packages::file_of;

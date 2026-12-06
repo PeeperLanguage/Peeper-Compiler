@@ -3,9 +3,9 @@
 
 use std::fmt::Write;
 
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
 use model::entries;
 use model::semantic_types;
 use model::thir;
@@ -237,8 +237,8 @@ impl Checker<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use model::ConstArguments;
-    use model::DeclarationCopy;
+    use ids::ConstArguments;
+    use ids::DeclarationCopy;
     use model::thir::Body;
     use model::thir::ExprKind;
 

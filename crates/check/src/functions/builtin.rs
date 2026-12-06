@@ -1,8 +1,8 @@
 //! The `#[builtin]` functions the checker works out itself.
 
 use bigint::Limbs;
-use model::DeclarationCopy;
-use model::constant;
+use ids::DeclarationCopy;
+use mir::constant;
 use model::layout;
 use model::semantic_types;
 use source::Span;

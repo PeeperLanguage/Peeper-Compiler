@@ -6,10 +6,10 @@
 use std::sync::Arc;
 
 use diagnostics::Diagnostic;
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
-use model::ModuleId;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
+use ids::ModuleId;
 use model::entries;
 use source::Span;
 use tree::ast;

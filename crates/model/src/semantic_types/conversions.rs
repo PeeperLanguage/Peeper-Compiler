@@ -2,8 +2,6 @@
 //! place by the pair of types: whether it converts, with `as` or without,
 //! and for a number, a `bool` or a raw pointer, the cast that does it.
 
-use crate::mir;
-
 use super::Conversion;
 use super::Float;
 use super::Integer;

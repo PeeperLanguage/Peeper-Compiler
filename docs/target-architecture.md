@@ -296,7 +296,7 @@ stops for review.
 5. **The session owns scheduling and results** ([session-owns-scheduling.md](session-owns-scheduling.md)). Deletes the checker fields
    listed in section 4, and `check`'s dependencies on `lower`, `flow` and
    `eval`.
-6. **Diagnostics by origin, and a `mir` crate.** Deletes the source files in
+6. **Diagnostics by origin, and a `mir` crate** ([diagnostics-by-origin.md](diagnostics-by-origin.md)). Deletes the source files in
    `flow` and slicing names out of the source. `flow`, `eval` and `llvm` depend
    on `mir` alone.
 7. **Reuse per declaration.** Deletes module-level reuse. Positions counted

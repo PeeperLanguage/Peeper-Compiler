@@ -5,15 +5,15 @@ use std::sync::Arc;
 
 use arena::Id;
 use check::Checker;
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
-use model::ModuleId;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
+use ids::ModuleId;
 
-use model::machine::Machine;
-use model::mir;
-use model::mir::DebugType;
-use model::mir::DebugTypes;
+use machine::Machine;
+use mir::DebugType;
+use mir::DebugTypes;
+use mir::constant;
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
 use model::thir;
@@ -97,7 +97,7 @@ impl check::Demands<'_> for NoRuns {
         _: Id<thir::Expr>,
         _: &[Id<thir::Variable>],
         _: &[Id<thir::Variable>],
-    ) -> Result<Option<model::constant::Value>, eval::interpreter::Failure> {
+    ) -> Result<Option<constant::Value>, eval::interpreter::Failure> {
         unreachable!("a lowering test runs nothing at compile time")
     }
 

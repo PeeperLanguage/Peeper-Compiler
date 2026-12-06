@@ -52,6 +52,7 @@ dependencies = [
  "editor",
  "eval",
  "lexer",
+ "machine",
  "model",
  "project",
  "serde_json",
@@ -83,8 +84,11 @@ dependencies = [
  "bigint",
  "diagnostics",
  "eval",
+ "ids",
  "literal",
  "llvm",
+ "machine",
+ "mir",
  "model",
  "parser",
  "project",
@@ -103,7 +107,10 @@ dependencies = [
  "diagnostics",
  "eval",
  "flow",
+ "ids",
  "lower",
+ "machine",
+ "mir",
  "model",
  "parser",
  "project",
@@ -200,7 +207,9 @@ dependencies = [
  "check",
  "compile",
  "diagnostics",
+ "ids",
  "lexer",
+ "machine",
  "model",
  "project",
  "source",
@@ -220,7 +229,9 @@ version = "0.3.1"
 dependencies = [
  "arena",
  "bigint",
- "model",
+ "ids",
+ "machine",
+ "mir",
  "runtime_abi",
  "rustc-hash",
  "source",
@@ -259,7 +270,8 @@ version = "0.3.1"
 dependencies = [
  "arena",
  "diagnostics",
- "model",
+ "ids",
+ "mir",
  "rustc-hash",
  "source",
 ]
@@ -393,6 +405,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ids"
+version = "0.3.1"
+
+[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -441,6 +457,9 @@ version = "0.3.1"
 dependencies = [
  "arena",
  "compile",
+ "ids",
+ "machine",
+ "mir",
  "model",
  "project",
  "runtime_abi",
@@ -463,6 +482,9 @@ dependencies = [
  "bigint",
  "check",
  "eval",
+ "ids",
+ "machine",
+ "mir",
  "model",
  "parser",
  "project",
@@ -483,6 +505,7 @@ dependencies = [
  "lexer",
  "lsp-server",
  "lsp-types",
+ "machine",
  "model",
  "project",
  "serde_json",
@@ -519,6 +542,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "machine"
+version = "0.3.1"
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -535,14 +562,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "mir"
+version = "0.3.1"
+dependencies = [
+ "arena",
+ "bigint",
+ "ids",
+ "runtime_abi",
+ "source",
+]
+
+[[package]]
 name = "model"
 version = "0.3.1"
 dependencies = [
  "arena",
  "bigint",
  "diagnostics",
+ "ids",
  "literal",
- "runtime_abi",
+ "machine",
+ "mir",
  "rustc-hash",
  "source",
  "tree",
@@ -577,9 +617,12 @@ dependencies = [
  "compile",
  "diagnostics",
  "eval",
+ "ids",
  "lexer",
  "llvm",
  "lsp",
+ "machine",
+ "mir",
  "model",
  "project",
  "test_programs",
@@ -615,6 +658,7 @@ version = "0.3.1"
 dependencies = [
  "arena",
  "diagnostics",
+ "ids",
  "literal",
  "model",
  "parser",
@@ -861,7 +905,7 @@ version = "0.3.1"
 dependencies = [
  "flate2",
  "llvm",
- "model",
+ "machine",
  "serde",
  "serde_json",
  "sha2",

@@ -2,13 +2,13 @@
 //! `continue`, and each statement kind.
 
 use arena::Id;
-use model::mir;
 use model::thir;
 use source::Span;
 
 use crate::Loop;
 use crate::Lowering;
 use crate::Value;
+use mir::constant;
 
 impl Lowering<'_> {
     /// Lowers the statements of `block`, whose slots start at `start` in `declared`.
@@ -168,7 +168,7 @@ impl Lowering<'_> {
                     self.declared.truncate(temporaries);
                 }
                 thir::Stmt::Panic(message) => {
-                    let thir::ExprKind::Constant(model::constant::Value::Bytes(text)) =
+                    let thir::ExprKind::Constant(constant::Value::Bytes(text)) =
                         &self.thir.exprs[message].kind
                     else {
                         unreachable!("the checker gives a panic a constant message")

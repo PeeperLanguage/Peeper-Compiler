@@ -1,0 +1,10 @@
+[package]
+name = "machine"
+description = "The machines a program can be checked and built for"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

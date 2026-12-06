@@ -7,9 +7,6 @@ use std::fmt::Display;
 use std::fmt::Write;
 
 use crate::Callee;
-use crate::DefId;
-use crate::constant::MAX_AGGREGATE_DEPTH;
-use crate::constant::Value;
 use crate::entries::EntryKind;
 use crate::program;
 use crate::program::ImportId;
@@ -26,6 +23,8 @@ use arena::List;
 use arena::Lists;
 use arena::Node;
 use arena::nodes;
+use ids::DefId;
+use mir::constant;
 use source::SourceFile;
 use source::Span;
 use tree::operators::BinaryOp;
@@ -174,7 +173,7 @@ impl Expr {
 pub enum ExprKind {
     /// A value known at compile time: a literal, a constant, or an operation
     /// on them, folded.
-    Constant(Value),
+    Constant(constant::Value),
     Variable(Id<Variable>),
     Binary {
         op: BinaryOp,
@@ -383,20 +382,26 @@ impl Body {
 
     /// A known value or a field/index read from one, without computing a place.
     /// A temporary, dereference or runtime index needs ordinary lowering.
-    pub fn constant_value<'a>(&'a self, kind: &'a ExprKind, types: &Types) -> Option<&'a Value> {
+    pub fn constant_value<'a>(
+        &'a self,
+        kind: &'a ExprKind,
+        types: &Types,
+    ) -> Option<&'a constant::Value> {
         fn project<'a>(
             body: &'a Body,
             kind: &'a ExprKind,
             types: &Types,
             depth: usize,
-        ) -> Option<&'a Value> {
+        ) -> Option<&'a constant::Value> {
             let (base, index) = match kind {
                 ExprKind::Constant(value) => return Some(value),
                 ExprKind::Field { value, index } => (*value, *index as usize),
                 ExprKind::Index { array, index } => {
                     let Expr { ty, kind } = &body.exprs[*index];
-                    let (ExprKind::Constant(Value::Integer(value)), Type::Integer(integer)) =
-                        (kind, &types[*ty])
+                    let (
+                        ExprKind::Constant(constant::Value::Integer(value)),
+                        Type::Integer(integer),
+                    ) = (kind, &types[*ty])
                     else {
                         return None;
                     };
@@ -405,7 +410,7 @@ impl Body {
                 }
                 _ => return None,
             };
-            let Value::Aggregate(parts) =
+            let constant::Value::Aggregate(parts) =
                 project(body, &body.exprs[base].kind, types, depth.checked_sub(1)?)?
             else {
                 return None;
@@ -414,7 +419,7 @@ impl Body {
         }
 
         // A longer place cannot be read entirely from a constant payload.
-        project(self, kind, types, MAX_AGGREGATE_DEPTH)
+        project(self, kind, types, constant::MAX_AGGREGATE_DEPTH)
     }
 
     /// Whether computing `expression` calls a function, which could change
@@ -468,7 +473,10 @@ impl Body {
                     left,
                     ..
                 } = *kind
-                && !matches!(self.exprs[left].kind, ExprKind::Constant(Value::Bool(_)))
+                && !matches!(
+                    self.exprs[left].kind,
+                    ExprKind::Constant(constant::Value::Bool(_))
+                )
             {
                 pending.push(left);
             } else {
@@ -727,7 +735,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
         match kind {
             ExprKind::Constant(value) => {
                 _ = write!(self.out, "{}", value_text(value, &self.types[*ty]));
-                if !matches!(value, Value::Bool(_) | Value::Bytes(_)) {
+                if !matches!(value, constant::Value::Bool(_) | constant::Value::Bytes(_)) {
                     _ = write!(self.out, ":{}", self.types.text(*ty, self.name_of));
                 }
             }
@@ -921,7 +929,7 @@ mod tests {
             body.exprs[left].kind = ExprKind::Undecided;
             assert!(body.expression_variables(&kind, false).0.is_empty());
             assert_eq!(body.expression_variables(&kind, true).0, [capture]);
-            body.exprs[left].kind = ExprKind::Constant(Value::Bool(continues));
+            body.exprs[left].kind = ExprKind::Constant(constant::Value::Bool(continues));
             assert_eq!(body.expression_variables(&kind, false).0, [capture]);
         }
     }

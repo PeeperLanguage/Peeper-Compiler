@@ -1,4 +1,4 @@
-//! Running a function's MIR (`model::mir`) with no backend: a
+//! Running a function's MIR (the `mir` crate) with no backend: a
 //! constant's call (`run_function`), or a whole program (`program::run`).
 //! The run knows registers and bytes, never a type. Only the final constant
 //! result is read through a caller-supplied `ConstantShape`. Each operation
@@ -21,27 +21,24 @@ use std::rc::Rc;
 
 use arena::Id;
 use bigint::Limbs;
-use model::DeclarationCopy;
-use model::DefId;
-use model::constant::AGGREGATE_BUDGET;
-use model::constant::AGGREGATE_VALUE_COST;
-use model::constant::MAX_AGGREGATE_DEPTH;
-use model::constant::Value;
-use model::machine::Machine;
-use model::mir::Block;
-use model::mir::Body;
-use model::mir::Callee;
-use model::mir::Class;
-use model::mir::Global;
-use model::mir::Instruction;
-use model::mir::InstructionKind;
-use model::mir::Operand;
-use model::mir::Passing;
-use model::mir::Place;
-use model::mir::Signature;
-use model::mir::Slot;
-use model::mir::Terminator;
-use model::mir::constant_value;
+use ids::DeclarationCopy;
+use ids::DefId;
+use machine::Machine;
+use mir::Block;
+use mir::Body;
+use mir::Callee;
+use mir::Class;
+use mir::Global;
+use mir::Instruction;
+use mir::InstructionKind;
+use mir::Operand;
+use mir::Passing;
+use mir::Place;
+use mir::Signature;
+use mir::Slot;
+use mir::Terminator;
+use mir::constant;
+use mir::constant_value;
 use rustc_hash::FxHashMap;
 use source::Span;
 
@@ -104,7 +101,7 @@ impl ConstantShape {
     /// Budget the expanded fixed-size payload without walking every array
     /// element. String bytes are charged when their length is known.
     fn fixed_payload_cost(&self, depth: usize, limit: usize) -> Option<usize> {
-        let limit = limit.checked_sub(AGGREGATE_VALUE_COST)?;
+        let limit = limit.checked_sub(constant::AGGREGATE_VALUE_COST)?;
         let extra = match self {
             ConstantShape::Array {
                 length, element, ..
@@ -127,7 +124,7 @@ impl ConstantShape {
             ConstantShape::Integer(width) => width.div_ceil(64).max(2) as usize * size_of::<u64>(),
             _ => 0,
         };
-        (extra <= limit).then_some(AGGREGATE_VALUE_COST + extra)
+        (extra <= limit).then_some(constant::AGGREGATE_VALUE_COST + extra)
     }
 }
 
@@ -207,7 +204,7 @@ pub fn run_function<'b>(
     unavailable: usize,
     target: &Machine,
     mir_of: MirOf<'_, 'b>,
-) -> Result<Option<Value>, Failure> {
+) -> Result<Option<constant::Value>, Failure> {
     debug_assert!(body.signature.parameters.is_empty());
     let mut run = Interpreter::new(target, mir_of, Memory::for_constant());
     run.unavailable = unavailable;
@@ -253,9 +250,9 @@ pub fn run_function<'b>(
         ConstantShape::Array { .. } | ConstantShape::Record(_)
     ) {
         // The payload budget counts the children, not the root node.
-        let limit = AGGREGATE_BUDGET + AGGREGATE_VALUE_COST;
+        let limit = constant::AGGREGATE_BUDGET + constant::AGGREGATE_VALUE_COST;
         let fixed = result
-            .fixed_payload_cost(MAX_AGGREGATE_DEPTH, limit)
+            .fixed_payload_cost(constant::MAX_AGGREGATE_DEPTH, limit)
             .ok_or_else(|| failed(AGGREGATE_LIMIT))?;
         remaining = limit - fixed;
     }
@@ -746,10 +743,14 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         shape: &ConstantShape,
         location: ConstantLocation<'_>,
         remaining: &mut usize,
-    ) -> Result<Value, &'static str> {
+    ) -> Result<constant::Value, &'static str> {
         let pointer = self.target.pointer_bytes();
         let text = match shape {
-            ConstantShape::Bool => return Ok(Value::Bool(location.bits(Class::I8, pointer)? != 0)),
+            ConstantShape::Bool => {
+                return Ok(constant::Value::Bool(
+                    location.bits(Class::I8, pointer)? != 0,
+                ));
+            }
             ConstantShape::Integer(width) => {
                 let limbs = match location {
                     ConstantLocation::Memory(bytes) => {
@@ -765,17 +766,17 @@ impl<'b, 'f> Interpreter<'b, 'f> {
                         RegisterValue::Narrow(bits).limbs(*width).into_owned()
                     }
                 };
-                return Ok(Value::Integer(limbs));
+                return Ok(constant::Value::Integer(limbs));
             }
             ConstantShape::Float(class) => {
                 let bits = location.bits(*class, pointer)?;
-                return Ok(Value::Float(
+                return Ok(constant::Value::Float(
                     operations::float_value(*class, bits).to_bits(),
                 ));
             }
             ConstantShape::RawPointer => {
                 return if location.bits(Class::Pointer, pointer)? == 0 {
-                    Ok(Value::Null)
+                    Ok(constant::Value::Null)
                 } else {
                     Err(ADDRESS_NOT_KNOWN)
                 };
@@ -804,18 +805,18 @@ impl<'b, 'f> Interpreter<'b, 'f> {
                     let offset = index.checked_mul(*stride).ok_or(INVALID_ACCESS)?;
                     values.push(self.constant_of(element, location.offset(offset)?, remaining)?);
                 }
-                return Ok(Value::Aggregate(values.into()));
+                return Ok(constant::Value::Aggregate(values.into()));
             }
             ConstantShape::Record(fields) => {
                 let mut values = Vec::with_capacity(fields.len());
                 for (offset, field) in fields.iter() {
                     values.push(self.constant_of(field, location.offset(*offset)?, remaining)?);
                 }
-                return Ok(Value::Aggregate(values.into()));
+                return Ok(constant::Value::Aggregate(values.into()));
             }
         };
         *remaining = remaining.checked_sub(text.len()).ok_or(AGGREGATE_LIMIT)?;
-        Ok(Value::Bytes(text.into()))
+        Ok(constant::Value::Bytes(text.into()))
     }
 }
 
@@ -835,10 +836,10 @@ fn fits(called: &Signature, body: &Signature) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use model::ConstArguments;
-    use model::ModuleId;
-    use model::mir::Root;
-    use model::mir::Step;
+    use ids::ConstArguments;
+    use ids::ModuleId;
+    use mir::Root;
+    use mir::Step;
 
     fn returning(size: u64, kinds: impl IntoIterator<Item = InstructionKind>, span: Span) -> Body {
         let mut body = Body {
@@ -978,24 +979,32 @@ mod tests {
             ]));
             assert_eq!(
                 run(&shape).unwrap(),
-                Some(Value::Aggregate(
+                Some(constant::Value::Aggregate(
                     [
-                        Value::Bool(true),
-                        Value::Aggregate(
+                        constant::Value::Bool(true),
+                        constant::Value::Aggregate(
                             [
-                                Value::Aggregate(
-                                    [Value::Float((-0.0f64).to_bits()), Value::Bool(false)].into()
+                                constant::Value::Aggregate(
+                                    [
+                                        constant::Value::Float((-0.0f64).to_bits()),
+                                        constant::Value::Bool(false)
+                                    ]
+                                    .into()
                                 ),
-                                Value::Aggregate(
-                                    [Value::Float(1.5f64.to_bits()), Value::Bool(true)].into()
+                                constant::Value::Aggregate(
+                                    [
+                                        constant::Value::Float(1.5f64.to_bits()),
+                                        constant::Value::Bool(true)
+                                    ]
+                                    .into()
                                 ),
                             ]
                             .into()
                         ),
-                        Value::Integer(Limbs::new(137, &[u64::MAX, u64::MAX, 511])),
-                        Value::Bytes(b"a\0b".as_slice().into()),
-                        Value::Bytes(b"c".as_slice().into()),
-                        Value::Null,
+                        constant::Value::Integer(Limbs::new(137, &[u64::MAX, u64::MAX, 511])),
+                        constant::Value::Bytes(b"a\0b".as_slice().into()),
+                        constant::Value::Bytes(b"c".as_slice().into()),
+                        constant::Value::Null,
                     ]
                     .into()
                 ))
@@ -1012,7 +1021,9 @@ mod tests {
                         (
                             0,
                             ConstantShape::Array {
-                                length: (AGGREGATE_BUDGET / AGGREGATE_VALUE_COST - 4) as u64,
+                                length: (constant::AGGREGATE_BUDGET
+                                    / constant::AGGREGATE_VALUE_COST
+                                    - 4) as u64,
                                 stride: 0,
                                 element: Box::new(ConstantShape::Record(Box::default())),
                             },
@@ -1142,7 +1153,7 @@ mod tests {
                     (copy == callee).then_some(&guard)
                 });
             if flag == 0 {
-                assert_eq!(outcome.unwrap(), Some(Value::Bool(false)));
+                assert_eq!(outcome.unwrap(), Some(constant::Value::Bool(false)));
             } else {
                 assert!(
                     matches!(outcome, Err(Failure::RuntimeVariable { index: 0 })),
@@ -1168,15 +1179,21 @@ mod tests {
         };
         let empty = || ConstantShape::Record(Box::default());
         let mut deepest = empty();
-        for _ in 1..MAX_AGGREGATE_DEPTH {
+        for _ in 1..constant::MAX_AGGREGATE_DEPTH {
             deepest = array(1, deepest);
         }
-        assert!(matches!(run(&deepest), Ok(Some(Value::Aggregate(_)))));
+        assert!(matches!(
+            run(&deepest),
+            Ok(Some(constant::Value::Aggregate(_)))
+        ));
         assert_eq!(
             run(&array(0, ConstantShape::RawPointer)).unwrap(),
-            Some(Value::Aggregate([].into()))
+            Some(constant::Value::Aggregate([].into()))
         );
-        let full = array((AGGREGATE_BUDGET / AGGREGATE_VALUE_COST) as u64, empty());
+        let full = array(
+            (constant::AGGREGATE_BUDGET / constant::AGGREGATE_VALUE_COST) as u64,
+            empty(),
+        );
         for shape in [array(1, deepest), array(2, full)] {
             assert!(
                 matches!(run(&shape), Err(Failure::Stopped { message, .. }) if message == AGGREGATE_LIMIT)

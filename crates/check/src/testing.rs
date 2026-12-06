@@ -5,11 +5,10 @@ mod tests;
 
 use std::sync::Arc;
 
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
-use model::ModuleId;
-use model::machine;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
+use ids::ModuleId;
 use model::program;
 use model::semantic_types;
 use model::thir;
@@ -18,6 +17,7 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
+use mir::constant;
 
 /// The module `path`, written as `text`, with `imports`; its text must parse
 /// without errors.
@@ -55,7 +55,7 @@ impl crate::Demands<'_> for NoRuns {
         _: arena::Id<thir::Expr>,
         _: &[arena::Id<thir::Variable>],
         _: &[arena::Id<thir::Variable>],
-    ) -> Result<Option<model::constant::Value>, eval::interpreter::Failure> {
+    ) -> Result<Option<constant::Value>, eval::interpreter::Failure> {
         unreachable!("a checking test runs nothing at compile time")
     }
 

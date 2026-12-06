@@ -3,7 +3,7 @@
 
 use crate::base::builder;
 use crate::base::scope;
-use model::constant;
+use mir::constant;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -13,9 +13,9 @@ use tree::ast;
 use arena::Id;
 use arena::List;
 use bigint::Limbs;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
 use model::Callee;
-use model::ConstArguments;
-use model::DeclarationCopy;
 
 /// `print(values)`, or `println(values)` when `newline`: each value of a
 /// type `printable` takes, with a space between each. A plain string

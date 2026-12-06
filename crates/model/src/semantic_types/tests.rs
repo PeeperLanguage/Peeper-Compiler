@@ -10,14 +10,13 @@ use super::TypeId;
 use super::Types;
 use super::builtin;
 use super::integers;
-use crate::ConstArguments;
-use crate::DeclarationCopy;
-use crate::DefId;
-use crate::ModuleId;
-use crate::constant::Value;
 use crate::layout;
-use crate::machine::Machine;
-use crate::mir;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
+use ids::ModuleId;
+use machine::Machine;
+use mir::constant;
 
 /// Every built-in type name has a doc; an integer's range is right at
 /// each edge of how it is worked out, and one as wide as a pointer says
@@ -311,7 +310,7 @@ fn per_copy_const_arguments_are_open() {
     assert!(types.arguments_open(per_copy));
     let one = Constant {
         ty: TypeId::I32,
-        value: Value::Integer(bigint::Limbs::new(32, &[1])),
+        value: constant::Value::Integer(bigint::Limbs::new(32, &[1])),
     };
     let known = types.const_arguments(&[ConstArgument::Value(CheckedConstant::Known(one))]);
     assert!(!types.arguments_open(known));

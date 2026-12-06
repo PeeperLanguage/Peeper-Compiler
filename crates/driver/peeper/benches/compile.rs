@@ -17,7 +17,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use llvm::link::TOOLCHAIN_FOLDER;
-use model::machine::Machine;
+use machine::Machine;
 
 const MODULES: usize = 10;
 const FUNCTIONS: usize = 2000; // in each module

@@ -5,7 +5,7 @@ use super::Constant;
 use super::Type;
 use super::TypeId;
 use super::Types;
-use crate::constant::Value;
+use mir::constant;
 
 impl Types {
     /// The array length `length`, a `usize` constant.
@@ -15,7 +15,7 @@ impl Types {
         };
         CheckedConstant::Known(Constant {
             ty: self.usize,
-            value: Value::Integer(bigint::Limbs::new(usize.bits, &[length])),
+            value: constant::Value::Integer(bigint::Limbs::new(usize.bits, &[length])),
         })
     }
 
@@ -39,7 +39,7 @@ impl CheckedConstant {
     pub(crate) fn known_length(&self) -> Option<u64> {
         match self {
             CheckedConstant::Known(Constant {
-                value: Value::Integer(length),
+                value: constant::Value::Integer(length),
                 ..
             }) => Some(length.as_slice()[0]),
             _ => None,

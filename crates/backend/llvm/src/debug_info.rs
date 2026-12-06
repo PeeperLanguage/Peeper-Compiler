@@ -6,12 +6,12 @@ use std::fmt::Write;
 use std::path::Path;
 
 use arena::Id;
-use model::mir::Body;
-use model::mir::DebugScope;
-use model::mir::DebugType;
-use model::mir::DebugTypeId;
-use model::mir::DebugTypes;
-use model::mir::Passing;
+use mir::Body;
+use mir::DebugScope;
+use mir::DebugType;
+use mir::DebugTypeId;
+use mir::DebugTypes;
+use mir::Passing;
 use rustc_hash::FxHashMap;
 use source::SourceFile;
 use source::Span;

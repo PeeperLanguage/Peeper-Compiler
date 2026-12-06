@@ -8,13 +8,15 @@
 //! check's messages (`Body.returned`, `LoanWords` and `Moved.lent_again`),
 //! and the debug types a debugger shows (`DebugTypes`).
 
+pub mod constant;
+
 use std::fmt::Write;
 
-use crate::DeclarationCopy;
 use arena::Arena;
 use arena::Id;
 use arena::List;
 use arena::Lists;
+use ids::DeclarationCopy;
 use runtime_abi::symbols::Carrier;
 use runtime_abi::symbols::Runtime;
 use source::SourceFile;

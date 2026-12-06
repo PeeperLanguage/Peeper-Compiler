@@ -2,10 +2,10 @@
 //! machine (`CAbi`, measured with clang 23): lowering works it out from the
 //! types, so the MIR carries it and no backend reads a type.
 
-use model::machine::CAbi;
-use model::mir::CPassing;
-use model::mir::CSignature;
-use model::mir::Extension;
+use machine::CAbi;
+use mir::CPassing;
+use mir::CSignature;
+use mir::Extension;
 use model::semantic_types::Integer;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;

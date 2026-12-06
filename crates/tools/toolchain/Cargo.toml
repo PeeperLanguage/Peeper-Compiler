@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 flate2.workspace = true
 llvm.workspace = true
-model.workspace = true
+machine.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

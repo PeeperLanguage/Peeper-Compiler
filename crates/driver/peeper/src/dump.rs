@@ -5,8 +5,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use model::DeclarationCopy;
-use model::mir;
+use ids::DeclarationCopy;
 use model::semantic_types::Naming;
 use model::semantic_types::Types;
 use model::thir;

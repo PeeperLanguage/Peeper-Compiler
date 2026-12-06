@@ -1,5 +1,5 @@
 //! One function's `define`, written from its MIR of core concepts
-//! (`model::mir`): each MIR block a jump reaches is an LLVM block
+//! (the `mir` crate): each MIR block a jump reaches is an LLVM block
 //! (`bb3`), and a `Check` branches to a panic block and goes on in a new
 //! one (`bb3.1`).
 //! Every slot is bytes on the stack, so no language type is read here: the
@@ -11,10 +11,8 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 use arena::Id;
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::machine;
-use model::mir;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
 use runtime_abi::abi;
 use runtime_abi::messages;
 use runtime_abi::symbols;

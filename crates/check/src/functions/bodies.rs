@@ -5,9 +5,9 @@
 use arena::Id;
 use diagnostics::Diagnostic;
 use eval::interpreter;
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::constant;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use mir::constant;
 use model::entries;
 use model::semantic_types::TypeId;
 use model::thir;

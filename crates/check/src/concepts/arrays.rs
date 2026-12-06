@@ -12,7 +12,7 @@ use crate::base::builder;
 use arena::Id;
 use arena::List;
 use diagnostics::suggest::nearest_name;
-use model::constant::Value;
+use mir::constant;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -169,7 +169,9 @@ pub(crate) fn check_element(
         return thir::Expr::INVALID;
     };
     // A negative constant, or one past `u64`, is outside every slice.
-    if let thir::ExprKind::Constant(Value::Integer(value)) = &builder.body.exprs[index].kind {
+    if let thir::ExprKind::Constant(constant::Value::Integer(value)) =
+        &builder.body.exprs[index].kind
+    {
         let position = bigint::to_u64(integer.bits, integer.signed, value);
         if position.is_none_or(|at| length.is_some_and(|length| at >= length)) {
             let index_span = builder.body.exprs.span(index);
@@ -192,7 +194,7 @@ pub(crate) fn check_element(
     // A known projection read needs no parent storage. A borrow still calls `make_place`.
     if !matches!(
         builder.body.exprs[start].kind,
-        thir::ExprKind::Constant(Value::Aggregate(_))
+        thir::ExprKind::Constant(constant::Value::Aggregate(_))
     ) || builder
         .body
         .constant_value(&kind, &builder.checker.tables.types)

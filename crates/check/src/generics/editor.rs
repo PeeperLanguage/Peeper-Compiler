@@ -1,6 +1,6 @@
 //! Generic call queries used by editor completion.
 
-use model::DefId;
+use ids::DefId;
 use model::semantic_types;
 use source::Span;
 

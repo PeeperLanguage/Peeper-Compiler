@@ -28,20 +28,6 @@ check "clippy" cargo clippy --workspace --all-targets -- -D warnings
 check "runtime format" rustfmt --edition 2024 --check runtime/peeper_rt.rs
 check "runtime clippy" clippy-driver --edition=2024 -Cpanic=abort --crate-type=staticlib \
     --emit=metadata --out-dir target/runtime-clippy -D warnings runtime/peeper_rt.rs
-# The phases after lowering read only MIR (docs/compiler-layout.md, rule
-# 6): `model`'s MIR files name none of the modules before MIR, and eval,
-# flow and llvm name only the MIR files. llvm's tests load and compile a
-# whole program, so they may.
-# shortcut: this is a grep; a crate of its own for MIR would let Cargo
-# check it.
-before_mir='semantic_types|thir|editor_facts|program|layout'
-check "MIR readers read only MIR" bash -c "
-    ! grep -rnE 'crate::($before_mir)' crates/model/src/{mir,machine,constant}.rs &&
-    ! grep -nE '^use crate::' crates/model/src/lib.rs &&
-    ! grep -rnE 'model::($before_mir)' crates/eval crates/flow &&
-    ! grep -rnE --exclude=tests.rs 'model::($before_mir)' crates/backend/llvm &&
-    ! grep -rnE '\btree::' crates/model/src/{mir,machine,constant,lib}.rs \
-        crates/{eval,flow} crates/backend/llvm"
 # The checker reads a module's tree only in that module's context, which
 # `Checker::declaration` asserts; it reads another module by its entries.
 # Outside tests it neither reads a declaration around that assert nor takes

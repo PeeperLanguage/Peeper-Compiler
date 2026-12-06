@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 
-use model::ModuleId;
-use model::machine::Machine;
+use ids::ModuleId;
+use machine::Machine;
 
 use super::Found;
 

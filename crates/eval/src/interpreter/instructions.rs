@@ -5,7 +5,6 @@ use std::borrow::Cow;
 
 use arena::Id;
 use bigint::Limbs;
-use model::mir;
 
 use crate::operations;
 

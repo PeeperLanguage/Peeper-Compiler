@@ -10,9 +10,9 @@ use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
 use model::editor_facts;
 
 use model::layout;

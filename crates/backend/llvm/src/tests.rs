@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 
-use model::machine::Machine;
-use model::mir::Class;
+use machine::Machine;
+use mir::Class;
 
 use crate::link::call_tool;
 use crate::link::run_tool;

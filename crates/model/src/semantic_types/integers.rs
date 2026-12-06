@@ -5,9 +5,6 @@ use std::fmt;
 
 use bigint::Limbs;
 
-use crate::machine;
-use crate::mir;
-
 use super::Integer;
 use super::Type;
 

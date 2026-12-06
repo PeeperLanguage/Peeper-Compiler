@@ -4,10 +4,10 @@
 //! checker rejects a type too big for the target with it; the backend
 //! places and copies values with it, and LLVM sees only the bytes.
 
-use crate::mir::Class;
 use crate::semantic_types::Type;
 use crate::semantic_types::TypeId;
 use crate::semantic_types::Types;
+use mir::Class;
 
 /// How a value of a type is laid out: the few shapes every kind of value
 /// takes, worked out once, when the type is made (`represent`). The walks
@@ -189,9 +189,9 @@ pub fn field_placed(types: &Types, ty: TypeId, index: usize) -> (u64, TypeId) {
 
 #[cfg(test)]
 mod tests {
-    use crate::machine::Machine;
     use crate::semantic_types::TypeId;
     use crate::semantic_types::Types;
+    use machine::Machine;
 
     use super::Representation;
     use super::record;

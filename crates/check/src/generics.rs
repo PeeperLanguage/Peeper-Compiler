@@ -8,11 +8,11 @@ mod editor;
 
 use arena::Id;
 use arena::List;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
+use mir::constant;
 use model::Callee;
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
-use model::constant;
 use model::entries;
 use model::semantic_types;
 use model::thir;
