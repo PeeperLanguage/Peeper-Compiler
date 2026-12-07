@@ -19,7 +19,6 @@ use arena::Lists;
 use ids::DeclarationCopy;
 use runtime_abi::symbols::Carrier;
 use runtime_abi::symbols::Runtime;
-use source::SourceFile;
 use source::Span;
 
 arena::nodes! {
@@ -152,9 +151,9 @@ pub struct Slot {
     /// Set where declared; false for a `let` without a value, whose first
     /// store sets it.
     pub initialized: bool,
-    /// Made for a value, not written: its span is the code it was made for,
-    /// not a name.
-    pub hidden: bool,
+    /// The name it is declared with; `None` for one made for a value, not
+    /// written, whose span is the code it was made for, not a name.
+    pub name: Option<Box<str>>,
 }
 
 /// A pointer in a slot that may hold a loan: a reference's, a slice's, an
@@ -1063,15 +1062,13 @@ impl Body {
     }
 
     /// The body as text, one block after another, for `peeper -dump`.
-    /// `file` is where the body is written; `name_of` gives a function's
-    /// name. A slot shows as its name and index (`sum.2`, `.5` for a
+    /// `name_of` gives a function's name. A slot shows as its name and index (`sum.2`, `.5` for a
     /// temporary), a place as its root then `[+8]`, `[*]` or `[%3 * 4]`.
     /// The globals follow the blocks: bytes as text, a table by its
     /// functions' names.
-    pub fn text(&self, file: &SourceFile, name_of: impl Fn(DeclarationCopy) -> String) -> String {
+    pub fn text(&self, name_of: impl Fn(DeclarationCopy) -> String) -> String {
         let mut printer = Printer {
             body: self,
-            file,
             name_of: &name_of,
             out: String::new(),
         };
@@ -1108,7 +1105,6 @@ impl Body {
 /// What `Body::text` writes with.
 struct Printer<'b> {
     body: &'b Body,
-    file: &'b SourceFile,
     name_of: &'b dyn Fn(DeclarationCopy) -> String,
     out: String,
 }
@@ -1392,9 +1388,8 @@ impl Printer<'_> {
 
     /// A slot as its name and index, `sum.2`; a temporary has no name.
     fn write_slot(&mut self, slot: Id<Slot>) {
-        if !self.body.slots[slot].hidden {
-            self.out
-                .push_str(self.file.slice(self.body.slots.span(slot)));
+        if let Some(name) = &self.body.slots[slot].name {
+            self.out.push_str(name);
         }
         _ = write!(self.out, ".{}", slot.index());
     }

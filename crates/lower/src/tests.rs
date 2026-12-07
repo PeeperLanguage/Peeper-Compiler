@@ -81,7 +81,7 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
         .expect("the body lowers");
     let name_of =
         |function: DeclarationCopy| model::program::declared_path(&modules, function.definition);
-    (mir.text(&file, name_of), mir, debug_types.table)
+    (mir.text(name_of), mir, debug_types.table)
 }
 
 /// What these tests give a checker: their programs run nothing at compile
@@ -119,14 +119,14 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
         initialized: true,
         scope: Id::from_index(3),
         visible_from: None,
-        hidden: false,
+        name: Some("enclosing".into()),
     };
-    body.add(enclosing, span);
+    body.add(enclosing.clone(), span);
     let capture = body.add(
         thir::Variable {
             ty: TypeId::BOOL,
             initialized: false,
-            ..enclosing
+            ..enclosing.clone()
         },
         span,
     );
@@ -134,8 +134,8 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
     let variable = body.add(
         thir::Variable {
             ty: TypeId::BOOL,
-            hidden: true,
-            ..enclosing
+            name: None,
+            ..enclosing.clone()
         },
         span,
     );
@@ -169,8 +169,8 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
     body.add(
         thir::Variable {
             ty: open,
-            hidden: true,
-            ..enclosing
+            name: None,
+            ..enclosing.clone()
         },
         span,
     );

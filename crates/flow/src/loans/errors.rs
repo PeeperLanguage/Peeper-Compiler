@@ -91,11 +91,11 @@ impl<'b> Holders<'b> {
     /// How a message names `slot`: by its name, or, for a hidden one, only
     /// as a temporary, "a temporary value": its code may be long or take
     /// several lines, and the labels show it.
-    fn slot_name(&self, slot: Id<mir::Slot>, file: &SourceFile) -> String {
-        if self.body.slots[slot].hidden {
-            return "a temporary value".to_string();
+    fn slot_name(&self, slot: Id<mir::Slot>) -> String {
+        match &self.body.slots[slot].name {
+            Some(name) => format!("`{name}`"),
+            None => "a temporary value".to_string(),
         }
-        format!("`{}`", file.slice(self.body.slots.span(slot)))
     }
 }
 
@@ -177,7 +177,7 @@ impl<'b> Loans<'b> {
                     let Some(slot) = borrow.own_slot() else {
                         continue;
                     };
-                    let name = self.holders.slot_name(slot, file);
+                    let name = self.holders.slot_name(slot);
                     let message = format!(
                         "returns {returned} {name}, which is gone once the function returns"
                     );
@@ -204,7 +204,7 @@ impl<'b> Loans<'b> {
                             reported.set(loan);
                         }
                     }
-                    let name = self.holders.slot_name(slot, file);
+                    let name = self.holders.slot_name(slot);
                     let message = format!("returns {returned} {name}, which `in` does not name");
                     Diagnostic::new(diagnostics::INVALID_RETURN, message)
                         .label(file, span, "")
@@ -254,7 +254,7 @@ impl<'b> Loans<'b> {
                                     pointee: false,
                                 }) =>
                         {
-                            let name = holders.slot_name(into.slot(), file);
+                            let name = holders.slot_name(into.slot());
                             let message = format!("stores {name} in what {name} points to");
                             Diagnostic::new(diagnostics::INVALID_ASSIGNMENT, message)
                                 .label(file, span, "")
@@ -268,8 +268,8 @@ impl<'b> Loans<'b> {
                             let Some(slot) = borrow.own_slot() else {
                                 continue;
                             };
-                            let name = holders.slot_name(slot, file);
-                            let into = holders.slot_name(into.slot(), file);
+                            let name = holders.slot_name(slot);
+                            let into = holders.slot_name(into.slot());
                             let words = borrow.words;
                             let message = format!(
                                 "stores a {} {} {name} in what {into} points to, which outlives it",
@@ -412,7 +412,7 @@ impl<'b> Loans<'b> {
                 continue;
             }
             reported.set(loan);
-            let name = self.holders.slot_name(slot, file);
+            let name = self.holders.slot_name(slot);
             let (noun, to) = (borrow.words.noun, borrow.words.to);
             let kind = if borrow.mutable {
                 format!("a {} {noun}", borrow.words.writable)
@@ -430,7 +430,7 @@ impl<'b> Loans<'b> {
                     format!("{noun} made here"),
                 );
             // How long a temporary lasts is not written in the code.
-            if self.holders.body.slots[slot].hidden {
+            if self.holders.body.slots[slot].name.is_none() {
                 let help = "a temporary lasts until its statement ends, \
                             or as long as the variable a `let` or `=` gives it to";
                 error = error.help(help, Vec::new());

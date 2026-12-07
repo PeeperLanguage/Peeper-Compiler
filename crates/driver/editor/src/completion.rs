@@ -203,7 +203,7 @@ impl<'p> Found<'p> {
                     (NameKind::Module, Some(self.written_import(import)))
                 }
                 thir::Symbol::Local(thir::Local::Variable(variable)) => {
-                    let variable = self.body.variables[variable];
+                    let variable = &self.body.variables[variable];
                     let ty = self.known_type(variable.ty);
                     let binding = crate::binding(variable.mutable, name, ty.as_deref());
                     (NameKind::Variable, Some(binding))

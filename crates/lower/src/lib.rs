@@ -126,7 +126,7 @@ pub fn lower_constant(
         .debug_scopes
         .push(mir::DebugScope { parent: None }, span);
     for (index, &id) in captures.iter().chain(temporaries).enumerate() {
-        let mut slot = lowering.variable_slot(body.variables[id])?;
+        let mut slot = lowering.variable_slot(&body.variables[id])?;
         // Evaluation rejects capture access only if it actually executes.
         slot.initialized |= index < captures.len();
         lowering.mir.slots.push(slot, body.variables.span(id));
@@ -260,7 +260,7 @@ impl<'t> Lowering<'t> {
 
     /// A function body's debug scopes and slots: debug scope `i` for THIR
     /// block `i`, and slot `i` for THIR variable `i`, in its block's scope
-    /// and with its debug type unless hidden; with the temporaries each
+    /// and with its debug type when it has a name; with the temporaries each
     /// variable keeps (`kept`). `None` for a variable whose type is invalid.
     fn add_scopes_and_slots(&mut self) -> Option<()> {
         let body = self.thir;
@@ -273,9 +273,9 @@ impl<'t> Lowering<'t> {
                 .push(mir::DebugScope { parent }, body.blocks.span(block));
         }
         for id in body.variables.ids() {
-            let variable = body.variables[id];
+            let variable = &body.variables[id];
             let mut slot = self.variable_slot(variable)?;
-            if !variable.hidden {
+            if variable.name.is_some() {
                 slot.debug_type = Some(self.debug_type(self.types.real(variable.ty), 0));
             }
             slot.debug_scope = Id::from_index(variable.scope.index());
@@ -299,7 +299,7 @@ impl<'t> Lowering<'t> {
     /// The slot of `variable`, in the first debug scope and without a debug
     /// type, which a function's slots then get; `None` for a variable whose
     /// type is invalid.
-    fn variable_slot(&mut self, variable: thir::Variable) -> Option<mir::Slot> {
+    fn variable_slot(&mut self, variable: &thir::Variable) -> Option<mir::Slot> {
         if variable.ty == semantic_types::TypeId::INVALID {
             return None;
         }
@@ -313,7 +313,7 @@ impl<'t> Lowering<'t> {
             debug_scope: self.debug_scope,
             mutable: variable.mutable,
             initialized: variable.initialized,
-            hidden: variable.hidden,
+            name: variable.name.clone(),
         })
     }
 
@@ -614,7 +614,7 @@ impl<'t> Lowering<'t> {
                 debug_scope: self.debug_scope,
                 mutable: true,
                 initialized: true,
-                hidden: true,
+                name: None,
             },
             span,
         )

@@ -410,7 +410,8 @@ impl Writer<'_, '_, '_> {
                     data.size, data.align
                 );
             }
-            let (Some(debug_type), Some(metadata)) = (data.debug_type, &mut self.module.metadata)
+            let (Some(debug_type), Some(name), Some(metadata)) =
+                (data.debug_type, &data.name, &mut self.module.metadata)
             else {
                 continue;
             };
@@ -426,7 +427,7 @@ impl Writer<'_, '_, '_> {
             };
             let declared = metadata.add(format_args!(
                 "!DILocalVariable(name: {}, {argument}scope: !{}, file: !{file_metadata}, line: {line}, type: !{debug_type})",
-                text::quoted(self.file.slice(span).as_bytes()),
+                text::quoted(name.as_bytes()),
                 self.scopes[data.debug_scope.index()],
             ));
             let location = self.location(span, data.debug_scope);

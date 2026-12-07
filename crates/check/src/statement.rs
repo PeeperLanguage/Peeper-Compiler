@@ -194,7 +194,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                         initialized: true,
                         scope,
                         visible_from: None,
-                        hidden: false,
+                        name: Some(name.text(&tree.file).into()),
                     },
                     name.span,
                 );
@@ -359,7 +359,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             initialized: true,
             scope: self.block,
             visible_from: None,
-            hidden: true,
+            name: None,
         };
         self.body.add(variable, span)
     }
@@ -541,7 +541,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                                 initialized: true,
                                 scope: self.block,
                                 visible_from: None,
-                                hidden: false,
+                                name: Some(name.text(&self.checker.module().ast.file).into()),
                             };
                             let variable = self.body.add(unknown, name.span);
                             self.declare(name, Local::Variable(variable), Some(span.end));

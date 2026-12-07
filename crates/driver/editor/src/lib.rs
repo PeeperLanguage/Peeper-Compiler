@@ -365,7 +365,7 @@ impl<'p> Found<'p> {
             Some(editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(
                 variable,
             )))) => {
-                let variable = self.body.variables[variable];
+                let variable = &self.body.variables[variable];
                 binding(
                     variable.mutable,
                     text,
@@ -431,7 +431,7 @@ impl<'p> Found<'p> {
         let module = self.module();
         match kind {
             editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable))) => {
-                let variable = self.body.variables[variable];
+                let variable = &self.body.variables[variable];
                 let ty = self.known_type(variable.ty);
                 Some(self.binding_hover(variable.mutable, span, ty.as_deref()))
             }

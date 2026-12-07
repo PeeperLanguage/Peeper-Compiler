@@ -163,7 +163,6 @@ pub(crate) fn with_functions<T>(
 /// The text of the body of every function of `text`, a called function
 /// named by its place among them (`f0`).
 pub(crate) fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
-    let file = SourceFile::new("main.peep", text);
     with_functions(text, |checker, functions| {
         let names: Vec<String> = (0..functions.len())
             .map(|index| format!("f{index}"))
@@ -183,7 +182,7 @@ pub(crate) fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
                 let mut body = thir::Body::default();
                 let signature = checker.function_type(definition, span);
                 assert!(checker.check_body(copy, signature, span, &mut body, true));
-                body.text(&checker.tables.types, &file, name)
+                body.text(&checker.tables.types, name)
             })
             .collect()
     })

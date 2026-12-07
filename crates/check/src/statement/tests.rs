@@ -3,7 +3,6 @@ use ids::DeclarationCopy;
 use ids::DefId;
 use model::semantic_types::Naming;
 use model::thir::Body;
-use source::SourceFile;
 use tree::ast;
 
 use crate::testing::Reported;
@@ -44,17 +43,13 @@ fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
         }
         (bodies, declared)
     });
-    let file = SourceFile::new("main.peep", text);
     // A called function's name, by its place among the declarations.
     let names: Vec<String> = (0..declared).map(|index| format!("f{index}")).collect();
     let name = |naming: Naming| match naming {
         Naming::Declaration(function) => names[function.index as usize].as_str(),
         Naming::Parameter { .. } => unreachable!("no type parameter here"),
     };
-    let shown = bodies
-        .iter()
-        .map(|body| body.text(&types, &file, name))
-        .collect();
+    let shown = bodies.iter().map(|body| body.text(&types, name)).collect();
     (shown, reported)
 }
 

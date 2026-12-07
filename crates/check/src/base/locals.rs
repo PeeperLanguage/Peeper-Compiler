@@ -54,7 +54,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             initialized,
             scope: self.block,
             visible_from: None,
-            hidden: false,
+            name: Some(name.text(&self.checker.module().ast.file).into()),
         };
         let text = name.text(&self.checker.module().ast.file);
         if let Some(&position) = self.innermost.get(text)

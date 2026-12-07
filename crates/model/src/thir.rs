@@ -25,7 +25,6 @@ use arena::Node;
 use arena::nodes;
 use ids::DefId;
 use mir::constant;
-use source::SourceFile;
 use source::Span;
 use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
@@ -117,7 +116,7 @@ pub enum Local {
 }
 
 /// A parameter or a `let` binding, or one the checker makes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Variable {
     pub ty: TypeId,
     pub mutable: bool,
@@ -130,12 +129,12 @@ pub struct Variable {
     /// Where its name starts to be visible: the end of the statement that
     /// declares it, or its block's start for a parameter or a loop's
     /// variable. `None` for a name that is never visible: one the scope
-    /// refused, one of a statement cut short, or none at all (`hidden`).
+    /// refused, one of a statement cut short, or none at all (no `name`).
     pub visible_from: Option<u32>,
-    /// Made by the checker, with no name: its span is the code it was made
-    /// for (a `for` loop's array or counter, a temporary's value), not a
-    /// name.
-    pub hidden: bool,
+    /// The name it is declared with; `None` for one the checker made, whose
+    /// span is the code it was made for (a `for` loop's array or counter, a
+    /// temporary's value), not a name.
+    pub name: Option<Box<str>>,
 }
 
 /// A `const` statement or a `const` parameter of a body.
@@ -569,22 +568,15 @@ impl Body {
         }
     }
 
-    /// The body as text, one statement per line, for `peeper -dump`. `file` is
-    /// where the body is written; `name_of` gives a declaration's or type
-    /// parameter's name. A
+    /// The body as text, one statement per line, for `peeper -dump`.
+    /// `name_of` gives a declaration's or type parameter's name. A
     /// variable shows as its name and index (`x.2`), a constant other than a
     /// `bool` with its type (`1:i32`), an operation in parentheses, and a
     /// field by its index (`p.0[1]`, `Point.{ [1] = 2:i32 }`).
-    pub fn text<N: Display>(
-        &self,
-        types: &Types,
-        file: &SourceFile,
-        name_of: impl Fn(Naming) -> N + Copy,
-    ) -> String {
+    pub fn text<N: Display>(&self, types: &Types, name_of: impl Fn(Naming) -> N + Copy) -> String {
         let mut printer = Printer {
             body: self,
             types,
-            file,
             name_of,
             out: String::new(),
         };
@@ -597,7 +589,6 @@ impl Body {
 struct Printer<'b, F> {
     body: &'b Body,
     types: &'b Types,
-    file: &'b SourceFile,
     name_of: F,
     out: String,
 }
@@ -712,11 +703,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
     }
 
     fn write_variable(&mut self, variable: Id<Variable>) {
-        let name = if self.body.variables[variable].hidden {
-            "_"
-        } else {
-            self.file.slice(self.body.variables.span(variable))
-        };
+        let name = self.body.variables[variable].name.as_deref().unwrap_or("_");
         _ = write!(self.out, "{name}.{}", variable.index());
     }
 
@@ -906,7 +893,7 @@ mod tests {
                 initialized: true,
                 scope: Id::from_index(0),
                 visible_from: None,
-                hidden: false,
+                name: Some("b".into()),
             },
             span,
         );

@@ -2352,12 +2352,11 @@ fn incremental_check_uses_a_new_prelude() {
 fn checked_bodies(text: &str) -> (Vec<String>, Vec<String>) {
     let program = load(&[("app:main", text)]);
     let main = program.entry.expect("`app:main` is the entry module");
-    let file = &program.modules[main.index()].ast.file;
     let mut bodies = Vec::new();
     let results = run(&program, x86_64(), Results::default(), &mut |checked| {
         if checked.module == main {
             let unnamed = |_| -> &str { unreachable!("the bodies name no function") };
-            bodies.push(checked.thir.text(checked.types, file, unnamed));
+            bodies.push(checked.thir.text(checked.types, unnamed));
         }
     });
     (bodies, messages(&results))
@@ -2421,11 +2420,10 @@ fn main_mir(text: &str) -> (String, std::sync::Arc<mir::Body>) {
     });
     assert!(messages(&results).is_empty(), "{:?}", messages(&results));
     let mir = main.expect("`main` lowers");
-    let file = &program.modules[program.entry.unwrap().index()].ast.file;
     let name_of = |function: ids::DeclarationCopy| {
         model::program::declared_path(&program.modules, function.definition)
     };
-    (mir.text(file, name_of), mir)
+    (mir.text(name_of), mir)
 }
 
 #[test]

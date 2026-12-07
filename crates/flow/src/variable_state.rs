@@ -285,6 +285,13 @@ fn move_sites(
     sites
 }
 
+/// The name of `slot`, a variable the program declares: a slot made for a
+/// value is set where it is made and read once, so it is never unset, moved
+/// before a use or assigned twice.
+fn written_name(body: &mir::Body, slot: Id<Slot>) -> &str {
+    (body.slots[slot].name.as_deref()).expect("a variable-state error names a declared variable")
+}
+
 /// The error for `slot`, used at `span` where it is not set on every path to
 /// there, as `state` says. A use that sets a `written` part, such as "a
 /// field", needs the whole value set.
@@ -297,7 +304,7 @@ fn unset_use(
     written: Option<&str>,
 ) -> Diagnostic {
     let declared = body.slots.span(slot);
-    let name = file.slice(declared);
+    let name = written_name(body, slot);
     let message = match written {
         Some(part) => format!("cannot set {part} of `{name}` before `{name}` is set"),
         None => format!("`{name}` is used before it is set"),
@@ -323,7 +330,7 @@ fn moved_use(
     moves: &[Span],
     written: Option<&str>,
 ) -> Diagnostic {
-    let name = file.slice(body.slots.span(slot));
+    let name = written_name(body, slot);
     let message = match written {
         Some(part) => format!("cannot set {part} of `{name}` after `{name}` was moved"),
         None => format!("`{name}` is used after it was moved"),
@@ -404,7 +411,7 @@ fn second_assignment(
     set: &str,
 ) -> Diagnostic {
     let declared = body.slots.span(slot);
-    let name = file.slice(declared);
+    let name = written_name(body, slot);
     Diagnostic::new(
         diagnostics::INVALID_ASSIGNMENT,
         format!("cannot assign twice to immutable `{name}`"),

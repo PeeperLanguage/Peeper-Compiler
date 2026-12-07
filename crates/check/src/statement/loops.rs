@@ -47,7 +47,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 initialized: true,
                 scope: self.block,
                 visible_from: None,
-                hidden: false,
+                name: Some(name.text(&self.checker.module().ast.file).into()),
             },
             name.span,
         );
