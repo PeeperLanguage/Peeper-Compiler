@@ -514,8 +514,11 @@ impl Checker<'_, '_> {
                 };
                 let message = format!("`{name}` is {what} of any length, so it has no fixed size");
                 let label = format!("use `{view}` for {what}");
-                let diagnostic = Diagnostic::new(diagnostics::INVALID_TYPE, message)
-                    .label(&tree.file, span, label);
+                let diagnostic = Diagnostic::new(diagnostics::INVALID_TYPE, message).label(
+                    self.current_declaration(),
+                    span,
+                    label,
+                );
                 self.report(diagnostic);
                 TypeId::INVALID
             }
@@ -557,7 +560,7 @@ impl Checker<'_, '_> {
         }
         let message = format!("`&mut {name}` is not a type: text views are read only");
         let diagnostic = Diagnostic::new(diagnostics::INVALID_TYPE, message).label(
-            &tree.file,
+            self.current_declaration(),
             span,
             format!("use `&{name}`"),
         );

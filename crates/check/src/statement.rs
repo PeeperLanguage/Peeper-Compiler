@@ -391,7 +391,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         {
             let first = self.body.declared_at(self.names[position].local);
             let diagnostic = Diagnostic::redeclared(
-                &self.checker.module().ast.file,
+                self.checker.current_declaration(),
                 text,
                 place,
                 name.span,

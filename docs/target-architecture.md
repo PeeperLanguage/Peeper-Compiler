@@ -301,7 +301,7 @@ stops for review.
 6. **Diagnostics by origin, and a `mir` crate** ([diagnostics-by-origin.md](diagnostics-by-origin.md)). Deletes the source files in
    `flow` and slicing names out of the source. `flow`, `eval` and `llvm` depend
    on `mir` alone.
-7. **Reuse per declaration.** Deletes module-level reuse. Positions counted
+7. **Reuse per declaration** ([reuse-per-declaration.md](reuse-per-declaration.md)). Deletes module-level reuse. Positions counted
    from the declaration make comment edits free. A generic copy becomes a
    result of its own, with its reads and errors, made once and shared, which
    deletes the per-module copies. A body's results are kept with it, so a

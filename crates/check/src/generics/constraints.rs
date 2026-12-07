@@ -62,7 +62,7 @@ impl Checker<'_, '_> {
         let used = (self.tables.work[self.tables.checking.index()]
             .copies
             .get(&copy))
-        .map(|copied| (copied.used_in, copied.used_at));
+        .map(|copied| (copied.used_by, copied.used_at));
         let made = used.map_or(String::new(), |_| {
             let name = model::program::copy_name(self.modules, &self.tables.types, copy);
             format!(" for `{name}`")
@@ -74,12 +74,11 @@ impl Checker<'_, '_> {
             let text = tree.file.slice(span);
             let message = format!("`{text}` is false{made}");
             let mut diagnostic = Diagnostic::new(diagnostics::INVALID_OPERATION, message);
-            if let Some((used_in, used_at)) = used {
-                let file = &self.modules[used_in.index()].ast.file;
-                diagnostic = diagnostic.label(file, used_at, "");
+            if let Some((used_by, used_at)) = used {
+                diagnostic = diagnostic.label(used_by, used_at, "");
             }
             // A copy's is moved to the use's module (`report_from_copy`).
-            self.report(diagnostic.label(&tree.file, span, ""));
+            self.report(diagnostic.label(self.current_declaration(), span, ""));
         }
         holds
     }

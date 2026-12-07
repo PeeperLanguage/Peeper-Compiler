@@ -130,7 +130,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             (TypeId::INVALID, Some(0))
         });
         if borrow.is_none() && !self.checker.tables.types.is_copy(element) {
-            let file = &self.checker.module().ast.file;
+            let owner = self.checker.current_declaration();
             let array_text = self.checker.type_text(array);
             let element_text = self.checker.type_text(element);
             let diagnostic = Diagnostic::new(
@@ -138,7 +138,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 "cannot move an element out of its array",
             )
             .label(
-                file,
+                owner,
                 span,
                 format!(
                     "`for` takes each element of this `{array_text}`, and `{element_text}` moves"
@@ -147,7 +147,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             .help(
                 format!(
                     "loop over `&{}` for a reference to each element",
-                    file.slice(span)
+                    self.checker.module().ast.file.slice(span)
                 ),
                 Vec::new(),
             );

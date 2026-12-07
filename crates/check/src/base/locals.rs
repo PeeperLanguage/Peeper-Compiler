@@ -63,19 +63,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
             && self.body.variables[outer].mutable
         {
             // Likely meant as `x = ...`: the outer local stays unchanged.
-            let file = &self.checker.module().ast.file;
+            let owner = self.checker.current_declaration();
             self.checker.report(
                 Diagnostic::new(
                     diagnostics::HIDDEN_MUTABLE,
                     format!("this `let` hides the outer `mut {text}`"),
                 )
                 .label(
-                    file,
+                    owner,
                     name.span,
                     format!("a new `{text}`, only inside this block"),
                 )
                 .label(
-                    file,
+                    owner,
                     self.body.variables.span(outer),
                     format!("the outer `{text}`, declared `mut` here"),
                 )

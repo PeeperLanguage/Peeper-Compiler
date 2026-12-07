@@ -79,7 +79,7 @@ impl<'p> Checker<'_, 'p> {
         let modules = self.modules;
         let cycle = &self.tables.stack[start..];
         let first = cycle[0].definition;
-        let (first_name, first_file) = model::program::declared_name(modules, first);
+        let (first_name, _) = model::program::declared_name(modules, first);
         let kind = |definition| &model::program::entry(modules, definition).kind;
         let only_aliases =
             (cycle.iter()).all(|asker| matches!(kind(asker.definition), entries::EntryKind::Alias));
@@ -97,7 +97,7 @@ impl<'p> Checker<'_, 'p> {
             format!("`{first_text}` {what}"),
         )
         .label(
-            first_file,
+            first,
             first_name.span,
             format!("`{first_text}` is defined here"),
         );
@@ -115,7 +115,6 @@ impl<'p> Checker<'_, 'p> {
                 | entries::EntryKind::Interface { .. }
                 | entries::EntryKind::Enum => "holds",
             };
-            let file = &modules[asker.module.index()].ast.file;
             let asker_text = model::program::declared_path(modules, asker);
             let asked_text = model::program::declared_path(modules, asked);
             let closes = if step + 1 == cycle.len() {
@@ -124,7 +123,7 @@ impl<'p> Checker<'_, 'p> {
                 ""
             };
             let message = format!("`{asker_text}` {verb} `{asked_text}`{closes}");
-            diagnostic = diagnostic.label(file, span, message);
+            diagnostic = diagnostic.label(asker, span, message);
         }
         // `A + A` closes the same cycle twice: only the closing place differs.
         let labels = &diagnostic.labels;
@@ -140,13 +139,19 @@ impl<'p> Checker<'_, 'p> {
         }
     }
 
+    /// The declaration being checked: the innermost one on the stack. A place
+    /// the checker finds in its text is labeled with it
+    /// (`Owner::Declaration`), not with the file, so what is kept of the
+    /// declaration moves with it when lines are added above it
+    /// (docs/reuse-per-declaration.md, 3.1).
+    pub(crate) fn current_declaration(&self) -> DefId {
+        let frame = self.tables.stack.last();
+        frame.expect("a declaration is being checked").definition
+    }
+
     /// The module being checked: the innermost declaration's.
     pub(crate) fn current_module(&self) -> ModuleId {
-        let frame = self.tables.stack.last();
-        frame
-            .expect("a declaration is being checked")
-            .definition
-            .module
+        self.current_declaration().module
     }
 
     /// The declaration `definition` as written. A module's tree is read

@@ -225,7 +225,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let span = tree.exprs.span(written);
                 let lend = Fix {
                     at: Origin {
-                        owner: Owner::File(tree.file.clone()),
+                        owner: Owner::Declaration(self.checker.current_declaration()),
                         span,
                     },
                     new_text: format!("&mut {}...", tree.file.slice(span)),
@@ -406,7 +406,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 element: from,
             } if gives(from) => {
                 if !types.is_copy(from) {
-                    let file = &self.checker.module().ast.file;
+                    let owner = self.checker.current_declaration();
                     let slice_text = self.checker.type_text(ty);
                     let element_text = self.checker.type_text(from);
                     let diagnostic = Diagnostic::new(
@@ -414,7 +414,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                         "cannot move an element out of a slice",
                     )
                     .label(
-                        file,
+                        owner,
                         span,
                         format!(
                             "`...` copies each element of this `{slice_text}`, and \

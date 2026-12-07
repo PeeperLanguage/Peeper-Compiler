@@ -60,8 +60,13 @@ pub(crate) fn declare_struct_type(
         // A struct has few fields, so the ones before are searched.
         let mut before = tree.children.lists.items(fields).take(index).map(name_of);
         if let Some(first) = before.find(|first| first.text(&tree.file) == text) {
-            let diagnostic =
-                Diagnostic::redeclared(&tree.file, text, "struct", name.span, first.span);
+            let diagnostic = Diagnostic::redeclared(
+                checker.current_declaration(),
+                text,
+                "struct",
+                name.span,
+                first.span,
+            );
             checker.report(diagnostic);
         }
         // A struct held by value is checked here: one that holds
@@ -169,8 +174,12 @@ pub(crate) fn check_struct_literal(
                     diagnostics::DUPLICATE_FIELD,
                     format!("field `{text}` is set twice"),
                 )
-                .label(&tree.file, name.span, "")
-                .label(&tree.file, first, "first set here"),
+                .label(builder.checker.current_declaration(), name.span, "")
+                .label(
+                    builder.checker.current_declaration(),
+                    first,
+                    "first set here",
+                ),
             );
             builder.add_expr(value, None);
             continue;

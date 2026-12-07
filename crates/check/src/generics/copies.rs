@@ -4,8 +4,6 @@
 //! What a copy is, each kind of declaration checks itself: a function its
 //! signature, then its body (`next_copy`); a type its declaration.
 
-use std::sync;
-
 use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
@@ -42,8 +40,9 @@ pub(crate) struct Copied {
     /// the check of a function copy's body finds is reported there. Its own
     /// check's errors go to the use's module, as the use's.
     pub(crate) reported_in: ModuleId,
-    /// The use it was made for, a call or a type, in the module `used_in`.
-    pub(crate) used_in: ModuleId,
+    /// The declaration whose text holds the use it was made for, a call or
+    /// a type: what owns the label at the use.
+    pub(crate) used_by: DefId,
     pub(crate) used_at: Span,
 }
 
@@ -103,7 +102,7 @@ impl Checker<'_, '_> {
             self.report_cycle(start, used_at);
             return semantic_types::TypeId::INVALID;
         }
-        let user = self.current_module();
+        let user = self.current_declaration();
         let reported = self.tables.module_checks[copy.definition.module.index()]
             .diagnostics
             .len();
@@ -113,7 +112,7 @@ impl Checker<'_, '_> {
                 checker.check_function(copy.definition, false)
             })
         });
-        self.report_from_copy(copy, reported, (user, used_at), user);
+        self.report_from_copy(copy, reported, (user, used_at), user.module);
         if ty != semantic_types::TypeId::INVALID {
             self.tables.work[self.tables.checking.index()]
                 .deferred_signatures
@@ -204,7 +203,7 @@ impl Checker<'_, '_> {
                 return self.error(diagnostics::NOT_SUPPORTED, message, used_at);
             }
         }
-        let used_in = self.current_module();
+        let used_by = self.current_declaration();
         self.tables.work[self.tables.checking.index()]
             .copies
             .insert(
@@ -215,7 +214,7 @@ impl Checker<'_, '_> {
                     parent,
                     root,
                     reported_in,
-                    used_in,
+                    used_by,
                     used_at,
                 },
             );
@@ -225,8 +224,8 @@ impl Checker<'_, '_> {
         // A type's copies are checked inside each other's fields.
         let ty =
             source::grow_stack(|| self.in_frame(frame, |checker| check(checker, copy.definition)));
-        let user = self.current_module();
-        self.report_from_copy(copy, reported, (user, used_at), user);
+        let user = self.current_declaration();
+        self.report_from_copy(copy, reported, (user, used_at), user.module);
         if ty == semantic_types::TypeId::INVALID {
             // Not kept: another use that asks for it is told why as well.
             self.tables.work[self.tables.checking.index()]
@@ -391,7 +390,7 @@ impl Checker<'_, '_> {
         &mut self,
         copy: DeclarationCopy,
         reported: usize,
-        (used_in, used_at): (ModuleId, Span),
+        (used_by, used_at): (DefId, Span),
         into: ModuleId,
     ) {
         let modules = self.modules;
@@ -403,7 +402,6 @@ impl Checker<'_, '_> {
         let found: Vec<Diagnostic> = found.drain(reported..).collect();
 
         let name = model::program::copy_name(modules, &self.tables.types, copy);
-        let file = &modules[used_in.index()].ast.file;
         let into = &mut self.tables.module_checks[into.index()].diagnostics;
         for diagnostic in found {
             if into.iter().any(|earlier| earlier.reports_same(&diagnostic)) {
@@ -411,15 +409,14 @@ impl Checker<'_, '_> {
             }
             // One that marks the use already, as one about the use itself
             // (`constraints_hold`) or a cycle through the copy, says where.
-            let at_use = (diagnostic.labels.iter()).any(|label| {
-                matches!(&label.at.owner, Owner::File(owner) if sync::Arc::ptr_eq(owner, file))
-                    && label.at.span == used_at
-            });
+            let use_owner = Owner::Declaration(used_by);
+            let at_use = (diagnostic.labels.iter())
+                .any(|label| label.at.owner == use_owner && label.at.span == used_at);
             into.push(if at_use {
                 diagnostic
             } else {
                 let message = format!("in `{name}`, the copy made here");
-                diagnostic.label(file, used_at, message)
+                diagnostic.label(used_by, used_at, message)
             });
         }
     }

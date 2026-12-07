@@ -206,9 +206,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             "`.*` needs a reference or a typed raw pointer, found `{}`",
             self.checker.type_text(ty)
         );
-        let file = &self.checker.module().ast.file;
+        let owner = self.checker.current_declaration();
         let mut error =
-            Diagnostic::new(diagnostics::INVALID_OPERATION, message).label(file, span, "");
+            Diagnostic::new(diagnostics::INVALID_OPERATION, message).label(owner, span, "");
         if let Some(help) = help {
             error = error.help(help, Vec::new());
         }

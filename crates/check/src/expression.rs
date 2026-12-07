@@ -302,7 +302,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ast::Expr::Type(ty) => {
                     let message = format!("`{}` is a type, not a value", tree.file.slice(span));
                     let mut diagnostic = Diagnostic::new(diagnostics::INVALID_OPERATION, message)
-                        .label(&tree.file, span, "");
+                        .label(self.checker.current_declaration(), span, "");
                     // `*p` of a variable `p` reads as C's dereference, which
                     // is written `p.*`.
                     if let ast::Type::Pointer {
@@ -435,8 +435,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         found: TypeId,
         accepts: impl Fn(TypeId) -> bool,
     ) -> Diagnostic {
-        let tree = &self.checker.module().ast;
-        let diagnostic = Diagnostic::new(code, message).label(&tree.file, span, "");
+        let diagnostic =
+            Diagnostic::new(code, message).label(self.checker.current_declaration(), span, "");
         // Not a raw pointer's: it may be `none`, so `.*` is no safe fix.
         let Type::Reference { target, .. } = self.checker.tables.types[found] else {
             return diagnostic;
@@ -461,7 +461,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let span = tree.exprs.span(operand);
         let insert = |at: u32, new_text: String| Fix {
             at: Origin {
-                owner: Owner::File(tree.file.clone()),
+                owner: Owner::Declaration(self.checker.current_declaration()),
                 span: Span { start: at, end: at },
             },
             new_text,

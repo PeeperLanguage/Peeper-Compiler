@@ -1,11 +1,8 @@
 //! Compiler diagnostics. Each step returns the diagnostics it finds together
 //! with its result; nothing collects them in a shared place.
 
-use std::sync::Arc;
-
 use source::Origin;
 use source::Owner;
-use source::SourceFile;
 use source::Span;
 
 use crate::fix::Fix;
@@ -162,26 +159,28 @@ impl Diagnostic {
     }
 
     /// `name` declared again at `again` in the same `place` (a module, a
-    /// type or a block) of `file`, where it was first declared at `first`.
+    /// type or a block), in the text of `owner`, where it was first declared
+    /// at `first`.
     pub fn redeclared(
-        file: &Arc<SourceFile>,
+        owner: impl Into<Owner>,
         name: &str,
         place: &str,
         again: Span,
         first: Span,
     ) -> Diagnostic {
+        let owner = owner.into();
         Diagnostic::new(
             ALREADY_DECLARED,
             format!("`{name}` is already declared in this {place}"),
         )
-        .label(file, again, "declared again here")
-        .label(file, first, "first declared here")
+        .label(owner.clone(), again, "declared again here")
+        .label(owner, first, "first declared here")
     }
 
-    /// `name`, a type's name, given at `span` of `file` to `what` ("a
-    /// value"), which would hide the type where the name is seen.
+    /// `name`, a type's name, given at `span` in the text of `owner` to
+    /// `what` ("a value"), which would hide the type where the name is seen.
     pub fn type_name_taken(
-        file: &Arc<SourceFile>,
+        owner: impl Into<Owner>,
         name: &str,
         what: &str,
         span: Span,
@@ -190,7 +189,7 @@ impl Diagnostic {
             ALREADY_DECLARED,
             format!("`{name}` is a type; {what} can't take its name"),
         )
-        .label(file, span, "declared here")
+        .label(owner, span, "declared here")
     }
 
     /// The message, then the primary place's text and each note on a line of

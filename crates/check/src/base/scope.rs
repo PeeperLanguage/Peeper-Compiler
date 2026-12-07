@@ -137,11 +137,12 @@ impl<'p> Checker<'_, 'p> {
             Some(Symbol::Type(definition)) => Some(definition),
             _ => return false,
         };
-        let file = &self.module().ast.file;
-        let mut diagnostic = Diagnostic::type_name_taken(file, file.slice(span), what, span);
+        let text = self.module().ast.file.slice(span);
+        let mut diagnostic =
+            Diagnostic::type_name_taken(self.current_declaration(), text, what, span);
         if let Some(definition) = declared {
-            let (declared, declared_in) = model::program::declared_name(self.modules, definition);
-            diagnostic = diagnostic.label(declared_in, declared.span, "the type is declared here");
+            let (declared, _) = model::program::declared_name(self.modules, definition);
+            diagnostic = diagnostic.label(definition, declared.span, "the type is declared here");
         }
         self.report(diagnostic);
         true
@@ -325,7 +326,7 @@ impl<'p> Checker<'_, 'p> {
                     diagnostics::NOT_EXPORTED,
                     format!("`{name}` is not exported from `{head}`"),
                 )
-                .label(file, span, "")
+                .label(self.current_declaration(), span, "")
                 .note(
                     "names that start with an upper case letter are exported; others are private",
                 ),

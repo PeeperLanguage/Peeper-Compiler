@@ -63,7 +63,7 @@ pub(crate) fn declare_interface_type(
             .find(|first| first.name.text(&tree.file) == text)
         {
             let diagnostic = Diagnostic::redeclared(
-                &tree.file,
+                checker.current_declaration(),
                 text,
                 "interface",
                 method.name.span,

@@ -60,7 +60,7 @@ impl Checker<'_, '_> {
             self.report_from_copy(
                 copy,
                 reported,
-                (copied.used_in, copied.used_at),
+                (copied.used_by, copied.used_at),
                 copied.reported_in,
             );
         } else if self.tables.module_checks[module].reused {
@@ -165,22 +165,22 @@ impl Checker<'_, '_> {
         let (function, stopped) = place;
         self.report(
             Diagnostic::new(diagnostics::EVALUATION_FAILED, complaint)
-                .label(&self.module().ast.file, span, "")
+                .label(self.current_declaration(), span, "")
                 .label(function, stopped, message),
         );
     }
 
     pub(crate) fn report_runtime_constant_read(&mut self, declared: Span, span: Span) {
-        let file = &self.module().ast.file;
-        let name = file.slice(declared);
+        let name = self.module().ast.file.slice(declared);
+        let owner = self.current_declaration();
         self.report(
             Diagnostic::new(
                 diagnostics::INVALID_OPERATION,
                 "the value of a constant must be known at compile time",
             )
-            .label(file, span, "")
+            .label(owner, span, "")
             .label(
-                file,
+                owner,
                 declared,
                 format!("`{name}` gets its value only when the program runs"),
             ),

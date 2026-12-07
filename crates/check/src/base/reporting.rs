@@ -89,7 +89,7 @@ impl Checker<'_, '_> {
     /// Reports the error `message` at `span` of the module, and gives the type
     /// of an error already reported, so nothing more is reported about it.
     pub fn error(&mut self, code: Code, message: impl Into<String>, span: Span) -> TypeId {
-        let diagnostic = Diagnostic::new(code, message).label(&self.module().ast.file, span, "");
+        let diagnostic = Diagnostic::new(code, message).label(self.current_declaration(), span, "");
         self.report(diagnostic);
         TypeId::INVALID
     }
@@ -103,13 +103,13 @@ impl Checker<'_, '_> {
         message: String,
         meant: Option<String>,
     ) {
-        let file = &self.module().ast.file;
-        let mut diagnostic = Diagnostic::new(code, message).label(file, span, "");
+        let owner = self.current_declaration();
+        let mut diagnostic = Diagnostic::new(code, message).label(owner, span, "");
         if let Some(meant) = meant {
             let text = format!("did you mean `{meant}`?");
             let fix = Fix {
                 at: Origin {
-                    owner: Owner::File(file.clone()),
+                    owner: Owner::Declaration(owner),
                     span,
                 },
                 new_text: meant,

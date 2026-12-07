@@ -9,6 +9,7 @@ use super::run;
 use check::ModuleChecks;
 use diagnostics::Diagnostic;
 use ids::ModuleId;
+use source::Owner;
 use source::Span;
 use tree::ast;
 
@@ -851,6 +852,26 @@ const MAIN: (&str, &str) = (
         fn main() { let sum = utils::Add(1, 2); }
         fn wrong() { let flag: bool = 1; }",
 );
+
+/// A checker error inside a declaration is owned by it, so it can follow
+/// the declaration when the file changes around it; its place is the same.
+#[test]
+fn an_error_in_a_declaration_is_owned_by_it() {
+    let text = "fn helper() {}\nfn main() { let flag: bool = 1; }";
+    let program = load(&[("app:main", text)]);
+    let results = run(&program, x86_64(), Results::default(), &mut |_| {});
+    let label = &results.diagnostics().next().expect("one error").labels[0];
+    let Owner::Declaration(definition) = label.at.owner else {
+        panic!("owned by its file: {label:?}");
+    };
+    assert_eq!(
+        model::program::declared_path(&program.modules, definition),
+        "main"
+    );
+    let map = program.source_map();
+    let (file, span) = map.locate(&label.at);
+    assert_eq!(file.slice(span), "1");
+}
 
 #[test]
 fn an_unchanged_program_is_not_checked_again() {

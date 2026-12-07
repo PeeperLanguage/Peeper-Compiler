@@ -248,10 +248,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
             (written, Some((declared, label)), help)
         };
         let message = format!("cannot {action} {written}");
+        let owner = self.checker.current_declaration();
         let mut error =
-            Diagnostic::new(diagnostics::INVALID_ASSIGNMENT, message).label(file, place_span, "");
+            Diagnostic::new(diagnostics::INVALID_ASSIGNMENT, message).label(owner, place_span, "");
         if let Some((declared, label)) = declared {
-            error = error.label(file, declared, label);
+            error = error.label(owner, declared, label);
         }
         self.checker.report(error.help(help, Vec::new()));
     }

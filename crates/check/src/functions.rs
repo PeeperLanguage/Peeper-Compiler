@@ -251,8 +251,10 @@ impl Checker<'_, '_> {
             let name = tree.file.slice(again);
             let mut earlier = type_names[..place].iter();
             if let Some(&first) = earlier.find(|&&first| tree.file.slice(first) == name) {
-                let file = &tree.file;
-                self.report(Diagnostic::redeclared(file, name, "function", again, first));
+                let owner = self.current_declaration();
+                self.report(Diagnostic::redeclared(
+                    owner, name, "function", again, first,
+                ));
                 return semantic_types::TypeId::INVALID;
             }
         }
