@@ -3,8 +3,6 @@
 //! being checked, and the cycle a declaration closes by asking for one
 //! still being checked.
 
-use std::sync::Arc;
-
 use diagnostics::Diagnostic;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
@@ -134,7 +132,7 @@ impl<'p> Checker<'_, 'p> {
             earlier.code == diagnostics::CIRCULAR_DEPENDENCY
                 && earlier.labels.len() == labels.len()
                 && (earlier.labels.iter().zip(labels).rev().skip(1))
-                    .all(|(a, b)| a.span == b.span && Arc::ptr_eq(&a.file, &b.file))
+                    .all(|(a, b)| a.at.span == b.at.span && a.at.owner == b.at.owner)
         };
         let found = &mut self.tables.module_checks[first.module.index()].diagnostics;
         if !found.iter().any(same_path) {

@@ -19,6 +19,8 @@ use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Expr;
 use model::thir::ExprKind;
+use source::Origin;
+use source::Owner;
 use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
@@ -458,8 +460,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let tree = &self.checker.module().ast;
         let span = tree.exprs.span(operand);
         let insert = |at: u32, new_text: String| Fix {
-            file: tree.file.clone(),
-            span: Span { start: at, end: at },
+            at: Origin {
+                owner: Owner::File(tree.file.clone()),
+                span: Span { start: at, end: at },
+            },
             new_text,
         };
         if tree.exprs[operand].precedence() >= precedence {

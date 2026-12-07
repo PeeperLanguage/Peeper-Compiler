@@ -17,6 +17,7 @@ use model::editor_facts;
 use model::entries;
 use model::semantic_types;
 use model::thir;
+use source::Owner;
 use source::Span;
 use tree::ast;
 
@@ -410,8 +411,10 @@ impl Checker<'_, '_> {
             }
             // One that marks the use already, as one about the use itself
             // (`constraints_hold`) or a cycle through the copy, says where.
-            let at_use = (diagnostic.labels.iter())
-                .any(|label| sync::Arc::ptr_eq(&label.file, file) && label.span == used_at);
+            let at_use = (diagnostic.labels.iter()).any(|label| {
+                matches!(&label.at.owner, Owner::File(owner) if sync::Arc::ptr_eq(owner, file))
+                    && label.at.span == used_at
+            });
             into.push(if at_use {
                 diagnostic
             } else {

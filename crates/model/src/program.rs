@@ -9,6 +9,7 @@ use std::time::SystemTime;
 
 use diagnostics::Diagnostic;
 use source::SourceFile;
+use source::SourceMap;
 use source::Span;
 
 use crate::entries::Declarations;
@@ -303,6 +304,15 @@ pub struct Program {
 }
 
 impl Program {
+    /// Its files by module id, which find the file of a diagnostic's place.
+    pub fn source_map(&self) -> SourceMap {
+        SourceMap::new(
+            (self.modules.iter())
+                .map(|module| module.ast.file.clone())
+                .collect(),
+        )
+    }
+
     /// The module read from `file`.
     pub fn module_of(&self, file: &Path) -> Option<&Module> {
         (self.order.iter())

@@ -625,6 +625,7 @@ dependencies = [
  "mir",
  "model",
  "project",
+ "source",
  "test_programs",
 ]
 
@@ -787,6 +788,7 @@ checksum = "5b3dc8af474f516a851ff4bd12db780f948b9250ad37211e4eec0bccea54e01b"
 name = "source"
 version = "0.3.1"
 dependencies = [
+ "ids",
  "stacker",
 ]
 

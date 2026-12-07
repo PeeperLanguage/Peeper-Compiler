@@ -16,6 +16,7 @@ use std::num::NonZeroU32;
 use arena::Arena;
 use arena::Id;
 use arena::Lists;
+use ids::DefId;
 use model::layout;
 use model::program;
 use model::semantic_types;
@@ -44,12 +45,13 @@ enum SlotOrder<'a> {
     },
 }
 
-/// Lowers the body of the function of the type `function` for the target
-/// of `types`;
+/// Lowers the body of the function of the type `function`, written in
+/// `declaration`, for the target of `types`;
 /// `None` for a body with errors. `modules` names types for a debugger
 /// (`debug_types`, shared by the bodies of `types`).
 pub fn lower_function(
     body: &thir::Body,
+    declaration: DefId,
     function: semantic_types::TypeId,
     types: &semantic_types::Types,
     modules: &[program::Module],
@@ -65,6 +67,7 @@ pub fn lower_function(
     let span = body.blocks.span(function_block);
     let mut lowering = Lowering::new(
         body,
+        declaration,
         SlotOrder::Function,
         result,
         types,
@@ -97,12 +100,15 @@ pub fn lower_function(
     Some(lowering.mir)
 }
 
-/// Lowers the checked value expression `expression` of `body`,
+/// Lowers the checked value expression `expression` of `body`, written in
+/// `declaration`,
 /// with no complete body around it: its `captures` and `temporaries`
 /// (`SlotOrder::Constant`) are all its slots. `None` when its type is
 /// invalid. `modules` and `debug_types` as for `lower_function`.
+#[expect(clippy::too_many_arguments, reason = "each is one fact of the run")]
 pub fn lower_constant(
     body: &thir::Body,
+    declaration: DefId,
     expression: Id<thir::Expr>,
     captures: &[Id<thir::Variable>],
     temporaries: &[Id<thir::Variable>],
@@ -119,7 +125,15 @@ pub fn lower_constant(
         captures,
         temporaries,
     };
-    let mut lowering = Lowering::new(body, slot_order, result, types, modules, debug_types);
+    let mut lowering = Lowering::new(
+        body,
+        declaration,
+        slot_order,
+        result,
+        types,
+        modules,
+        debug_types,
+    );
     lowering.mir.signature.result = lowering.result_passing(result);
     lowering
         .mir
@@ -213,6 +227,7 @@ impl<'t> Lowering<'t> {
     /// each add their own.
     fn new(
         thir: &'t thir::Body,
+        declaration: DefId,
         slot_order: SlotOrder<'t>,
         result: semantic_types::TypeId,
         types: &'t semantic_types::Types,
@@ -225,6 +240,7 @@ impl<'t> Lowering<'t> {
             modules,
             debug_types,
             mir: mir::Body {
+                declaration,
                 blocks: Arena::default(),
                 instructions: Arena::default(),
                 slots: Arena::default(),

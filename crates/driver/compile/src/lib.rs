@@ -34,6 +34,8 @@ use runtime_abi::abi::PANIC_EXIT_CODE;
 use runtime_abi::messages::panic_text;
 use rustc_hash::FxHashMap;
 use session::Session;
+use source::Origin;
+use source::Owner;
 use source::SourceFile;
 use source::Span;
 use tree::ast;
@@ -128,7 +130,6 @@ pub fn interpret(
     program: &model::program::Program,
     target: &'static Machine,
 ) -> (Results, Option<Interpreted>) {
-    let modules = program.modules.as_slice();
     let mut bodies = HashMap::new();
     let (results, entry) = run_hosted(program, target, &mut |checked| {
         if let Some(body) = checked.mir {
@@ -153,7 +154,12 @@ pub fn interpret(
             function,
             span,
         }) => {
-            let file = &modules[function.module.index()].ast.file;
+            let origin = Origin {
+                owner: Owner::Declaration(function),
+                span,
+            };
+            let map = program.source_map();
+            let (file, span) = map.locate(&origin);
             let text = panic_text(&program.root, file, message.as_bytes(), span);
             output.push(Written {
                 stream: Stream::Stderr,

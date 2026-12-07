@@ -1,10 +1,7 @@
 //! The unreachable-code warning (W0001): code no path reaches.
 
-use std::sync::Arc;
-
 use arena::Id;
 use diagnostics::Diagnostic;
-use source::SourceFile;
 use source::Span;
 
 /// Warns once at the code written first in each stretch that no path
@@ -14,11 +11,8 @@ use source::Span;
 /// what it walks before the name it binds. Code is an instruction that
 /// runs, a `return`, a `panic` or a branch; a jump between blocks or the
 /// closing brace is not.
-pub fn warn_unreachable_code(
-    body: &mir::Body,
-    file: &Arc<SourceFile>,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
+pub fn warn_unreachable_code(body: &mir::Body, diagnostics: &mut Vec<Diagnostic>) {
+    let owner = body.declaration;
     let mut seen = body.reachable();
     let unreached: Vec<Id<mir::Block>> = body
         .blocks
@@ -67,7 +61,7 @@ pub fn warn_unreachable_code(
     for span in warnings {
         diagnostics.push(
             Diagnostic::new(diagnostics::UNREACHABLE_CODE, "unreachable code").label(
-                file,
+                owner,
                 span,
                 "this never runs",
             ),

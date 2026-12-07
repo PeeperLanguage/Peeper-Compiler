@@ -9,6 +9,8 @@ use diagnostics::fix::Fix;
 use ids::DefId;
 use model::semantic_types::Naming;
 use model::semantic_types::TypeId;
+use source::Origin;
+use source::Owner;
 use source::Span;
 
 use crate::Checker;
@@ -106,8 +108,10 @@ impl Checker<'_, '_> {
         if let Some(meant) = meant {
             let text = format!("did you mean `{meant}`?");
             let fix = Fix {
-                file: file.clone(),
-                span,
+                at: Origin {
+                    owner: Owner::File(file.clone()),
+                    span,
+                },
                 new_text: meant,
             };
             diagnostic = diagnostic.guess(text, vec![fix]);

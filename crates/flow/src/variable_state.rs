@@ -3,17 +3,16 @@
 //! element, and a variable without `mut` assigned where some path already
 //! set it.
 
-use std::sync::Arc;
-
 use arena::Id;
 use diagnostics::Diagnostic;
+use diagnostics::fix;
 use mir::AccessKind;
 use mir::InstructionKind;
 use mir::PlaceRef;
 use mir::Root;
 use mir::Slot;
 use mir::Step;
-use source::SourceFile;
+use source::Origin;
 use source::Span;
 
 use crate::Bits;
@@ -39,11 +38,7 @@ enum Tracked {}
 /// Forward dataflow over the reachable blocks: `dataflow` finds the `Facts`
 /// at each block's start; the loop walks each block again from them and
 /// reports at each use and whole write.
-pub fn report_variable_state_errors(
-    body: &mir::Body,
-    file: &Arc<SourceFile>,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
+pub fn report_variable_state_errors(body: &mir::Body, diagnostics: &mut Vec<Diagnostic>) {
     let starts_set = |slot| body.slots[slot].initialized;
     let moves = |id| matches!(body.instructions[id].kind, InstructionKind::Moved { .. });
     if body.slots.ids().all(starts_set) && !body.instructions.ids().any(moves) {
@@ -84,7 +79,7 @@ pub fn report_variable_state_errors(
                 && place.as_place_ref().whole_slot().is_none()
             {
                 let place = place.as_place_ref();
-                errors.push((span.start, partial_move(file, span, place, *lent_again)));
+                errors.push((span.start, partial_move(body, span, place, *lent_again)));
             }
             kind.accesses(|access| {
                 let writes = match access.kind {
@@ -111,7 +106,7 @@ pub fn report_variable_state_errors(
                         } else {
                             "may already be set here"
                         };
-                        second_assignment(body, file, slot, span, set)
+                        second_assignment(body, slot, span, set)
                     })
                 } else if !facts.always.has(followed) || facts.moved.has(followed) {
                     // Writing through a reference only reads the variable.
@@ -119,14 +114,14 @@ pub fn report_variable_state_errors(
                     let written = writes_part.then(|| part_and_holder(access.place)[0]);
                     Some(if facts.moved.has(followed) {
                         let moves = move_sites(body, slot, block, position);
-                        moved_use(body, file, slot, span, &moves, written)
+                        moved_use(body, slot, span, &moves, written)
                     } else {
                         let state = if facts.maybe.has(followed) {
                             "is not set on every path to here"
                         } else {
                             "is not set yet here"
                         };
-                        unset_use(body, file, slot, span, state, written)
+                        unset_use(body, slot, span, state, written)
                     })
                 } else {
                     None
@@ -297,12 +292,12 @@ fn written_name(body: &mir::Body, slot: Id<Slot>) -> &str {
 /// field", needs the whole value set.
 fn unset_use(
     body: &mir::Body,
-    file: &Arc<SourceFile>,
     slot: Id<Slot>,
     span: Span,
     state: &str,
     written: Option<&str>,
 ) -> Diagnostic {
+    let owner = body.declaration;
     let declared = body.slots.span(slot);
     let name = written_name(body, slot);
     let message = match written {
@@ -310,8 +305,8 @@ fn unset_use(
         None => format!("`{name}` is used before it is set"),
     };
     Diagnostic::new(diagnostics::USED_BEFORE_SET, message)
-        .label(file, span, format!("`{name}` {state}"))
-        .label(file, declared, "declared here without a value")
+        .label(owner, span, format!("`{name}` {state}"))
+        .label(owner, declared, "declared here without a value")
         .help(
             format!(
                 "set `{name}` on every path before this use, or give it a value where it is declared"
@@ -324,24 +319,24 @@ fn unset_use(
 /// `moves`; a use that sets a `written` part, such as "a field".
 fn moved_use(
     body: &mir::Body,
-    file: &Arc<SourceFile>,
     slot: Id<Slot>,
     span: Span,
     moves: &[Span],
     written: Option<&str>,
 ) -> Diagnostic {
+    let owner = body.declaration;
     let name = written_name(body, slot);
     let message = match written {
         Some(part) => format!("cannot set {part} of `{name}` after `{name}` was moved"),
         None => format!("`{name}` is used after it was moved"),
     };
     let mut error = Diagnostic::new(diagnostics::USED_AFTER_MOVE, message).label(
-        file,
+        owner,
         span,
         format!("`{name}` is used here"),
     );
     for &moved in moves {
-        error = error.label(file, moved, format!("`{name}` is moved here"));
+        error = error.label(owner, moved, format!("`{name}` is moved here"));
     }
     // Code runs in the order written except where a loop goes back, so a
     // move written after the use, or the use itself, reaches it from an
@@ -364,13 +359,15 @@ fn moved_use(
 /// The error for a value that moves, read by value at `span` from `place`, a
 /// part of its slot: a value cannot be moved out of its struct or array, nor
 /// out of what a reference or raw pointer points to. A `&mut` or `&mut []`
-/// there can be lent again instead, with `lent_again` after it.
+/// there can be lent again instead, with `lent_again` after it: two guesses
+/// whose fixes write `&mut` or `&` before the place and the step after it.
 fn partial_move(
-    file: &Arc<SourceFile>,
+    body: &mir::Body,
     span: Span,
     place: PlaceRef,
     lent_again: Option<&str>,
 ) -> Diagnostic {
+    let owner = body.declaration;
     let (message, help) = if place.is_behind_pointer() {
         (
             "cannot move out of a reference or pointer".to_string(),
@@ -383,13 +380,25 @@ fn partial_move(
             format!("move the whole {whole}, or read only parts that copy"),
         )
     };
-    let text = file.slice(span);
-    let help = lent_again.map_or(help, |step| {
-        format!("lend it again with `&mut {text}{step}`, or `&{text}{step}` to only read")
-    });
-    Diagnostic::new(diagnostics::PARTIAL_MOVE, message)
-        .label(file, span, "this value's type moves")
-        .help(help, Vec::new())
+    let error = Diagnostic::new(diagnostics::PARTIAL_MOVE, message).label(
+        owner,
+        span,
+        "this value's type moves",
+    );
+    let Some(step) = lent_again else {
+        return error.help(help, Vec::new());
+    };
+    let insert = |at: u32, new_text: &str| fix::Fix {
+        at: Origin {
+            owner: owner.into(),
+            span: Span { start: at, end: at },
+        },
+        new_text: new_text.to_string(),
+    };
+    let lend = |reference: &str| vec![insert(span.start, reference), insert(span.end, step)];
+    error
+        .guess("lend it again with `&mut`", lend("&mut "))
+        .guess("or with `&`, to only read", lend("&"))
 }
 
 /// The part of a value that `place`, not a whole slot, names last, and what
@@ -403,21 +412,16 @@ fn part_and_holder(place: PlaceRef) -> [&'static str; 2] {
 
 /// The error for `slot`, without `mut`, assigned at `span` where some path
 /// already set it, as `set` says.
-fn second_assignment(
-    body: &mir::Body,
-    file: &Arc<SourceFile>,
-    slot: Id<Slot>,
-    span: Span,
-    set: &str,
-) -> Diagnostic {
+fn second_assignment(body: &mir::Body, slot: Id<Slot>, span: Span, set: &str) -> Diagnostic {
+    let owner = body.declaration;
     let declared = body.slots.span(slot);
     let name = written_name(body, slot);
     Diagnostic::new(
         diagnostics::INVALID_ASSIGNMENT,
         format!("cannot assign twice to immutable `{name}`"),
     )
-    .label(file, span, format!("`{name}` {set}"))
-    .label(file, declared, "declared without `mut` here")
+    .label(owner, span, format!("`{name}` {set}"))
+    .label(owner, declared, "declared without `mut` here")
     .help(
         format!("write `let mut {name}` to assign it more than once"),
         Vec::new(),

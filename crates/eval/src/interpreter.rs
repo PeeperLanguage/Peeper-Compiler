@@ -843,6 +843,10 @@ mod tests {
 
     fn returning(size: u64, kinds: impl IntoIterator<Item = InstructionKind>, span: Span) -> Body {
         let mut body = Body {
+            declaration: DefId {
+                module: ModuleId::from_index(0),
+                index: 0,
+            },
             blocks: Default::default(),
             instructions: Default::default(),
             slots: Default::default(),

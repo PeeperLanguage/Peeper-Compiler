@@ -90,13 +90,11 @@ mod places;
 mod two_phase;
 
 use std::ops::Range;
-use std::sync::Arc;
 
 use arena::Id;
 use diagnostics::Diagnostic;
 use ids::DeclarationCopy;
 use rustc_hash::FxHashMap;
-use source::SourceFile;
 
 use crate::Bits;
 use crate::loans::holders::Held;
@@ -193,7 +191,6 @@ pub fn report_loan_errors<'b>(
     body: &mir::Body,
     pointer_bytes: u64,
     callee_loans: &dyn Fn(DeclarationCopy) -> CalleeLoans<'b>,
-    file: &Arc<SourceFile>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<LoanSummary> {
     let unchecked = |callee| matches!(callee_loans(callee), CalleeLoans::Unchecked);
@@ -201,7 +198,7 @@ pub fn report_loan_errors<'b>(
         return None;
     }
     let summary_of = |callee| callee_loans(callee).summary();
-    let summary = report_body_loan_errors(body, pointer_bytes, &summary_of, file, diagnostics);
+    let summary = report_body_loan_errors(body, pointer_bytes, &summary_of, diagnostics);
     Some(summary)
 }
 
@@ -209,8 +206,7 @@ pub fn report_loan_errors<'b>(
 /// other (`report_loan_errors`), for a machine whose pointers are
 /// `pointer_bytes` wide, with its summary, in order. A call of one of
 /// `bodies` reads that one's summary, found first; of any other function,
-/// what `callee_loans` gives. Each body's
-/// diagnostics are in the file `file_of` gives. Bodies that call each
+/// what `callee_loans` gives. Bodies that call each
 /// other start from summaries that hold and store nothing and are checked
 /// again until none changes, what each finds then being what it does: each
 /// check keeps what the earlier ones found, so the summaries only grow and
@@ -219,7 +215,6 @@ pub fn report_waiting_loan_errors<'b>(
     bodies: &'b [(DeclarationCopy, mir::Body)],
     pointer_bytes: u64,
     callee_loans: &dyn Fn(DeclarationCopy) -> CalleeLoans<'b>,
-    file_of: &dyn Fn(DeclarationCopy) -> &'b Arc<SourceFile>,
 ) -> Vec<(LoanSummary, Vec<Diagnostic>)> {
     let index_of: FxHashMap<DeclarationCopy, usize> = (bodies.iter().enumerate())
         .map(|(index, (copy, _))| (*copy, index))
@@ -240,20 +235,14 @@ pub fn report_waiting_loan_errors<'b>(
         loop {
             let mut changed = false;
             for &index in &group {
-                let (copy, body) = &bodies[index];
+                let (_, body) = &bodies[index];
                 let summary_of = |callee: DeclarationCopy| match index_of.get(&callee) {
                     Some(&callee) => Some(&summaries[callee]),
                     None => callee_loans(callee).summary(),
                 };
                 let mut diagnostics = Vec::new();
-                let file = file_of(*copy);
-                let mut summary = report_body_loan_errors(
-                    body,
-                    pointer_bytes,
-                    &summary_of,
-                    file,
-                    &mut diagnostics,
-                );
+                let mut summary =
+                    report_body_loan_errors(body, pointer_bytes, &summary_of, &mut diagnostics);
                 let earlier = &summaries[index];
                 summary = LoanSummary {
                     result: passes::sorted_union(&summary.result, &earlier.result).into(),
@@ -282,7 +271,6 @@ fn report_body_loan_errors<'b>(
     body: &'b mir::Body,
     pointer_bytes: u64,
     summary_of: &'b dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
-    file: &Arc<SourceFile>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> LoanSummary {
     let borrows: Vec<Id<mir::Instruction>> = (body.instructions.ids())
@@ -303,7 +291,7 @@ fn report_body_loan_errors<'b>(
         } => summary_of(*function).is_some_and(|summary| !summary.stores.is_empty()),
         kind => passes::loan_stored_behind_pointer(kind, pointer_bytes).is_some(),
     });
-    errors::function_value_errors(body, summary_of, file, diagnostics);
+    errors::function_value_errors(body, summary_of, diagnostics);
     if borrows.is_empty() && body.returned.is_none() && !stores {
         return LoanSummary::default();
     }
@@ -313,7 +301,7 @@ fn report_body_loan_errors<'b>(
         lines: holders.lines_that_matter(),
         holders,
     };
-    loans.report(file, diagnostics)
+    loans.report(diagnostics)
 }
 
 fn holder_ids(range: Range<usize>) -> impl Iterator<Item = Id<Holder>> {
@@ -333,14 +321,14 @@ struct Loans<'b> {
 }
 
 impl<'b> Loans<'b> {
-    fn report(&self, file: &Arc<SourceFile>, diagnostics: &mut Vec<Diagnostic>) -> LoanSummary {
+    fn report(&self, diagnostics: &mut Vec<Diagnostic>) -> LoanSummary {
         let body = self.holders.body;
         let ends = self.live_at_ends();
         let starts = self.held_at_starts(&ends);
         let mut reported = Bits::new(self.holders.loan_count());
         let mut errors = Vec::new();
         let mut stores = Vec::new(); // the stores through parameters
-        let (result, reported_returns) = self.report_returns(&starts, file, &mut errors);
+        let (result, reported_returns) = self.report_returns(&starts, &mut errors);
         // The reserved loans by the call they wait for, so each call finds
         // its own without a walk over every borrow; those of one call stay
         // in borrow order, so the first that conflicts is the one reported.
@@ -373,7 +361,7 @@ impl<'b> Loans<'b> {
                 let first = reservations.partition_point(|(waiting, _)| waiting.call < id);
                 let end = reservations.partition_point(|(waiting, _)| waiting.call <= id);
                 let waiting = &reservations[first..end];
-                let error = self.activation_error(waiting, &held, &live, &mut reported, file);
+                let error = self.activation_error(waiting, &held, &live, &mut reported);
                 while let Some(&(at, holder)) = flips.last()
                     && at == position
                 {
@@ -393,15 +381,15 @@ impl<'b> Loans<'b> {
                             defined.contains(&holder.index())
                                 || (access.ends && reported_returns.has(loan))
                         };
-                        self.broken_loan(&access, &held, &live, &skip, &mut reported, file)
+                        self.broken_loan(&access, &held, &live, &skip, &mut reported)
                     })
                 });
                 if let Some((holder, error)) = error {
-                    let error = self.label_later_use(error, holder, block, position, file);
+                    let error = self.label_later_use(error, holder, block, position);
                     errors.push((body.instructions.span(id).start, error));
                 }
                 let indirect = self.holders.step_held(&mut held, id);
-                self.check_stores(&indirect, id, file, &mut errors, &mut stores);
+                self.check_stores(&indirect, id, &mut errors, &mut stores);
                 self.holders.keep_used(&mut held, |holder| live.has(holder));
             }
         }
@@ -418,7 +406,6 @@ impl<'b> Loans<'b> {
     fn report_returns(
         &self,
         starts: &[Option<Held>],
-        file: &Arc<SourceFile>,
         errors: &mut Vec<(u32, Diagnostic)>,
     ) -> (Vec<ParameterLoan>, Bits<Loan>) {
         let body = self.holders.body;
@@ -439,14 +426,7 @@ impl<'b> Loans<'b> {
                     self.holders.step_held(&mut at_return, id);
                 }
                 let loans = at_return.loans_of(returned);
-                self.return_errors(
-                    returned_words,
-                    span,
-                    &loans,
-                    &mut reported_returns,
-                    file,
-                    errors,
-                );
+                self.return_errors(returned_words, span, &loans, &mut reported_returns, errors);
                 result.extend(
                     loans
                         .iter()

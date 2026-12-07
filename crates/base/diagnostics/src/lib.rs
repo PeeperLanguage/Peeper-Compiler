@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use source::Origin;
+use source::Owner;
 use source::SourceFile;
 use source::Span;
 
@@ -105,11 +107,10 @@ pub struct Diagnostic {
     pub notes: Vec<Note>,
 }
 
-/// A span of a file marked with a short message.
+/// A place in the source marked with a short message.
 #[derive(Clone, Debug)]
 pub struct Label {
-    pub file: Arc<SourceFile>,
-    pub span: Span,
+    pub at: Origin,
     pub message: String,
 }
 
@@ -214,14 +215,12 @@ impl Diagnostic {
 
     /// Whether it reports what `other` does: the same code and message at
     /// the same primary place. A function's copies each find again what
-    /// its text has wrong whatever its types are. A place is a file's path,
-    /// not its loaded text: one kept from an earlier compile points into
-    /// the file as that compile loaded it.
+    /// its text has wrong whatever its types are.
     pub fn reports_same(&self, other: &Diagnostic) -> bool {
-        fn place(diagnostic: &Diagnostic) -> Option<(&str, Span)> {
+        let place = |diagnostic: &Diagnostic| {
             let label = diagnostic.labels.first()?;
-            Some((label.file.path.as_str(), label.span))
-        }
+            Some((label.at.owner.clone(), label.at.span))
+        };
         self.code == other.code && self.message == other.message && place(self) == place(other)
     }
 
@@ -230,17 +229,20 @@ impl Diagnostic {
         self.code.severity == Severity::Error
     }
 
-    /// Adds a place; the first place added is the primary one, each other
+    /// Adds the place `span` in the text of `owner`, a file or a
+    /// declaration; the first place added is the primary one, each other
     /// one a hint.
     pub fn label(
         mut self,
-        file: &Arc<SourceFile>,
+        owner: impl Into<Owner>,
         span: Span,
         message: impl Into<String>,
     ) -> Diagnostic {
         self.labels.push(Label {
-            file: file.clone(),
-            span,
+            at: Origin {
+                owner: owner.into(),
+                span,
+            },
             message: message.into(),
         });
         self

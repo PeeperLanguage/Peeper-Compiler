@@ -14,7 +14,7 @@ use ids::ModuleId;
 use machine::Machine;
 use mir::DebugTypes;
 use rustc_hash::FxHashMap;
-use source::SourceFile;
+use source::SourceMap;
 use source::Span;
 
 use crate::BuildMode;
@@ -116,19 +116,20 @@ impl FunctionQueue {
 }
 
 /// The LLVM text of each module of the project in `root`, whose source
-/// files are `files` in the program's order, built in `mode` for `target`,
+/// files `map` holds by module id, built in `mode` for `target`,
 /// in that order, and what `compile` gave.
 /// `compile` runs on this thread and puts each function it checks in the
 /// queue; up to one worker per core writes the modules meanwhile.
 pub fn write_modules<'p, T>(
     root: &'p Path,
-    files: &[Arc<SourceFile>],
+    map: &SourceMap,
     target: &'static Machine,
     mode: BuildMode,
     compile: impl FnOnce(&mut FunctionQueue) -> T,
 ) -> (Vec<Module<'p>>, T) {
     let (sender, receiver) = mpsc::channel::<Batch>();
     let receiver = Mutex::new(receiver);
+    let files = map.files();
     let count = files.len();
     let workers = std::thread::available_parallelism().map_or(1, NonZero::get);
     let (written, compiled) = std::thread::scope(|scope| {
@@ -145,8 +146,7 @@ pub fn write_modules<'p, T>(
                         let file = files[batch.module.index()].clone();
                         let mut module = Module::new(root, file, batch.module, target, mode);
                         for defined in &batch.functions {
-                            let file = &files[defined.copy.definition.module.index()];
-                            module.add_body(defined, file, &batch.symbols, &batch.debug_types);
+                            module.add_body(defined, map, &batch.symbols, &batch.debug_types);
                         }
                         written.push(module);
                     }

@@ -176,8 +176,13 @@ fn run(files: HashMap<String, String>) -> Value {
     });
     let found: Vec<Diagnostic> = compile::reported(&program, &results).cloned().collect();
     let mut printed = Vec::new();
-    printer::print(&mut printed, &found, Some(&lexer::highlights))
-        .expect("writing to memory cannot fail");
+    printer::print(
+        &mut printed,
+        &found,
+        &program.source_map(),
+        Some(&lexer::highlights),
+    )
+    .expect("writing to memory cannot fail");
     json!({ "diagnostics": String::from_utf8_lossy(&printed), "run": ran })
 }
 
@@ -270,11 +275,13 @@ fn completion_json(found: editor::Completions<'_>) -> Value {
 /// places; a place has its `file`, its `start` and `end`, and its own
 /// `message`.
 fn diagnostics_json(program: &model::program::Program, results: &compile::Results) -> Value {
+    let map = program.source_map();
     let place = |label: &Label| {
+        let (file, span) = map.locate(&label.at);
         json!({
-            "file": label.file.path,
-            "start": position(&label.file, label.span.start),
-            "end": position(&label.file, label.span.end),
+            "file": file.path,
+            "start": position(file, span.start),
+            "end": position(file, span.end),
             "message": label.message,
         })
     };

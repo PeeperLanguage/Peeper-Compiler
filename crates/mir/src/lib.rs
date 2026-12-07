@@ -17,6 +17,7 @@ use arena::Id;
 use arena::List;
 use arena::Lists;
 use ids::DeclarationCopy;
+use ids::DefId;
 use runtime_abi::symbols::Carrier;
 use runtime_abi::symbols::Runtime;
 use source::Span;
@@ -114,6 +115,9 @@ impl std::fmt::Display for Class {
 /// first block is the entry.
 #[derive(Clone)]
 pub struct Body {
+    /// The declaration whose text its spans are in: a function's own, a
+    /// copy's generic, or for a run, the one its expression is written in.
+    pub declaration: DefId,
     pub blocks: Arena<Block>,             // with where each starts
     pub instructions: Arena<Instruction>, // with the code each comes from
     pub slots: Arena<Slot>,               // with each name, or the code a temporary holds

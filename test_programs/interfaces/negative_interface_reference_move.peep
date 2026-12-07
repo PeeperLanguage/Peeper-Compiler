@@ -15,7 +15,8 @@ fn area_of(shape: &mut Shape) -> i32 {
 
 fn moved(h: &mut Holder) -> i32 {
     let s: &mut Shape = h.shape; //~ error[T0035]: cannot move out of a reference or pointer
-    //~ help: lend it again with `&mut h.shape.*`, or `&h.shape.*` to only read
+    //~ help: lend it again with `&mut`
+    //~ help: or with `&`, to only read
     return area_of(s);
 }
 

@@ -197,12 +197,14 @@ pointers in `bring_in` goes away.
 
 ```text
 Origin      { owner: Owner, span: Span }   span counted from the owner's start
-Owner       File(FileId) | Declaration(DefId)
+Owner       File(the file) | Declaration(DefId)
 Diagnostic  { code, message, labels: [Label { at: Origin, message }], notes }
 Note        { kind: Note | Help | Guess, text, fixes: [Fix { at: Origin, new_text }] }
 ```
 
-`Code` carries the severity, as it does now.
+`Code` carries the severity, as it does now. A file owns what is found
+while it loads, before its module has an id, so `File` holds the file
+itself (step 6, [diagnostics-by-origin.md](diagnostics-by-origin.md)).
 
 - Any phase builds a diagnostic from origins only. THIR nodes, MIR
   instructions and MIR slots carry origins. A MIR slot carries its name,

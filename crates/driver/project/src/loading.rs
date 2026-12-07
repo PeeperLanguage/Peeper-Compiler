@@ -18,6 +18,8 @@ use model::program::FileStamp;
 use model::program::Import;
 use model::program::ImportKind;
 use model::program::Module;
+use source::Origin;
+use source::Owner;
 use source::SourceFile;
 use source::Span;
 use tree::ast::Tree;
@@ -237,8 +239,10 @@ impl Loaded {
                     let literal = format!("\"{meant}\"");
                     let message = format!("did you mean {literal}?");
                     let fix = Fix {
-                        file: file.clone(),
-                        span: import.path,
+                        at: Origin {
+                            owner: Owner::File(file.clone()),
+                            span: import.path,
+                        },
                         new_text: literal,
                     };
                     diagnostic.guess(message, vec![fix])

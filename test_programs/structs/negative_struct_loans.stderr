@@ -225,95 +225,113 @@
 207 |     let v = r.value; //~ error[T0035]: cannot move out of a reference or pointer
     |             ^^^^^^^ this value's type moves
     |
-    = help: lend it again with `&mut r.value.*`, or `&r.value.*` to only read
+    = help: lend it again with `&mut`
+    |
+207 |     let v = &mut r.value.*; //~ error[T0035]: cannot move out of a reference or pointer
+    |
+    = help: or with `&`, to only read
+    |
+207 |     let v = &r.value.*; //~ error[T0035]: cannot move out of a reference or pointer
 
 [T0035]: cannot move a field out of its struct
-    --> src/main.peep:215:13
+    --> src/main.peep:216:13
     |
-214 |     let c = Counter::{ value = &mut n };
-215 |     let r = c.value; //~ error[T0035]: cannot move a field out of its struct
+215 |     let c = Counter::{ value = &mut n };
+216 |     let r = c.value; //~ error[T0035]: cannot move a field out of its struct
     |             ^^^^^^^ this value's type moves
     |
-    = help: lend it again with `&mut c.value.*`, or `&c.value.*` to only read
+    = help: lend it again with `&mut`
+    |
+216 |     let r = &mut c.value.*; //~ error[T0035]: cannot move a field out of its struct
+    |
+    = help: or with `&`, to only read
+    |
+216 |     let r = &c.value.*; //~ error[T0035]: cannot move a field out of its struct
 
 [T0035]: cannot move a field out of its struct
-    --> src/main.peep:223:13
+    --> src/main.peep:225:13
     |
-222 |     let g = Grid::{ cells = &mut cells };
-223 |     let c = g.cells; //~ error[T0035]: cannot move a field out of its struct
+224 |     let g = Grid::{ cells = &mut cells };
+225 |     let c = g.cells; //~ error[T0035]: cannot move a field out of its struct
     |             ^^^^^^^ this value's type moves
     |
-    = help: lend it again with `&mut g.cells[..]`, or `&g.cells[..]` to only read
+    = help: lend it again with `&mut`
+    |
+225 |     let c = &mut g.cells[..]; //~ error[T0035]: cannot move a field out of its struct
+    |
+    = help: or with `&`, to only read
+    |
+225 |     let c = &g.cells[..]; //~ error[T0035]: cannot move a field out of its struct
 
 [T0035]: cannot move out of a reference or pointer
-    --> src/main.peep:235:16
+    --> src/main.peep:238:16
     |
-234 |     let view = &pair;
-235 |     let read = view.*; //~ error[T0035]: cannot move out of a reference or pointer
+237 |     let view = &pair;
+238 |     let read = view.*; //~ error[T0035]: cannot move out of a reference or pointer
     |                ^^^^^^ this value's type moves
     |
     = help: borrow it instead, or read only parts that copy
 
 [T0037]: `second_source` is changed while a reference to it is still in use
-    --> src/main.peep:237:5
+    --> src/main.peep:240:5
     |
-232 |     let mut second_source = 2;
-233 |     let pair = Pair::{ first = &first_source, second = &second_source };
+235 |     let mut second_source = 2;
+236 |     let pair = Pair::{ first = &first_source, second = &second_source };
     |                                                        -------------- reference made here
 ...
-236 |     let second = read.second; // from here only this field's loans are in use
-237 |     second_source = 3; //~ error[T0037]: `second_source` is changed while a reference to it is still in use
+239 |     let second = read.second; // from here only this field's loans are in use
+240 |     second_source = 3; //~ error[T0037]: `second_source` is changed while a reference to it is still in use
     |     ^^^^^^^^^^^^^^^^^^ changed here
-238 |     println(second.*);
+241 |     println(second.*);
     |             -------- reference used later here
 
 [T0037]: `a` is changed while a reference to it is still in use
-    --> src/main.peep:247:5
+    --> src/main.peep:250:5
     |
-244 |     let b = 2;
-245 |     let mut p = Pair::{ first = &a, second = &b };
+247 |     let b = 2;
+248 |     let mut p = Pair::{ first = &a, second = &b };
     |                                 -- reference made here
-246 |     p.second = &b;
-247 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
+249 |     p.second = &b;
+250 |     a = 3; //~ error[T0037]: `a` is changed while a reference to it is still in use
     |     ^^^^^^ changed here
-248 |     println(p.first.*);
+251 |     println(p.first.*);
     |             --------- reference used later here
 
 [T0037]: `n` is changed while a `&mut` reference to it is still in use
-    --> src/main.peep:259:5
+    --> src/main.peep:262:5
     |
-255 |     let mut m = 2;
-256 |     let mut c = Counter::{ value = &mut n };
+258 |     let mut m = 2;
+259 |     let mut c = Counter::{ value = &mut n };
     |                                    ------ reference made here
 ...
-258 |     c.value = &mut m;
-259 |     n = 5; //~ error[T0037]: `n` is changed while a `&mut` reference to it is still in use
+261 |     c.value = &mut m;
+262 |     n = 5; //~ error[T0037]: `n` is changed while a `&mut` reference to it is still in use
     |     ^^^^^^ changed here
-260 |     r.* = 3;
+263 |     r.* = 3;
     |     -------- reference used later here
 
 [T0037]: `t` is changed while a `&mut` reference to it is still in use
-    --> src/main.peep:271:5
+    --> src/main.peep:274:5
     |
-268 |     let mut t = Two::{ left = &mut x, right = &mut y };
-269 |     let r = &mut t.left.*;
+271 |     let mut t = Two::{ left = &mut x, right = &mut y };
+272 |     let r = &mut t.left.*;
     |             ------------- reference made here
-270 |     t.right = &mut z;
-271 |     t.left.* = 5; //~ error[T0037]: `t` is changed while a `&mut` reference to it is still in use
+273 |     t.right = &mut z;
+274 |     t.left.* = 5; //~ error[T0037]: `t` is changed while a `&mut` reference to it is still in use
     |     ^^^^^^^^^^^^^ changed here
-272 |     r.* = 4;
+275 |     r.* = 4;
     |     -------- reference used later here
 
 [T0037]: `h` is changed while a `&mut` reference to it is still in use
-    --> src/main.peep:284:5
+    --> src/main.peep:287:5
     |
-281 |     let mut h = Nest::{ two = Two::{ left = &mut x, right = &mut y } };
-282 |     let r = &mut h.two.left.*;
+284 |     let mut h = Nest::{ two = Two::{ left = &mut x, right = &mut y } };
+285 |     let r = &mut h.two.left.*;
     |             ----------------- reference made here
-283 |     h.two.right = &mut z;
-284 |     h.two.left.* = 5; //~ error[T0037]: `h` is changed while a `&mut` reference to it is still in use
+286 |     h.two.right = &mut z;
+287 |     h.two.left.* = 5; //~ error[T0037]: `h` is changed while a `&mut` reference to it is still in use
     |     ^^^^^^^^^^^^^^^^^ changed here
-285 |     r.* = 4;
+288 |     r.* = 4;
     |     -------- reference used later here
 
 Compilation failed with 29 error(s)

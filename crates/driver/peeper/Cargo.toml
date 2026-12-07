@@ -14,6 +14,7 @@ model.workspace = true
 diagnostics.workspace = true
 lexer.workspace = true
 project.workspace = true
+source.workspace = true
 compile.workspace = true
 eval.workspace = true
 llvm.workspace = true

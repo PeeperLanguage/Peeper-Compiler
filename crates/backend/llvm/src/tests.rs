@@ -45,12 +45,9 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
     ]);
     let program = project::load(&project, &open_files, project::Load::Fresh);
     assert!(program.checkable);
-    let files: Vec<_> = (program.modules.iter())
-        .map(|module| module.ast.file.clone())
-        .collect();
     let (modules, results) = super::write::write_modules(
         &program.root,
-        &files,
+        &program.source_map(),
         target,
         super::BuildMode::Debug,
         |queue| {

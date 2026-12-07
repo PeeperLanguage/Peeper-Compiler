@@ -1,6 +1,6 @@
 # Design page: diagnostics by origin, and a `mir` crate
 
-Status: **approved 2026-12-07; part 1 built the same day.** Step 6 of
+Status: **approved 2026-12-07; built the same day (section 9).** Step 6 of
 [target-architecture.md](target-architecture.md).
 
 ## 1. The problem
@@ -230,3 +230,34 @@ two of them.
 
 Each part keeps every test passing (part 3 with the three new snapshots) and
 stops for review.
+
+## 9. What was built
+
+Three parts: the `ids`, `machine` and `mir` crates (`fed54ca4`); names
+replacing `hidden` (`33d2f4d0`); origins.
+
+| | Before | After |
+| --- | --- | --- |
+| Crates after lowering that depend on `model` | 3 | 0 |
+| Crates that depend on `model` | 12 | 8 |
+| `flow` parameters that pass a source file | 19 | 0 |
+| Places after the checker that read a name or code out of a source file | 7 | 0 |
+| Flags that say a span is not a name | 2 | 0 |
+| Instructions of one compile of the benchmark (`scripts/bench-instructions.py`) | 4,435.7M | 4,481.3M (+1.0%: names +0.85%, origins +0.17%) |
+
+Built as designed, with these differences:
+
+- THIR's `Callee` stays in `model`: MIR has its own (section 3.1).
+- `Owner` compares itself: a file by its path, a declaration by its id. The
+  checker's cycle report and `Diagnostic::reports_same` both ask it.
+- `SourceMap` has `locate_in_declaration`, which `locate` uses for a
+  declaration and the LLVM writer calls for its body's spans, so finding a
+  debug line clones no file, and `files`, which names each module's compile
+  unit.
+- A variable-state error names a declared variable; a nameless slot there
+  panics as a compiler bug (`written_name`, `flow/src/variable_state.rs`).
+- The grep check "MIR readers read only MIR" in `scripts/check.sh` is
+  deleted: Cargo checks it now.
+- The printer test of the new help is the three fixtures' snapshots, which
+  draw both fixed lines.
+

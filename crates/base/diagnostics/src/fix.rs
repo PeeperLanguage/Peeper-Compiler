@@ -1,21 +1,18 @@
 //! Applying the fixes that diagnostics suggest without asking the programmer:
 //! which of them can go in together, and writing them into the files.
 
+use source::Origin;
+use source::SourceMap;
 use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
-
-use source::SourceFile;
-use source::Span;
 
 use crate::Diagnostic;
 
-/// Replaces a span of a file with new text: an empty span inserts, empty text
-/// removes.
+/// Replaces a place in the source with new text: an empty span inserts,
+/// empty text removes.
 #[derive(Clone, Debug)]
 pub struct Fix {
-    pub file: Arc<SourceFile>,
-    pub span: Span,
+    pub at: Origin,
     pub new_text: String,
 }
 
@@ -23,14 +20,16 @@ pub struct Fix {
 /// diagnostic's first help line with fixes (the next ones are alternatives),
 /// when it is sure; a guess is left for the programmer. A help line is left
 /// out whole, so it is never applied in part, when one of its fixes is outside
-/// `root` (a bundled library) or overlaps a fix taken before it.
+/// `root` (a bundled library) or overlaps a fix taken before it. `map` finds
+/// each fix's file.
 pub fn chosen<'d>(
     all: impl IntoIterator<Item = &'d Diagnostic>,
     root: &Path,
+    map: &SourceMap,
 ) -> Vec<(&'d Fix, &'d str)> {
     let overlaps = |a: &Fix, b: &Fix| {
-        let (a_span, b_span) = (a.span, b.span);
-        a.file.path == b.file.path
+        let ((a_file, a_span), (b_file, b_span)) = (map.locate(&a.at), map.locate(&b.at));
+        a_file.path == b_file.path
             && (a_span.start == b_span.start
                 || a_span.start < b_span.end && b_span.start < a_span.end)
     };
@@ -45,7 +44,7 @@ pub fn chosen<'d>(
         };
         let fits = help.has_sure_fix()
             && help.fixes().iter().all(|fix| {
-                Path::new(&fix.file.path).starts_with(root)
+                Path::new(&map.locate(&fix.at).0.path).starts_with(root)
                     && !chosen.iter().any(|&(taken, _)| overlaps(fix, taken))
             });
         if fits {
@@ -57,24 +56,29 @@ pub fn chosen<'d>(
 
 /// Writes each file `fixes` touch with its fixes applied, from the last one
 /// up so the earlier spans still point at the same text, and lists each fix
-/// in `out` by where it is and its help line.
-pub fn write(fixes: &[(&Fix, &str)], out: &mut impl Write) -> std::io::Result<()> {
-    let mut fixes = fixes.to_vec();
-    fixes.sort_by(|(a, _), (b, _)| {
-        let by_file = a.file.path.cmp(&b.file.path);
-        by_file.then(b.span.start.cmp(&a.span.start))
+/// in `out` by where it is and its help line. `map` finds each fix's file.
+pub fn write(fixes: &[(&Fix, &str)], map: &SourceMap, out: &mut impl Write) -> std::io::Result<()> {
+    let mut fixes: Vec<_> = (fixes.iter())
+        .map(|&(fix, help)| {
+            let (file, span) = map.locate(&fix.at);
+            (file, span, fix, help)
+        })
+        .collect();
+    fixes.sort_by(|(a, a_span, ..), (b, b_span, ..)| {
+        let by_file = a.path.cmp(&b.path);
+        by_file.then(b_span.start.cmp(&a_span.start))
     });
-    for in_file in fixes.chunk_by(|(a, _), (b, _)| a.file.path == b.file.path) {
-        let file = &in_file[0].0.file;
+    for in_file in fixes.chunk_by(|(a, ..), (b, ..)| a.path == b.path) {
+        let file = in_file[0].0;
         let mut text = file.text.clone();
-        for (fix, _) in in_file {
-            text.replace_range(fix.span.range(), &fix.new_text);
+        for (_, span, fix, _) in in_file {
+            text.replace_range(span.range(), &fix.new_text);
         }
         replace_file(Path::new(&file.path), &text).map_err(|error| {
             std::io::Error::new(error.kind(), format!("{}: {error}", file.path))
         })?;
-        for (fix, help) in in_file.iter().rev() {
-            let (line, column) = file.position(fix.span.start as usize);
+        for (_, span, _, help) in in_file.iter().rev() {
+            let (line, column) = file.position(span.start as usize);
             writeln!(out, "fixed {}:{line}:{column}: {help}", file.path)?;
         }
     }
@@ -105,7 +109,10 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
+    use source::Origin;
+    use source::Owner;
     use source::SourceFile;
+    use source::SourceMap;
     use source::Span;
 
     use super::Fix;
@@ -119,8 +126,10 @@ mod tests {
         let file = Arc::new(SourceFile::new("/app/main.peep", "let a = cout"));
         let library = Arc::new(SourceFile::new("/libs/core/x.peep", "x"));
         let fix = |file: &Arc<SourceFile>, start: usize, end: usize| Fix {
-            file: file.clone(),
-            span: Span::new(start, end),
+            at: Origin {
+                owner: Owner::File(file.clone()),
+                span: Span::new(start, end),
+            },
             new_text: String::new(),
         };
         let code = crate::UNDEFINED_NAME;
@@ -134,7 +143,7 @@ mod tests {
             Diagnostic::new(code, "").guess("a guess", vec![fix(&file, 0, 0)]),
             Diagnostic::new(code, "").help("after", vec![fix(&file, 12, 12)]),
         ];
-        let chosen = super::chosen(&all, Path::new("/app"));
+        let chosen = super::chosen(&all, Path::new("/app"), &SourceMap::new(Vec::new()));
         let helps: Vec<&str> = chosen.iter().map(|&(_, help)| help).collect();
         assert_eq!(helps, ["first", "after"]);
     }

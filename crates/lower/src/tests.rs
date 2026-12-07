@@ -77,8 +77,15 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
         .collect();
     assert!(reported.is_empty(), "{reported:?}");
     let mut debug_types = super::TableDebugTypes::default();
-    let mir = super::lower_function(&body, ty, &tables.types, &modules, &mut debug_types)
-        .expect("the body lowers");
+    let mir = super::lower_function(
+        &body,
+        main.definition,
+        ty,
+        &tables.types,
+        &modules,
+        &mut debug_types,
+    )
+    .expect("the body lowers");
     let name_of =
         |function: DeclarationCopy| model::program::declared_path(&modules, function.definition);
     (mir.text(name_of), mir, debug_types.table)
@@ -179,6 +186,10 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
     assert_eq!(temporaries, [variable]);
     let mir = super::lower_constant(
         &body,
+        DefId {
+            module: ModuleId::from_index(0),
+            index: 0,
+        },
         expression,
         &captures,
         &temporaries,

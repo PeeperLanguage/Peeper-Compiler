@@ -22,6 +22,7 @@ use lsp_types::TextEdit;
 use lsp_types::Url;
 use lsp_types::WorkspaceEdit;
 use source::SourceFile;
+use source::SourceMap;
 use source::Span;
 
 use crate::OpenFile;
@@ -31,6 +32,7 @@ use crate::OpenFile;
 /// that has no URI is left out, so a fix is never applied in part.
 pub(crate) fn quick_fixes(
     diagnostic: &diagnostics::Diagnostic,
+    map: &SourceMap,
     open_files: &HashMap<PathBuf, OpenFile>,
     versioned: bool,
 ) -> Vec<CodeAction> {
@@ -44,7 +46,7 @@ pub(crate) fn quick_fixes(
                 title: note.text.clone(),
                 kind: Some(CodeActionKind::QUICKFIX),
                 is_preferred: Some(note.has_sure_fix()),
-                edit: Some(workspace_edit(note.fixes(), open_files, versioned)?),
+                edit: Some(workspace_edit(note.fixes(), map, open_files, versioned)?),
                 ..CodeAction::default()
             })
         })
@@ -57,14 +59,16 @@ pub(crate) fn quick_fixes(
 /// `None` when a fix is in a file that has no URI, or there are no fixes.
 pub(crate) fn workspace_edit<'f>(
     fixes: impl IntoIterator<Item = &'f Fix>,
+    map: &SourceMap,
     open_files: &HashMap<PathBuf, OpenFile>,
     versioned: bool,
 ) -> Option<WorkspaceEdit> {
     let mut documents: Vec<TextDocumentEdit> = Vec::new();
     for fix in fixes {
-        let uri = Url::from_file_path(&fix.file.path).ok()?;
+        let (file, span) = map.locate(&fix.at);
+        let uri = Url::from_file_path(&file.path).ok()?;
         let edit = OneOf::Left(TextEdit {
-            range: range(&fix.file, fix.span),
+            range: range(file, span),
             new_text: fix.new_text.clone(),
         });
         if let Some(document) = documents
@@ -73,7 +77,7 @@ pub(crate) fn workspace_edit<'f>(
         {
             document.edits.push(edit);
         } else {
-            let open = open_files.get(Path::new(&fix.file.path));
+            let open = open_files.get(Path::new(&file.path));
             let text_document = OptionalVersionedTextDocumentIdentifier {
                 uri,
                 version: open.map(|open| open.version), // none: not open
@@ -112,24 +116,26 @@ pub(crate) fn workspace_edit<'f>(
 /// the primary label's file.
 pub(crate) fn lsp_diagnostics(
     diagnostic: &diagnostics::Diagnostic,
+    map: &SourceMap,
     open_files: &HashMap<PathBuf, OpenFile>,
     versioned: bool,
 ) -> Vec<lsp_types::Diagnostic> {
     let message = diagnostic.full_message();
-    let primary = diagnostic
-        .labels
-        .first()
-        .map_or(Range::default(), |label| range(&label.file, label.span));
+    let primary = diagnostic.labels.first().map_or(Range::default(), |label| {
+        let (file, span) = map.locate(&label.at);
+        range(file, span)
+    });
     // Labels on one span are one entry with their texts in order, as the
     // terminal draws them, so the editor's hover and inline text agree.
     let mut related: Vec<DiagnosticRelatedInformation> = Vec::new();
     for label in diagnostic.labels.iter().skip(1) {
-        let Ok(uri) = Url::from_file_path(&label.file.path) else {
+        let (file, span) = map.locate(&label.at);
+        let Ok(uri) = Url::from_file_path(&file.path) else {
             continue;
         };
         let location = Location {
             uri,
-            range: range(&label.file, label.span),
+            range: range(file, span),
         };
         let Some(entry) = related.iter_mut().find(|entry| entry.location == location) else {
             related.push(DiagnosticRelatedInformation {
@@ -154,8 +160,8 @@ pub(crate) fn lsp_diagnostics(
     // A hint points back to its diagnostic, as rust-analyzer's do, so an
     // editor shows it as part of it: Zed then draws the label as a hint
     // (grey), not as related information (blue).
-    let primary_uri =
-        (diagnostic.labels.first()).and_then(|label| Url::from_file_path(&label.file.path).ok());
+    let primary_uri = (diagnostic.labels.first())
+        .and_then(|label| Url::from_file_path(&map.locate(&label.at).0.path).ok());
     let hints = (related.iter())
         .filter(|entry| Some(&entry.location.uri) == primary_uri.as_ref())
         .filter(|entry| !entry.message.is_empty())
@@ -182,7 +188,7 @@ pub(crate) fn lsp_diagnostics(
         source,
         message,
         related_information: Some(related),
-        data: match quick_fixes(diagnostic, open_files, versioned) {
+        data: match quick_fixes(diagnostic, map, open_files, versioned) {
             fixes if fixes.is_empty() => None,
             fixes => serde_json::to_value(fixes).ok(),
         },

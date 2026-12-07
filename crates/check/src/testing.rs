@@ -103,7 +103,7 @@ pub(crate) fn with_checker<T>(
         .iter()
         .flat_map(|module| &module.diagnostics)
         .map(|diagnostic| {
-            let text = file.slice(diagnostic.labels[0].span).to_string();
+            let text = file.slice(diagnostic.labels[0].at.span).to_string();
             (diagnostic.code.id, diagnostic.message.clone(), text)
         })
         .collect();
@@ -153,7 +153,7 @@ pub(crate) fn with_functions<T>(
     let reported = (tables.module_checks.iter())
         .flat_map(|module| &module.diagnostics)
         .map(|diagnostic| {
-            let label = file.slice(diagnostic.labels[0].span).to_string();
+            let label = file.slice(diagnostic.labels[0].at.span).to_string();
             (diagnostic.code.id, diagnostic.message.clone(), label)
         })
         .collect();

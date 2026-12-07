@@ -76,12 +76,14 @@ const PRINTING: (&str, &str) = (
 /// Checks the program of `modules` (see `load`) and gives each
 /// diagnostic as its code, message and the text of its first label.
 fn diagnostics(modules: &[(&str, &str)]) -> Vec<(&'static str, String, String)> {
-    let found = run(&load(modules), x86_64(), Results::default(), &mut |_| {});
+    let program = load(modules);
+    let found = run(&program, x86_64(), Results::default(), &mut |_| {});
+    let map = program.source_map();
     found
         .diagnostics()
         .map(|diagnostic| {
             let label = &diagnostic.labels[0];
-            let text = label.file.slice(label.span).to_string();
+            let text = map.locate(&label.at).0.slice(label.at.span).to_string();
             (diagnostic.code.id, diagnostic.message.clone(), text)
         })
         .collect()
@@ -621,13 +623,14 @@ fn a_cycle_is_reported_once_with_its_path() {
             fn main() { let x = A + B + E; }",
     )]);
     let found = run(&program, x86_64(), Results::default(), &mut |_| {});
+    let map = program.source_map();
     let errors: Vec<(String, Vec<(String, String)>)> = found
         .diagnostics()
         .map(|diagnostic| {
             let labels = diagnostic.labels.iter();
             let label = |label: &diagnostics::Label| {
                 (
-                    label.file.slice(label.span).to_string(),
+                    map.locate(&label.at).0.slice(label.at.span).to_string(),
                     label.message.clone(),
                 )
             };
@@ -689,11 +692,18 @@ fn module_constants_cannot_be_assigned() {
         ),
     ];
     // Each constant is shown where it is declared, in its own module.
-    let found = run(&load(&modules), x86_64(), Results::default(), &mut |_| {});
+    let program = load(&modules);
+    let found = run(&program, x86_64(), Results::default(), &mut |_| {});
+    let map = program.source_map();
     let declared: Vec<(&str, &str)> = found
         .diagnostics()
         .filter_map(|diagnostic| diagnostic.labels.get(1))
-        .map(|label| (label.file.slice(label.span), label.message.as_str()))
+        .map(|label| {
+            (
+                map.locate(&label.at).0.slice(label.at.span),
+                label.message.as_str(),
+            )
+        })
         .collect();
     assert_eq!(
         declared,
@@ -1471,11 +1481,13 @@ fn a_label_in_another_file_follows_its_edit() {
     let prelude = ("core:global", "struct Point {}");
     let (first, _) = recompile(&[prelude, main], Results::default());
     let moved = ("core:global", "// moved down\nstruct Point {}");
-    let (second, checked) = recompile(&[moved, main], first);
+    let program = load(&[moved, main]);
+    let (second, checked) = checked_modules(&program, first);
+    let map = program.source_map();
     assert_eq!(checked, ["app:main"]);
     let labels: Vec<(String, u32)> = (second.diagnostics())
         .flat_map(|diagnostic| &diagnostic.labels)
-        .map(|label| (label.file.path.clone(), label.span.start))
+        .map(|label| (map.locate(&label.at).0.path.clone(), label.at.span.start))
         .collect();
     let declared = (
         "/peeper-build-test/libs/core/src/global.peep".to_owned(),
@@ -1717,10 +1729,15 @@ fn copies_report_once_to_the_calling_module() {
         ),
     ]);
     let results = run(&program, x86_64(), Results::default(), &mut |_| {});
+    let map = program.source_map();
     let found = |diagnostics: &mut dyn Iterator<Item = &Diagnostic>| {
         let labels = |diagnostic: &Diagnostic| {
             let label = |label: &diagnostics::Label| {
-                format!("{} {}", label.file.slice(label.span), label.message)
+                format!(
+                    "{} {}",
+                    map.locate(&label.at).0.slice(label.at.span),
+                    label.message
+                )
             };
             diagnostic.labels.iter().map(label).collect()
         };
@@ -1832,12 +1849,19 @@ fn a_false_constraint_is_reported_at_each_call() {
         ),
     ]);
     let results = run(&program, x86_64(), Results::default(), &mut |_| {});
+    let map = program.source_map();
     let found = |module: &ModuleChecks| -> Vec<(String, Vec<String>)> {
         let label = |label: &diagnostics::Label| {
-            let module = label.file.path.rsplit('/').next().unwrap_or_default();
+            let module = map
+                .locate(&label.at)
+                .0
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or_default();
             format!(
                 "{module}: {} {}",
-                label.file.slice(label.span),
+                map.locate(&label.at).0.slice(label.at.span),
                 label.message
             )
         };
@@ -2173,10 +2197,11 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
     };
     // Each diagnostic with every place it points at.
     let shown = |program: &model::program::Program, results: &Results| {
+        let map = program.source_map();
         let shown = reported(program, results).map(|diagnostic| {
             let labels = diagnostic.labels.iter();
             let places: Vec<String> = labels
-                .map(|label| format!("{}:{:?}", label.file.path, label.span))
+                .map(|label| format!("{}:{:?}", map.locate(&label.at).0.path, label.at.span))
                 .collect();
             let message = diagnostic.full_message();
             format!("{} {message} at {places:?}", diagnostic.code.id)

@@ -19,6 +19,7 @@ use model::program::Module;
 use model::semantic_types::Type;
 use model::thir::Symbol;
 use rustc_hash::FxHashMap;
+use source::Owner;
 
 use crate::Checker;
 use crate::ModuleChecks;
@@ -135,11 +136,17 @@ impl Checker<'_, '_> {
         };
         let pointed = previous.diagnostics.iter().flat_map(|diagnostic| {
             let fixes = diagnostic.notes.iter().flat_map(|note| note.fixes());
-            let labels = diagnostic.labels.iter().map(|label| &label.file);
-            labels.chain(fixes.map(|fix| &fix.file))
+            let labels = diagnostic.labels.iter().map(|label| &label.at);
+            labels.chain(fixes.map(|fix| &fix.at))
+        });
+        let pointed = pointed.map(|origin| match &origin.owner {
+            Owner::File(file) => &file.path,
+            Owner::Declaration(definition) => {
+                &self.modules[definition.module.index()].ast.file.path
+            }
         });
         let others_reused = (previous.const_body_dependencies.iter())
-            .chain(pointed.map(|file| &file.path))
+            .chain(pointed)
             .all(reused);
         if !reads_unchanged || !others_reused {
             return false;

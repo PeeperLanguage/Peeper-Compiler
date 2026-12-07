@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use model::program::Import;
 use model::program::Module;
+use source::Owner;
 use source::SourceFile;
 
 use super::*;
@@ -49,9 +50,18 @@ fn write(test: &str, files: &[(&str, &str)]) -> Project {
 /// "module: CODE message" for every diagnostic, sorted.
 /// Each diagnostic as the path of the module its first label is in, its
 /// code and its message, sorted.
+/// The file of `label`, a finding of loading, which is made before modules
+/// have ids and so names its file.
+fn label_file(label: &diagnostics::Label) -> &SourceFile {
+    let Owner::File(file) = &label.at.owner else {
+        panic!("a finding of loading names its file");
+    };
+    file
+}
+
 fn messages(program: &Program) -> Vec<String> {
     let module = |d: &Diagnostic| {
-        let file = Path::new(&d.labels.first()?.file.path);
+        let file = Path::new(&label_file(d.labels.first()?).path);
         Some(program.module_of(file)?.path.as_str())
     };
     let mut out: Vec<String> = program
@@ -453,7 +463,7 @@ fn reports_imports_at_their_line() {
     let main = module_named(&program, "myapp:main");
     assert_eq!(program.diagnostics.len(), 1, "{:?}", messages(&program));
     let label = &program.diagnostics[0].labels[0];
-    assert_eq!(main.ast.file.position(label.span.start as usize), (2, 1));
+    assert_eq!(main.ast.file.position(label.at.span.start as usize), (2, 1));
 }
 
 /// Each place of the import cycles `program` found, as the importer's
@@ -463,7 +473,7 @@ fn cycle_steps(program: &Program) -> Vec<String> {
     let cycles = cycles.filter(|d| d.code == diagnostics::CYCLIC_IMPORT);
     let steps = |d: &Diagnostic| {
         let importer = |label: &diagnostics::Label| {
-            let file = Path::new(&label.file.path);
+            let file = Path::new(&label_file(label).path);
             let path = &program.module_of(file).unwrap().path;
             format!("{path}: {}", label.message)
         };
@@ -862,7 +872,7 @@ fn every_test_program_loads_the_same_twice() {
         assert_eq!(order(&second), order(&first), "{}", program.name);
         let reported: HashSet<&str> = (first.diagnostics.iter())
             .flat_map(|d| &d.labels)
-            .map(|label| label.file.path.as_str())
+            .map(|label| label_file(label).path.as_str())
             .collect();
         for (old, new) in first.modules.iter().zip(&second.modules) {
             if old.ast.complete && !reported.contains(old.ast.file.path.as_str()) {

@@ -17,7 +17,7 @@ use runtime_abi::abi;
 use runtime_abi::messages;
 use runtime_abi::symbols;
 use rustc_hash::FxHashMap;
-use source::SourceFile;
+use source::SourceMap;
 use source::Span;
 
 use crate::Module;
@@ -41,7 +41,7 @@ pub(crate) struct Defined {
 }
 
 impl Module<'_> {
-    /// Adds the function `defined`, written in `file`: one of this module,
+    /// Adds the function `defined`, whose text `map` finds: one of this module,
     /// or a copy this module calls, which each module that calls it writes
     /// and the linker keeps once.
     /// `symbols` holds the symbol of it and of each function it names;
@@ -49,7 +49,7 @@ impl Module<'_> {
     pub(crate) fn add_body(
         &mut self,
         defined: &Defined,
-        file: &SourceFile,
+        map: &SourceMap,
         symbols: &FxHashMap<DeclarationCopy, String>,
         debug_types: &mir::DebugTypes,
     ) {
@@ -67,13 +67,13 @@ impl Module<'_> {
             })
             .collect();
         let (subprogram, scopes) = self
-            .add_debug_info(*declared_at, file, symbol, shown_name, body, debug_types)
+            .add_debug_info(*declared_at, map, symbol, shown_name, body, debug_types)
             .unzip();
         let targets = jump_targets(body);
         let mut writer = Writer {
             module: self,
             body,
-            file,
+            map,
             symbols,
             globals,
             scopes: scopes.unwrap_or_default(),
@@ -378,7 +378,7 @@ fn c_register_type(class: mir::Class, extension: Option<mir::Extension>, result:
 struct Writer<'m, 'p, 'b> {
     module: &'m mut Module<'p>,
     body: &'b mir::Body,
-    file: &'b SourceFile, // the function's own, which a copy's module may not be
+    map: &'b SourceMap, // finds the text the body's spans are in
     symbols: &'b FxHashMap<DeclarationCopy, String>,
     globals: Vec<String>,                      // each global's address
     scopes: Vec<usize>, // by debug scope, its metadata; none in a release build
@@ -417,9 +417,11 @@ impl Writer<'_, '_, '_> {
             };
             let pointer_bits = self.module.target.pointer_bits;
             let debug_type = metadata.debug_type(debug_types, debug_type, pointer_bits);
-            let file_metadata = metadata.file_node(&self.file.path);
-            let span = body.slots.span(slot);
-            let (line, _) = self.file.position(span.start as usize);
+            let (file, declared) = self
+                .map
+                .locate_in_declaration(body.declaration, body.slots.span(slot));
+            let file_metadata = metadata.file_node(&file.path);
+            let (line, _) = file.position(declared.start as usize);
             let argument = if index < body.signature.parameters.len() {
                 format!("arg: {}, ", index + 1)
             } else {
@@ -430,7 +432,7 @@ impl Writer<'_, '_, '_> {
                 text::quoted(name.as_bytes()),
                 self.scopes[data.debug_scope.index()],
             ));
-            let location = self.location(span, data.debug_scope);
+            let location = self.location(body.slots.span(slot), data.debug_scope);
             _ = writeln!(
                 out,
                 "  call void @llvm.dbg.declare(metadata ptr {}, \
@@ -451,13 +453,14 @@ impl Writer<'_, '_, '_> {
             return debug_info::DebugLocation(None);
         };
         let scope = self.scopes[debug_scope.index()];
-        let file = self.file;
+        let (map, body) = (self.map, self.body);
         // An offset has one line and column, so it is the key: they are
         // found only for a new node.
         let id = *self
             .locations
             .entry((scope, span.start))
             .or_insert_with(|| {
+                let (file, span) = map.locate_in_declaration(body.declaration, span);
                 let (line, column) = debug_info::debug_position(file, span.start as usize);
                 metadata.add(format_args!(
                     "!DILocation(line: {line}, column: {column}, scope: !{scope})"
@@ -1076,7 +1079,8 @@ impl Writer<'_, '_, '_> {
         debug_scope: Id<mir::DebugScope>,
     ) {
         let location = self.location(span, debug_scope);
-        let text = messages::panic_text(self.module.root, self.file, message, span);
+        let (file, at) = self.map.locate_in_declaration(self.body.declaration, span);
+        let text = messages::panic_text(self.module.root, file, message, at);
         let string = self.module.add_string(&text);
         let (stderr, length, code) = (
             abi::STDERR.to_string(),

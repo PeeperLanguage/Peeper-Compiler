@@ -163,11 +163,10 @@ impl Checker<'_, '_> {
             "this expression cannot be evaluated at compile time"
         };
         let (function, stopped) = place;
-        let (_, stopped_file) = model::program::declared_name(self.modules, function);
         self.report(
             Diagnostic::new(diagnostics::EVALUATION_FAILED, complaint)
                 .label(&self.module().ast.file, span, "")
-                .label(stopped_file, stopped, message),
+                .label(function, stopped, message),
         );
     }
 

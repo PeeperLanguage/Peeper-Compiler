@@ -210,7 +210,7 @@ mod tests {
                 let lines = d
                     .labels
                     .iter()
-                    .map(|label| tree.file.line(label.span.start as usize));
+                    .map(|label| tree.file.line(label.at.span.start as usize));
                 (d.code.id, d.message.as_str(), lines.collect::<Vec<_>>())
             })
             .collect();

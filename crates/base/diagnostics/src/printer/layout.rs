@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use source::SourceFile;
+use source::SourceMap;
 use source::Span;
 
 use crate::Diagnostic;
@@ -17,18 +18,17 @@ use crate::printer::cell_of;
 
 /// Arranges the labels of `d` by file: the primary label's file first, then the
 /// others by name; lines in order; on a line, marks from left to right with the
-/// primary one first. Labels on exactly the same span are drawn once.
-pub(crate) fn snippets(d: &Diagnostic) -> Vec<Snippet<'_>> {
+/// primary one first. Labels on exactly the same span are drawn once. `map`
+/// finds each label's file.
+pub(crate) fn snippets<'d>(d: &'d Diagnostic, map: &'d SourceMap) -> Vec<Snippet<'d>> {
     let mut snippets: Vec<Snippet> = Vec::new();
     for (index, label) in d.labels.iter().enumerate() {
-        let at = if let Some(at) = snippets
-            .iter()
-            .position(|s| Arc::ptr_eq(s.file, &label.file))
-        {
+        let (file, span) = map.locate(&label.at);
+        let at = if let Some(at) = snippets.iter().position(|s| Arc::ptr_eq(s.file, file)) {
             at
         } else {
             snippets.push(Snippet {
-                file: &label.file,
+                file,
                 line: 0,
                 column: 0,
                 lines: Vec::new(),
@@ -36,9 +36,9 @@ pub(crate) fn snippets(d: &Diagnostic) -> Vec<Snippet<'_>> {
             snippets.len() - 1
         };
         let snippet = &mut snippets[at];
-        let span = clamp(&label.file, label.span);
-        let (start_line, start_column) = label.file.position(span.start as usize);
-        let (end_line, end_column) = label.file.position(span.end as usize);
+        let span = clamp(file, span);
+        let (start_line, start_column) = file.position(span.start as usize);
+        let (end_line, end_column) = file.position(span.end as usize);
         if snippet.line == 0 || index == 0 {
             (snippet.line, snippet.column) = (start_line, start_column);
         }
@@ -231,15 +231,14 @@ fn clamp(file: &SourceFile, span: Span) -> Span {
     let start = (span.start as usize).min(file.text.len());
     Span::new(start, (span.end as usize).clamp(start, file.text.len()))
 }
-pub(crate) fn line_number_width(d: &Diagnostic, snippets: &[Snippet]) -> usize {
+pub(crate) fn line_number_width(d: &Diagnostic, snippets: &[Snippet], map: &SourceMap) -> usize {
     let lines = snippets
         .iter()
         .flat_map(|s| s.lines.iter().map(|l| l.number));
-    let fixes = d
-        .notes
-        .iter()
-        .flat_map(|n| n.fixes())
-        .map(|f| f.file.line(clamp(&f.file, f.span).start as usize));
+    let fixes = d.notes.iter().flat_map(|n| n.fixes()).map(|fix| {
+        let (file, span) = map.locate(&fix.at);
+        file.line(clamp(file, span).start as usize)
+    });
     let largest = lines.chain(fixes).max().unwrap_or(1).max(1);
     largest.ilog10() as usize + 1
 }

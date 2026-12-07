@@ -14,6 +14,8 @@ use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Expr;
 use model::thir::ExprKind;
+use source::Origin;
+use source::Owner;
 use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
@@ -222,8 +224,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let tree = &self.checker.module().ast;
                 let span = tree.exprs.span(written);
                 let lend = Fix {
-                    file: tree.file.clone(),
-                    span,
+                    at: Origin {
+                        owner: Owner::File(tree.file.clone()),
+                        span,
+                    },
                     new_text: format!("&mut {}...", tree.file.slice(span)),
                 };
                 mismatch.help("add `&mut` and `...` to write to it", vec![lend])

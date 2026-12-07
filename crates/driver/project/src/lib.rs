@@ -33,6 +33,7 @@ use packages::is_source_file;
 use crate::loading::Job;
 use crate::loading::load_module;
 use crate::order::sort_modules;
+use source::Owner;
 
 /// Imported by every module except itself.
 const PRELUDE_PATH: &str = "core:global";
@@ -318,7 +319,15 @@ pub fn load(
                 .diagnostics
                 .iter()
                 .flat_map(|diagnostic| &diagnostic.labels);
-            let reported: HashSet<&str> = labels.map(|label| label.file.path.as_str()).collect();
+            let reported: HashSet<&str> = (labels.map(|label| match &label.at.owner {
+                Owner::File(file) => file.path.as_str(),
+                Owner::Declaration(definition) => previous.modules[definition.module.index()]
+                    .ast
+                    .file
+                    .path
+                    .as_str(),
+            }))
+            .collect();
             (previous.modules.iter())
                 .map(|module| {
                     let path = module.ast.file.path.as_str();

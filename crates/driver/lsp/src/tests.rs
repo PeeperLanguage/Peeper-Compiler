@@ -21,7 +21,10 @@ use lsp_types::Position;
 use lsp_types::PublishDiagnosticsParams;
 use lsp_types::Url;
 use serde_json::json;
+use source::Origin;
+use source::Owner;
 use source::SourceFile;
+use source::SourceMap;
 use source::Span;
 use test_programs::Asked;
 use test_programs::Mark;
@@ -82,7 +85,12 @@ fn converts_labels_and_notes() {
         .label(&file, Span::new(4, 5), "used later here")
         .note("a note")
         .help("a help line", Vec::new());
-    let converted = lsp_diagnostics(&diagnostic, &HashMap::new(), true);
+    let converted = lsp_diagnostics(
+        &diagnostic,
+        &SourceMap::new(Vec::new()),
+        &HashMap::new(),
+        true,
+    );
     let [converted, hint] = converted.as_slice() else {
         panic!("one diagnostic and one hint: {converted:?}");
     };
@@ -127,8 +135,10 @@ fn help_fixes_become_quick_fixes() {
     let file = Arc::new(SourceFile::new(MAIN_FILE, "let a = cout;\n"));
     let at = Span::new(8, 12);
     let fix = Fix {
-        file: file.clone(),
-        span: at,
+        at: Origin {
+            owner: Owner::File(file.clone()),
+            span: at,
+        },
         new_text: "count".to_string(),
     };
     let diagnostic = Diagnostic::new(diagnostics::UNDEFINED_NAME, "unknown name `cout`")
@@ -140,7 +150,8 @@ fn help_fixes_become_quick_fixes() {
         version: 7,
     };
     let open_files = HashMap::from([(PathBuf::from(MAIN_FILE), open)]);
-    let published = lsp_diagnostics(&diagnostic, &open_files, true).remove(0);
+    let published =
+        lsp_diagnostics(&diagnostic, &SourceMap::new(Vec::new()), &open_files, true).remove(0);
     let uri = Url::from_file_path(MAIN_FILE).unwrap();
     let params = json!({
         "textDocument": { "uri": uri },
@@ -171,12 +182,13 @@ fn help_fixes_become_quick_fixes() {
     let unchecked = Server::new(&connection, Path::new("no-libraries"), false, false);
     let refused = unchecked.answer_code_actions(RequestId::from(2), params);
     assert_eq!(refused.result, Some(json!([])));
-    let unversioned = lsp_diagnostics(&diagnostic, &open_files, false).remove(0);
+    let unversioned =
+        lsp_diagnostics(&diagnostic, &SourceMap::new(Vec::new()), &open_files, false).remove(0);
     let edit = &unversioned.data.unwrap()[0]["edit"];
     assert_eq!(edit.get("documentChanges"), None);
     assert_eq!(&edit["changes"][uri.as_str()], edits);
     let plain = Diagnostic::new(diagnostics::UNDEFINED_NAME, "no help");
-    let plain = lsp_diagnostics(&plain, &open_files, true).remove(0);
+    let plain = lsp_diagnostics(&plain, &SourceMap::new(Vec::new()), &open_files, true).remove(0);
     assert_eq!(plain.data, None, "nothing to fix, nothing in `data`");
 }
 

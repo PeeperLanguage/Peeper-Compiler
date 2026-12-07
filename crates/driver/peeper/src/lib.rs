@@ -23,11 +23,12 @@ pub fn write_program<'p>(
     require_main: bool,
     mut each_function: impl FnMut(DeclarationCopy, &thir::Body, &mir::Body, &Types),
 ) -> (Vec<llvm::Module<'p>>, compile::Results) {
-    let files: Vec<_> = (program.modules.iter())
-        .map(|module| module.ast.file.clone())
-        .collect();
-    let (mut modules, (results, entry)) =
-        llvm::write::write_modules(&program.root, &files, target, mode, |queue| {
+    let (mut modules, (results, entry)) = llvm::write::write_modules(
+        &program.root,
+        &program.source_map(),
+        target,
+        mode,
+        |queue| {
             let mut write = |checked: compile::CheckedFunction| {
                 let compile::CheckedFunction {
                     function,
@@ -65,7 +66,8 @@ pub fn write_program<'p>(
                     None,
                 )
             }
-        });
+        },
+    );
     if let Some((main, exit_code)) = entry {
         let symbol = model::program::symbol(&program.modules, main);
         modules[main.module.index()].add_entry_point(&symbol, exit_code);

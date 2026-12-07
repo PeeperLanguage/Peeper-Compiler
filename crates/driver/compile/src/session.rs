@@ -156,26 +156,31 @@ impl<'p> Session<'p> {
             return None;
         };
         let types = &tables.types;
-        let mir = lower::lower_function(thir, signature, types, modules, &mut self.debug_types);
+        let mir = lower::lower_function(
+            thir,
+            function.definition,
+            signature,
+            types,
+            modules,
+            &mut self.debug_types,
+        );
         let mut found = Vec::new();
         match &mir {
             Some(mir) => {
                 let semantic_types::Type::Function { result, .. } = &types[signature] else {
                     unreachable!("a checked body has a function type")
                 };
-                let file = &modules[function.definition.module.index()].ast.file;
-                flow::variable_state::report_variable_state_errors(mir, file, &mut found);
-                flow::unreachable::warn_unreachable_code(mir, file, &mut found);
+                flow::variable_state::report_variable_state_errors(mir, &mut found);
+                flow::unreachable::warn_unreachable_code(mir, &mut found);
                 // Last: it points at the closing brace.
                 let result_text = || program::type_text(modules, types, *result);
-                flow::missing_return::report_missing_return(mir, file, result_text, &mut found);
+                flow::missing_return::report_missing_return(mir, result_text, &mut found);
                 // A summary kept from an earlier compile stands.
                 if matches!(self.callee_loans(tables, function), CalleeLoans::Unchecked) {
                     let summary = flow::loans::report_loan_errors(
                         mir,
                         types.target.pointer_bytes(),
                         &|callee| self.callee_loans(tables, callee),
-                        file,
                         &mut found,
                     );
                     match summary {
@@ -234,7 +239,6 @@ impl<'p> Session<'p> {
             &waiting,
             tables.types.target.pointer_bytes(),
             &|callee| self.callee_loans(tables, callee),
-            &|copy| &modules[copy.definition.module.index()].ast.file,
         );
         for (&(copy, _), (summary, found)) in waiting.iter().zip(found) {
             self.record_loan_summary(tables, copy, Some(summary));
@@ -272,6 +276,7 @@ impl<'p> check::Demands<'p> for Session<'p> {
         let debug_types = &mut self.debug_types;
         let lowered = lower::lower_constant(
             body,
+            definition,
             expression,
             captures,
             temporaries,
@@ -311,9 +316,8 @@ impl<'p> check::Demands<'p> for Session<'p> {
             }
         }
         Checker::new(modules, tables, self).record_run_bodies(reached);
-        let file = &modules[definition.module.index()].ast.file;
         let mut found = Vec::new();
-        flow::variable_state::report_variable_state_errors(&mir, file, &mut found);
+        flow::variable_state::report_variable_state_errors(&mir, &mut found);
         flow::loans::report_loan_errors(
             &mir,
             tables.types.target.pointer_bytes(),
@@ -321,7 +325,6 @@ impl<'p> check::Demands<'p> for Session<'p> {
                 CalleeLoans::Unchecked => CalleeLoans::Signature,
                 checked => checked,
             },
-            file,
             &mut found,
         );
         let failed = found.iter().any(Diagnostic::is_error);

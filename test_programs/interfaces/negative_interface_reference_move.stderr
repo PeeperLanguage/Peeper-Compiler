@@ -5,6 +5,12 @@
 17 |     let s: &mut Shape = h.shape; //~ error[T0035]: cannot move out of a reference or pointer
    |                         ^^^^^^^ this value's type moves
    |
-   = help: lend it again with `&mut h.shape.*`, or `&h.shape.*` to only read
+   = help: lend it again with `&mut`
+   |
+17 |     let s: &mut Shape = &mut h.shape.*; //~ error[T0035]: cannot move out of a reference or pointer
+   |
+   = help: or with `&`, to only read
+   |
+17 |     let s: &mut Shape = &h.shape.*; //~ error[T0035]: cannot move out of a reference or pointer
 
 Compilation failed with 1 error(s)

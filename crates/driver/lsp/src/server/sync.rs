@@ -18,6 +18,7 @@ use lsp_types::DidOpenTextDocumentParams;
 use lsp_types::DidSaveTextDocumentParams;
 use lsp_types::PublishDiagnosticsParams;
 use lsp_types::Url;
+use source::SourceMap;
 
 use crate::BoxError;
 use crate::DEBOUNCE;
@@ -174,7 +175,9 @@ impl Server<'_> {
             checked.results = compile::run(&program, host(), previous, &mut |_| {});
         }
         let all = compile::reported(&program, &checked.results).collect();
-        let (published, fix_all) = self.publish(all, &checked.published, file, &project.root)?;
+        let map = program.source_map();
+        let (published, fix_all) =
+            self.publish(all, &map, &checked.published, file, &project.root)?;
         checked.published = published;
         checked.fix_all = fix_all;
         checked.program = Some(program);
@@ -183,7 +186,8 @@ impl Server<'_> {
     }
 
     /// Publishes `diagnostics` by file, and an empty list for each file of
-    /// `published` (those that had some last time) that has none now. A
+    /// `published` (those that had some last time) that has none now, each in
+    /// the file `map` finds for it. A
     /// diagnostic about no place in a file, such as an unreadable module, is
     /// shown at the start of `changed`, the file that changed. Gives the files
     /// shown, and each file's sure fixes as one action for a later
@@ -192,6 +196,7 @@ impl Server<'_> {
     pub(crate) fn publish(
         &self,
         diagnostics: Vec<&diagnostics::Diagnostic>,
+        map: &SourceMap,
         published: &HashSet<PathBuf>,
         changed: &Path,
         root: &Path,
@@ -202,20 +207,21 @@ impl Server<'_> {
                 .labels
                 .first()
                 .map_or(changed.to_path_buf(), |label| {
-                    PathBuf::from(&label.file.path)
+                    PathBuf::from(&map.locate(&label.at).0.path)
                 });
             by_file.entry(place).or_default().push(diagnostic);
         }
         let fix_all = by_file
             .iter()
             .filter_map(|(file, in_file)| {
-                let fixes = fix::chosen(in_file.iter().copied(), root);
+                let fixes = fix::chosen(in_file.iter().copied(), root, map);
                 let fixes = fixes.into_iter().map(|(fix, _)| fix);
                 let action = CodeAction {
                     title: "Apply all sure fixes".to_string(),
                     kind: Some(CodeActionKind::SOURCE_FIX_ALL),
                     edit: Some(workspace_edit(
                         fixes,
+                        map,
                         &self.open_files,
                         self.versioned_edits,
                     )?),
@@ -233,7 +239,7 @@ impl Server<'_> {
             let diagnostics = in_file
                 .into_iter()
                 .flat_map(|diagnostic| {
-                    lsp_diagnostics(diagnostic, &self.open_files, self.versioned_edits)
+                    lsp_diagnostics(diagnostic, map, &self.open_files, self.versioned_edits)
                 })
                 .collect();
             let params = PublishDiagnosticsParams {
