@@ -7,17 +7,6 @@
 6 |     Grow([1]T);
   |     ---------- in `Grow<[1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1][1]i32>`, the copy made here
 
-[T0001]: mismatched types: expected `bool`, found `f64`
-   --> src/main.peep:11:22
-   |
-10 | fn Wrong<T>(value: T) {
-11 |     let flag: bool = value; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
-   |                      ^^^^^
-...
-17 |     Grow(i32);
-18 |     Wrong(2.5);
-   |     ---------- in `Wrong<f64>`, the copy made here
-
 [T0001]: mismatched types: expected `bool`, found `i32`
    --> src/main.peep:11:22
    |
@@ -28,5 +17,16 @@
 15 | fn main() {
 16 |     Wrong(1);
    |     -------- in `Wrong<i32>`, the copy made here
+
+[T0001]: mismatched types: expected `bool`, found `f64`
+   --> src/main.peep:11:22
+   |
+10 | fn Wrong<T>(value: T) {
+11 |     let flag: bool = value; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                      ^^^^^
+...
+17 |     Grow(i32);
+18 |     Wrong(2.5);
+   |     ---------- in `Wrong<f64>`, the copy made here
 
 Compilation failed with 3 error(s)

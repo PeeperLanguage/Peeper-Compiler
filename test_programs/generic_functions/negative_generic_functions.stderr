@@ -64,17 +64,6 @@
 124 |     Not(2.5);
     |     -------- in `Not<f64>`, the copy made here
 
-[T0001]: `[3]i32` needs 3 values, found 4
-    --> src/main.peep:58:17
-    |
- 57 | fn Exactly<T>(x: T) -> i32 {
- 58 |     let three = [3]i32{ x... }; //~ error[T0001]: `[3]i32` needs 3 values, found 2
-    |                 ^^^^^^^^^^^^^^
-...
-125 |     Exactly([2]i32{ 1, 2 });
-126 |     Exactly([4]i32{ 1, 2, 3, 4 });
-    |     ----------------------------- in `Exactly<[4]i32>`, the copy made here
-
 [T0001]: `[3]i32` needs 3 values, found 2
     --> src/main.peep:58:17
     |
@@ -85,6 +74,17 @@
 124 |     Not(2.5);
 125 |     Exactly([2]i32{ 1, 2 });
     |     ----------------------- in `Exactly<[2]i32>`, the copy made here
+
+[T0001]: `[3]i32` needs 3 values, found 4
+    --> src/main.peep:58:17
+    |
+ 57 | fn Exactly<T>(x: T) -> i32 {
+ 58 |     let three = [3]i32{ x... }; //~ error[T0001]: `[3]i32` needs 3 values, found 2
+    |                 ^^^^^^^^^^^^^^
+...
+125 |     Exactly([2]i32{ 1, 2 });
+126 |     Exactly([4]i32{ 1, 2, 3, 4 });
+    |     ----------------------------- in `Exactly<[4]i32>`, the copy made here
 
 [T0004]: operator `-` cannot be applied to `[2]T`
    --> src/main.peep:70:19

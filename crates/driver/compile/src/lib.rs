@@ -177,18 +177,30 @@ pub fn interpret(
 }
 
 /// What a compile of `program` reports, loading's diagnostics first, then
-/// the check's in `results`. A program that cannot be checked has only
-/// loading's, whatever `results` an editor kept. While a module's tree has
-/// a hole, the check's are left out too: most would follow from the hole,
-/// and they come once it is filled; they stay in `results`, for the next
-/// compile that reuses them.
+/// the check's in `results`, by the file and place of each label in turn,
+/// then code and message: an order that does not depend on the order the checks ran in, which a
+/// compile that reuses some results changes. A program that cannot be
+/// checked has only loading's, whatever `results` an editor kept. While a
+/// module's tree has a hole, the check's are left out too: most would
+/// follow from the hole, and they come once it is filled; they stay in
+/// `results`, for the next compile that reuses them.
 pub fn reported<'a>(
     program: &'a model::program::Program,
     results: &'a Results,
 ) -> impl Iterator<Item = &'a Diagnostic> {
     let complete = |id: &ModuleId| program.modules[id.index()].ast.complete;
     let shown = program.checkable && program.order.iter().all(complete);
-    let checked = results.diagnostics().filter(move |_| shown);
+    let mut checked: Vec<&Diagnostic> = results.diagnostics().filter(|_| shown).collect();
+    let map = program.source_map();
+    checked.sort_by_cached_key(|diagnostic| {
+        let places: Vec<(String, u32, u32)> = (diagnostic.labels.iter())
+            .map(|label| {
+                let (file, span) = map.locate(&label.at);
+                (file.path.clone(), span.start, span.end)
+            })
+            .collect();
+        (places, diagnostic.code.id, diagnostic.message.clone())
+    });
     program.diagnostics.iter().chain(checked)
 }
 

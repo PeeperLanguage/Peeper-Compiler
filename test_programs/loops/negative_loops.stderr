@@ -69,19 +69,6 @@
 47 |     return read(r);
    |                 - reference used later here
 
-[T0037]: `b` is gone while a reference to it is still in use
-   --> src/main.peep:61:5
-   |
-55 |     for i in 0..2 {
-56 |         let total = read(r) + read(s);
-   |                                    - reference used later here
-...
-59 |         r = &a;
-60 |         s = &b;
-   |             -- reference made here
-61 |     } //~ error[T0037]: `b` is gone while a reference to it is still in use
-   |     ^ gone here
-
 [T0037]: `a` is gone while a reference to it is still in use
    --> src/main.peep:61:5
    |
@@ -93,6 +80,19 @@
 59 |         r = &a;
    |             -- reference made here
 60 |         s = &b;
+61 |     } //~ error[T0037]: `b` is gone while a reference to it is still in use
+   |     ^ gone here
+
+[T0037]: `b` is gone while a reference to it is still in use
+   --> src/main.peep:61:5
+   |
+55 |     for i in 0..2 {
+56 |         let total = read(r) + read(s);
+   |                                    - reference used later here
+...
+59 |         r = &a;
+60 |         s = &b;
+   |             -- reference made here
 61 |     } //~ error[T0037]: `b` is gone while a reference to it is still in use
    |     ^ gone here
 

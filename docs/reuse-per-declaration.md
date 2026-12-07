@@ -78,8 +78,8 @@ declaration again.
 ### 3.2 A result per declaration, with its reads
 
 ```text
-DeclarationResult { text: u64, reads: [(Read, u64)], checked, diagnostics, facts, body }
-Read  Name(owner, name) | Names(owner) | Declaration(DefId) | Body(DefId)
+DeclarationResult { text: u64, start: u32, reads: [(Read, u64)], checked, diagnostics, body }
+Read  Name(owner, name) | Names(owner) | Declaration(DefId) | Loans(DefId) | Body(DefId)
 ```
 
 - `text` hashes the declaration's own text, so a comment outside it, or a
@@ -91,12 +91,88 @@ Read  Name(owner, name) | Names(owner) | Declaration(DefId) | Body(DefId)
   whose body a run used; its fingerprint is the body's text.
 - `checked` is the type, signature or constant; `body` the function's checked
   findings and its MIR, kept so a run of a reused function needs no new check
-  (3.4).
+  (3.4). Editor facts are not kept between compiles; keeping them is
+  step 8.
 
 A result is reused when its text and every read's fingerprint are the same.
 The session keeps results by `DefId` in `Results`; `ModuleChecks` and
 `Checker::reuse` go. A declaration is checked again only when it changed or
 something it read did; its readers follow when its face changed.
+
+#### Plan for part 2
+
+**What is kept moves from the module to the declaration.** Reuse happens
+only in a session that keeps `Results` (the editor, the tests); a CLI build
+starts fresh.
+
+| Kept per module today | In part 2 |
+| --- | --- |
+| `ModuleChecks::file` (`check/src/lib.rs:132`), compared whole (`summary.rs:110`) | each result's `text`: the hash of its declaration's own text, and `start`, where it began |
+| `found`: each slot's type or constant (`base/found.rs:20`) | each result's `checked` |
+| `reads`, by module path, of other modules only (`lib.rs:144`) | each result's `reads`, of every module, its own too |
+| `summary`, the fingerprints others read (`summary.rs:179`) | deleted: a read's fingerprint is worked out when asked, a name from the current scope, a declaration's face from its current result |
+| `const_body_dependencies`, module paths (`lib.rs:140`) | `Body(def)` reads |
+| `diagnostics` (`lib.rs:146`) | each result's; a copy's findings stay with the declaration that used it until part 3 |
+| `ModuleResults::loan_summaries` (`compile/src/lib.rs:100`) | each function's result |
+| `reused` | each result's, until part 4 removes its last reader |
+| `resolution`: the module's imports | stays: a changed import list drops the kept table, as `resolution_changed` does now (`compile/src/lib.rs:228`) |
+| `TableWork` (copies, conformance) | stays per module until part 3; `read_types` becomes each result's |
+
+**Reads that are missing today.** Every read goes through
+`Checker::read` (`summary.rs:85`), which files it under the module being
+checked. `read_declaration`, `read_name` and `read_names` skip that module
+(`summary.rs:61`, `:69`), and so does `read_types` (`found.rs:203`),
+because the module was checked again whole. Lookups of the module's own
+names go through `name_in(self.current_module(), …)` (`scope.rs:62`,
+`:118`). Part 2 drops the skips and files each read, and each finding, under the
+result the work belongs to, which a frame records when it is pushed: a
+declaration's own check belongs to it, so one checked on demand inside
+another records its own reads and the asker records `Declaration` of it
+(`check_once`, `found.rs:143`); a copy's check belongs to the result of
+the frame that asked for the copy, since copies are made per use until
+part 3. A label still names the frame's `definition`, whose text it is
+in.
+
+**Two results for a function.** Its signature is one result
+(`check_once`, `found.rs:135`), like a type or a constant; its body is
+another (`check_function_body`, then lowering and flow in the session).
+`Tables::checking`, the module whose work is running (`lib.rs:51`),
+becomes the result being built: a declaration, and for a function whether
+its signature or its body. `check_once` already switches it for a
+declaration checked on demand (`found.rs:155`); a copy does not switch it.
+
+**Two faces.** `Declaration(def)` is a declaration's signature, type or
+value. `Loans(def)` is a function's loan summary, read only by callers'
+bodies, whose flow findings depend on it. Today `fingerprint` hashes the
+loans into the one face every reader sees (`summary.rs:255`).
+
+**Deciding reuse.** A result is reused when its declaration's text hash is
+the same and every read gives the fingerprint it gave. A read first
+settles the result it names: reused or checked again, which gives its
+face. Signatures, types and constants form no cycles that are kept (a
+cycle is an error, and a result with an error is checked again). Bodies
+that call each other read each other's `Loans`; they are settled as a
+group, reused when every member's text and every read leaving the group
+are the same: the group the session already finishes together
+(`report_waiting_loan_errors`).
+
+**The shift.** A result records `start`. `Results::source_map(program)`
+gives each reused declaration's shift (its start now less its recorded
+start), and the drivers ask it instead of `Program::source_map`; a fresh
+compile's shifts are 0.
+
+**Tests.** `checked_modules` (`compile/src/tests.rs:813`) lists checked
+modules, and 37 asserts compare such lists; they list declarations
+instead. New tests: a body edit checks one declaration; a comment between
+declarations checks none; a comment inside a body checks that one; a
+moved declaration's error is shown at its new line.
+
+**Pieces, each with every test passing:**
+1. Reads and results per declaration, and reuse decided per declaration;
+   module reuse and the module summary deleted. Reads are not recorded
+   ahead of this: a field with no reader yet is not added. Measured before
+   and after: instructions and memory.
+2. The shift in the source map.
 
 ### 3.3 A copy is a result of its own
 
