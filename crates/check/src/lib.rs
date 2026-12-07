@@ -41,17 +41,20 @@ use source::Span;
 /// that reuses this one's results starts from (`into_checks_and_types`),
 /// and what the checks under way hold. The session owns them; a `Checker`
 /// borrows them for each request.
-pub struct Tables<'p> {
+pub struct Tables {
     pub module_checks: Vec<ModuleChecks>,
-    /// Each module by its file's path.
-    places: FxHashMap<&'p str, ModuleId>,
     pub types: Types,
     /// What each module's check works out on its way, by module.
     work: Vec<TableWork>,
-    /// The module whose check is running: what it reads and the copies it
-    /// makes are its, though a declaration of another module may be
-    /// checked for it.
-    checking: ModuleId,
+    /// The module being compiled: the copies made while no result is
+    /// built, at its end, are its.
+    compiling: ModuleId,
+    /// The result being built, if any: what is read and found is filed
+    /// under it, and the copies it makes are its module's (`Checking`).
+    checking: Option<Checking>,
+    /// Whether each result records what it reads, for a later compile to
+    /// reuse it by (`record_reads`); a compile no other follows does not.
+    records_reads: bool,
     /// What each declaration's check found about its text, by
     /// declaration; `None` unless the tables are an editor's (`new`).
     facts: Option<FxHashMap<DefId, Vec<Fact>>>,
@@ -67,7 +70,7 @@ pub struct Tables<'p> {
 /// the session (`demands`).
 pub struct Checker<'s, 'p> {
     pub modules: &'p [model::program::Module],
-    tables: &'s mut Tables<'p>,
+    tables: &'s mut Tables,
     demands: &'s mut dyn Demands<'p>,
 }
 
@@ -79,7 +82,7 @@ pub trait Demands<'p> {
     /// when what stopped it is reported already.
     fn evaluate(
         &mut self,
-        tables: &mut Tables<'p>,
+        tables: &mut Tables,
         definition: DefId,
         body: &thir::Body,
         expression: Id<thir::Expr>,
@@ -98,9 +101,12 @@ pub trait Demands<'p> {
 #[derive(Default)]
 struct TableWork {
     interface_conformance: FxHashMap<(TypeId, TypeId), conformance::Conformance>,
-    /// Each type whose declarations the module has read (`read_types`), so
-    /// each is walked once.
-    read_types: FxHashSet<TypeId>,
+    /// Each type whose declarations a result has read (`read_types`), so
+    /// each is walked once for it.
+    read_types: FxHashSet<(Checking, TypeId)>,
+    /// What each result checked in the module read; fingerprinted when the
+    /// module finishes, everything read being settled then.
+    reads: FxHashMap<Checking, FxHashSet<Read>>,
     copies: FxHashMap<DeclarationCopy, generics::copies::Copied>,
     /// Exact types without a checked `where` or a scheduled body.
     deferred_signatures: FxHashMap<DeclarationCopy, TypeId>,
@@ -125,25 +131,61 @@ struct Frame {
     records_facts: bool,
 }
 
-/// What checking one module found, kept between compiles: a compile that
-/// reuses the module takes it whole (`Checker::reuse`).
+/// What a check builds: a declaration's type, signature or value, or a
+/// function's body. What it reads and finds is filed under it, so that a
+/// later compile can take it alone (docs/reuse-per-declaration.md, 3.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Checking {
+    Declaration(DefId),
+    Body(DefId),
+}
+
+impl Checking {
+    /// The declaration whose result it is.
+    pub fn definition(self) -> DefId {
+        match self {
+            Checking::Declaration(definition) | Checking::Body(definition) => definition,
+        }
+    }
+}
+
+/// What checking one module found, kept between compiles: each result
+/// with what it read, which a later compile reuses or checks again result
+/// by result (`Checker::settle_kept`).
 pub struct ModuleChecks {
-    /// Its path names the module in the next compile.
+    /// Its file when checked, whose path names the module in the next
+    /// compile: an import list that resolves otherwise while the text is the
+    /// same drops every kept result (`resolution_changed`).
     pub file: Arc<SourceFile>,
     /// Set when this check is finished for reuse.
     resolution: Option<ModuleResolution>,
-    /// Taken from a compile before, not checked in this one.
-    pub reused: bool,
     found: base::found::Found,
-    /// Modules whose function bodies were needed to check or run its const
-    /// expressions, including bodies of generic copies.
-    const_body_dependencies: Vec<String>,
-    /// What its check read of each module before it, by that module's
-    /// path: each key with the fingerprint it had, `None` when it named
-    /// nothing.
-    reads: FxHashMap<String, FxHashMap<SummaryKey, Option<u64>>>,
-    summary: FxHashMap<SummaryKey, u64>,
-    pub diagnostics: Vec<Diagnostic>,
+    /// Each result checked or reused in the module.
+    results: FxHashMap<Checking, Kept>,
+    /// What the module's checks found, each with the result it is filed
+    /// under, in the order found.
+    pub findings: Vec<Finding>,
+}
+
+/// A diagnostic, and the result whose check found it.
+#[derive(Clone, Debug)]
+pub struct Finding {
+    pub by: Checking,
+    pub diagnostic: Diagnostic,
+}
+
+/// What one result read, kept between compiles: it is reused while its
+/// declaration's text and each read's fingerprint are the same.
+struct Kept {
+    /// A hash of its declaration's text.
+    text: u64,
+    /// Each declaration its findings have a place in, and where that one
+    /// began when they were found: a compile that reuses it moves each place
+    /// as its declaration moved since (`Checker::reuse_result`).
+    places: Vec<(DefId, u32)>,
+    reads: FxHashMap<Read, u64>,
+    /// Taken from a compile before, not checked in this one.
+    reused: bool,
 }
 
 /// Stable identities of a module and the files its imports resolved to.
@@ -152,16 +194,23 @@ struct ModuleResolution {
     imports: Box<[String]>,
 }
 
-/// What a module's check can read of another module, named by the ids an
-/// editor's loads keep, so that it outlives a compile (`Checker::summary`).
+/// What a result reads, by a key that outlives a compile.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum SummaryKey {
+enum Read {
+    /// A declaration's face: its type, signature or value.
     Declaration(DefId),
-    /// What a name of the owner stands for, or that nothing does: `utils`
-    /// of the module, `Sum` of `Point`.
-    Name(scope::Owner, Box<str>),
-    /// Every name of the owner: the module's, or a type's functions.
-    Names(scope::Owner),
+    /// A function's loan summary, which a caller's body checks lending by.
+    Loans(DefId),
+    /// A function's text, whose body a run at compile time used.
+    Body(DefId),
+    /// That a name of the owner in a module stands for the declaration it
+    /// found: the declaration's own name, looked up there now, finds it.
+    Found(ModuleId, scope::Owner, DefId),
+    /// What a name of the owner stands for in a module, here not a
+    /// declaration: nothing, or an import (`utils` of the module).
+    Name(ModuleId, scope::Owner, Box<str>),
+    /// Every name of the owner in a module.
+    Names(ModuleId, scope::Owner),
 }
 
 /// Where the check of one declaration is.
@@ -171,49 +220,69 @@ pub(crate) enum State<T> {
     Done(T),
 }
 
-impl<'p> Tables<'p> {
+impl Tables {
     /// Nothing checked yet of `modules`, in the type table `types`, for its
     /// target: a new one, or the one an earlier compile of the program kept,
     /// whose results this compile may reuse.
-    pub fn new(
-        modules: &'p [model::program::Module],
-        types: Types,
-        for_editor: bool,
-    ) -> Tables<'p> {
+    pub fn new(modules: &[model::program::Module], types: Types, for_editor: bool) -> Tables {
         let module_checks = (0..modules.len())
             .map(|index| {
                 let declarations = modules[index].declarations.slots();
                 ModuleChecks {
                     file: modules[index].ast.file.clone(),
                     resolution: None,
-                    reused: false,
                     found: base::found::Found::new(declarations),
-                    const_body_dependencies: Vec::new(),
-                    reads: FxHashMap::default(),
-                    summary: FxHashMap::default(),
-                    diagnostics: Vec::new(),
+                    results: FxHashMap::default(),
+                    findings: Vec::new(),
                 }
             })
             .collect();
-        let places = (modules.iter().enumerate())
-            .map(|(index, module)| (module.ast.file.path.as_str(), ModuleId::from_index(index)))
-            .collect();
         Tables {
             module_checks,
-            places,
             types,
             work: (0..modules.len()).map(|_| TableWork::default()).collect(),
-            checking: ModuleId::from_index(0),
+            compiling: ModuleId::from_index(0),
+            checking: None,
+            records_reads: false,
             facts: for_editor.then(FxHashMap::default),
             stack: Vec::new(),
         }
     }
 }
 
-impl Tables<'_> {
-    /// The module whose check is running: a copy it makes is its own.
+impl Tables {
+    /// Makes each result record what it reads, for a later compile that
+    /// reuses it.
+    pub fn record_reads(&mut self) {
+        self.records_reads = true;
+    }
+
+    /// The module of the result being built, or the module being compiled
+    /// between results: a copy made then is its own.
     pub fn checking(&self) -> ModuleId {
-        self.checking
+        (self.checking).map_or(self.compiling, |result| result.definition().module)
+    }
+
+    /// The result the body of `function` is filed under: its own, or a
+    /// copy's that it was made for (`Copied::made_for`).
+    pub fn result_of(&self, function: DeclarationCopy) -> Checking {
+        if function.arguments == ConstArguments::NONE {
+            return Checking::Body(function.definition);
+        }
+        self.current_work().copies[&function].made_for
+    }
+
+    /// What the module of the result being built works out on its way
+    /// (`checking`).
+    fn current_work(&self) -> &TableWork {
+        &self.work[self.checking().index()]
+    }
+
+    /// What the module of the result being built works out on its way, to
+    /// change.
+    fn current_work_mut(&mut self) -> &mut TableWork {
+        let module = self.checking().index();
+        &mut self.work[module]
     }
 
     /// Whether the declaration of `copy`, or the copy itself, is being
@@ -226,7 +295,7 @@ impl Tables<'_> {
     /// declaration with type or `const` parameters: one with an error is
     /// not kept.
     pub fn made_copy(&self, copy: DeclarationCopy) -> bool {
-        self.work[self.checking.index()].copies.contains_key(&copy)
+        self.current_work().copies.contains_key(&copy)
     }
 }
 
@@ -235,7 +304,7 @@ impl<'s, 'p> Checker<'s, 'p> {
     /// the phases after checking give.
     pub fn new(
         modules: &'p [model::program::Module],
-        tables: &'s mut Tables<'p>,
+        tables: &'s mut Tables,
         demands: &'s mut dyn Demands<'p>,
     ) -> Checker<'s, 'p> {
         Checker {

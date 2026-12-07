@@ -30,6 +30,7 @@ use tree::ast;
 use tree::ast::Ident;
 
 use crate::Checker;
+use crate::Checking;
 use crate::base::builder;
 
 impl Checker<'_, '_> {
@@ -55,7 +56,7 @@ impl Checker<'_, '_> {
             arguments,
         } = copy;
         let module = definition.module.index();
-        let reported = self.tables.module_checks[module].diagnostics.len();
+        let reported = self.tables.module_checks[module].findings.len();
         let Type::Function {
             parameters, result, ..
         } = &self.tables.types[signature]
@@ -66,6 +67,18 @@ impl Checker<'_, '_> {
         let arguments = match arguments {
             ConstArguments::NONE => self.own_arguments(definition),
             copy => copy,
+        };
+        // A function's body is a result of its own; a copy's is filed under
+        // the result it was made for.
+        let before = if copy.arguments == ConstArguments::NONE {
+            let before = self.tables.begin_result(Checking::Body(definition));
+            // The body works with its signature's types, what they hold too.
+            self.read_declaration(definition);
+            self.read_types(Some(signature));
+            before
+        } else {
+            let made_for = self.tables.result_of(copy);
+            self.tables.checking.replace(made_for)
         };
         let frame = self.frame(definition, arguments, used_at, records_facts);
         let has_body = self.in_frame(frame, |checker| {
@@ -106,6 +119,7 @@ impl Checker<'_, '_> {
             builder.body.blocks[outermost].statements = statements;
             true
         });
+        self.tables.end_result(before);
         if !has_body {
             return false;
         }
@@ -114,9 +128,9 @@ impl Checker<'_, '_> {
         // leaves here: an invalid expression, with nothing reported again.
         body.has_errors = parameters.contains(&TypeId::INVALID)
             || result == TypeId::INVALID
-            || self.tables.module_checks[module].diagnostics[reported..]
+            || self.tables.module_checks[module].findings[reported..]
                 .iter()
-                .any(Diagnostic::is_error)
+                .any(|finding| finding.diagnostic.is_error())
             || (body.exprs.ids()).any(|id| matches!(body.exprs[id].kind, ExprKind::Invalid));
         true
     }

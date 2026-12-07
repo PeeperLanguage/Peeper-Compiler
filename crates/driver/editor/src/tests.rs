@@ -145,8 +145,8 @@ where
         panic!("expected a constant, got {fact:?}");
     };
     let module_checks = found.tables.module_checks.iter();
-    let mut reported = module_checks.flat_map(|checks| &checks.diagnostics);
-    assert!(!reported.any(|diagnostic| diagnostic.code == diagnostics::EVALUATION_FAILED));
+    let mut reported = module_checks.flat_map(|checks| &checks.findings);
+    assert!(!reported.any(|finding| finding.diagnostic.code == diagnostics::EVALUATION_FAILED));
     let (source, span) = found.definition_of(fact).expect("Answer has a definition");
     assert_eq!(
         super::definition(&[&program], file, 10, 8, target).map(|(file, span)| (&file.path, span)),

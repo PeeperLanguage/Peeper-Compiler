@@ -101,6 +101,11 @@ something it read did; its readers follow when its face changed.
 
 #### Plan for part 2
 
+Reads are recorded only in a session that gives each compile's results to
+the next (`compile::Results::reusable`, the language server's): a compile
+no other follows, as `peeper build` and `peeper check`, records none, as
+editor facts are recorded only for the editor (`Tables::new`).
+
 **What is kept moves from the module to the declaration.** Reuse happens
 only in a session that keeps `Results` (the editor, the tests); a CLI build
 starts fresh.
@@ -146,20 +151,48 @@ value. `Loans(def)` is a function's loan summary, read only by callers'
 bodies, whose flow findings depend on it. Today `fingerprint` hashes the
 loans into the one face every reader sees (`summary.rs:255`).
 
-**Deciding reuse.** A result is reused when its declaration's text hash is
-the same and every read gives the fingerprint it gave. A read first
-settles the result it names: reused or checked again, which gives its
-face. Signatures, types and constants form no cycles that are kept (a
-cycle is an error, and a result with an error is checked again). Bodies
-that call each other read each other's `Loans`; they are settled as a
-group, reused when every member's text and every read leaving the group
-are the same: the group the session already finishes together
-(`report_waiting_loan_errors`).
+**Deciding reuse.** A module's kept results are settled in one pass
+before the module is checked, in the order of the reads the compile before
+recorded:
 
-**The shift.** A result records `start`. `Results::source_map(program)`
-gives each reused declaration's shift (its start now less its recorded
-start), and the drivers ask it instead of `Program::source_map`; a fresh
-compile's shifts are 0.
+1. The kept results of the module (types, signatures, constants, bodies)
+   and the reads among them make a graph. A read of another module names
+   an earlier one, settled already.
+2. Results that read each other form a group, and groups are settled
+   readers last, so all a group reads is settled before it. Types that
+   point to each other (`struct A { b: *B }`, `struct B { a: *A }`) are no
+   cycle in the language, a pointer having a fixed size, but each one's
+   result reads the other's face (`read_types` follows pointers,
+   `found.rs:199`): a cycle of reads with no error. They are a group, as
+   bodies that call each other are.
+3. A group is reused when every member's text hash is the same and every
+   read leaving the group gives the fingerprint it gave; else each member
+   is checked again then, so the groups after it read its new face.
+4. The module's check runs as now: it finds the settled results done, and
+   checks only declarations no kept result stands for.
+
+Nothing is validated while another result is half checked, so the stack
+sees no false cycle. Results are settled out of source order only when
+there are kept results; a CLI build starts fresh and keeps today's order.
+A kept result with a cycle error is never reused: the cycle is found
+again.
+
+**Reads and fingerprints.** A check records the keys of its reads; their
+fingerprints are worked out when the module finishes, all it read being
+settled. A `Name` read's fingerprint says which declaration the name
+finds and that entry's text; the declaration's face is a `Declaration`
+read, recorded only when the result uses it. `Body(def)` is `def`'s text,
+`Loans(def)` its loan summary.
+
+**Moving places.** Each kept result records `places`: every declaration
+its findings have a place in, and where that declaration began when they
+were found. When a compile reuses the result, each place of its findings
+moves by its own declaration's shift (its start now less its recorded
+start), once, as the findings are taken (`Checker::reuse_result`). A
+result whose findings point into a declaration that is gone is not
+reused. Shifting in the source map was rejected: the map cannot tell a
+reused place, found at the old position, from one a fresh check found at
+the current position in the same declaration, and would move both.
 
 **Tests.** `checked_modules` (`compile/src/tests.rs:813`) lists checked
 modules, and 37 asserts compare such lists; they list declarations
@@ -172,7 +205,8 @@ moved declaration's error is shown at its new line.
    module reuse and the module summary deleted. Reads are not recorded
    ahead of this: a field with no reader yet is not added. Measured before
    and after: instructions and memory.
-2. The shift in the source map.
+2. Places moved with their declaration (built with piece 1: the reuse
+   test cannot pass without it).
 
 ### 3.3 A copy is a result of its own
 
@@ -254,3 +288,44 @@ Measured with compile tests that count checked declarations, not modules.
 4. **Bodies kept with their results.** Deletes the reused-module rule.
 
 Each part keeps every test passing and stops for review.
+
+## 9. What was built
+
+### Part 2 (results per declaration)
+
+| | Before | After |
+| --- | --- | --- |
+| Functions checked again after editing one body | every one in its module | that one (`a_body_edit_checks_only_its_declaration`) |
+| … after a comment between declarations | every one in its module | none (`a_comment_between_declarations_checks_none`) |
+| … after a comment inside a body | every one in its module | that one |
+| Instructions of one fresh compile (`scripts/bench-instructions.py`) | 4,478.5M | 4,360.4M: the module summary is gone, and a fresh compile records no reads |
+| Peak memory of one benchmark compile | 283 MB | 262 MB |
+
+With reads recorded, as the language server does, the same compile took
+4,817.1M instructions and 299 MB. Most of that is recording which names
+each function looks up, chiefly each parameter and local, whose name a
+type must not take.
+
+Found while building, and fixed:
+
+- A body read neither its signature nor the types it names; a struct
+  field edit did not reach a generic body (`check_body`).
+- A declaration's text missed its attributes: deleting a declaration moved
+  its `#[extern]` onto the next one (`text_fingerprint`).
+- `check_in_constant` counted every error reported while a value was
+  checked, another declaration's checked on the way too, so the order of
+  checking decided whether a value ran. It counts the result's own, and a
+  value of invalid type is not run.
+- Gathering drops a finding that only adds places to one before it: a
+  copy's error that its generic reports too.
+
+Later, to make recording cheaper for the editor, each measured in editor
+mode:
+
+- fingerprint a read when it is made where its answer is known (a lookup
+  that finds nothing), not again at the module's end;
+- give each name a number once per compile, so a read stores no text;
+- one read of a module's type names for a function in place of one per
+  parameter: cheaper but coarser, adding any type would check the
+  module's functions again (the owner's call).
+

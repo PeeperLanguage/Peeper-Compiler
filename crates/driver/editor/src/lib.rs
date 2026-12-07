@@ -144,7 +144,7 @@ struct Found<'p> {
     module: ModuleId,
     offset: u32,                // the place, in the module's text
     declaration: Option<DefId>, // the one holding the place, checked
-    tables: Tables<'p>,
+    tables: Tables,
     session: Session<'p>,
     body: thir::Body, // the checked function's; empty for another declaration
     facts: Vec<editor_facts::Fact>,

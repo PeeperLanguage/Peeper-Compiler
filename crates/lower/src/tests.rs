@@ -72,8 +72,8 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
     let mut body = thir::Body::default();
     assert!(checker.check_body(main, ty, name, &mut body, true));
     let reported: Vec<String> = (tables.module_checks.iter())
-        .flat_map(|module| &module.diagnostics)
-        .map(|diagnostic| diagnostic.message.clone())
+        .flat_map(|module| &module.findings)
+        .map(|finding| finding.diagnostic.message.clone())
         .collect();
     assert!(reported.is_empty(), "{reported:?}");
     let mut debug_types = super::TableDebugTypes::default();
@@ -98,7 +98,7 @@ struct NoRuns;
 impl check::Demands<'_> for NoRuns {
     fn evaluate(
         &mut self,
-        _: &mut check::Tables<'_>,
+        _: &mut check::Tables,
         _: DefId,
         _: &thir::Body,
         _: Id<thir::Expr>,

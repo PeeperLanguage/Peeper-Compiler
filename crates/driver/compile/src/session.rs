@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use arena::Id;
 use check::Checker;
+use check::Checking;
 use check::Tables;
 use diagnostics::Diagnostic;
 use eval::interpreter;
@@ -75,14 +76,18 @@ impl<'p> Session<'p> {
         self.modules
     }
 
-    /// Takes `loan_summaries`, those an earlier compile found of `module`,
-    /// which this one reuses.
-    pub(crate) fn reuse_loan_summaries(
+    /// Takes `summary`, what an earlier compile found the function
+    /// `function` lends, for the body this one reuses; `None` when it found
+    /// none yet.
+    pub(crate) fn reuse_loan_summary(
         &mut self,
-        module: ModuleId,
-        loan_summaries: FxHashMap<DeclarationCopy, Option<LoanSummary>>,
+        function: DeclarationCopy,
+        summary: Option<Option<LoanSummary>>,
     ) {
-        self.builds[module.index()].loan_summaries = loan_summaries;
+        if let Some(summary) = summary {
+            let builds = &mut self.builds[function.definition.module.index()];
+            builds.loan_summaries.insert(function, summary);
+        }
     }
 
     /// The loan summaries found of each module, by module id.
@@ -98,7 +103,7 @@ impl<'p> Session<'p> {
     /// has no body or its signature has an error.
     pub(crate) fn hand_on(
         &mut self,
-        tables: &mut Tables<'p>,
+        tables: &mut Tables,
         function: DeclarationCopy,
         thir: &mut thir::Body,
         use_output: &mut dyn FnMut(CheckedFunction),
@@ -110,6 +115,10 @@ impl<'p> Session<'p> {
             };
             *thir = kept;
             built.mir.clone()
+        } else if tables.is_settled(Checking::Body(function.definition))
+            && function.arguments == ConstArguments::NONE
+        {
+            return; // reused from an earlier compile, not built (`settle_kept`)
         } else {
             let used_at = program::declared_name(self.modules, function.definition)
                 .0
@@ -142,7 +151,7 @@ impl<'p> Session<'p> {
     /// `None` when it has no body or its signature has an error.
     fn build(
         &mut self,
-        tables: &mut Tables<'p>,
+        tables: &mut Tables,
         function: DeclarationCopy,
         used_at: Span,
         thir: &mut thir::Body,
@@ -191,6 +200,11 @@ impl<'p> Session<'p> {
             }
             None => self.record_loan_summary(tables, function, None),
         }
+        if let Some(mir) = &mir {
+            // Its loan check read what each function it calls lends.
+            let by = tables.result_of(function);
+            tables.read_loans(by, mir.named_functions());
+        }
         failed |= Checker::new(modules, tables, self).report_found(function, found);
         Some(mir.filter(|_| !failed).map(Arc::new))
     }
@@ -198,7 +212,7 @@ impl<'p> Session<'p> {
     /// What a caller's loan check knows of the function `callee`: its loan
     /// summary, or only its signature when no summary will come, as for a
     /// copy removed with its error (`Checker::copy_type`).
-    fn callee_loans(&self, tables: &Tables<'p>, callee: DeclarationCopy) -> CalleeLoans<'_> {
+    fn callee_loans(&self, tables: &Tables, callee: DeclarationCopy) -> CalleeLoans<'_> {
         if callee.arguments != ConstArguments::NONE && !tables.made_copy(callee) {
             return CalleeLoans::Signature;
         }
@@ -221,7 +235,7 @@ impl<'p> Session<'p> {
     /// (`callee_loans`), `None` when none will come.
     fn record_loan_summary(
         &mut self,
-        tables: &Tables<'p>,
+        tables: &Tables,
         function: DeclarationCopy,
         summary: Option<LoanSummary>,
     ) {
@@ -232,7 +246,7 @@ impl<'p> Session<'p> {
     /// Runs the loan checks of the bodies that waited for each other, keeps
     /// each one's summary for the calls of it, and reports what each found:
     /// a copy's at its use.
-    pub(crate) fn finish_loan_checks(&mut self, tables: &mut Tables<'p>) {
+    pub(crate) fn finish_loan_checks(&mut self, tables: &mut Tables) {
         let waiting = std::mem::take(&mut self.waiting_loan_checks);
         let modules = self.modules;
         let found = flow::loans::report_waiting_loan_errors(
@@ -252,7 +266,7 @@ impl<'p> check::Demands<'p> for Session<'p> {
     /// is not built yet, runs flow on the expression and runs it.
     fn evaluate(
         &mut self,
-        tables: &mut Tables<'p>,
+        tables: &mut Tables,
         definition: DefId,
         body: &thir::Body,
         expression: Id<thir::Expr>,

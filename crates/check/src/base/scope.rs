@@ -39,8 +39,18 @@ impl<'p> Checker<'_, 'p> {
     /// What `name` of `owner` stands for in `module` alone (`name_of`),
     /// read for the module being checked (`read_name`).
     pub(crate) fn name_in(&mut self, module: ModuleId, owner: Owner, name: &str) -> Option<Symbol> {
-        self.read_name(module, owner, name);
-        name_of(self.modules, module, owner, name)
+        let found = name_of(self.modules, module, owner, name);
+        match found {
+            Some(
+                Symbol::Function(definition)
+                | Symbol::Type(definition)
+                | Symbol::Constant(definition),
+            ) => {
+                self.read_found(module, owner, definition);
+            }
+            _ => self.read_name(module, owner, name),
+        }
+        found
     }
 
     /// Every name of `owner` in `module` with what it stands for (`names_of`),

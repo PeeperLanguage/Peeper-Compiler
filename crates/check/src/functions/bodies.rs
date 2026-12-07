@@ -14,6 +14,8 @@ use model::thir;
 use source::Span;
 
 use crate::Checker;
+use crate::Checking;
+use crate::Finding;
 
 impl Checker<'_, '_> {
     /// Checks the body of the function `copy`, of the type `signature`
@@ -28,10 +30,10 @@ impl Checker<'_, '_> {
         thir: &mut thir::Body,
     ) -> Option<bool> {
         let module = copy.definition.module.index();
-        let reported = self.tables.module_checks[module].diagnostics.len();
+        let reported = self.tables.module_checks[module].findings.len();
         let checked = self.check_body(copy, signature, used_at, thir, false);
-        let found = &self.tables.module_checks[module].diagnostics[reported..];
-        let failed = found.iter().any(Diagnostic::is_error);
+        let found = &self.tables.module_checks[module].findings[reported..];
+        let failed = found.iter().any(|finding| finding.diagnostic.is_error());
         self.report_from_body(copy, reported);
         checked.then_some(failed)
     }
@@ -42,45 +44,43 @@ impl Checker<'_, '_> {
     pub fn report_found(&mut self, copy: DeclarationCopy, found: Vec<Diagnostic>) -> bool {
         let failed = found.iter().any(Diagnostic::is_error);
         let module = copy.definition.module.index();
-        let reported = self.tables.module_checks[module].diagnostics.len();
-        self.tables.module_checks[module].diagnostics.extend(found);
+        let reported = self.tables.module_checks[module].findings.len();
+        let by = self.tables.result_of(copy);
+        let found = found
+            .into_iter()
+            .map(|diagnostic| Finding { by, diagnostic });
+        self.tables.module_checks[module].findings.extend(found);
         self.report_from_body(copy, reported);
         failed
     }
 
-    /// Reports what checking the body of `copy` found, the diagnostics of
-    /// its declaration's module past the first `reported`: a copy's where it
-    /// was made (`Copied::reported_in`), a function's where they are. A
-    /// reused module's are kept whole: a function of it is checked again
-    /// only for a run, and finds what they hold.
+    /// Reports what checking the body of `copy` found, the findings of its
+    /// declaration's module past the first `reported`: a copy's where it was
+    /// made (`Copied::reported_in`), a function's where they are. A reused
+    /// body's are kept whole: it is checked again only for a run, and finds
+    /// what they hold.
     fn report_from_body(&mut self, copy: DeclarationCopy, reported: usize) {
         let module = copy.definition.module.index();
         if copy.arguments != ConstArguments::NONE {
-            let copied = &self.tables.work[self.tables.checking.index()].copies[&copy];
-            self.report_from_copy(
-                copy,
-                reported,
-                (copied.used_by, copied.used_at),
-                copied.reported_in,
-            );
-        } else if self.tables.module_checks[module].reused {
+            let copied = &self.tables.current_work().copies[&copy];
+            let (used_by, used_at, reported_in) =
+                (copied.used_by, copied.used_at, copied.reported_in);
+            self.report_from_copy(copy, reported, (used_by, used_at), reported_in);
+        } else if (self.tables.module_checks[module].results)
+            .get(&Checking::Body(copy.definition))
+            .is_some_and(|kept| kept.reused)
+        {
             self.tables.module_checks[module]
-                .diagnostics
+                .findings
                 .truncate(reported);
         }
     }
 
-    /// Records that a run at compile time of the module being checked
-    /// needed the bodies of `functions`, so it is checked again when their
-    /// modules are.
+    /// Records that a run at compile time of the result being built needed
+    /// the bodies of `functions`, so it is checked again when one changes.
     pub fn record_run_bodies(&mut self, functions: impl IntoIterator<Item = DeclarationCopy>) {
-        let dependencies =
-            &mut self.tables.module_checks[self.tables.checking.index()].const_body_dependencies;
         for copy in functions {
-            let path = &self.modules[copy.definition.module.index()].ast.file.path;
-            if !dependencies.contains(path) {
-                dependencies.push(path.clone());
-            }
+            self.read_body(copy.definition);
         }
     }
 

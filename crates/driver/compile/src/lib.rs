@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use check::Checker;
+use check::Checking;
 use check::ModuleChecks;
 use check::Tables;
 use diagnostics::Diagnostic;
@@ -36,7 +37,6 @@ use rustc_hash::FxHashMap;
 use session::Session;
 use source::Origin;
 use source::Owner;
-use source::SourceFile;
 use source::Span;
 use tree::ast;
 
@@ -53,9 +53,23 @@ pub struct Results {
     types: Option<Types>,
     /// A startup error from `run_hosted`, outside the reusable modules.
     entry_error: Option<Diagnostic>,
+    /// Whether a later compile is given these results, as an editor's is:
+    /// only then does each result record what it reads, which costs a
+    /// compile that is not followed by another (`Results::reusable`).
+    reusable: bool,
 }
 
 impl Results {
+    /// No results yet, of a session that gives each compile's results to
+    /// the next: its compiles record what each result reads, so the next
+    /// can reuse what it did not change.
+    pub fn reusable() -> Results {
+        Results {
+            reusable: true,
+            ..Results::default()
+        }
+    }
+
     /// Every diagnostic, module by module in the program's order, but one
     /// that a module before reports: a copy of another module's function
     /// finds again what that function's own body reports there. The entry
@@ -64,25 +78,21 @@ impl Results {
         let checked = self.order.iter().enumerate().flat_map(move |(place, id)| {
             let reported = move |diagnostic: &Diagnostic| {
                 let earlier = self.order[..place].iter();
-                let mut earlier = earlier.flat_map(|&id| &self.checks(id).diagnostics);
-                earlier.any(|earlier| earlier.reports_same(diagnostic))
+                let mut earlier = earlier.flat_map(|&id| &self.checks(id).findings);
+                earlier.any(|earlier| earlier.diagnostic.reports_same(diagnostic))
             };
             let module = self.checks(*id);
-            (module.diagnostics.iter()).filter(move |diagnostic| !reported(diagnostic))
+            let found = module.findings.iter().map(|finding| &finding.diagnostic);
+            found.filter(move |diagnostic| !reported(diagnostic))
         });
         checked.chain(&self.entry_error)
     }
 
-    /// The files of the modules this compile reused instead of checking them
-    /// again. Only tests read it: it is how a test outside this crate sees
-    /// that an edit leaves the modules it does not touch unchecked.
-    pub fn reused(&self) -> impl Iterator<Item = &SourceFile> {
-        let reused = self
-            .modules
-            .iter()
-            .flatten()
-            .filter(|module| module.checks.reused);
-        reused.map(|module| &*module.checks.file)
+    /// The declarations with a result this compile reused instead of
+    /// checking it again. Only tests read it: it is how a test outside this
+    /// crate sees that an edit leaves what it does not touch unchecked.
+    pub fn reused(&self) -> impl Iterator<Item = DefId> + '_ {
+        (self.modules.iter().flatten()).flat_map(|module| module.checks.reused())
     }
 
     /// What the compile found of `module`, one it reached.
@@ -178,7 +188,7 @@ pub fn interpret(
 
 /// What a compile of `program` reports, loading's diagnostics first, then
 /// the check's in `results`, by the file and place of each label in turn,
-/// then code and message: an order that does not depend on the order the checks ran in, which a
+/// then code and message, each once: an order that does not depend on the order the checks ran in, which a
 /// compile that reuses some results changes. A program that cannot be
 /// checked has only loading's, whatever `results` an editor kept. While a
 /// module's tree has a hole, the check's are left out too: most would
@@ -201,7 +211,24 @@ pub fn reported<'a>(
             .collect();
         (places, diagnostic.code.id, diagnostic.message.clone())
     });
-    program.diagnostics.iter().chain(checked)
+    // A repeat says what one before it says and only adds places: a copy's
+    // check finds again what its generic's own does, with the copy's use
+    // added, and sorts after it.
+    let mut shown: Vec<&Diagnostic> = Vec::with_capacity(checked.len());
+    for diagnostic in checked {
+        let repeats = |earlier: &&Diagnostic| {
+            earlier.code == diagnostic.code
+                && earlier.message == diagnostic.message
+                && earlier.labels.len() <= diagnostic.labels.len()
+                && (earlier.labels.iter().zip(&diagnostic.labels)).all(|(a, b)| {
+                    a.at.owner == b.at.owner && a.at.span == b.at.span && a.message == b.message
+                })
+        };
+        if !shown.iter().any(repeats) {
+            shown.push(diagnostic);
+        }
+    }
+    program.diagnostics.iter().chain(shown)
 }
 
 /// Checks every declaration of `program`, lowers each function to MIR and
@@ -225,8 +252,12 @@ pub fn run(
     use_output: &mut dyn FnMut(CheckedFunction),
 ) -> Results {
     if !program.checkable {
-        return Results::default();
+        return Results {
+            reusable: previous.reusable,
+            ..Results::default()
+        };
     }
+    let reusable = previous.reusable;
     let modules = program.modules.as_slice();
     // A previous compile's results and its type table name modules and
     // declarations by the ids an editor's loads keep; a program loaded
@@ -248,19 +279,19 @@ pub fn run(
         _ => (Types::new(target), Vec::new()),
     };
     let mut tables = Tables::new(modules, types, false);
+    if reusable {
+        tables.record_reads();
+    }
     let mut session = Session::new(modules);
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
     for &id in &program.order {
         let cached = kept.get_mut(id.index()).and_then(Option::take);
-        let mut checker = Checker::new(modules, &mut tables, &mut session);
-        if let Some(cached) = cached
-            && checker.reuse(id, cached.checks)
-        {
-            session.reuse_loan_summaries(id, cached.loan_summaries);
-            continue;
+        Checker::new(modules, &mut tables, &mut session).begin_module(id);
+        if let Some(cached) = cached {
+            settle_kept(&mut tables, &mut session, &cached, &mut thir, use_output);
         }
-        checker.begin_module(id);
+        let mut checker = Checker::new(modules, &mut tables, &mut session);
         checker.declare_types(id);
         compile_module(&mut tables, &mut session, id, &mut thir, use_output);
         Checker::new(modules, &mut tables, &mut session).finish_module(id);
@@ -283,6 +314,7 @@ pub fn run(
         order: program.order.clone(),
         types: Some(types),
         entry_error: None,
+        reusable,
     }
 }
 
@@ -302,11 +334,13 @@ pub fn run_hosted(
 
 fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Option<(DefId, bool)> {
     let entry = program.entry?;
-    let checked = results
-        .modules
-        .iter()
-        .flatten()
-        .flat_map(|module| &module.checks.diagnostics);
+    let checked = results.modules.iter().flatten().flat_map(|module| {
+        module
+            .checks
+            .findings
+            .iter()
+            .map(|finding| &finding.diagnostic)
+    });
     if !program.checkable
         || program
             .diagnostics
@@ -371,51 +405,114 @@ fn hosted_entry(program: &model::program::Program, results: &mut Results) -> Opt
 /// Checks each function and constant of `module` where it is declared, used
 /// or not, and gives each, with its MIR for a function, to `use_output`.
 fn compile_module<'p>(
-    tables: &mut Tables<'p>,
+    tables: &mut Tables,
     session: &mut Session<'p>,
     module: ModuleId,
     thir: &mut thir::Body,
     use_output: &mut dyn FnMut(CheckedFunction),
 ) {
     let modules = session.modules();
-    let loaded = &modules[module.index()];
-    let tree = &loaded.ast;
-    for (slot, entry) in loaded.declarations.in_order() {
+    for (slot, _) in modules[module.index()].declarations.in_order() {
         let definition = DefId {
             module,
             index: slot,
         };
-        let declaration = entry.declaration;
-        let function = DeclarationCopy {
-            definition,
-            arguments: ConstArguments::NONE,
-        };
-        match tree.decls[declaration] {
-            // A call makes a copy, built below. Its own body is checked with
-            // each type parameter standing for itself (`Type::Parameter`),
-            // where what each copy decides reports nothing: what the body has
-            // wrong whatever its types are is reported here, once, though no
-            // call copies it.
-            ast::Decl::Function(declared)
-                if check::generics::first_copy_parameter(tree, declared.signature).is_some() =>
-            {
-                let name = declared.name.span;
-                let mut checker = Checker::new(modules, tables, session);
-                let signature = checker.function_type(definition, name);
-                checker.check_body(function, signature, name, thir, false);
-            }
-            ast::Decl::Function(_) => session.hand_on(tables, function, thir, use_output),
-            ast::Decl::Const { name, .. } => {
-                _ = Checker::new(modules, tables, session).constant(definition, name.span);
-            }
-            ast::Decl::Type(_) | ast::Decl::Alias(_) => {} // checked by `run`
-        }
+        compile_declaration(tables, session, definition, thir, use_output);
     }
     // The copies the module's bodies made, and those their bodies made.
     while let Some(copy) = tables.next_copy() {
         session.hand_on(tables, copy, thir, use_output);
     }
     session.finish_loan_checks(tables);
+}
+
+/// Settles the results `cached`, an earlier compile's of the module, kept:
+/// each group of those that read each other is reused whole while it holds
+/// (`Checker::group_holds`), else each member is checked again now, so the
+/// groups after it read its new face (docs/reuse-per-declaration.md, 3.2).
+fn settle_kept<'p>(
+    tables: &mut Tables,
+    session: &mut Session<'p>,
+    cached: &ModuleResults,
+    thir: &mut thir::Body,
+    use_output: &mut dyn FnMut(CheckedFunction),
+) {
+    let modules = session.modules();
+    for group in cached.checks.kept_groups() {
+        let holds = Checker::new(modules, tables, session).group_holds(&cached.checks, &group);
+        for &result in &group {
+            if !holds {
+                // A body is checked by handing it on; a declaration's own
+                // result is its type, signature or value, and its body has
+                // a result of its own.
+                match result {
+                    Checking::Body(definition) => {
+                        compile_declaration(tables, session, definition, thir, use_output);
+                    }
+                    Checking::Declaration(definition) => {
+                        Checker::new(modules, tables, session).check_declaration(definition);
+                    }
+                }
+                continue;
+            }
+            Checker::new(modules, tables, session).reuse_result(&cached.checks, result);
+            if let Checking::Body(definition) = result {
+                let function = DeclarationCopy {
+                    definition,
+                    arguments: ConstArguments::NONE,
+                };
+                let summary = cached.loan_summaries.get(&function).cloned();
+                session.reuse_loan_summary(function, summary);
+            }
+        }
+    }
+}
+
+/// Checks the declaration `definition` by its kind, and hands a function
+/// with a body on (`Session::hand_on`), unless what it would check is
+/// settled already. A slot whose declaration is gone has nothing.
+fn compile_declaration<'p>(
+    tables: &mut Tables,
+    session: &mut Session<'p>,
+    definition: DefId,
+    thir: &mut thir::Body,
+    use_output: &mut dyn FnMut(CheckedFunction),
+) {
+    let modules = session.modules();
+    let loaded = &modules[definition.module.index()];
+    let Some(entry) = loaded.declarations.get(definition.index) else {
+        return;
+    };
+    let tree = &loaded.ast;
+    let function = DeclarationCopy {
+        definition,
+        arguments: ConstArguments::NONE,
+    };
+    match tree.decls[entry.declaration] {
+        // A call makes a copy, built below. Its own body is checked with
+        // each type parameter standing for itself (`Type::Parameter`),
+        // where what each copy decides reports nothing: what the body has
+        // wrong whatever its types are is reported here, once, though no
+        // call copies it.
+        ast::Decl::Function(declared)
+            if check::generics::first_copy_parameter(tree, declared.signature).is_some() =>
+        {
+            let name = declared.name.span;
+            let settled = tables.is_settled(Checking::Body(definition));
+            let mut checker = Checker::new(modules, tables, session);
+            let signature = checker.function_type(definition, name);
+            if !settled {
+                checker.check_body(function, signature, name, thir, false);
+            }
+        }
+        ast::Decl::Function(_) => session.hand_on(tables, function, thir, use_output),
+        ast::Decl::Const { name, .. } => {
+            _ = Checker::new(modules, tables, session).constant(definition, name.span);
+        }
+        ast::Decl::Type(_) | ast::Decl::Alias(_) => {
+            Checker::new(modules, tables, session).check_declaration(definition);
+        }
+    }
 }
 
 #[cfg(test)]

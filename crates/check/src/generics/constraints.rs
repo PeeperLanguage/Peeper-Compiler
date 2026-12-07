@@ -45,24 +45,19 @@ impl Checker<'_, '_> {
         let mut holds = true;
         let mut false_ones = Vec::new();
         for constraint in constraints {
-            let reported = builder.checker.tables.module_checks[module]
-                .diagnostics
-                .len();
+            let reported = builder.checker.tables.module_checks[module].findings.len();
             match builder.constraint_value(constraint) {
                 Some(true) => {}
                 Some(false) => false_ones.push(constraint),
                 None if known => holds = false, // reported
                 None => {
-                    let found =
-                        &builder.checker.tables.module_checks[module].diagnostics[reported..];
-                    holds &= !found.iter().any(Diagnostic::is_error);
+                    let found = &builder.checker.tables.module_checks[module].findings[reported..];
+                    holds &= !found.iter().any(|finding| finding.diagnostic.is_error());
                 }
             }
         }
-        let used = (self.tables.work[self.tables.checking.index()]
-            .copies
-            .get(&copy))
-        .map(|copied| (copied.used_by, copied.used_at));
+        let used = (self.tables.current_work_mut().copies.get(&copy))
+            .map(|copied| (copied.used_by, copied.used_at));
         let made = used.map_or(String::new(), |_| {
             let name = model::program::copy_name(self.modules, &self.tables.types, copy);
             format!(" for `{name}`")

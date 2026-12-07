@@ -299,11 +299,13 @@ pub(crate) fn field_types_given<'c>(
         definition,
         arguments,
     };
-    if checker.tables.work[checker.tables.checking.index()]
+    if checker
+        .tables
+        .current_work_mut()
         .open_struct_fields
         .contains_key(&given)
     {
-        return &checker.tables.work[checker.tables.checking.index()].open_struct_fields[&given];
+        return &checker.tables.current_work_mut().open_struct_fields[&given];
     }
     let frame = checker.frame(definition, arguments, span, false);
     let fields = checker.in_frame(frame, |checker| {
@@ -318,7 +320,9 @@ pub(crate) fn field_types_given<'c>(
             .map(|field| checker.resolve_value_type(tree.children.fields[field].ty))
             .collect()
     });
-    checker.tables.work[checker.tables.checking.index()]
+    checker
+        .tables
+        .current_work_mut()
         .open_struct_fields
         .entry(given)
         .or_insert(fields)

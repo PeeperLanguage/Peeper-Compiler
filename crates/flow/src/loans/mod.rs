@@ -82,7 +82,6 @@
 //! as a store there does. A result kept in memory is one holder, which each
 //! write to it adds to.
 
-mod callees;
 mod errors;
 mod holders;
 mod passes;
@@ -92,6 +91,7 @@ mod two_phase;
 use std::ops::Range;
 
 use arena::Id;
+use arena::graphs;
 use diagnostics::Diagnostic;
 use ids::DeclarationCopy;
 use rustc_hash::FxHashMap;
@@ -230,7 +230,7 @@ pub fn report_waiting_loan_errors<'b>(
     // or, in a group that calls itself, the empty one it starts from.
     let mut summaries = vec![LoanSummary::default(); bodies.len()];
     let mut found = vec![Vec::new(); bodies.len()];
-    for group in callees::callee_groups(&callees) {
+    for group in graphs::groups(&callees) {
         let cyclic = group.len() > 1 || callees[group[0]].contains(&group[0]);
         loop {
             let mut changed = false;

@@ -1,9 +1,9 @@
-//! The groups of a set of bodies that call each other, for the loan check
-//! (`report_waiting_loan_errors`), which checks each after those it calls.
+//! Groups of a graph's nodes that reach each other: bodies that call each
+//! other, for the loan check, and results that read each other, for reuse.
 
 /// The groups of nodes that reach each other through `edges`, by node,
 /// each after every group it reaches (Tarjan's algorithm).
-pub(super) fn callee_groups(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub fn groups(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     struct Walk<'e> {
         edges: &'e [Vec<usize>],
         order: Vec<Option<usize>>, // when each node was reached

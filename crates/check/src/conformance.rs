@@ -37,7 +37,9 @@ impl Checker<'_, '_> {
         defer_copies: bool,
     ) -> Option<Conformance> {
         let pair = (ty, interface);
-        if let Some(&found) = self.tables.work[self.tables.checking.index()]
+        if let Some(&found) = self
+            .tables
+            .current_work_mut()
             .interface_conformance
             .get(&pair)
             && (defer_copies || matches!(found, Conformance::Implemented(_)))
@@ -112,7 +114,9 @@ impl Checker<'_, '_> {
         }
         let Some(methods) = found else {
             return Some(
-                *self.tables.work[self.tables.checking.index()]
+                *self
+                    .tables
+                    .current_work_mut()
                     .interface_conformance
                     .entry(pair)
                     .or_insert(Conformance::SignatureOnly),
@@ -120,7 +124,8 @@ impl Checker<'_, '_> {
         };
         let implementation =
             Conformance::Implemented(self.tables.types.add_implementation(methods.into()));
-        self.tables.work[self.tables.checking.index()]
+        self.tables
+            .current_work_mut()
             .interface_conformance
             .insert(pair, implementation);
         Some(implementation)
@@ -271,8 +276,7 @@ mod tests {
                     let signature = checker.function_type(definition, span);
                     assert!(checker.check_body(copy, signature, span, &mut body, false));
                     assert!(!body.has_errors);
-                    let cache =
-                        &checker.tables.work[checker.tables.checking.index()].interface_conformance;
+                    let cache = &checker.tables.current_work_mut().interface_conformance;
                     assert_eq!(cache.len(), 2);
                     let ready = cache
                         .values()

@@ -222,7 +222,7 @@ import \"app:utils\";";
     let signature = checker.function_type(function.definition, name);
     assert!(checker.check_body(function, signature, name, &mut thir::Body::default(), false));
     let reported: Vec<&str> = (checker.tables.module_checks.iter())
-        .flat_map(|module| &module.diagnostics)
+        .flat_map(|module| module.findings.iter().map(|finding| &finding.diagnostic))
         .map(|diagnostic| diagnostic.message.as_str())
         .collect();
     assert!(reported.is_empty(), "{reported:?}");

@@ -122,20 +122,24 @@ impl builder::ThirBuilder<'_, '_, '_> {
         self.known_constant(checked, span)
     }
 
-    /// Check a compile-time demand, rejecting it if checking reports an error.
+    /// Check a compile-time demand, rejecting it if its check reports an
+    /// error. Only the errors filed under the result being built count: a
+    /// declaration checked on the way files its own under its own result,
+    /// and whether it was checked before or now must not change this one.
     pub(crate) fn check_in_constant(
         &mut self,
         check: impl FnOnce(&mut Self) -> thir::Expr,
     ) -> thir::Expr {
         let module = self.checker.current_module().index();
-        let reported = self.checker.tables.module_checks[module].diagnostics.len();
+        let reported = self.checker.tables.module_checks[module].findings.len();
 
         let outer = std::mem::replace(&mut self.in_constant, true);
         let checked = check(self);
         self.in_constant = outer;
-        if self.checker.tables.module_checks[module].diagnostics[reported..]
+        let by = self.checker.tables.checking;
+        if self.checker.tables.module_checks[module].findings[reported..]
             .iter()
-            .any(Diagnostic::is_error)
+            .any(|finding| Some(finding.by) == by && finding.diagnostic.is_error())
         {
             return thir::Expr::INVALID;
         }
@@ -157,6 +161,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ))
             }
             thir::ExprKind::Invalid => None, // reported
+            // An invalid type, as a call of a function whose signature has
+            // an error gives, was reported where it arose.
+            _ if checked.ty == semantic_types::TypeId::INVALID => None,
             _ => {
                 let ty = checked.ty;
                 let per_copy = self.checker.tables.types.is_open(ty)

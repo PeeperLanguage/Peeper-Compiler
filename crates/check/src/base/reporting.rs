@@ -14,6 +14,7 @@ use source::Owner;
 use source::Span;
 
 use crate::Checker;
+use crate::Finding;
 
 /// Why a call of `callee` with `given` arguments is wrong, when it takes
 /// `fixed` of them, or at least that many when `variadic`.
@@ -81,9 +82,9 @@ impl Checker<'_, '_> {
     /// Adds `diagnostic` to what the module being checked reported.
     pub fn report(&mut self, diagnostic: Diagnostic) {
         let module = self.current_module().index();
-        self.tables.module_checks[module]
-            .diagnostics
-            .push(diagnostic);
+        let by = (self.tables.checking).expect("a finding belongs to the result being built");
+        let finding = Finding { by, diagnostic };
+        self.tables.module_checks[module].findings.push(finding);
     }
 
     /// Reports the error `message` at `span` of the module, and gives the type

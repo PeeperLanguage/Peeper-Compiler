@@ -13,6 +13,7 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
+use crate::Finding;
 use crate::Frame;
 
 impl Frame {
@@ -59,7 +60,8 @@ impl<'p> Checker<'_, 'p> {
             .stack
             .last()
             .expect("a declaration is being checked");
-        self.tables.work[self.tables.checking.index()]
+        self.tables
+            .current_work()
             .copies
             .contains_key(&frame.copy())
     }
@@ -127,15 +129,17 @@ impl<'p> Checker<'_, 'p> {
         }
         // `A + A` closes the same cycle twice: only the closing place differs.
         let labels = &diagnostic.labels;
-        let same_path = |earlier: &Diagnostic| {
+        let same_path = |earlier: &Finding| {
+            let earlier = &earlier.diagnostic;
             earlier.code == diagnostics::CIRCULAR_DEPENDENCY
                 && earlier.labels.len() == labels.len()
                 && (earlier.labels.iter().zip(labels).rev().skip(1))
                     .all(|(a, b)| a.at.span == b.at.span && a.at.owner == b.at.owner)
         };
-        let found = &mut self.tables.module_checks[first.module.index()].diagnostics;
+        let found = &mut self.tables.module_checks[first.module.index()].findings;
         if !found.iter().any(same_path) {
-            found.push(diagnostic);
+            let by = (self.tables.checking).expect("a cycle is found by the result being built");
+            found.push(Finding { by, diagnostic });
         }
     }
 

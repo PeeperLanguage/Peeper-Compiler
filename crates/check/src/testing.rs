@@ -49,7 +49,7 @@ pub(crate) struct NoRuns;
 impl crate::Demands<'_> for NoRuns {
     fn evaluate(
         &mut self,
-        _: &mut crate::Tables<'_>,
+        _: &mut crate::Tables,
         _: DefId,
         _: &thir::Body,
         _: arena::Id<thir::Expr>,
@@ -101,7 +101,7 @@ pub(crate) fn with_checker<T>(
     let reported = tables
         .module_checks
         .iter()
-        .flat_map(|module| &module.diagnostics)
+        .flat_map(|module| module.findings.iter().map(|finding| &finding.diagnostic))
         .map(|diagnostic| {
             let text = file.slice(diagnostic.labels[0].at.span).to_string();
             (diagnostic.code.id, diagnostic.message.clone(), text)
@@ -151,7 +151,7 @@ pub(crate) fn with_functions<T>(
         &functions,
     );
     let reported = (tables.module_checks.iter())
-        .flat_map(|module| &module.diagnostics)
+        .flat_map(|module| module.findings.iter().map(|finding| &finding.diagnostic))
         .map(|diagnostic| {
             let label = file.slice(diagnostic.labels[0].at.span).to_string();
             (diagnostic.code.id, diagnostic.message.clone(), label)

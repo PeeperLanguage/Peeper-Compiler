@@ -168,9 +168,14 @@ impl Declarations {
 
     /// The declaration in `slot`, which a declaration of this load holds.
     pub fn entry(&self, slot: u32) -> &Entry {
-        self.entries[slot as usize]
-            .as_ref()
+        self.get(slot)
             .expect("a declaration of this load is in its slot")
+    }
+
+    /// The declaration in `slot`, if this load holds one there: a slot an
+    /// earlier load kept may be empty now.
+    pub fn get(&self, slot: u32) -> Option<&Entry> {
+        self.entries.get(slot as usize)?.as_ref()
     }
 
     /// Each declaration with its slot, in source order.

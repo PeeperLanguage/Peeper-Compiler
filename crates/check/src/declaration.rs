@@ -58,7 +58,7 @@ impl Checker<'_, '_> {
     /// own module's work; an alias names its declared type (`Type::Alias`).
     pub(crate) fn named_type(&mut self, definition: DefId, used_at: Span) -> TypeId {
         let is_type = model::program::entry(self.modules, definition).is_type();
-        if is_type && definition.module == self.tables.checking {
+        if is_type && definition.module == self.tables.checking() {
             return self.tables.types.intern(Type::Named {
                 definition,
                 arguments: ConstArguments::NONE,

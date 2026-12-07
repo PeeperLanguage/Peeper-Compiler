@@ -125,13 +125,13 @@ impl Checker<'_, '_> {
         };
         let first_const = generics::first_copy_parameter(tree, signature);
         let module = definition.module.index();
-        let reported = self.tables.module_checks[module].diagnostics.len();
+        let reported = self.tables.module_checks[module].findings.len();
         let ty = self.signature_type(name, signature, owner.is_some(), kind, check_constraints);
         // A copy's signature differs only by what it is given: an error in
         // the function's own is in each copy's.
         let failed = || {
-            let found = &self.tables.module_checks[module].diagnostics[reported..];
-            found.iter().any(Diagnostic::is_error)
+            let found = &self.tables.module_checks[module].findings[reported..];
+            found.iter().any(|finding| finding.diagnostic.is_error())
         };
         if ty == semantic_types::TypeId::INVALID || first_const.is_some() && failed() {
             return semantic_types::TypeId::INVALID;

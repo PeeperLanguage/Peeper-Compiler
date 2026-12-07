@@ -562,7 +562,11 @@ const NAME: &str = \"Ada\";
         open(&main_file, &edited),
     );
     let checked = server.checked.values().next().unwrap();
-    let utils_reused = (checked.results.reused()).any(|file| file.path.ends_with("utils.peep"));
+    let program = checked.program.as_ref().unwrap();
+    let utils_reused = (checked.results.reused()).any(|definition| {
+        let file = &program.modules[definition.module.index()].ast.file;
+        file.path.ends_with("utils.peep")
+    });
     assert!(utils_reused);
     assert_eq!(hover(&server, "Limit", 0), json!(limit));
 
@@ -969,12 +973,12 @@ fn answers_only_from_the_current_text() {
     for caller in [&first, &second] {
         assert_eq!(hover(&server, caller), value("2"), "recovered load");
         let key = caller.parent().unwrap().parent().unwrap();
-        assert!(
-            server.checked[key]
-                .results
-                .reused()
-                .any(|file| Path::new(&file.path) == caller)
-        );
+        let checked = &server.checked[key];
+        let program = checked.program.as_ref().unwrap();
+        assert!(checked.results.reused().any(|definition| {
+            let file = &program.modules[definition.module.index()].ast.file;
+            Path::new(&file.path) == caller
+        }));
     }
     let cleared: Vec<_> = published().collect();
     assert_eq!(cleared.len(), 3);
