@@ -16,11 +16,13 @@ use lsp_server::Request;
 use lsp_server::RequestId;
 use lsp_server::Response;
 use lsp_types::CompletionItem;
+use lsp_types::CompletionTextEdit;
 use lsp_types::DiagnosticSeverity;
 use lsp_types::NumberOrString;
 use lsp_types::Position;
 use lsp_types::PublishDiagnosticsParams;
 use lsp_types::Url;
+use machine::Machine;
 use serde_json::json;
 use source::Origin;
 use source::Owner;
@@ -36,11 +38,10 @@ use token::TokenKind;
 use tree::ast;
 
 use crate::DEBOUNCE;
-use crate::OpenFile;
+use crate::HeldText;
 use crate::convert::TOKEN_TYPES;
 use crate::convert::lsp_diagnostics;
 use crate::convert::position;
-use crate::host;
 use crate::serve_connection;
 use crate::server::Server;
 
@@ -147,13 +148,13 @@ fn help_fixes_become_quick_fixes() {
         .label(&file, at, "")
         .guess("did you mean `count`?", vec![fix])
         .help("a help line without a fix", Vec::new());
-    let open = OpenFile {
+    let open = HeldText {
         text: file.text.clone(),
-        version: 7,
+        version: Some(7),
     };
-    let open_files = HashMap::from([(PathBuf::from(MAIN_FILE), open)]);
+    let texts = HashMap::from([(PathBuf::from(MAIN_FILE), open)]);
     let published =
-        lsp_diagnostics(&diagnostic, &SourceMap::new(Vec::new()), &open_files, true).remove(0);
+        lsp_diagnostics(&diagnostic, &SourceMap::new(Vec::new()), &texts, true).remove(0);
     let uri = Url::from_file_path(MAIN_FILE).unwrap();
     let params = json!({
         "textDocument": { "uri": uri },
@@ -184,12 +185,12 @@ fn help_fixes_become_quick_fixes() {
     let refused = unchecked.answer_code_actions(RequestId::from(2), params);
     assert_eq!(refused.result, Some(json!([])));
     let unversioned =
-        lsp_diagnostics(&diagnostic, &SourceMap::new(Vec::new()), &open_files, false).remove(0);
+        lsp_diagnostics(&diagnostic, &SourceMap::new(Vec::new()), &texts, false).remove(0);
     let edit = &unversioned.data.unwrap()[0]["edit"];
     assert_eq!(edit.get("documentChanges"), None);
     assert_eq!(&edit["changes"][uri.as_str()], edits);
     let plain = Diagnostic::new(diagnostics::UNDEFINED_NAME, "no help");
-    let plain = lsp_diagnostics(&plain, &SourceMap::new(Vec::new()), &open_files, true).remove(0);
+    let plain = lsp_diagnostics(&plain, &SourceMap::new(Vec::new()), &texts, true).remove(0);
     assert_eq!(plain.data, None, "nothing to fix, nothing in `data`");
 }
 
@@ -206,8 +207,9 @@ fn publishes_and_clears_diagnostics() {
     let uri = Url::from_file_path(&file).unwrap();
 
     let (server, client) = Connection::memory();
-    let thread =
-        std::thread::spawn(move || serve_connection(server, Path::new("no-libraries")).unwrap());
+    let thread = std::thread::spawn(move || {
+        serve_connection(server, Path::new("no-libraries"), Machine::host().unwrap()).unwrap();
+    });
     let send = |message: Message| client.sender.send(message).unwrap();
     let request = |id: i32, method: &str, params: serde_json::Value| {
         Message::Request(Request::new(
@@ -985,6 +987,94 @@ fn runs_the_files_it_is_given() {
     assert_eq!(library, json!({ "diagnostics": message, "run": null }));
 }
 
+/// Completion writes a generic call with the type arguments it cannot
+/// infer, as a snippet: each call written at the end of `main` completes
+/// the name with the snippet given, or with none.
+#[test]
+fn completes_generic_calls_with_what_they_cannot_infer() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-generic-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let uri = Url::from_file_path(folder.join("main.peep")).unwrap();
+    let snippets = json!({ "textDocument": { "completion": { "completionItem": { "snippetSupport": true } } } });
+    let mut server = started(Path::new("no-libraries"), snippets);
+    let mut complete = |typed: &str, name: &str| {
+        let text = format!(
+            "struct Box<T> {{ value: T }}\n\
+            type Small = Box<u8>;\n\
+            fn Keep<T>(x: T) -> T {{ return x; }}\n\
+            fn Pick<T>(x: i32) -> i32 {{ return x; }}\n\
+            fn Mixed<T, U>(x: T) -> T {{ return x; }}\n\
+            fn Box<T>::Tag() -> i32 {{ return 9; }}\n\
+            fn Box<T>::Choose<U>(x: T) -> T {{ return x; }}\n\
+            fn main() {{\n    {typed};\n}}\n\
+            fn Box<T>::New(x: T) -> Box<T> {{ return .{{ value = x }}; }}\n\
+            fn Box<T>::Inferred<U>(&self, x: U) -> T {{ return self.value; }}\n\
+            fn Box<T>::Explicit<U>(&self, x: i32) -> T {{ return self.value; }}\n\
+            fn Tail<T>(items: ...T) -> i32 {{ return 0; }}\n\
+            fn Const<T>(const x: T) -> T {{ return x; }}\n"
+        );
+        let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
+        let open = json!({ "textDocument": document });
+        server.receive(Notification::new("textDocument/didOpen".to_string(), open).into());
+        let at = json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 8, "character": 4 + typed.len() },
+        });
+        let request = Request::new(
+            RequestId::from(1),
+            "textDocument/completion".to_string(),
+            at,
+        );
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        let items: Vec<CompletionItem> = serde_json::from_value(result.unwrap()).unwrap();
+        let item = items.into_iter().find(|item| item.label == name);
+        item.unwrap_or_else(|| panic!("{typed}: no completion for {name}"))
+    };
+    let snippet = |item: &CompletionItem| match &item.text_edit {
+        Some(CompletionTextEdit::Edit(edit)) if item.insert_text_format.is_some() => {
+            Some(edit.new_text.clone())
+        }
+        _ => None,
+    };
+    let cases = [
+        ("Ke", "Keep", Some("Keep(${1:x})$0")),
+        ("Pi", "Pick", Some("Pick::<${1:T}>(${2:x})$0")),
+        ("Mi", "Mixed", Some("Mixed::<${1:T}, ${2:U}>(${3:x})$0")),
+        ("Small::Ta", "Tag", Some("Tag()$0")),
+        ("Box::<u8>::Ta", "Tag", Some("Tag()$0")),
+        (
+            "Box::Ch",
+            "Choose",
+            Some("::<${1:T}>::Choose::<${2:U}>(${3:x})$0"),
+        ),
+        ("Small::Ch", "Choose", Some("Choose::<${1:U}>(${2:x})$0")),
+        ("7 |> Ke", "Keep", Some("Keep()$0")),
+        ("Ta", "Tail", Some("Tail::<${1:T}>()$0")),
+        ("Co", "Const", Some("Const(${1:x})$0")),
+        (
+            "let b = Small::New(7); b.In",
+            "Inferred",
+            Some("Inferred(${1:x})$0"),
+        ),
+        ("let b = Small::New(7); b.Ex", "Explicit", None),
+    ];
+    for (typed, name, expected) in cases {
+        let item = complete(typed, name);
+        assert_eq!(snippet(&item).as_deref(), expected, "{typed}");
+    }
+    // The type arguments go before `::`, so the edit starts there.
+    let tag = complete("Box::Ta", "Tag");
+    assert_eq!(snippet(&tag).as_deref(), Some("::<${1:T}>::Tag()$0"));
+    let Some(CompletionTextEdit::Edit(edit)) = &tag.text_edit else {
+        panic!("no edit");
+    };
+    assert_eq!(edit.range.start, Position::new(8, 7));
+    assert_eq!(tag.filter_text.as_deref(), Some("::Tag"));
+    _ = std::fs::remove_dir_all(&folder);
+}
+
 /// A request answers only from a check of the text the editor has now:
 /// not while an edit waits for its check, nor after an edit that could not
 /// be loaded. An edit of a bundled library's module checks every program
@@ -1230,7 +1320,8 @@ fn checks_and_hovers_every_test_program() {
                 for token in tokens.iter().filter(|token| token.kind == TokenKind::Ident) {
                     let (line, column) = file.utf16_position(token.span.start as usize);
                     let programs = [checked.program.as_ref().unwrap()];
-                    let hover = editor::hover(&programs, &path, line, column, host());
+                    let hover =
+                        editor::hover(&programs, &path, line, column, Machine::host().unwrap());
                     if hover.is_some() || program.has_errors() {
                         continue;
                     }
@@ -1278,7 +1369,8 @@ fn opened(program: &TestProgram, folder: &Path, libraries: &Path) -> (Server, Ve
 /// A server started by an editor that said it can do `capabilities`, beside
 /// the bundled libraries in `libraries`.
 fn started(libraries: &Path, capabilities: serde_json::Value) -> Server {
-    let mut server = Server::new(project::bundled_libraries(libraries).unwrap());
+    let packages = project::bundled_libraries(libraries).unwrap();
+    let mut server = Server::new(Machine::host().unwrap(), packages, HashMap::new());
     let initialize = Request::new(
         RequestId::from(0),
         "initialize".to_string(),
@@ -1622,7 +1714,7 @@ fn after() { let done = Keep::<i32>(1); }
     for snippet_support in [true, false] {
         let (server, client) = Connection::memory();
         let thread = std::thread::spawn(move || {
-            serve_connection(server, Path::new("no-libraries")).unwrap();
+            serve_connection(server, Path::new("no-libraries"), Machine::host().unwrap()).unwrap();
         });
         let request = |method: &str, params| {
             let id = RequestId::from(1);

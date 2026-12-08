@@ -49,14 +49,14 @@ version = "0.3.1"
 dependencies = [
  "compile",
  "diagnostics",
- "editor",
  "eval",
- "lexer",
+ "lsp",
+ "lsp-server",
+ "lsp-types",
  "machine",
  "model",
  "project",
  "serde_json",
- "source",
  "test_programs",
 ]
 

@@ -9,8 +9,9 @@
 
 mod checked;
 mod convert;
-mod server;
+pub mod server;
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::path::Path;
 use std::time::Duration;
@@ -29,28 +30,28 @@ type BoxError = Box<dyn Error + Send + Sync>;
 /// `diagnosticsDelay`).
 const DEBOUNCE: Duration = Duration::from_millis(200);
 
-/// Serves the editor on stdin and stdout until it shuts the server down.
-/// `libraries` holds the bundled libraries, as for `project::find`.
+/// Serves the editor on stdin and stdout until it shuts the server down,
+/// checking for the host. `libraries` holds the bundled libraries, as for
+/// `project::find`.
 pub fn serve(libraries: &Path) -> Result<(), BoxError> {
-    Machine::host()?; // the checks are for it
+    let target = Machine::host()?;
     let (connection, io_threads) = Connection::stdio();
-    serve_connection(connection, libraries)?;
+    serve_connection(connection, libraries, target)?;
     io_threads.join()?;
     Ok(())
-}
-
-/// The host, the machine the editor checks for; `serve` does not start on
-/// a machine with no target.
-fn host() -> &'static Machine {
-    Machine::host().expect("`serve` found the host")
 }
 
 /// Serves `connection` until the client says `exit`: sends what the
 /// server gives back for each message, and checks the pending files once
 /// the server's deadline passes. It takes the connection so it drops on
 /// return, which lets the IO threads end before `serve` joins them.
-fn serve_connection(connection: Connection, libraries: &Path) -> Result<(), BoxError> {
-    let mut server = Server::new(project::bundled_libraries(libraries)?);
+fn serve_connection(
+    connection: Connection,
+    libraries: &Path,
+    target: &'static Machine,
+) -> Result<(), BoxError> {
+    let packages = project::bundled_libraries(libraries)?;
+    let mut server = Server::new(target, packages, HashMap::new());
     loop {
         let wait =
             (server.deadline).map(|deadline| deadline.saturating_duration_since(Instant::now()));
@@ -81,16 +82,17 @@ fn serve_connection(connection: Connection, libraries: &Path) -> Result<(), BoxE
     }
 }
 
-/// A file open in the editor: its text, and the version the editor gave that
-/// text, which a quick fix names so the editor refuses it once the text moves
-/// on.
-struct OpenFile {
+/// A text the server reads in place of the disk: a file open in the editor,
+/// with the version the editor gave that text, which a quick fix names so
+/// the editor refuses it once the text moves on; or, on a page, a bundled
+/// library's file, which no editor opened and has no version.
+struct HeldText {
     text: String,
-    version: i32,
+    version: Option<i32>,
 }
 
-/// `project::load` reads an open file's text.
-impl AsRef<str> for OpenFile {
+/// `project::load` reads a held text.
+impl AsRef<str> for HeldText {
     fn as_ref(&self) -> &str {
         &self.text
     }

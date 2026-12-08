@@ -30,7 +30,7 @@ use source::SourceFile;
 use source::SourceMap;
 use source::Span;
 
-use crate::OpenFile;
+use crate::HeldText;
 
 /// Each help line of `diagnostic` that has fixes, as one quick fix whose
 /// edits apply together (`workspace_edit`). A help line with a fix in a file
@@ -38,7 +38,7 @@ use crate::OpenFile;
 pub(crate) fn quick_fixes(
     diagnostic: &diagnostics::Diagnostic,
     map: &SourceMap,
-    open_files: &HashMap<PathBuf, OpenFile>,
+    texts: &HashMap<PathBuf, HeldText>,
     versioned: bool,
 ) -> Vec<CodeAction> {
     let fixable = diagnostic
@@ -51,7 +51,7 @@ pub(crate) fn quick_fixes(
                 title: note.text.clone(),
                 kind: Some(CodeActionKind::QUICKFIX),
                 is_preferred: Some(note.has_sure_fix()),
-                edit: Some(workspace_edit(note.fixes(), map, open_files, versioned)?),
+                edit: Some(workspace_edit(note.fixes(), map, texts, versioned)?),
                 ..CodeAction::default()
             })
         })
@@ -59,13 +59,13 @@ pub(crate) fn quick_fixes(
 }
 /// `fixes` as one edit of the files they touch. When the editor takes
 /// `versioned` edits (`documentChanges`), each file's edits name the version
-/// of the open text they were made for (`open_files`), so the editor refuses
+/// of the open text they were made for (`texts`), so the editor refuses
 /// them once that text has changed; else they go in `changes`, unversioned.
 /// `None` when a fix is in a file that has no URI, or there are no fixes.
 pub(crate) fn workspace_edit<'f>(
     fixes: impl IntoIterator<Item = &'f Fix>,
     map: &SourceMap,
-    open_files: &HashMap<PathBuf, OpenFile>,
+    texts: &HashMap<PathBuf, HeldText>,
     versioned: bool,
 ) -> Option<WorkspaceEdit> {
     let mut documents: Vec<TextDocumentEdit> = Vec::new();
@@ -82,10 +82,10 @@ pub(crate) fn workspace_edit<'f>(
         {
             document.edits.push(edit);
         } else {
-            let open = open_files.get(Path::new(&file.path));
+            let held = texts.get(Path::new(&file.path));
             let text_document = OptionalVersionedTextDocumentIdentifier {
                 uri,
-                version: open.map(|open| open.version), // none: not open
+                version: held.and_then(|held| held.version), // none: not open
             };
             documents.push(TextDocumentEdit {
                 text_document,
@@ -122,7 +122,7 @@ pub(crate) fn workspace_edit<'f>(
 pub(crate) fn lsp_diagnostics(
     diagnostic: &diagnostics::Diagnostic,
     map: &SourceMap,
-    open_files: &HashMap<PathBuf, OpenFile>,
+    texts: &HashMap<PathBuf, HeldText>,
     versioned: bool,
 ) -> Vec<lsp_types::Diagnostic> {
     let message = diagnostic.full_message();
@@ -193,7 +193,7 @@ pub(crate) fn lsp_diagnostics(
         source,
         message,
         related_information: Some(related),
-        data: match quick_fixes(diagnostic, map, open_files, versioned) {
+        data: match quick_fixes(diagnostic, map, texts, versioned) {
             fixes if fixes.is_empty() => None,
             fixes => serde_json::to_value(fixes).ok(),
         },

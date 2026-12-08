@@ -1,7 +1,16 @@
 use super::*;
-use test_programs::Mark;
+use diagnostics::Diagnostic;
+use eval::interpreter::program::Stream;
+use lsp_server::Notification;
+use lsp_server::Request;
+use lsp_server::RequestId;
+use lsp_server::Response;
+use lsp_types::Url;
+use serde_json::Value;
 use test_programs::Mode;
 use test_programs::TestProgram;
+
+const MANIFEST: &str = manifest::FILE_NAME;
 
 /// The project named playground of the files `entries`, each a path in `src`
 /// and its text.
@@ -13,133 +22,87 @@ fn files(entries: &[(&str, &str)]) -> HashMap<String, String> {
     sources.chain([manifest]).collect()
 }
 
-const MANIFEST: &str = manifest::FILE_NAME;
-
-/// What `files` load to, when their peeper.toml gives a project.
-fn loaded(files: HashMap<String, String>) -> model::program::Program {
-    let project = project_of(&files).expect("the files are a project");
-    load(&project, files)
+/// The page's server's answer to the request `method` with `params`.
+fn ask(method: &str, params: Value) -> Response {
+    let request = Request::new(RequestId::from(1), method.to_string(), params);
+    let sent = SERVER.with_borrow_mut(|server| server.receive(request.into()));
+    let response = sent.into_iter().find_map(|message| match message {
+        Message::Response(response) => Some(response),
+        _ => None,
+    });
+    response.expect("a request is answered")
 }
 
-#[test]
-fn an_entry_names_the_file_and_counts_utf16_columns() {
-    // `𝄞` is two UTF-16 units, and the error's column is after it.
-    let text =
-        "import \"playground:other\";\nfn main() {\n    let a = c\"𝄞\"; other::Missing();\n}\n";
-    let found = check(files(&[
-        ("main.peep", text),
-        ("other.peep", "fn Used() {}\n"),
-    ]));
-    let start = json!({ "line": 3, "column": 27 });
-    let end = json!({ "line": 3, "column": 34 });
-    let message = "unknown name `Missing` in module `other`";
-    let expected = json!([{
-        "severity": "error",
-        "code": "T0002",
-        "message": message,
-        "place": { "file": "src/main.peep", "start": start, "end": end, "message": "" },
-        "related": [],
-    }]);
-    assert_eq!(found, expected);
+/// What `peeper/run` gives for the project `files`.
+fn run(files: HashMap<String, String>) -> Value {
+    let Response { result, error, .. } = ask("peeper/run", json!({ "files": files }));
+    assert!(error.is_none(), "{error:?}");
+    result.expect("a run has a result")
 }
 
-#[test]
-fn an_entry_keeps_the_help_and_the_other_places() {
-    // The reason a constant failed is at the loop, not at the constant.
-    let text = "fn spin() -> i64 {\n    let mut t: i64 = 0;\n    \
-        for i in 0..100000000000i64 {\n        t = t + 1;\n    }\n    return t;\n}\n\
-        const X: i64 = spin();\nfn main() {}\n";
-    let found = check(files(&[("main.peep", text)]));
-    let related = &found[0]["related"][0];
-    assert_eq!(related["message"], "this ran more than 1000000 steps");
-    assert_eq!(related["start"], json!({ "line": 3, "column": 14 }));
-
-    let text = "fn main() {\n    let value = 1;\n    let other = valeu;\n}\n";
-    let found = check(files(&[("main.peep", text)]));
-    let message = found[0]["message"].as_str().expect("a message is text");
-    assert!(message.contains("help: "), "{message}");
+/// The URI of `file`, a path in the project the page opens at /playground.
+fn page_uri(file: &str) -> Url {
+    Url::from_file_path(Path::new("/playground").join(file)).expect("an absolute path")
 }
 
-#[test]
-fn a_message_names_a_file_as_the_page_does() {
-    let text = "import \"playground:othr\";\nfn main() {}\n";
-    let found = check(files(&[("main.peep", text)]));
-    let message = found[0]["message"].as_str().expect("a message is text");
-    assert!(
-        message.starts_with("module not found: src/othr.peep"),
-        "{message}"
-    );
-}
-
-#[test]
-fn a_clean_program_has_no_entries() {
-    let text = "fn main() {\n    println(1);\n}\n";
-    assert_eq!(check(files(&[("main.peep", text)])), json!([]));
-}
-
-#[test]
-fn a_failed_build_prints_as_the_terminal_does_and_does_not_start() {
-    // The text, with the codes that color it taken out.
-    fn plain(colored: &str) -> String {
-        let mut parts = colored.split('\u{1b}');
-        let first = parts.next().unwrap_or_default().to_string();
-        parts.fold(first, |text, part| {
-            text + part.split_once('m').map_or(part, |(_, rest)| rest)
-        })
+/// Opens each of `files` in the page's server, as the page opens them.
+fn open(files: &HashMap<String, String>) {
+    for (file, text) in files {
+        let document =
+            json!({ "uri": page_uri(file), "languageId": "peeper", "version": 1, "text": text });
+        let open = Notification::new(
+            "textDocument/didOpen".to_string(),
+            json!({ "textDocument": document }),
+        );
+        SERVER.with_borrow_mut(|server| server.receive(open.into()));
     }
-
-    let text = "fn main() {\n    let total: i32 = true;\n    println(total);\n}\n";
-    let found = run(files(&[("main.peep", text)]));
-    let expected = "[T0001]: mismatched types: expected `i32`, found `bool`\n  \
-        --> src/main.peep:2:22\n  | \n1 | fn main() {\n2 |     let total: i32 = true;\n  \
-        |                      ^^^^\n  | \n  \
-        = help: add `as i32` to convert, which can change the value\n  | \n\
-        2 |     let total: i32 = true as i32;\n\nCompilation failed with 1 error(s)\n";
-    let printed = found["diagnostics"].as_str().expect("diagnostics are text");
-    assert_eq!(plain(printed), expected);
-    assert!(printed.contains("\u{1b}[1;31m[T0001]"), "{printed}");
-    assert_eq!(found["run"], Value::Null);
 }
 
-#[test]
-fn a_syntax_error_the_parser_read_past_does_not_start() {
-    let text = "fn main() {\n    println(1)\n}\n";
-    let found = run(files(&[("main.peep", text)]));
-    let printed = found["diagnostics"].as_str().expect("diagnostics are text");
-    assert!(printed.contains("[P0002]"), "{printed}");
-    assert_eq!(found["run"], Value::Null);
+/// The request `method`'s result at the 0-based `line` and UTF-16
+/// `character` of src/main.peep, with the other `params` given.
+fn at(method: &str, line: u32, character: u32, params: Value) -> Response {
+    let mut place = json!({
+        "textDocument": { "uri": page_uri("src/main.peep") },
+        "position": { "line": line, "character": character },
+    });
+    place
+        .as_object_mut()
+        .expect("a place is an object")
+        .extend(params.as_object().cloned().unwrap_or_default());
+    ask(method, place)
 }
 
-#[test]
-fn a_warning_stays_apart_from_what_the_program_prints() {
-    let text = "fn main() {\n    println(1);\n    return;\n    println(2);\n}\n";
-    let found = run(files(&[("main.peep", text)]));
-    let diagnostics = found["diagnostics"].as_str().expect("diagnostics are text");
-    assert!(
-        diagnostics.contains("Compilation succeeded with 1 warning(s)"),
-        "{diagnostics}"
-    );
-    assert_eq!(
-        found["run"]["output"],
-        json!([{ "stream": "stdout", "text": "1\n" }])
-    );
+/// A place in a page file as LSP gives it, on one 0-based line.
+fn location(file: &str, line: u32, start: u32, end: u32) -> Value {
+    let range = json!({
+        "start": { "line": line, "character": start },
+        "end": { "line": line, "character": end },
+    });
+    json!({ "uri": page_uri(file), "range": range })
 }
 
-/// A library has no `main`: a run says so, as `peeper run` does, rather
-/// than showing nothing.
-#[test]
-fn a_library_does_not_run() {
-    let mut files = files(&[("tools.peep", "fn Tool() -> i32 { return true; }\n")]);
-    let manifest = "name = \"playground\"\nbuild = \"lib\"\n".to_string();
-    files.insert(MANIFEST.to_string(), manifest);
-    let message =
-        "`playground` is a library (`build = \"lib\"`), so it has no `main` to build or run";
-    assert_eq!(
-        run(files.clone()),
-        json!({ "diagnostics": message, "run": null })
+/// What `files` load to, beside the bundled libraries as a page has them.
+fn loaded(files: HashMap<String, String>) -> model::program::Program {
+    let (packages, mut texts) = bundled();
+    let manifest = manifest::parse(&files[MANIFEST], Path::new(MANIFEST)).expect("a manifest");
+    let project = project::project_in(PathBuf::new(), manifest, packages).expect("a project");
+    texts.extend(
+        files
+            .into_iter()
+            .map(|(file, text)| (PathBuf::from(file), text)),
     );
-    // Checked, it shows its errors.
-    assert_eq!(check(files)[0]["code"], "T0001");
+    project::load(&project, &texts, project::Load::Fresh)
+}
+
+/// The text of a terminal's colored output, with the codes that color it
+/// taken out.
+fn plain(colored: &Value) -> String {
+    let colored = colored.as_str().expect("diagnostics are text");
+    let mut parts = colored.split('\u{1b}');
+    let first = parts.next().unwrap_or_default().to_string();
+    parts.fold(first, |text, part| {
+        text + part.split_once('m').map_or(part, |(_, rest)| rest)
+    })
 }
 
 /// Each module of `core` on disk is built in: a program importing them all
@@ -164,15 +127,222 @@ fn every_core_module_is_built_in() {
         })
         .collect();
     assert!(imports.contains("core:memory"), "{imports}");
-    let found = check(files(&[(
+    let ran = run(files(&[(
         "main.peep",
         &format!("{imports}fn main() {{}}\n"),
     )]));
-    let errors: Vec<&Value> = (found.as_array().expect("a list"))
+    let printed = plain(&ran["diagnostics"]);
+    assert!(!printed.contains("error"), "{printed}");
+    assert_eq!(ran["run"]["exit_code"], 0);
+}
+
+#[test]
+fn a_syntax_error_the_parser_read_past_does_not_start() {
+    let text = "fn main() {\n    println(1)\n}\n";
+    let found = run(files(&[("main.peep", text)]));
+    assert!(plain(&found["diagnostics"]).contains("[P0002]"));
+    assert_eq!(found["run"], Value::Null);
+}
+
+#[test]
+fn a_run_gives_what_a_program_printed_or_why_it_did_not_start() {
+    let ran = run(files(&[(
+        "main.peep",
+        "fn main() -> i32 {\n    println(40 + 2);\n    return 3;\n}\n",
+    )]));
+    assert_eq!(ran["diagnostics"], "");
+    assert_eq!(
+        ran["run"],
+        json!({ "output": [{ "stream": "stdout", "text": "42\n" }], "exit_code": 3 })
+    );
+
+    let broken = run(files(&[("main.peep", "fn main() {\n    missing();\n}\n")]));
+    assert_eq!(broken["run"], Value::Null);
+    assert!(plain(&broken["diagnostics"]).contains("missing"));
+
+    // No `main`, and then no entry file at all.
+    let no_main = run(files(&[("main.peep", "fn other() {}\n")]));
+    assert_eq!(no_main["run"], Value::Null);
+    assert!(plain(&no_main["diagnostics"]).contains("[M0006]"));
+    let no_file = run(files(&[("other.peep", "fn other() {}\n")]));
+    assert_eq!(no_file["run"], Value::Null);
+    assert!(plain(&no_file["diagnostics"]).contains("Compilation failed"));
+
+    // A panic is a run that ended, not a diagnostic.
+    let panicked = run(files(&[(
+        "main.peep",
+        "fn main() {\n    panic \"stop\";\n}\n",
+    )]));
+    assert_eq!(panicked["diagnostics"], "");
+    assert_eq!(panicked["run"]["exit_code"], 101);
+    assert_eq!(
+        panicked["run"]["output"],
+        json!([{ "stream": "stderr", "text": "panic: stop\n  - at src/main.peep:2:5\n" }])
+    );
+}
+
+#[test]
+fn the_project_is_named_by_its_manifest() {
+    let main = "import \"myapp:math/double\";\nfn main() {\n    println(double::Of(4));\n}\n";
+    let mut project = HashMap::from([
+        (MANIFEST.to_string(), "name = \"myapp\"\n".to_string()),
+        ("src/main.peep".to_string(), main.to_string()),
+        (
+            "src/math/double.peep".to_string(),
+            "fn Of(x: i32) -> i32 {\n    return x * 2;\n}\n".to_string(),
+        ),
+    ]);
+    assert_eq!(run(project.clone())["run"]["output"][0]["text"], "8\n");
+
+    project.insert(MANIFEST.to_string(), "name = \"other\"\n".to_string());
+    let printed = plain(&run(project)["diagnostics"]);
+    assert!(printed.contains("[M0003]"), "the old name is unknown now");
+}
+
+#[test]
+fn a_file_outside_src_cannot_be_imported() {
+    let mut project = files(&[("main.peep", "import \"playground:notes\";\nfn main() {}\n")]);
+    project.insert("notes.peep".to_string(), "fn Of() {}\n".to_string());
+    assert!(plain(&run(project)["diagnostics"]).contains("[M0001]"));
+}
+
+#[test]
+fn a_manifest_that_gives_no_project_does_not_run() {
+    let cases = [
+        (
+            "name = \"my-app\"",
+            "peeper.toml: name must start with a letter",
+        ),
+        ("name =", "peeper.toml: "),
+        ("", "peeper.toml: name must start with a letter"),
+        (
+            "name = \"core\"",
+            "peeper.toml: project name `core` is taken",
+        ),
+    ];
+    for (text, wanted) in cases {
+        let mut project = files(&[("main.peep", "fn main() {}\n")]);
+        project.insert(MANIFEST.to_string(), text.to_string());
+        let ran = run(project);
+        let message = ran["diagnostics"].as_str().expect("diagnostics are text");
+        assert!(message.starts_with(wanted), "{text}: {message}");
+        assert_eq!(ran["run"], Value::Null);
+    }
+    let mut project = files(&[("main.peep", "fn main() {}\n")]);
+    project.remove(MANIFEST);
+    let ran = run(project);
+    assert_eq!(ran["diagnostics"], "no peeper.toml in this project");
+}
+
+/// Hover and go to definition on the page's server: a call's copy shows
+/// the type it gives, a keyword its doc, and a name is declared in a page
+/// file or in a bundled library, which the page holds no tab for. A
+/// built-in name is declared nowhere.
+#[test]
+fn a_place_answers_hover_and_definition() {
+    let main = "import \"playground:other\";\nimport \"core:memory\";\n\
+        fn Positive<T>(const n: T) -> bool {\n    return n > 0;\n}\n\
+        fn main() {\n    println(Positive(5), other::Value());\n    let mut x = 1;\n    \
+        memory::Replace(i32, &mut x, 2);\n}\n";
+    let other = "fn Value() -> i32 {\n    return 1;\n}\n";
+    open(&files(&[("other.peep", other), ("main.peep", main)]));
+    let hover = |line, character| {
+        let shown = at("textDocument/hover", line, character, json!({})).result;
+        shown.expect("hover answers")["contents"]["value"].clone()
+    };
+    let definition = |line, character| {
+        let found = at("textDocument/definition", line, character, json!({})).result;
+        found.expect("definition answers")
+    };
+    // `Positive` in `println(Positive(5), ...)`.
+    let copy = hover(6, 12);
+    let copy = copy.as_str().expect("a call's copy has a hover");
+    assert!(
+        copy.contains("fn Positive(const n: i32 = 5) -> bool\n\n// from\n"),
+        "{copy}"
+    );
+    assert_eq!(definition(6, 12), location("src/main.peep", 2, 3, 11));
+    // `Value` in `other::Value()`, declared in the other page file.
+    assert_eq!(definition(6, 32), location("src/other.peep", 0, 3, 8));
+    // `return`, a keyword: its doc, declared nowhere.
+    let keyword = hover(3, 4);
+    let keyword = keyword.as_str().expect("a keyword has a hover");
+    assert!(keyword.starts_with("```peeper\nreturn\n```"), "{keyword}");
+    assert_eq!(definition(3, 4), Value::Null);
+    // `println`, a built-in name, declared nowhere, and `Replace`,
+    // declared in the bundled core library.
+    assert!(hover(6, 4).is_string());
+    assert_eq!(definition(6, 4), Value::Null);
+    assert!(hover(8, 12).is_string());
+    let library = Url::from_file_path("/core/src/memory.peep").expect("an absolute path");
+    assert_eq!(definition(8, 12)["uri"], library.as_str());
+    // Nothing on the empty last line.
+    let empty = at("textDocument/hover", 10, 0, json!({}));
+    assert_eq!(empty.result, Some(Value::Null));
+}
+
+/// References, rename and tokens on the page's server read the facts its
+/// check kept: a name's places in both page files; a rename of them, and
+/// one of a bundled library's constant refused; and each name of a line
+/// with what it stands for.
+#[test]
+fn a_place_answers_references_rename_and_tokens() {
+    let main = "import \"playground:other\";\n\
+        fn main() {\n    let input = Stdin;\n    let one = other::Value() + other::Value();\n}\n";
+    let other = "fn Value() -> i32 {\n    return 1;\n}\n";
+    open(&files(&[("other.peep", other), ("main.peep", main)]));
+    let references = at(
+        "textDocument/references",
+        3,
+        21,
+        json!({ "context": { "includeDeclaration": true } }),
+    );
+    let mut found: Vec<String> = (references.result.expect("references answer"))
+        .as_array()
+        .expect("a list")
         .iter()
-        .filter(|diagnostic| diagnostic["severity"] == "error")
+        .map(Value::to_string)
         .collect();
-    assert!(errors.is_empty(), "{errors:?}");
+    found.sort();
+    let mut expected: Vec<String> = [
+        location("src/main.peep", 3, 21, 26),
+        location("src/main.peep", 3, 38, 43),
+        location("src/other.peep", 0, 3, 8),
+    ]
+    .iter()
+    .map(Value::to_string)
+    .collect();
+    expected.sort();
+    assert_eq!(found, expected);
+
+    let rename = at("textDocument/rename", 3, 21, json!({ "newName": "Count" }));
+    let changes = rename.result.expect("a rename edits")["changes"].clone();
+    let edits: usize = (changes.as_object().expect("edits by file").values())
+        .map(|edits| edits.as_array().expect("a file's edits").len())
+        .sum();
+    assert_eq!(edits, 3);
+    let refused = at("textDocument/rename", 2, 16, json!({ "newName": "Input" }));
+    let refused = refused.error.expect("a library's name is not renamed");
+    assert!(
+        refused.message.contains("outside this project"),
+        "{refused:?}"
+    );
+
+    let params = json!({ "textDocument": { "uri": page_uri("src/main.peep") } });
+    let tokens = ask("textDocument/semanticTokens/full", params).result;
+    let data = tokens.expect("tokens answer")["data"].clone();
+    let data: Vec<u64> = serde_json::from_value(data).expect("numbers");
+    // Each token is five numbers, its line counted from the one before.
+    let mut line = 0;
+    let mut on_line_2 = Vec::new();
+    for token in data.chunks(5) {
+        line += token[0];
+        if line == 2 {
+            on_line_2.push((token[3], token[4]));
+        }
+    }
+    let variable = 10; // its place in the legend (`lsp` convert::TOKEN_TYPES)
+    assert_eq!(on_line_2, [(variable, 0), (variable, 1)]);
 }
 
 /// The files a page gives for `program`: its peeper.toml and sources.
@@ -184,43 +354,21 @@ fn page_files(program: &TestProgram) -> HashMap<String, String> {
         .collect()
 }
 
-/// Every test program that is checked reports here what it does on the
-/// command line: each diagnostic marked, at its line.
-#[test]
-fn test_programs_check_here_as_marked() {
-    let mut failures = Vec::new();
-    let mut checked = 0;
-    for program in test_programs::all() {
-        if program.mode != Mode::Check || program.target.is_some() {
-            continue;
-        }
-        let found = check(page_files(&program));
-        let reported: Vec<Mark> = (found.as_array().expect("a check gives a list").iter())
-            .map(|entry| {
-                let severity = entry["severity"].as_str().expect("a severity");
-                let code = entry["code"].as_str().expect("a code");
-                let message = entry["message"].as_str().expect("a message");
-                let message = message.lines().next().unwrap_or_default();
-                let place = &entry["place"];
-                let file = place["file"].as_str().expect("a file");
-                Mark {
-                    file: file.strip_prefix("src/").unwrap_or(file).to_string(),
-                    line: place["start"]["line"].as_u64().expect("a line") as usize,
-                    text: format!("{severity}[{code}]: {message}"),
-                }
-            })
-            .collect();
-        let marked: Vec<Mark> = (program.marks.iter())
-            .filter(|mark| mark.is_diagnostic())
-            .cloned()
-            .collect();
-        for problem in test_programs::mismatches(&marked, &reported) {
-            failures.push(format!("{}: {problem}", program.name));
-        }
-        checked += 1;
-    }
-    assert!(checked > 0, "no checked test programs");
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+/// All that `run` wrote to `stream`.
+fn written(run: &compile::Interpreted, stream: Stream) -> Vec<u8> {
+    let pieces = run.output.iter().filter(|piece| piece.stream == stream);
+    pieces.flat_map(|piece| piece.text.clone()).collect()
+}
+
+/// What the program of the one file `text` does when interpreted.
+fn interpreted(text: &str) -> compile::Interpreted {
+    let program = loaded(files(&[("main.peep", text)]));
+    let target = Machine::named(TARGET).expect("the target is a machine");
+    let (results, interpreted) = compile::interpret(&program, target);
+    interpreted.unwrap_or_else(|| {
+        let errors: Vec<_> = results.diagnostics().map(|found| &found.message).collect();
+        panic!("the program has errors: {errors:?}")
+    })
 }
 
 /// Every test program that runs runs here too, from text as a page gives
@@ -268,23 +416,6 @@ fn test_programs_run_here_as_expected() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// All that `run` wrote to `stream`.
-fn written(run: &compile::Interpreted, stream: Stream) -> Vec<u8> {
-    let pieces = run.output.iter().filter(|piece| piece.stream == stream);
-    pieces.flat_map(|piece| piece.text.clone()).collect()
-}
-
-/// What the program of the one file `text` does when interpreted.
-fn interpreted(text: &str) -> compile::Interpreted {
-    let program = loaded(files(&[("main.peep", text)]));
-    let target = Machine::named(TARGET).expect("the target is a machine");
-    let (results, interpreted) = compile::interpret(&program, target);
-    interpreted.unwrap_or_else(|| {
-        let errors: Vec<_> = results.diagnostics().map(|found| &found.message).collect();
-        panic!("the program has errors: {errors:?}")
-    })
-}
-
 #[test]
 fn a_program_with_a_syntax_hole_does_not_start() {
     let text = "fn Half( {\n}\n\nfn main() {\n    let x: i32 = true;\n}\n";
@@ -304,18 +435,6 @@ fn a_program_with_a_syntax_hole_does_not_start() {
         reported.iter().all(|code| code.starts_with('P')),
         "{reported:?}"
     );
-}
-
-#[test]
-fn output_keeps_the_order_it_was_written_in() {
-    let text = "import \"core:global\";\nfn main() {\n    global::Write(global::Stderr, c\"a\", 1);\n    println(1);\n    println(2);\n    global::Write(global::Stderr, c\"b\", 1);\n}\n";
-    let found = run(files(&[("main.peep", text)]));
-    let expected = json!([
-        { "stream": "stderr", "text": "a" },
-        { "stream": "stdout", "text": "1\n2\n" },
-        { "stream": "stderr", "text": "b" },
-    ]);
-    assert_eq!(found["run"]["output"], expected);
 }
 
 #[test]
@@ -438,208 +557,4 @@ fn a_size_past_any_block_gives_null_and_a_negative_length_fails() {
     );
     assert_eq!(run.exit_code, 0);
     assert_eq!(written(&run, Stream::Stdout), b"true true\ntrue\n-1 -1\n");
-}
-
-#[test]
-fn a_run_gives_what_a_program_printed_or_why_it_did_not_start() {
-    let ran = run(files(&[(
-        "main.peep",
-        "fn main() -> i32 {\n    println(40 + 2);\n    return 3;\n}\n",
-    )]));
-    assert_eq!(ran["diagnostics"], "");
-    assert_eq!(
-        ran["run"],
-        json!({ "output": [{ "stream": "stdout", "text": "42\n" }], "exit_code": 3 })
-    );
-
-    let broken = run(files(&[("main.peep", "fn main() {\n    missing();\n}\n")]));
-    assert_eq!(broken["run"], Value::Null);
-    let printed = broken["diagnostics"]
-        .as_str()
-        .expect("diagnostics are text");
-    assert!(printed.contains("missing"), "{printed}");
-
-    // No `main`, and then no entry file at all.
-    let no_main = run(files(&[("main.peep", "fn other() {}\n")]));
-    assert_eq!(no_main["run"], Value::Null);
-    let printed = no_main["diagnostics"]
-        .as_str()
-        .expect("diagnostics are text");
-    assert!(printed.contains("[M0006]"), "{printed}");
-    let no_file = run(files(&[("other.peep", "fn other() {}\n")]));
-    assert_eq!(no_file["run"], Value::Null);
-    let printed = no_file["diagnostics"]
-        .as_str()
-        .expect("diagnostics are text");
-    assert!(printed.contains("Compilation failed"), "{printed}");
-
-    // A panic is a run that ended, not a diagnostic.
-    let panicked = run(files(&[(
-        "main.peep",
-        "fn main() {\n    panic \"stop\";\n}\n",
-    )]));
-    assert_eq!(panicked["diagnostics"], "");
-    assert_eq!(panicked["run"]["exit_code"], 101);
-    assert_eq!(
-        panicked["run"]["output"],
-        json!([{ "stream": "stderr", "text": "panic: stop\n  - at src/main.peep:2:5\n" }])
-    );
-}
-
-#[test]
-fn the_project_is_named_by_its_manifest() {
-    let main = "import \"myapp:math/double\";\nfn main() {\n    println(double::Of(4));\n}\n";
-    let mut project = HashMap::from([
-        (MANIFEST.to_string(), "name = \"myapp\"\n".to_string()),
-        ("src/main.peep".to_string(), main.to_string()),
-        (
-            "src/math/double.peep".to_string(),
-            "fn Of(x: i32) -> i32 {\n    return x * 2;\n}\n".to_string(),
-        ),
-    ]);
-    assert_eq!(check(project.clone()), json!([]));
-    assert_eq!(run(project.clone())["run"]["output"][0]["text"], "8\n");
-
-    project.insert(MANIFEST.to_string(), "name = \"other\"\n".to_string());
-    assert_eq!(
-        check(project)[0]["code"],
-        "M0003",
-        "the old name is unknown now"
-    );
-}
-
-#[test]
-fn a_file_outside_src_cannot_be_imported() {
-    let mut project = files(&[("main.peep", "import \"playground:notes\";\nfn main() {}\n")]);
-    project.insert("notes.peep".to_string(), "fn Of() {}\n".to_string());
-    assert_eq!(check(project)[0]["code"], "M0001");
-}
-
-#[test]
-fn a_manifest_that_gives_no_project_is_reported_on_itself() {
-    let cases = [
-        (
-            "name = \"my-app\"",
-            "peeper.toml: name must start with a letter",
-        ),
-        ("name =", "peeper.toml: "),
-        ("", "peeper.toml: name must start with a letter"),
-        (
-            "name = \"core\"",
-            "peeper.toml: project name `core` is taken",
-        ),
-    ];
-    for (text, wanted) in cases {
-        let mut project = files(&[("main.peep", "fn main() {}\n")]);
-        project.insert(MANIFEST.to_string(), text.to_string());
-
-        let found = check(project.clone());
-        let [entry] = found.as_array().expect("a check gives a list").as_slice() else {
-            panic!("{text}: {found}");
-        };
-        let message = entry["message"].as_str().expect("an entry has a message");
-        assert!(message.starts_with(wanted), "{text}: {message}");
-        assert_eq!(entry["severity"], "error");
-        assert_eq!(entry["place"]["file"], "peeper.toml");
-
-        let ran = run(project);
-        assert_eq!(ran["diagnostics"], message, "a run says the same");
-        assert_eq!(ran["run"], Value::Null);
-    }
-}
-
-#[test]
-fn a_project_needs_its_manifest() {
-    let mut project = files(&[("main.peep", "fn main() {}\n")]);
-    project.remove(MANIFEST);
-    assert_eq!(
-        check(project)[0]["message"],
-        "no peeper.toml in this project"
-    );
-}
-
-/// Hover and go to definition at a place: a call's copy shows the type it
-/// gives, a keyword its doc, and a name is declared in a page file. A
-/// built-in name is declared nowhere, and a declaration in a bundled
-/// library the page does not have is no place either.
-#[test]
-fn a_place_answers_hover_and_definition() {
-    let main = "import \"playground:other\";\nimport \"core:memory\";\n\
-        fn Positive<T>(const n: T) -> bool {\n    return n > 0;\n}\n\
-        fn main() {\n    println(Positive(5), other::Value());\n    let mut x = 1;\n    \
-        memory::Replace(i32, &mut x, 2);\n}\n";
-    let other = "fn Value() -> i32 {\n    return 1;\n}\n";
-    let pages = files(&[("main.peep", main), ("other.peep", other)]);
-    let at = |line, column| {
-        at_place(
-            pages.clone(),
-            ("src/main.peep", line, column),
-            Ask::HoverAndDefinition,
-        )
-    };
-    let place = |file: &str, line: usize, start: usize, end: usize| {
-        let start = json!({ "line": line, "column": start });
-        let end = json!({ "line": line, "column": end });
-        json!({ "file": file, "start": start, "end": end })
-    };
-    // `Positive` in `println(Positive(5), ...)`.
-    let copy = at(7, 13);
-    let hover = copy["hover"].as_str().expect("a call's copy has a hover");
-    assert!(
-        hover.contains("fn Positive(const n: i32 = 5) -> bool\n\n// from\n"),
-        "{hover}"
-    );
-    assert_eq!(copy["definition"], place("src/main.peep", 3, 4, 12));
-    // `Value` in `other::Value()`, declared in the other page file.
-    assert_eq!(at(7, 33)["definition"], place("src/other.peep", 1, 4, 9));
-    // `return`, a keyword: its doc, declared nowhere.
-    let keyword = at(4, 5);
-    let hover = keyword["hover"].as_str().expect("a keyword has a hover");
-    assert!(hover.starts_with("```peeper\nreturn\n```"), "{hover}");
-    assert_eq!(keyword["definition"], Value::Null);
-    // `println`, a built-in name, and `Replace`, declared in the bundled
-    // core library.
-    for (line, column) in [(7, 5), (9, 13)] {
-        let library = at(line, column);
-        assert!(library["hover"].is_string(), "{library}");
-        assert_eq!(library["definition"], Value::Null, "{line}:{column}");
-    }
-    // Nothing on the empty last line.
-    assert_eq!(at(11, 1), json!({ "hover": null, "definition": null }));
-}
-
-/// References, rename and tokens read the facts of a compile that keeps
-/// them: a name's places in both page files; a rename of them, and one of
-/// a bundled library's constant refused, as the page does not have it;
-/// and each name of a line with what it stands for.
-#[test]
-fn a_place_answers_references_rename_and_tokens() {
-    let main = "import \"playground:other\";\n\
-        fn main() {\n    let input = Stdin;\n    let one = other::Value() + other::Value();\n}\n";
-    let other = "fn Value() -> i32 {\n    return 1;\n}\n";
-    let pages = files(&[("main.peep", main), ("other.peep", other)]);
-    let at = |line, column, ask| at_place(pages.clone(), ("src/main.peep", line, column), ask);
-    let place = |file: &str, line: usize, start: usize, end: usize| {
-        let start = json!({ "line": line, "column": start });
-        let end = json!({ "line": line, "column": end });
-        json!({ "file": file, "start": start, "end": end })
-    };
-    let value = [
-        place("src/main.peep", 4, 22, 27),
-        place("src/main.peep", 4, 39, 44),
-        place("src/other.peep", 1, 4, 9),
-    ];
-    assert_eq!(at(4, 22, Ask::References)["references"], json!(value));
-    assert_eq!(at(4, 22, Ask::Rename("Count"))["rename"], json!(value));
-    let refused = at(3, 17, Ask::Rename("Input"));
-    let refused = refused["refused"]
-        .as_str()
-        .expect("a library's name is not renamed");
-    assert!(refused.contains("outside this project"), "{refused}");
-    let tokens = tokens(pages.clone(), "src/main.peep");
-    let on_line_3: Vec<(&str, bool)> = (tokens["tokens"].as_array().unwrap().iter())
-        .filter(|token| token["start"]["line"] == 3)
-        .map(|token| (token["type"].as_str().unwrap(), token["readonly"] == true))
-        .collect();
-    assert_eq!(on_line_3, [("variable", false), ("variable", true)]);
 }

@@ -42,7 +42,6 @@ use crate::checked::Checked;
 use crate::convert::range;
 use crate::convert::semantic_tokens;
 use crate::convert::workspace_edit;
-use crate::host;
 use crate::server::Server;
 use crate::server::file_path;
 
@@ -100,7 +99,7 @@ impl Server {
                         .get(&key)
                         .and_then(|checked| checked.program.as_ref())
                         .map_or(project::Load::Fresh, project::Load::Reuse);
-                    project::load(&project, &self.open_files, load)
+                    project::load(&project, &self.texts, load)
                 })
                 .collect();
             loaded.iter().collect()
@@ -146,22 +145,27 @@ impl Server {
             return Response::new_ok(id, highlights);
         }
         if method == "textDocument/definition" {
-            let location = editor::definition(&programs, &file, line, column, host()).and_then(
-                |(file, declared)| {
+            let location = editor::definition(&programs, &file, line, column, self.target)
+                .and_then(|(file, declared)| {
                     let uri = Url::from_file_path(&file.path).ok()?;
                     let range = range(file, declared);
                     serde_json::to_value(Location { uri, range }).ok()
-                },
-            );
+                });
             return Response::new_ok(id, location);
         }
         if method == "textDocument/completion" {
-            let items =
-                editor::completion(&programs, &file, line, column, host(), self.snippet_support)
-                    .map(|result| completion_items(result, place.position));
+            let items = editor::completion(
+                &programs,
+                &file,
+                line,
+                column,
+                self.target,
+                self.snippet_support,
+            )
+            .map(|result| completion_items(result, place.position));
             return Response::new_ok(id, items);
         }
-        let hover = editor::hover(&programs, &file, line, column, host());
+        let hover = editor::hover(&programs, &file, line, column, self.target);
         let hover = hover.and_then(|value| {
             let contents = HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::Markdown,
@@ -177,8 +181,8 @@ impl Server {
     /// editor has for it, or the editor has it closed: else its places
     /// are not the editor's.
     fn is_editor_text(&self, written: &SourceFile) -> bool {
-        let open = self.open_files.get(Path::new(&written.path));
-        open.is_none_or(|open| open.text == written.text)
+        let held = self.texts.get(Path::new(&written.path));
+        held.is_none_or(|held| held.text == written.text)
     }
 
     /// The module read from `file` in each project's latest load, in project
@@ -270,7 +274,8 @@ impl Server {
     /// Answers `peeper/run`: compiles the project its `files` make up, each
     /// file's path in the project to its text, peeper.toml and
     /// src/main.peep at the least, and runs it with no backend
-    /// (`compile::interpret`). The files are read in place of a disk, and
+    /// (`compile::interpret`). The files are read in place of a disk, with
+    /// the held texts no editor opened, a page's bundled libraries, and
     /// nothing the editor has open is, so a run needs no other message.
     /// Gives its `diagnostics` as a terminal shows them, in its colors, and
     /// `run`, null unless they let it start, with its `output` in the order
@@ -298,8 +303,13 @@ impl Server {
             Ok(project) => project,
             Err(message) => return Response::new_ok(id, not_run(message)),
         };
-        let program = project::load(&project, &files, project::Load::Fresh);
-        let (results, ran) = compile::interpret(&program, host());
+        let libraries = (self.texts.iter())
+            .filter(|(_, held)| held.version.is_none())
+            .map(|(path, held)| (path.clone(), held.text.as_str()));
+        let given = (files.iter()).map(|(path, text)| (path.clone(), text.as_str()));
+        let texts: HashMap<PathBuf, &str> = libraries.chain(given).collect();
+        let program = project::load(&project, &texts, project::Load::Fresh);
+        let (results, ran) = compile::interpret(&program, self.target);
         let ran = ran.map(|ran| {
             let output: Vec<serde_json::Value> = (ran.output.iter())
                 .map(|written| {
@@ -383,7 +393,7 @@ impl Server {
                 })
                 .collect();
             let map = program.source_map();
-            let edit = workspace_edit(&fixes, &map, &self.open_files, self.versioned_edits);
+            let edit = workspace_edit(&fixes, &map, &self.texts, self.versioned_edits);
             return Response::new_ok(id, edit);
         }
         refused("no program holds this file".to_string())

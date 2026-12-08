@@ -27,17 +27,20 @@ use lsp_types::ServerCapabilities;
 use lsp_types::TextDocumentSyncCapability;
 use lsp_types::TextDocumentSyncKind;
 use lsp_types::Url;
+use machine::Machine;
 
-use crate::OpenFile;
+use crate::HeldText;
 use crate::checked::Checked;
 use crate::convert;
 
 /// What the server keeps between messages. It does no IO: what it sends
 /// for a message is given back to the transport (`receive`).
-pub(crate) struct Server {
+pub struct Server {
+    /// The machine the server checks and runs for.
+    target: &'static Machine,
     /// The bundled libraries' names and src folders (`project::bundled_libraries`).
     packages: HashMap<String, PathBuf>,
-    open_files: HashMap<PathBuf, OpenFile>,
+    texts: HashMap<PathBuf, HeldText>,
     /// The messages to send for the message being handled.
     outgoing: Vec<Message>,
     /// Whether the editor takes versioned edits (`workspace_edit`); this
@@ -53,14 +56,33 @@ pub(crate) struct Server {
     /// Files changed and not checked yet; their programs are checked once
     /// `deadline` passes.
     pub(crate) pending: HashSet<PathBuf>,
-    pub(crate) deadline: Option<Instant>,
+    pub deadline: Option<Instant>,
 }
 
 impl Server {
-    pub(crate) fn new(packages: HashMap<String, PathBuf>) -> Server {
+    /// A server that checks and runs for `target`, beside the bundled
+    /// libraries `packages`, whose files are on the disk or, on a page,
+    /// in `library_texts`, each file's path to its text.
+    pub fn new(
+        target: &'static Machine,
+        packages: HashMap<String, PathBuf>,
+        library_texts: HashMap<PathBuf, String>,
+    ) -> Server {
+        let texts = (library_texts.into_iter())
+            .map(|(path, text)| {
+                (
+                    path,
+                    HeldText {
+                        text,
+                        version: None,
+                    },
+                )
+            })
+            .collect();
         Server {
+            target,
             packages,
-            open_files: HashMap::new(),
+            texts,
             outgoing: Vec::new(),
             versioned_edits: false,
             snippet_support: false,
@@ -74,7 +96,7 @@ impl Server {
 
     /// Handles `message` from the editor and gives back the messages to send
     /// for it: the answer to a request, and what a check publishes.
-    pub(crate) fn receive(&mut self, message: Message) -> Vec<Message> {
+    pub fn receive(&mut self, message: Message) -> Vec<Message> {
         match message {
             Message::Request(request) if request.method == "initialize" => {
                 let response = self.initialize(request);

@@ -24,10 +24,9 @@ use source::SourceMap;
 
 use crate::BoxError;
 use crate::DEBOUNCE;
-use crate::OpenFile;
+use crate::HeldText;
 use crate::convert::lsp_diagnostics;
 use crate::convert::workspace_edit;
-use crate::host;
 use crate::server::Server;
 use crate::server::file_path;
 impl Server {
@@ -46,11 +45,11 @@ impl Server {
                 let params: DidOpenTextDocumentParams = serde_json::from_value(params)?;
                 let file = file_path(&params.text_document.uri);
                 if let Some(file) = &file {
-                    let open = OpenFile {
+                    let open = HeldText {
                         text: params.text_document.text,
-                        version: params.text_document.version,
+                        version: Some(params.text_document.version),
                     };
-                    self.open_files.insert(file.clone(), open);
+                    self.texts.insert(file.clone(), open);
                 }
                 (file, false)
             }
@@ -59,11 +58,11 @@ impl Server {
                 if let Some(file) = file_path(&params.text_document.uri) {
                     // Full sync: each change holds the whole text; the last wins.
                     if let Some(change) = params.content_changes.pop() {
-                        let open = OpenFile {
+                        let open = HeldText {
                             text: change.text,
-                            version: params.text_document.version,
+                            version: Some(params.text_document.version),
                         };
-                        self.open_files.insert(file.clone(), open);
+                        self.texts.insert(file.clone(), open);
                     }
                     self.pending.insert(file);
                     self.deadline = Some(Instant::now() + DEBOUNCE);
@@ -78,7 +77,7 @@ impl Server {
                 let params: DidCloseTextDocumentParams = serde_json::from_value(params)?;
                 let file = file_path(&params.text_document.uri);
                 if let Some(file) = &file {
-                    self.open_files.remove(file);
+                    self.texts.remove(file);
                 }
                 (file, false)
             }
@@ -98,7 +97,7 @@ impl Server {
     /// Checks the program of each pending file, once per program, then
     /// tells the editor to ask for semantic tokens again, which waited for
     /// this compile (`answer_semantic_tokens`).
-    pub(crate) fn check_pending(&mut self) -> Vec<Message> {
+    pub fn check_pending(&mut self) -> Vec<Message> {
         self.deadline = None;
         let mut programs = HashMap::new();
         for file in std::mem::take(&mut self.pending) {
@@ -148,7 +147,7 @@ impl Server {
     /// read.
     fn project_of(&self, file: &Path) -> Option<(PathBuf, project::Project)> {
         let manifest_of = |folder: &Path| folder.join(project::manifest::FILE_NAME);
-        let held = |path: &Path| self.open_files.get(path);
+        let held = |path: &Path| self.texts.get(path);
         let folder = (file.ancestors()).find(|folder| {
             let manifest = manifest_of(folder);
             held(&manifest).is_some() || manifest.is_file()
@@ -188,15 +187,15 @@ impl Server {
             (Some(previous), true) => project::Load::VerifyDisk(previous),
             (Some(previous), false) => project::Load::Reuse(previous),
         };
-        let program = project::load(&project, &self.open_files, load);
+        let program = project::load(&project, &self.texts, load);
         // A program that cannot be checked keeps the last compile for the next.
         if program.checkable {
             let previous = std::mem::take(&mut checked.results);
-            // shortcut: the editor checks for the host, so a `usize` constant
-            // that fits it but not a `-target i686-linux` build is reported
-            // only by that build; check for a project's target when a project
-            // can name one.
-            checked.results = compile::run(&program, host(), previous, false, &mut |_| {});
+            // shortcut: the editor checks for the server's target, so a
+            // `usize` constant that fits it but not a `-target i686-linux`
+            // build is reported only by that build; check for a project's
+            // target when a project can name one.
+            checked.results = compile::run(&program, self.target, previous, false, &mut |_| {});
         }
         let reported = compile::reported(&program, &checked.results);
         let all = reported.iter().collect();
@@ -245,7 +244,7 @@ impl Server {
                     edit: Some(workspace_edit(
                         fixes,
                         map,
-                        &self.open_files,
+                        &self.texts,
                         self.versioned_edits,
                     )?),
                     ..CodeAction::default()
@@ -262,7 +261,7 @@ impl Server {
             let diagnostics = in_file
                 .into_iter()
                 .flat_map(|diagnostic| {
-                    lsp_diagnostics(diagnostic, map, &self.open_files, self.versioned_edits)
+                    lsp_diagnostics(diagnostic, map, &self.texts, self.versioned_edits)
                 })
                 .collect();
             let params = PublishDiagnosticsParams {
