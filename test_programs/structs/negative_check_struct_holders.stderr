@@ -1,0 +1,8 @@
+[P0011]: `S13` holds more than 4096 references and slices
+   --> src/main.peep:17:8
+   |
+16 | struct S12 { a: S11, b: S11 }
+17 | struct S13 { a: S12, b: S12 } //~ error[P0011]: `S13` holds more than 4096 references and slices
+   |        ^^^
+
+Compilation failed with 1 error(s)

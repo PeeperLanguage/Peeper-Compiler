@@ -25,4 +25,7 @@ fn main() {
     // A path names what a plain name names, with the same errors.
     geometry::Sides = 5; //~ error[T0018]: cannot assign to constant `geometry::Sides`
     geometry::Origin = 5; //~ error[T0007]: cannot assign to `geometry::Origin`, which is not a variable
+    // Type arguments after a path are checked as after a plain name.
+    let m: geometry::Point<i32> = geometry::Origin(); //~ error[T0006]: `geometry::Point` takes no type arguments
+    let n = geometry::Origin::<i32>; //~ error[T0043]: paths with type arguments are not supported
 }

@@ -1,0 +1,8 @@
+[P0002]: expected `;`, found `let`
+  --> src/main.peep:5:20
+  |
+4 | fn main() {
+5 |     let answer = 1 let other = 2; //~ error[P0002]: expected `;`, found `let`
+  |                    ^^^ expected `;` here
+
+Compilation failed with 1 error(s)

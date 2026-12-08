@@ -2,23 +2,23 @@
 //! each expects): a check, a dump compared with the one beside it, or a run,
 //! once in a debug build and once with `-release`, whose stdout, stderr and
 //! exit code must be the ones beside it, and which `run -interpret` must
-//! match byte for byte. Every diagnostic reported must be marked. With
-//! `PEEPER_BLESS=1`, the dumps and outputs beside each program are rewritten
-//! instead. The compiler is `$PEEPER` if set (the bundled build/bin/peeper,
-//! which finds its libraries, runtime and toolchain), else the one cargo
-//! built, bundled with the libraries and runtime of this checkout and
-//! build/toolchains/native.
+//! match byte for byte. Every diagnostic reported must be marked, and what
+//! the compiler prints for them must be the `.stderr` beside it. With
+//! `PEEPER_BLESS=1`, the dumps, outputs and `.stderr` files beside each
+//! program are rewritten instead. The compiler is `$PEEPER` if set (the
+//! bundled build/bin/peeper, which finds its libraries, runtime and
+//! toolchain), else the one cargo built, bundled with the libraries and
+//! runtime of this checkout and build/toolchains/native.
 
 use std::path::Path;
 use std::process::Command;
 use std::process::Output;
 
 use llvm::link::TOOLCHAIN_FOLDER;
-use model::machine::Machine;
+use machine::Machine;
 use project::canonical_path;
 use project::path_text;
 use test_programs::Mode;
-use test_programs::TestProgram;
 
 /// Bundles the compiler cargo built as peeper expects to be installed: in
 /// <root>/bin, beside <root>/libs, <root>/runtime and <root>/toolchains/native,
@@ -133,24 +133,6 @@ fn interpreter_difference(
         .then(|| format!("compiled: {compiled:?}\ninterpreted: {interpreted:?}"))
 }
 
-/// Compares `found`, what a run of `program` wrote or dumped, with the file
-/// beside it that ends in `extension`, or rewrites that file when blessing.
-fn compare(program: &TestProgram, extension: &str, found: &str, failures: &mut Vec<String>) {
-    if std::env::var_os("PEEPER_BLESS").is_some() {
-        let file = program.beside(extension);
-        if found.is_empty() {
-            _ = std::fs::remove_file(file);
-        } else {
-            std::fs::write(file, found).expect("an expected file is written");
-        }
-    } else if program.expected(extension) != found {
-        failures.push(format!(
-            "{}: differs from its .{extension} (PEEPER_BLESS=1 rewrites it)\n{found}",
-            program.name
-        ));
-    }
-}
-
 #[test]
 fn test_programs() {
     let compiler = std::env::var("PEEPER").unwrap_or_else(|_| bundle());
@@ -178,6 +160,8 @@ fn test_programs() {
         checked += 1;
         let folder = projects.join(&program.name);
         program.write_project(&folder);
+        // Spelled as the compiler spells the files in it.
+        let folder_text = path_text(&canonical_path(&folder).expect("the project exists"));
         let builds: &[Option<&str>] = match program.mode {
             Mode::Run => &[None, Some("-release")],
             _ if program.release => &[Some("-release")],
@@ -200,10 +184,22 @@ fn test_programs() {
                 failures.push(format!("{name}: the compiler crashed\n{stderr}"));
                 continue;
             };
-            let (reported, program_stderr) = test_programs::reported(&stderr, &folder);
-            for problem in test_programs::mismatches(&program.marks, &reported) {
+            let reported = test_programs::reported(&stderr, &folder);
+            for problem in test_programs::mismatches(&program.marks, &reported.marks) {
                 failures.push(format!("{name}: {problem}"));
             }
+            // As a reader sees it: paths from the project's folder or the
+            // libraries, and no spaces at line ends, which `git diff --check`
+            // refuses.
+            let printed: String = (reported.printed.lines())
+                .map(|line| {
+                    let line = line.replace(&format!("{folder_text}/"), "");
+                    let line = (libraries.iter())
+                        .fold(line, |line, path| line.replace(path, "<libraries>"));
+                    format!("{}\n", line.trim_end())
+                })
+                .collect();
+            failures.extend(program.compare("stderr", &printed));
             let wanted_code = match program.mode {
                 Mode::Run if !program.has_errors() => i32::from(program.exit_code),
                 _ => i32::from(program.has_errors()),
@@ -215,12 +211,12 @@ fn test_programs() {
             }
             match program.mode {
                 Mode::Run => {
-                    compare(&program, "out", &stdout, &mut failures);
+                    failures.extend(program.compare("out", &stdout));
                     let program_stderr = (libraries.iter())
-                        .fold(program_stderr.to_string(), |text, path| {
+                        .fold(reported.program_stderr.to_string(), |text, path| {
                             text.replace(path, "<libraries>")
                         });
-                    compare(&program, "err", &program_stderr, &mut failures);
+                    failures.extend(program.compare("err", &program_stderr));
                     if release.is_none()
                         && !program.has_errors()
                         && let Some(difference) =
@@ -232,12 +228,10 @@ fn test_programs() {
                 Mode::Dump(kind) => {
                     let dumped =
                         folder.join(format!("build/debug/dumps/{}/main.{kind}", program.name));
-                    // Spelled as the compiler spells the files in it.
-                    let folder_path = canonical_path(&folder).expect("the project exists");
                     match std::fs::read_to_string(&dumped) {
                         Ok(dump) => {
-                            let dump = dump.replace(&path_text(&folder_path), "<fixture>");
-                            compare(&program, kind, &dump, &mut failures);
+                            let dump = dump.replace(&folder_text, "<fixture>");
+                            failures.extend(program.compare(kind, &dump));
                         }
                         Err(error) => failures
                             .push(format!("{name}: no dump at {}: {error}", dumped.display())),

@@ -6,13 +6,13 @@
 //! runs on.
 
 use arena::Id;
-use model::DeclarationCopy;
-use model::DefId;
-use model::machine::Machine;
-use model::mir::Body;
-use model::mir::Instruction;
-use model::mir::Operand;
-use model::mir::Passing;
+use ids::DeclarationCopy;
+use ids::DefId;
+use machine::Machine;
+use mir::Body;
+use mir::Instruction;
+use mir::Operand;
+use mir::Passing;
 use runtime_abi::abi::STDERR;
 use runtime_abi::abi::STDIN;
 use runtime_abi::abi::STDOUT;
@@ -66,13 +66,13 @@ pub struct Outcome {
     pub ending: Result<i32, Failure>,
 }
 
-/// Runs the program that starts at `main`, whose MIR is `body`, of its
-/// module's type table, for `target`. A function it calls has the MIR
+/// Runs the program that starts at `main`, whose MIR is `body`, for
+/// `target`. A function it calls has the MIR
 /// `mir_of` gives (`MirOf`), or is a C function outside the program, named
 /// by its call's C signature.
 pub fn run<'b>(main: DefId, body: &'b Body, target: &Machine, mir_of: MirOf<'_, 'b>) -> Outcome {
     let mut run = Interpreter::new(target, mir_of, Memory::for_program());
-    let ending = match run.run_from(main, body, main.module) {
+    let ending = match run.run_from(main, body) {
         Ok((Some(code), _)) => Ok(code as u32 as i32),
         Ok(_) => Ok(0),
         Err(Halt::Exited(code)) => Ok(code),

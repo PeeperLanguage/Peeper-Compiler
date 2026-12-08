@@ -1,0 +1,14 @@
+// A name after `where` is a local of its own function, though another
+// function's body asks for its signature first.
+fn Positive(const N: i32) -> bool { return N > 0; }
+fn main() {
+    const Ratio = 1.5;
+    let total = Pick(3, 4);
+}
+fn Pick(const N: i32, value: i32) -> i32
+where
+    N: Positive
+//  ^ hover
+{
+    return N + value;
+}

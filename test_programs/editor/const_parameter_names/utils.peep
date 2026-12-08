@@ -1,0 +1,42 @@
+fn Small() -> i32 { return 1; }
+fn Large() -> i32 { return 2; }
+const Limit: i32 = 3;
+fn Pick(const N: usize, value: i32) -> i32 {
+    let kept = value;
+    if N == 0 { return Small() + kept; } else { return Large() + Limit; }
+    //                 ^ hover
+    //                                                 ^ hover
+    //                                                           ^ hover
+    //                           ^ hover
+}
+fn Unused(const T: type, given: T) -> T {
+    let mut held = given;
+    //             ^ hover
+    //      ^ hover
+    return Pick(0, Small()) as T;
+    //             ^ hover
+    //     ^ hover
+}
+fn Keep<T>(kept: &T, rest: ...i32) -> &T in kept { return kept; }
+// ^ hover
+fn Caller() -> i32 { let one = Pick(0, 1); return Keep(&one, 2).*; }
+//                             ^ hover
+//                                                ^ hover
+fn Positive(const N: usize) -> bool { return N > 0; }
+fn Sized(const T: type, const N: usize) -> bool { return true; }
+fn Fits<Item>(value: Item, const COUNT: usize) -> Item
+where
+    Item: Sized(8),
+//  ^ hover
+    //    ^ hover
+    COUNT: Positive
+    //     ^ hover
+//  ^ hover
+{
+    let copied: Item = value;
+    //          ^ hover
+    return copied;
+}
+fn Above<T>(const n: T) -> bool { return n > 0; }
+fn Calls() -> bool { return Above(5); }
+//                          ^ hover

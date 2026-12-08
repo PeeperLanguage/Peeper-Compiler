@@ -6,14 +6,16 @@ use std::num::NonZeroU32;
 use arena::Id;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
-use model::constant::Value;
+use mir::constant;
+use model::editor_facts::FactKind;
 use model::semantic_types::CheckedConstant;
 use model::semantic_types::Conversion;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Expr;
 use model::thir::ExprKind;
-use model::thir::FactKind;
+use source::Origin;
+use source::Owner;
 use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
@@ -63,7 +65,7 @@ impl EntryCount {
     }
 }
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// The string literal at `span`, a `&str` or with its `c` a `&cstr` (`ty`):
     /// its bytes.
     pub(crate) fn string_literal(&mut self, span: Span, ty: TypeId) -> Expr {
@@ -71,17 +73,17 @@ impl builder::ThirBuilder<'_, '_> {
         let bytes = literal::value(self.checker.module().ast.file.slice(span));
         Expr {
             ty,
-            kind: ExprKind::Constant(Value::Bytes(bytes.into())),
+            kind: ExprKind::Constant(constant::Value::Bytes(bytes.into())),
         }
     }
 
     /// `none`, written at `span`: the null raw pointer of the type
     /// `expected`, which must be a raw pointer type.
     pub(super) fn check_none(&mut self, span: Span, expected: Option<TypeId>) -> Expr {
-        match expected.map(|ty| (ty, &self.checker.types[ty])) {
+        match expected.map(|ty| (ty, &self.checker.tables.types[ty])) {
             Some((ty, Type::RawPointer { .. })) => Expr {
                 ty,
-                kind: ExprKind::Constant(Value::Null),
+                kind: ExprKind::Constant(constant::Value::Null),
             },
             Some((_, Type::Invalid)) => Expr::INVALID,
             Some((ty, _)) => {
@@ -138,7 +140,7 @@ impl builder::ThirBuilder<'_, '_> {
                     let coerced = self
                         .coerce(checked, entry, element)
                         .unwrap_or_else(|mismatch| {
-                            let types = &self.checker.types;
+                            let types = &self.checker.tables.types;
                             let viewed = match types[found] {
                                 Type::Reference { target, .. } => target,
                                 _ => found,
@@ -185,7 +187,7 @@ impl builder::ThirBuilder<'_, '_> {
         value: Id<Expr>,
         alone_in: Option<TypeId>,
     ) -> Diagnostic {
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         let spread = "add `...` to spread its values";
         // `...` takes the whole expression before it, so nothing is wrapped.
         let fixes = self.append_fixes(written, "...", Precedence::Lowest);
@@ -222,8 +224,10 @@ impl builder::ThirBuilder<'_, '_> {
                 let tree = &self.checker.module().ast;
                 let span = tree.exprs.span(written);
                 let lend = Fix {
-                    file: tree.file.clone(),
-                    span,
+                    at: Origin {
+                        owner: Owner::Declaration(self.checker.current_declaration()),
+                        span,
+                    },
                     new_text: format!("&mut {}...", tree.file.slice(span)),
                 };
                 mismatch.help("add `&mut` and `...` to write to it", vec![lend])
@@ -243,7 +247,7 @@ impl builder::ThirBuilder<'_, '_> {
         span: Span,
     ) -> Id<Expr> {
         let tree = &self.checker.module().ast;
-        let element = self.checker.types[parameter]
+        let element = self.checker.tables.types[parameter]
             .elements()
             .map_or(TypeId::INVALID, |(element, _)| element);
         let (parts, count) = if let [only] = *values
@@ -252,7 +256,7 @@ impl builder::ThirBuilder<'_, '_> {
             let written = tree.unparenthesized(spread);
             let spread = self.add_spread(written, element);
             if matches!(
-                self.checker.types[self.body.exprs[spread].ty],
+                self.checker.tables.types[self.body.exprs[spread].ty],
                 Type::Slice { .. } | Type::Reference { .. }
             ) {
                 let slice = self.body.exprs[spread].clone();
@@ -326,7 +330,7 @@ impl builder::ThirBuilder<'_, '_> {
                 None
             }
             (None, None) if per_copy => {
-                let length = CheckedConstant::PerCopy(self.checker.types.usize);
+                let length = CheckedConstant::PerCopy(self.checker.tables.types.usize);
                 Some(self.checker.array_type(element, length, written))
             }
             (None, None) => {
@@ -336,7 +340,7 @@ impl builder::ThirBuilder<'_, '_> {
                 {
                     return None;
                 }
-                let length = self.checker.types.array_length(known as u64);
+                let length = self.checker.tables.types.array_length(known as u64);
                 Some(self.checker.array_type(element, length, written))
             }
             (Some((ty, length)), later) => {
@@ -361,7 +365,7 @@ impl builder::ThirBuilder<'_, '_> {
     /// The written `values` of a spread into `element`s, checked.
     fn add_spread(&mut self, values: Id<ast::Expr>, element: TypeId) -> Id<Expr> {
         // Only an integer element has ranges, whose ends then take its type.
-        let hint = self.checker.types.range(element);
+        let hint = self.checker.tables.types.range(element);
         self.add_expr(values, hint)
     }
 
@@ -381,7 +385,7 @@ impl builder::ThirBuilder<'_, '_> {
     ) -> Option<(Id<Expr>, EntryCount)> {
         let span = self.body.exprs.span(spread);
         let ty = self.body.exprs[spread].ty;
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         // An element of a type each copy decides may be one in some copy.
         let gives = |from: TypeId| {
             element == TypeId::INVALID
@@ -402,7 +406,7 @@ impl builder::ThirBuilder<'_, '_> {
                 element: from,
             } if gives(from) => {
                 if !types.is_copy(from) {
-                    let file = &self.checker.module().ast.file;
+                    let owner = self.checker.current_declaration();
                     let slice_text = self.checker.type_text(ty);
                     let element_text = self.checker.type_text(from);
                     let diagnostic = Diagnostic::new(
@@ -410,7 +414,7 @@ impl builder::ThirBuilder<'_, '_> {
                         "cannot move an element out of a slice",
                     )
                     .label(
-                        file,
+                        owner,
                         span,
                         format!(
                             "`...` copies each element of this `{slice_text}`, and \
@@ -423,7 +427,7 @@ impl builder::ThirBuilder<'_, '_> {
                 // Read only, as Rust's `<[T; N]>::try_from(&*s)`, so a
                 // `&mut []` in a variable is usable after.
                 if mutable && let ExprKind::Variable(_) = self.body.exprs[spread].kind {
-                    let shared = self.checker.types.intern(Type::Slice {
+                    let shared = self.checker.tables.types.intern(Type::Slice {
                         mutable: false,
                         element: from,
                     });
@@ -451,7 +455,7 @@ impl builder::ThirBuilder<'_, '_> {
         let uncounted = "a range needs constant ends and step";
         let exprs = &self.body.exprs;
         let constant = |id: Id<Expr>| match &exprs[id].kind {
-            ExprKind::Constant(Value::Integer(limbs)) => Some(limbs),
+            ExprKind::Constant(constant::Value::Integer(limbs)) => Some(limbs),
             _ => None,
         };
         let Type::Range {
@@ -486,15 +490,22 @@ impl builder::ThirBuilder<'_, '_> {
                 };
                 self.body.exprs[spread].kind = ExprKind::Constant(value.value);
             }
-            let ExprKind::Constant(Value::Aggregate(fields)) = &self.body.exprs[spread].kind else {
+            let ExprKind::Constant(constant::Value::Aggregate(fields)) =
+                &self.body.exprs[spread].kind
+            else {
                 unreachable!("a constant range holds its walk")
             };
             use model::semantic_types::ranges::field;
-            let (Value::Integer(distance), Value::Integer(step), Value::Bool(inclusive)) = (
+            let (
+                constant::Value::Integer(distance),
+                constant::Value::Integer(step),
+                constant::Value::Bool(inclusive),
+            ) = (
                 &fields[field::LEFT],
                 &fields[field::STEP],
                 &fields[field::INCLUSIVE],
-            ) else {
+            )
+            else {
                 unreachable!("the shape of a checked range matches its walk")
             };
             integer.count_over(distance, step, *inclusive)?

@@ -1,0 +1,487 @@
+== main.peep:3:15 hover
+```peeper
+i64
+```
+
+---
+
+A signed 64-bit integer: from `-9223372036854775808` to `9223372036854775807`.
+== main.peep:3:15 definition
+nothing
+== main.peep:7:4 hover
+nothing
+== main.peep:7:16 hover
+```peeper
+type Meters = i64;
+```
+
+---
+
+*in* `hover_and_definition:main` *· line 3*
+== main.peep:7:16 definition
+src/main.peep:3:6
+== main.peep:7:6 hover
+```peeper
+let
+```
+
+---
+
+ Declares a variable.
+
+ Its type comes from its value, unless written after `:`. Without `mut` it cannot change once it is set. `let x: T;` declares it without a value: its first assignment sets it.
+
+ ```peeper
+ let count = 0;
+ let mut total: i64 = 0;
+ total = total + 1;
+ ```
+== main.peep:7:6 definition
+nothing
+== main.peep:13:17 definition
+src/main.peep:7:9
+== main.peep:13:17 hover
+```peeper
+total: Meters (aka i64)
+```
+
+---
+
+*in* `hover_and_definition:main` *· line 7*
+== main.peep:13:21 definition
+src/main.peep:7:9
+== main.peep:18:5 hover
+nothing
+== main.peep:21:13 hover
+```peeper
+type Meters = i64;
+```
+
+---
+
+*in* `hover_and_definition:main` *· line 3*
+== main.peep:25:14 hover
+```peeper
+/
+```
+
+---
+
+ Divides.
+
+ Integers round toward zero, and dividing by zero stops the program; the lowest signed value divided by `-1` wraps to itself. Floats follow IEEE 754: dividing by zero gives an infinity, or NaN for `0.0 / 0.0`.
+
+ ```peeper
+ let whole = 7 / 2;    // 3
+ let toward = -7 / 2;  // -3
+ let half = 7.0 / 2.0; // 3.5
+ ```
+== main.peep:25:13 hover
+```peeper
+a: i32
+```
+
+---
+
+*in* `hover_and_definition:main` *· line 24*
+== main.peep:28:15 hover
+```peeper
+-
+```
+
+---
+
+ Negates.
+
+ Integers wrap: the lowest signed value stays itself, and an unsigned value other than 0 wraps around. A float flips its sign, of zero and NaN too.
+
+ ```peeper
+ let n = 5;
+ let below = -n; // -5
+ ```
+== main.peep:28:19 hover
+```peeper
+/
+```
+
+---
+
+ Divides.
+
+ Integers round toward zero, and dividing by zero stops the program; the lowest signed value divided by `-1` wraps to itself. Floats follow IEEE 754: dividing by zero gives an infinity, or NaN for `0.0 / 0.0`.
+
+ ```peeper
+ let whole = 7 / 2;    // 3
+ let toward = -7 / 2;  // -3
+ let half = 7.0 / 2.0; // 3.5
+ ```
+== main.peep:28:19 definition
+nothing
+== main.peep:32:14 hover
+```peeper
+-
+```
+
+---
+
+ Subtracts.
+
+ Integers wrap to the type's width; floats round to their own precision (IEEE 754).
+
+ ```peeper
+ let difference = 5 - 8;  // -3
+ let wrapped = 0u8 - 1u8; // 255
+ ```
+== main.peep:32:16 hover
+```peeper
+-
+```
+
+---
+
+ Negates.
+
+ Integers wrap: the lowest signed value stays itself, and an unsigned value other than 0 wraps around. A float flips its sign, of zero and NaN too.
+
+ ```peeper
+ let n = 5;
+ let below = -n; // -5
+ ```
+== main.peep:37:13 hover
+```peeper
+&
+```
+
+---
+
+ Refers to a value without copying it.
+
+ `&x` borrows `x` to read it, and `&mut x` to change it, while the reference is used. `&T` and `&mut T` are the types of these references; `.*` reads or writes the value through one.
+
+ ```peeper
+ fn double(n: &mut i32) {
+     n.* = n.* * 2;
+ }
+
+ let mut n = 5;
+ double(&mut n); // n is 10
+ ```
+== main.peep:39:18 hover
+```peeper
+&
+```
+
+---
+
+ Keeps each bit set in both operands.
+
+ ```peeper
+ let both = 0b1100 & 0b1010; // 0b1000
+ ```
+== main.peep:42:13 hover
+```peeper
+@
+```
+
+---
+
+ The address of a variable's value, as a pointer.
+
+ `@x` gives a `*T` that points at `x`, which must be a place that can be written. A write through it is a write to `x`.
+
+ ```peeper
+ let mut x = 1;
+ let p = @x;
+ p.* = 7; // x is 7
+ ```
+== main.peep:44:13 hover
+```peeper
+[
+```
+
+---
+
+ Indexes an array, or writes an array type.
+
+ `a[i]` is the value at index `i`, counted from 0. An index outside the array stops the program, or is an error when it is a constant. In a type, `[N]T` is an array of `N` values of type `T`.
+
+ ```peeper
+ let squares = [3]i32{1, 4, 9};
+ let middle = squares[1]; // 4
+ ```
+== main.peep:44:14 hover
+```peeper
+number
+```
+
+---
+
+ A number literal.
+
+ Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+
+ `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
+
+ ```peeper
+ let count = 42;      // i32
+ let half = 2.5;      // f64
+ let byte = 0xFFu8;   // 255
+ let small: u8 = 200; // u8
+ let whole: f32 = 2;  // 2.0
+ let big = 1_000;     // 1000
+ ```
+== main.peep:47:19 hover
+```peeper
+[
+```
+
+---
+
+ Indexes an array, or writes an array type.
+
+ `a[i]` is the value at index `i`, counted from 0. An index outside the array stops the program, or is an error when it is a constant. In a type, `[N]T` is an array of `N` values of type `T`.
+
+ ```peeper
+ let squares = [3]i32{1, 4, 9};
+ let middle = squares[1]; // 4
+ ```
+== main.peep:47:14 hover
+```peeper
+*
+```
+
+---
+
+ Points at a value: `*T` is a pointer type, and `.*` reads through a reference or pointer.
+
+ A `*T` points at a `T`, as `@x` and C functions give. After a reference or pointer, `.*` is the value it refers to: `r.*` reads it, and `r.* = v` writes it through a `&mut` reference or a pointer.
+
+ ```peeper
+ fn set(p: *i32, value: i32) {
+     p.* = value;
+ }
+
+ let n = 5;
+ let r = &n;
+ let copy = r.*; // 5
+ ```
+== main.peep:47:13 hover
+```peeper
+.
+```
+
+---
+
+ Reaches into the value on its left.
+
+ `p.x` is the field `x` of the struct `p`, or of the struct a reference `p` refers to, and `a.len` is the length of the array `a`, a `usize`. `r.*` is the value the reference or pointer `r` refers to. Before `{`, as in `.{x = 1}`, it starts a struct literal whose type its place gives. `p.sum()` calls the function `sum` of `p`'s type, with `p` as its `self`.
+
+ ```peeper
+ let p: Point = .{x = 3, y = 4};
+ let r = &p;
+ let a = p.x;              // 3
+ let b = r.*.y;            // 4
+ let n = [2]i32{1, 2}.len; // 2
+ ```
+== main.peep:52:19 hover
+```peeper
+u8
+```
+
+---
+
+ A number literal.
+
+ Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+
+ `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
+
+ ```peeper
+ let count = 42;      // i32
+ let half = 2.5;      // f64
+ let byte = 0xFFu8;   // 255
+ let small: u8 = 200; // u8
+ let whole: f32 = 2;  // 2.0
+ let big = 1_000;     // 1000
+ ```
+== main.peep:55:21 hover
+```peeper
+f32
+```
+
+---
+
+ A number literal.
+
+ Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+
+ `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
+
+ ```peeper
+ let count = 42;      // i32
+ let half = 2.5;      // f64
+ let byte = 0xFFu8;   // 255
+ let small: u8 = 200; // u8
+ let whole: f32 = 2;  // 2.0
+ let big = 1_000;     // 1000
+ ```
+== main.peep:57:19 hover
+```peeper
+-
+```
+
+---
+
+ Negates.
+
+ Integers wrap: the lowest signed value stays itself, and an unsigned value other than 0 wraps around. A float flips its sign, of zero and NaN too.
+
+ ```peeper
+ let n = 5;
+ let below = -n; // -5
+ ```
+== main.peep:57:21 hover
+```peeper
+i8
+```
+
+---
+
+ A number literal.
+
+ Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+
+ `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
+
+ ```peeper
+ let count = 42;      // i32
+ let half = 2.5;      // f64
+ let byte = 0xFFu8;   // 255
+ let small: u8 = 200; // u8
+ let whole: f32 = 2;  // 2.0
+ let big = 1_000;     // 1000
+ ```
+== main.peep:60:14 hover
+```peeper
+&str
+```
+
+---
+
+ A string literal: text in double quotes, a `&str`.
+
+ Its bytes are kept in the program; the `&str` views them, and `.len` is how many there are. Its escapes are a c string's.
+
+ ```peeper
+ let name = "Ada";
+ println("hello", name, name.len);
+ panic "stop";
+ ```
+== main.peep:60:20 hover
+```peeper
+&cstr
+```
+
+---
+
+ A c string literal: its bytes and a zero byte after them, as a `&cstr`.
+
+ Each escape is one byte: `\n`, `\r`, `\t`, `\0`, `\\`, `\"`, or `\xHH` for the byte with the hex value `HH`.
+
+ ```peeper
+ let greeting = c"hi\n";
+ let letters = c"\x41\x42"; // AB
+ ```
+== main.peep:63:19 hover
+```peeper
+u8
+```
+
+---
+
+ A number literal.
+
+ Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+
+ `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
+
+ ```peeper
+ let count = 42;      // i32
+ let half = 2.5;      // f64
+ let byte = 0xFFu8;   // 255
+ let small: u8 = 200; // u8
+ let whole: f32 = 2;  // 2.0
+ let big = 1_000;     // 1000
+ ```
+== main.peep:65:16 hover
+```peeper
+u8
+```
+
+---
+
+ A number literal.
+
+ Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+
+ `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
+
+ ```peeper
+ let count = 42;      // i32
+ let half = 2.5;      // f64
+ let byte = 0xFFu8;   // 255
+ let small: u8 = 200; // u8
+ let whole: f32 = 2;  // 2.0
+ let big = 1_000;     // 1000
+ ```
+== main.peep:65:16 definition
+nothing
+== main.peep:65:17 hover
+nothing
+== main.peep:70:14 hover
+```peeper
+range
+```
+
+---
+
+ The integers from a start toward an end, a step apart: the type of
+ `a..b`, `a..=b` and `a..b:step`.
+
+ `range[T]` holds integers of the type `T`. It counts up or down, as its
+ ends say, includes its end when written with `..=`, and copies.
+ `for v in r` counts each of its values, and `[N]T{r...}` spreads them
+ into an array.
+
+ ```peeper
+ fn evens(n: i32) -> range[i32] {
+     return 0..n:2;
+ }
+ ```
+== main.peep:70:14 definition
+nothing
+== main.peep:74:4 hover
+```peeper
+#[extern("cap")]
+fn cap() -> u8;
+```
+
+---
+
+*in* `hover_and_definition:main` *· line 74*
+== main.peep:76:4 hover
+```peeper
+fn many(values: ...i32) -> &[]i32 in values { /* ... */ }
+```
+
+---
+
+*in* `hover_and_definition:main` *· line 76*
+== main.peep:78:12 hover
+```peeper
+values: &[]i32
+```
+
+---
+
+*in* `hover_and_definition:main` *· line 76*

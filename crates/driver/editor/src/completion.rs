@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use arena::Arena;
 use arena::Id;
-use model::DefId;
+use ids::DefId;
+use model::editor_facts;
 use model::entries;
 use model::semantic_types;
 use model::thir;
@@ -44,7 +45,11 @@ impl<'p> Found<'p> {
         let tree = &self.module().ast;
         let file = &tree.file;
         let offset = self.offset;
-        let declaration = tree.declaration(definition.index);
+        let declaration = self
+            .module()
+            .declarations
+            .entry(definition.index)
+            .declaration;
         let declared = tree.decls.span(declaration);
         let (word, before, tokens) = completion_word(file, declared, offset)?;
         let implicit = if include_arguments {
@@ -71,7 +76,7 @@ impl<'p> Found<'p> {
         } else {
             None
         };
-        let named = |(name, symbol)| (name, Some(thir::FactKind::Name(symbol)));
+        let named = |(name, symbol)| (name, Some(editor_facts::FactKind::Name(symbol)));
         let receiver = before.is_some_and(|token| token.kind == TokenKind::Dot);
         let (names, owner_type, separator) = match before.map(|token| (token.kind, token.span)) {
             Some((TokenKind::Dot, dot)) => {
@@ -81,12 +86,9 @@ impl<'p> Found<'p> {
                     .filter(|&expr| exprs.span(expr).end == dot.start);
                 let receiver = ending.min_by_key(|&expr| exprs.span(expr).start)?;
                 let ty = exprs[receiver].ty;
-                let owner = self.checker.types[ty].pointee().unwrap_or(ty);
-                (
-                    self.checker.member_names(ty, self.module),
-                    Some(owner),
-                    None,
-                )
+                let owner = self.tables.types[ty].pointee().unwrap_or(ty);
+                let module = self.module;
+                (self.checker().member_names(ty, module), Some(owner), None)
             }
             Some((TokenKind::ColonColon, colons)) => {
                 let preceding = tokens.partition_point(|token| token.span.end <= colons.start);
@@ -95,10 +97,11 @@ impl<'p> Found<'p> {
                     fact.span.end == owner_end
                         && matches!(
                             fact.kind,
-                            thir::FactKind::Name(_) | thir::FactKind::PathType(_)
+                            editor_facts::FactKind::Name(_) | editor_facts::FactKind::PathType(_)
                         )
                 })?;
-                let (names, owner) = self.checker.path_names(head, self.module);
+                let module = self.module;
+                let (names, owner) = self.checker().path_names(head, module);
                 let left = tokens.partition_point(|token| token.span.end <= head.span.start);
                 // Only the first path segment accepts owner type arguments.
                 let first = left == 0 || tokens[left - 1].kind != TokenKind::ColonColon;
@@ -110,6 +113,7 @@ impl<'p> Found<'p> {
                 (names.into_iter().map(named).collect(), owner, separator)
             }
             _ => {
+                let globals = self.checker().global_names(definition);
                 let body = &self.body;
                 let locals = (locals_at(body, word.start).into_iter().rev()).map(|local| {
                     (
@@ -117,10 +121,7 @@ impl<'p> Found<'p> {
                         thir::Symbol::Local(local),
                     )
                 });
-                let names = locals
-                    .chain(self.checker.global_names(definition))
-                    .map(named)
-                    .collect();
+                let names = locals.chain(globals).map(named).collect();
                 (names, None, None)
             }
         };
@@ -145,16 +146,16 @@ impl<'p> Found<'p> {
     fn described(
         &mut self,
         name: &'p str,
-        stands_for: Option<thir::FactKind>,
+        stands_for: Option<editor_facts::FactKind>,
         site: Option<CallSite<'p>>,
     ) -> Completion<'p> {
         let modules = self.program.modules.as_slice();
         let mut snippet = None;
         let (kind, declared) = match stands_for {
             None => (NameKind::Field, None),
-            Some(thir::FactKind::Member { owner, place }) => {
+            Some(editor_facts::FactKind::Member { owner, place }) => {
                 let tree = &modules[owner.module.index()].ast;
-                match crate::member(tree, owner, place) {
+                match crate::member(modules, owner, place) {
                     Some(Member::Field(field)) => {
                         let declared = tree.children.fields.span(field);
                         (NameKind::Field, Some(crate::one_line(&tree.file, declared)))
@@ -167,7 +168,7 @@ impl<'p> Found<'p> {
                     None => unreachable!("a member's place is among its owner's members"),
                 }
             }
-            Some(thir::FactKind::Name(symbol)) => match symbol {
+            Some(editor_facts::FactKind::Name(symbol)) => match symbol {
                 thir::Symbol::Function(function) => {
                     let takes_self = model::program::entry(modules, function)
                         .function()
@@ -178,7 +179,7 @@ impl<'p> Found<'p> {
                         NameKind::Function
                     };
                     let tree = &modules[function.module.index()].ast;
-                    let declaration = tree.declaration(function.index);
+                    let declaration = model::program::entry(modules, function).declaration;
                     snippet = self.call_snippet(name, tree, declaration, site, Some(function));
                     (
                         kind,
@@ -202,7 +203,7 @@ impl<'p> Found<'p> {
                     (NameKind::Module, Some(self.written_import(import)))
                 }
                 thir::Symbol::Local(thir::Local::Variable(variable)) => {
-                    let variable = self.body.variables[variable];
+                    let variable = &self.body.variables[variable];
                     let ty = self.known_type(variable.ty);
                     let binding = crate::binding(variable.mutable, name, ty.as_deref());
                     (NameKind::Variable, Some(binding))
@@ -254,7 +255,7 @@ impl<'p> Found<'p> {
             return None;
         }
         let [owner, callable] = match definition {
-            Some(definition) if self.program.checkable => self.checker.needs_type_arguments(
+            Some(definition) if self.program.checkable => self.checker().needs_type_arguments(
                 definition,
                 site.owner_type,
                 usize::from(site.receiver),
@@ -325,8 +326,10 @@ impl<'p> Found<'p> {
 
     /// The head of the declaration `definition` on one line (`crate::head`).
     fn declared_head(&self, definition: DefId) -> String {
-        let tree = &self.program.modules[definition.module.index()].ast;
-        let head = crate::head(tree, tree.declaration(definition.index));
+        let modules = &self.program.modules;
+        let tree = &modules[definition.module.index()].ast;
+        let declaration = model::program::entry(modules, definition).declaration;
+        let head = crate::head(tree, declaration);
         crate::one_line(&tree.file, head)
     }
 }

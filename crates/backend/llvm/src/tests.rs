@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 
-use model::machine::Machine;
-use model::mir::Class;
+use machine::Machine;
+use mir::Class;
 
 use crate::link::call_tool;
 use crate::link::run_tool;
@@ -45,12 +45,9 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
     ]);
     let program = project::load(&project, &open_files, project::Load::Fresh);
     assert!(program.checkable);
-    let files: Vec<_> = (program.modules.iter())
-        .map(|module| module.ast.file.clone())
-        .collect();
     let (modules, results) = super::write::write_modules(
         &program.root,
-        &files,
+        &program.source_map(),
         target,
         super::BuildMode::Debug,
         |queue| {
@@ -58,6 +55,7 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
                 &program,
                 target,
                 compile::Results::default(),
+                true, // a debug build
                 &mut |checked| {
                     queue.add(
                         checked.module,
@@ -79,7 +77,7 @@ fn program_ll(text: &str, target: &str) -> HashMap<String, String> {
             )
         },
     );
-    assert_eq!(results.diagnostics().count(), 0);
+    assert!(compile::reported(&program, &results).is_empty());
     modules
         .iter()
         .map(|module| {

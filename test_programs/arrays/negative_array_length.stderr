@@ -1,0 +1,40 @@
+[T0007]: an array's `len` cannot be set
+  --> src/main.peep:8:5
+  |
+7 |     let mut values = [3]i32{1, 2, 3};
+8 |     values.len = 4; //~ error[T0007]: an array's `len` cannot be set
+  |     ^^^^^^^^^^
+
+[T0007]: an array's `len` cannot be set
+  --> src/main.peep:9:24
+  |
+8 |     values.len = 4; //~ error[T0007]: an array's `len` cannot be set
+9 |     let by_reference = &mut values.len; //~ error[T0007]: an array's `len` cannot be set
+  |                        ^^^^^^^^^^^^^^^
+
+[T0007]: an array's `len` cannot be set
+   --> src/main.peep:10:5
+   |
+ 9 |     let by_reference = &mut values.len; //~ error[T0007]: an array's `len` cannot be set
+10 |     make().len = 3; //~ error[T0007]: an array's `len` cannot be set
+   |     ^^^^^^^^^^
+
+[T0010]: `[3]i32` has no field `lem`
+   --> src/main.peep:11:23
+   |
+10 |     make().len = 3; //~ error[T0007]: an array's `len` cannot be set
+11 |     let size = values.lem; //~ error[T0010]: `[3]i32` has no field `lem`
+   |                       ^^^
+   |
+   = help: did you mean `len`?
+   |
+11 |     let size = values.len; //~ error[T0010]: `[3]i32` has no field `lem`
+
+[T0004]: `i32` has no fields
+   --> src/main.peep:14:24
+   |
+13 |     let number = 5;
+14 |     let count = number.len; //~ error[T0004]: `i32` has no fields
+   |                        ^^^
+
+Compilation failed with 5 error(s)

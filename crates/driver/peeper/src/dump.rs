@@ -5,8 +5,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use model::DeclarationCopy;
-use model::mir;
+use ids::DeclarationCopy;
 use model::semantic_types::Naming;
 use model::semantic_types::Types;
 use model::thir;
@@ -71,12 +70,11 @@ impl<'p> Dumps<'p> {
         };
         let copy_name = |copy| model::program::copy_name(modules, types, copy);
         let module = function.definition.module.index();
-        let file = &modules[module].ast.file;
         let texts = &mut self.texts[module];
         for (text, kind) in texts.iter_mut().zip(self.kinds) {
             let body = match kind {
-                Dump::Thir => thir.text(types, file, name),
-                Dump::Mir => mir.text(file, copy_name),
+                Dump::Thir => thir.text(types, name),
+                Dump::Mir => mir.text(copy_name),
                 Dump::Ll => continue,
             };
             text.push_str("fn ");

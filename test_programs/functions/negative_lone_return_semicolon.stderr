@@ -1,0 +1,23 @@
+[P0002]: expected `;`, found `}`
+  --> src/main.peep:4:11
+  |
+3 | fn stop() {
+4 |     return //~ error[P0002]: expected `;`, found `}`
+  |           ^
+  |
+  = fix: add missing `;`
+  |
+4 |     return; //~ error[P0002]: expected `;`, found `}`
+
+[T0002]: unknown name `answr`
+   --> src/main.peep:11:16
+   |
+10 |     let answer = 1;
+11 |     let copy = answr; //~ error[T0002]: unknown name `answr`
+   |                ^^^^^
+   |
+   = help: did you mean `answer`?
+   |
+11 |     let copy = answer; //~ error[T0002]: unknown name `answr`
+
+Compilation failed with 2 error(s)

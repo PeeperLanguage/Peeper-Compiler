@@ -1,0 +1,8 @@
+== main.peep:4:7 hover
+```peeper
+const A = geo::B;
+```
+
+---
+
+*in* `unchecked_cycle:main` *· line 4*

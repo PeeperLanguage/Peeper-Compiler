@@ -1,0 +1,36 @@
+[T0004]: `void` cannot be printed
+  --> src/main.peep:8:13
+  |
+7 | fn main() {
+8 |     println(nothing()); //~ error[T0004]: `void` cannot be printed
+  |             ^^^^^^^^^
+
+[P0007]: `none` needs its type from where it is used: write `let p: *T = none`
+  --> src/main.peep:9:13
+  |
+8 |     println(nothing()); //~ error[T0004]: `void` cannot be printed
+9 |     println(none); //~ error[P0007]: `none` needs its type from where it is used: write `let p: *T = none`
+  |             ^^^^
+
+[T0004]: `Point` cannot be printed
+   --> src/main.peep:11:13
+   |
+10 |     let point = Point::{ x = 1 };
+11 |     println(point); //~ error[T0004]: `Point` cannot be printed
+   |             ^^^^^
+
+[T0004]: `[2]i32` cannot be printed
+   --> src/main.peep:12:13
+   |
+11 |     println(point); //~ error[T0004]: `Point` cannot be printed
+12 |     println([2]i32{1, 2}); //~ error[T0004]: `[2]i32` cannot be printed
+   |             ^^^^^^^^^^^^
+
+[T0004]: `&Point` cannot be printed
+   --> src/main.peep:13:13
+   |
+12 |     println([2]i32{1, 2}); //~ error[T0004]: `[2]i32` cannot be printed
+13 |     println(&point); //~ error[T0004]: `&Point` cannot be printed
+   |             ^^^^^^
+
+Compilation failed with 5 error(s)

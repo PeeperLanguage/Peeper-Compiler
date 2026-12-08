@@ -10,7 +10,7 @@ use tree::ast;
 /// with the value as its first written argument, so a method takes it after
 /// its `self`.
 pub(crate) fn check_pipe(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<ast::Expr>,
     target: Id<ast::Expr>,
     span: Span,

@@ -1,0 +1,8 @@
+// A module named through another module's import answers with the import
+// that resolved its name.
+import "reexported_module:a";
+import "reexported_module:b";
+fn main() { let value = b::Shared::Answer; }
+//                          ^ hover
+//                          ^ definition
+//                          ^ completion

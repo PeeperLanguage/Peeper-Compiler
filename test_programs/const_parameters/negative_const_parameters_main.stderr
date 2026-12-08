@@ -1,0 +1,8 @@
+[M0006]: program entrypoint must be a local body-backed `fn main()` or `fn main() -> i32`
+  --> src/main.peep:5:4
+  |
+4 | // A program starts at one `main`, which takes no `const` parameter.
+5 | fn main(const T: type) {} //~ error[M0006]: program entrypoint must be a local body-backed `fn main()` or `fn main() -> i32`
+  |    ^^^^
+
+Compilation failed with 1 error(s)

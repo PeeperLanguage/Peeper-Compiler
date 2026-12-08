@@ -1,0 +1,29 @@
+[P0002]: expected `identifier`, found `;`
+   --> src/main.peep:16:15
+   |
+15 |     let s = "text";
+16 |     let a = p.; //~ error[P0002]: expected `identifier`, found `;`
+   |               ^ expected `identifier` here
+
+[P0002]: expected `identifier`, found `;`
+   --> src/main.peep:18:20
+   |
+17 |     //        ^ completion
+18 |     let b = Point::; //~ error[P0002]: expected `identifier`, found `;`
+   |                    ^ expected `identifier` here
+
+[P0002]: expected `identifier`, found `;`
+   --> src/main.peep:20:19
+   |
+19 |     //             ^ completion
+20 |     let c = shape.; //~ error[P0002]: expected `identifier`, found `;`
+   |                   ^ expected `identifier` here
+
+[P0002]: expected `identifier`, found `;`
+   --> src/main.peep:22:15
+   |
+21 |     //            ^ completion
+22 |     let d = s.; //~ error[P0002]: expected `identifier`, found `;`
+   |               ^ expected `identifier` here
+
+Compilation failed with 4 error(s)

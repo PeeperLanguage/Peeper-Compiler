@@ -1,0 +1,69 @@
+[T0014]: `Point` cannot be converted to `i32`
+  --> src/main.peep:6:13
+  |
+5 |     let p = Point::{ x = 1, y = 2 };
+6 |     let a = p as i32; //~ error[T0014]: `Point` cannot be converted to `i32`
+  |             ^^^^^^^^
+
+[T0014]: `&i32` cannot be converted to `&mut i32`
+  --> src/main.peep:7:13
+  |
+6 |     let a = p as i32; //~ error[T0014]: `Point` cannot be converted to `i32`
+7 |     let b = count as &mut i32; //~ error[T0014]: `&i32` cannot be converted to `&mut i32`
+  |             ^^^^^^^^^^^^^^^^^
+
+[T0014]: `i32` cannot be converted to `bool`
+  --> src/main.peep:8:13
+  |
+7 |     let b = count as &mut i32; //~ error[T0014]: `&i32` cannot be converted to `&mut i32`
+8 |     let c = big as bool; //~ error[T0014]: `i32` cannot be converted to `bool`
+  |             ^^^^^^^^^^^
+
+[T0014]: `bool` cannot be converted to `f64`
+  --> src/main.peep:9:13
+  |
+8 |     let c = big as bool; //~ error[T0014]: `i32` cannot be converted to `bool`
+9 |     let d = flag as f64; //~ error[T0014]: `bool` cannot be converted to `f64`
+  |             ^^^^^^^^^^^
+
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:10:13
+   |
+ 9 |     let d = flag as f64; //~ error[T0014]: `bool` cannot be converted to `f64`
+10 |     let e = 300 as u8; //~ error[L0003]: literal `300` does not fit `u8`
+   |             ^^^
+
+[T0014]: `&i32` cannot be converted to `i64`
+   --> src/main.peep:11:13
+   |
+10 |     let e = 300 as u8; //~ error[L0003]: literal `300` does not fit `u8`
+11 |     let f = count as i64; //~ error[T0014]: `&i32` cannot be converted to `i64`
+   |             ^^^^^^^^^^^^
+   |
+   = fix: add `.*` to use the value it points to
+   |
+11 |     let f = count.* as i64; //~ error[T0014]: `&i32` cannot be converted to `i64`
+
+[T0001]: mismatched types: expected `u8`, found `i32`
+   --> src/main.peep:13:21
+   |
+12 |     //~ fixed: let f = count.* as i64;
+13 |     let small: u8 = big; //~ error[T0001]: mismatched types: expected `u8`, found `i32`
+   |                     ^^^
+   |
+   = help: add `as u8` to convert, which can change the value
+   |
+13 |     let small: u8 = big as u8; //~ error[T0001]: mismatched types: expected `u8`, found `i32`
+
+[T0001]: mismatched types: expected `f32`, found `f64`
+   --> src/main.peep:16:23
+   |
+15 |     //~ fixed: let small: u8 = big as u8;
+16 |     let single: f32 = wide + 1.0; //~ error[T0001]: mismatched types: expected `f32`, found `f64`
+   |                       ^^^^^^^^^^
+   |
+   = help: add `as f32` to convert, which can change the value
+   |
+16 |     let single: f32 = (wide + 1.0) as f32; //~ error[T0001]: mismatched types: expected `f32`, found `f64`
+
+Compilation failed with 8 error(s)

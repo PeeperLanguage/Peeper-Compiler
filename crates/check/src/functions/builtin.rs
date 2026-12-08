@@ -1,10 +1,11 @@
 //! The `#[builtin]` functions the checker works out itself.
 
 use bigint::Limbs;
-use model::DeclarationCopy;
-use model::constant;
+use ids::DeclarationCopy;
+use mir::constant;
 use model::layout;
 use model::semantic_types;
+use model::thir;
 use source::Span;
 
 use crate::Checker;
@@ -50,27 +51,29 @@ pub(crate) fn type_fact(name: &str) -> Option<TypeFact> {
     }
 }
 
-impl Checker<'_> {
-    /// What the `#[builtin]` function `function`, a copy for the type it
-    /// is given, answers at `span`: the
-    /// fact of that type its name asks for. `None` for a type the fact is
-    /// not of, reported.
-    pub(crate) fn builtin_value(
+impl Checker<'_, '_> {
+    /// What a call at `span` of the `#[builtin]` function `function`, a
+    /// copy for the type it is given, answers: the fact of that type its
+    /// name asks for, a constant `bool` or `usize`. `None` for a type the
+    /// fact is not of, reported.
+    pub(crate) fn builtin_answer(
         &mut self,
         function: DeclarationCopy,
         span: Span,
-    ) -> Option<constant::Value> {
-        let &[semantic_types::ConstArgument::Type(ty)] = self.types.arguments(function.arguments)
+    ) -> Option<thir::Expr> {
+        let &[semantic_types::ConstArgument::Type(ty)] =
+            self.tables.types.arguments(function.arguments)
         else {
             unreachable!("a `#[builtin]` function takes one type")
         };
         let (name, file) = model::program::declared_name(self.modules, function.definition);
         let name = name.text(file);
         let fact = type_fact(name).expect("a `#[builtin]` function is one the compiler has");
-        let (size, align) = layout::layout(&self.types, ty, self.target);
-        let number =
-            |value: u64| constant::Value::Integer(Limbs::new(self.target.pointer_bits, &[value]));
-        Some(match (fact, &self.types[ty]) {
+        let (size, align) = layout::layout(&self.tables.types, ty);
+        let number = |value: u64| {
+            constant::Value::Integer(Limbs::new(self.tables.types.target.pointer_bits, &[value]))
+        };
+        let value = match (fact, &self.tables.types[ty]) {
             (TypeFact::Size, _) => number(size),
             (TypeFact::Align, _) => number(align),
             (TypeFact::Bits, semantic_types::Type::Integer(integer)) => {
@@ -106,6 +109,12 @@ impl Checker<'_> {
                 self.error(diagnostics::INVALID_OPERATION, message, span);
                 return None;
             }
-        })
+        };
+        let ty = match value {
+            constant::Value::Bool(_) => semantic_types::TypeId::BOOL,
+            _ => self.tables.types.usize,
+        };
+        let kind = thir::ExprKind::Constant(value);
+        Some(thir::Expr { ty, kind })
     }
 }

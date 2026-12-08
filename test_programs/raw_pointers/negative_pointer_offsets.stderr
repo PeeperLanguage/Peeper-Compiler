@@ -1,0 +1,58 @@
+[T0044]: this expression cannot be evaluated at compile time
+  --> src/main.peep:3:23
+  |
+2 | // compiling.
+3 | const Moved: rawptr = none + 8; //~ error[T0044]: this expression cannot be evaluated at compile time
+  |                       ^^^^^^^^ a pointer offset cannot run at compile time, as it could read an address
+
+[T0044]: this call cannot be evaluated at compile time
+  --> src/main.peep:5:13
+  |
+4 | //~ label: a pointer offset cannot run at compile time, as it could read an address
+5 | const Ran = Offset(); //~ error[T0044]: this call cannot be evaluated at compile time
+  |             ^^^^^^^^
+...
+8 |     let at: rawptr = none;
+9 |     let moved = at + 8; //~ label: a pointer offset cannot run at compile time, as it could read an address
+  |                 ------ a pointer offset cannot run at compile time, as it could read an address
+
+[T0004]: operator `+` cannot be applied to `*i32`
+   --> src/main.peep:18:13
+   |
+17 |     let small: i32 = 1;
+18 |     let a = typed + count; //~ error[T0004]: operator `+` cannot be applied to `*i32`
+   |             ^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `u64`, found `rawptr`
+   --> src/main.peep:19:21
+   |
+18 |     let a = typed + count; //~ error[T0004]: operator `+` cannot be applied to `*i32`
+19 |     let b = count + raw; //~ error[T0001]: mismatched types: expected `u64`, found `rawptr`
+   |                     ^^^
+
+[T0004]: operator `-` cannot be applied to `rawptr`
+   --> src/main.peep:20:13
+   |
+19 |     let b = count + raw; //~ error[T0001]: mismatched types: expected `u64`, found `rawptr`
+20 |     let c = raw - count; //~ error[T0004]: operator `-` cannot be applied to `rawptr`
+   |             ^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `u64`, found `rawptr`
+   --> src/main.peep:21:19
+   |
+20 |     let c = raw - count; //~ error[T0004]: operator `-` cannot be applied to `rawptr`
+21 |     let d = raw + raw; //~ error[T0001]: mismatched types: expected `u64`, found `rawptr`
+   |                   ^^^
+
+[T0001]: mismatched types: expected `u64`, found `i32`
+   --> src/main.peep:22:19
+   |
+21 |     let d = raw + raw; //~ error[T0001]: mismatched types: expected `u64`, found `rawptr`
+22 |     let e = raw + small; //~ error[T0001]: mismatched types: expected `u64`, found `i32`
+   |                   ^^^^^
+   |
+   = help: add `as u64` to convert, which can change the value
+   |
+22 |     let e = raw + small as u64; //~ error[T0001]: mismatched types: expected `u64`, found `i32`
+
+Compilation failed with 7 error(s)

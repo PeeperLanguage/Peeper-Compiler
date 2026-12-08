@@ -176,9 +176,9 @@ this rule (#165 came from breaking it).
 | `literal` | rules of literal text shared by the phases: values of string, character and byte literals, and number literals (base, digits, suffix) in `literal::numeric` | string rules split out of the lexer; number rules rewritten, old ones were regex based |
 | `parser` (tree in `tree::ast`) | syntax tree, parsing | old frontend, reviewed (parser only parses) |
 | `diagnostics` | one diagnostic value and how it is printed | rewritten small; the old Go emitter and `suggest.go` reviewed |
-| `project` | import resolution from a package map, workers, graph, cycles; `project::manifest` reads `peeper.toml` in one folder (the project name), and `project_in` makes the project from it for the command line and the browser alike | new; ideas from old loader/resolver |
+| `project` | import resolution from a package map, workers, graph, cycles; `project::manifest` reads `peeper.toml` in one folder (the project name), and `project_in` makes the project from it, or the M0007 diagnostic of a project file that gives none, for the command line and the language server alike | new; ideas from old loader/resolver |
 | `peeper` | the command line: `check`, `fix`, `build`, `run`, `init`, `lsp` | new |
-| `browser` | what a web page runs, built for `wasm32-wasip1`: a project's files in as JSON (its `peeper.toml` and `src`), diagnostics out, for a run what the program printed and its exit code, with no backend, and for a place in a file hover and definition or completion | new |
+| `browser` | what a web page runs, built for `wasm32-wasip1`: the language server (`lsp::server::Server`) behind one export, `receive`, which takes an LSP message and gives the messages to send and how long to wait before checking a change; it checks and runs for `x86_64-linux`, with the bundled libraries inside the wasm file. A run is the request `peeper/run`, on an instance of its own | new |
 | `editor` | hover, definition and completion for the language server and web page, using the checker's knowledge at the cursor. Completion provides names, their replacement span and shared call snippets. Each driver turns the answer into its own protocol format. | split out of `lsp` |
 
 Every item brought back from the old code passes three questions first: is it

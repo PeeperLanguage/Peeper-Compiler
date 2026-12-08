@@ -1,0 +1,18 @@
+fn Twice(n: i32) -> i32 {
+    return n * 2;
+}
+
+struct Spot { x: i32 }
+//            ^ rename y
+//            ^ rename Get
+
+fn Spot::Get(&self) -> i32 {
+//       ^ rename Value
+//       ^ rename x
+//       ^ rename Raw
+    return self.x;
+}
+
+fn Spot::Raw(&self) -> i32 {
+    return self.Get();
+}

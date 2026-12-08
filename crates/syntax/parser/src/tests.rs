@@ -11,7 +11,7 @@ pub(crate) fn dump_of(text: &str) -> String {
 pub(crate) fn fixed(text: &str, d: &Diagnostic) -> String {
     let mut text = text.to_string();
     for fix in d.notes[0].fixes().iter().rev() {
-        text.replace_range(fix.span.range(), &fix.new_text);
+        text.replace_range(fix.at.span.range(), &fix.new_text);
     }
     text
 }
@@ -334,7 +334,7 @@ fn missing_commas_are_repaired() {
     assert_eq!(errors.len(), 2);
     assert_eq!(errors[0].notes[0].fixes().len(), 1);
     assert_eq!(errors[1].notes[0].fixes().len(), 2);
-    let second = errors[1].notes[0].fixes()[1].span.start as usize;
+    let second = errors[1].notes[0].fixes()[1].at.span.start as usize;
     assert_eq!(&text[..second], "fn f(a: i32 b: i32) { g(a b");
 }
 
@@ -371,13 +371,13 @@ fn missing_token_place() {
         errors.len() == 1 && errors[0].notes.is_empty(),
         "{errors:?}"
     );
-    assert_eq!(&text[errors[0].labels[0].span.range()], "let");
+    assert_eq!(&text[errors[0].labels[0].at.span.range()], "let");
     // A missing closer always belongs where the read text ends.
     let text = "fn f() { g(1 + 2; }";
     let (_, errors) = testing::parse_text(text);
     assert_eq!(errors.len(), 1);
     assert_eq!(
-        errors[0].notes[0].fixes()[0].span.start as usize,
+        errors[0].notes[0].fixes()[0].at.span.start as usize,
         text.find(';').unwrap()
     );
 }

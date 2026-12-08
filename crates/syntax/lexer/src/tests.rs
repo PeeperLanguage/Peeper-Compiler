@@ -150,7 +150,7 @@ fn escape_errors_point_at_the_escape() {
     let (tokens, errors) = scan(&file);
     let got: Vec<String> = errors
         .iter()
-        .map(|e| format!("{}: {}", file.slice(e.labels[0].span), e.message))
+        .map(|e| format!("{}: {}", file.slice(e.labels[0].at.span), e.message))
         .collect();
     assert_eq!(
         got,
@@ -172,7 +172,7 @@ fn a_c_literal_holds_no_zero_byte() {
     let (tokens, errors) = scan(&file);
     let got: Vec<String> = errors
         .iter()
-        .map(|e| format!("{}: {}", file.slice(e.labels[0].span), e.message))
+        .map(|e| format!("{}: {}", file.slice(e.labels[0].at.span), e.message))
         .collect();
     let zero = "C text cannot hold a zero byte";
     assert_eq!(
@@ -214,7 +214,7 @@ fn number_digits() {
             "{text}"
         );
         assert!(
-            errors.len() <= 1 && errors.iter().all(|e| e.labels[0].span == tokens[0].span),
+            errors.len() <= 1 && errors.iter().all(|e| e.labels[0].at.span == tokens[0].span),
             "{text}"
         );
     }

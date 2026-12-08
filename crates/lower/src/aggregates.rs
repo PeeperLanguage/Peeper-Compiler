@@ -5,7 +5,6 @@ use arena::Id;
 use arena::List;
 use bigint::Limbs;
 use model::layout;
-use model::mir;
 use model::semantic_types;
 use model::thir;
 use runtime_abi::messages;
@@ -85,7 +84,7 @@ impl Lowering<'_> {
             unreachable!("an array literal makes an array")
         };
         let (element, length) = (self.types.real(*element), length.laid_out_length());
-        let (size, _) = layout::layout(self.types, element, self.target);
+        let (size, _) = layout::layout(self.types, element);
         let parts: Vec<Id<thir::Expr>> = self.thir.children.lists.items(parts).collect();
         // Each part's value, and how many elements it gives: a number when
         // known now, else a register counted when the program runs.
@@ -95,7 +94,7 @@ impl Lowering<'_> {
         // as wide as a pointer, so a count never overflows.
         let wide = match self.types[element] {
             semantic_types::Type::Integer(integer) => {
-                mir::Class::integer((integer.bits + 1).max(self.target.pointer_bits))
+                mir::Class::integer((integer.bits + 1).max(self.types.target.pointer_bits))
             }
             _ => self.usize,
         };
@@ -339,7 +338,7 @@ impl Lowering<'_> {
             unreachable!("a range is of integers")
         };
         let class = mir::Class::integer(integer.bits);
-        let (size, _) = layout::layout(self.types, element, self.target);
+        let (size, _) = layout::layout(self.types, element);
         let RangeWalk { start, delta, .. } = walk;
         let value = self.register_slot(class, span);
         self.store(class, mir::Place::whole(value), start, span);
@@ -790,7 +789,7 @@ impl Lowering<'_> {
             }
             _ => unreachable!("the checker slices only an array or a slice"),
         };
-        let (size, _) = layout::layout(self.types, self.types.real(element), self.target);
+        let (size, _) = layout::layout(self.types, self.types.real(element));
         let known_length = match length {
             expression::Length::Known(length) => Some(length),
             expression::Length::Read(_) => None,

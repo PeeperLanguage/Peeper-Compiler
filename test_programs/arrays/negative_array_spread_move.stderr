@@ -1,0 +1,20 @@
+[T0034]: `points` is used after it was moved
+  --> src/main.peep:7:37
+  |
+6 |     let points = [_]Point{Point::{ x = 1 }};
+7 |     let twice = [_]Point{points..., points...}; //~ error[T0034]: `points` is used after it was moved
+  |                          ------     ^^^^^^ `points` is used here
+  |                          |
+  |                          ------ `points` is moved here
+  |
+  = note: a value moves when used by value, unless its type copies
+  = help: set `points` again before this use, or stop moving it
+
+[T0035]: cannot move an element out of a slice
+   --> src/main.peep:11:27
+   |
+10 | fn viewed(view: &[]Point) {
+11 |     let copied = [1]Point{view...}; //~ error[T0035]: cannot move an element out of a slice
+   |                           ^^^^ `...` copies each element of this `&[]Point`, and `Point` moves
+
+Compilation failed with 2 error(s)

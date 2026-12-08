@@ -1,0 +1,79 @@
+[T0018]: cannot assign to constant `Fixed`
+  --> src/main.peep:6:5
+  |
+3 | const Fixed = 1;
+  |       ----- declared as a constant here
+...
+5 | fn Constant() {
+6 |     Fixed += 1; //~ error[T0018]: cannot assign to constant `Fixed`
+  |     ^^^^^
+
+[T0007]: cannot assign to immutable `x`
+   --> src/main.peep:11:5
+   |
+ 9 | fn Immutable() {
+10 |     let x = 1;
+   |         - declared without `mut` here
+11 |     x *= 2; //~ error[T0007]: cannot assign to immutable `x`
+   |     ^
+   |
+   = help: write `let mut x`
+
+[T0007]: cannot assign to `x.*` through shared reference `x`
+   --> src/main.peep:15:5
+   |
+14 | fn Shared(x: &i32) {
+   |           - declared as a shared reference here
+15 |     x.* -= 1; //~ error[T0007]: cannot assign to `x.*` through shared reference `x`
+   |     ^^^
+   |
+   = help: make `x` a `&mut` reference
+
+[T0039]: `x` is used before it is set
+   --> src/main.peep:20:5
+   |
+18 | fn Unset() {
+19 |     let mut x: i32;
+   |             - declared here without a value
+20 |     x += 1; //~ error[T0039]: `x` is used before it is set
+   |     ^ `x` is not set yet here
+   |
+   = help: set `x` on every path before this use, or give it a value where it is declared
+
+[T0037]: `x` is changed while a reference to it is still in use
+   --> src/main.peep:26:5
+   |
+24 |     let mut x = 1;
+25 |     let p = &x;
+   |             -- reference made here
+26 |     x += 1; //~ error[T0037]: `x` is changed while a reference to it is still in use
+   |     ^^^^^^^ changed here
+27 |     println(p.*);
+   |             --- reference used later here
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:32:10
+   |
+31 |     let mut x = 1;
+32 |     x += true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |          ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+32 |     x += true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0004]: operator `+` cannot be applied to `bool`
+   --> src/main.peep:37:5
+   |
+36 |     let mut x = true;
+37 |     x += true; //~ error[T0004]: operator `+` cannot be applied to `bool`
+   |     ^^^^^^^^^^
+
+[T0004]: division by zero
+   --> src/main.peep:42:10
+   |
+41 |     let mut x = 1;
+42 |     x /= 0; //~ error[T0004]: division by zero
+   |          ^
+
+Compilation failed with 8 error(s)

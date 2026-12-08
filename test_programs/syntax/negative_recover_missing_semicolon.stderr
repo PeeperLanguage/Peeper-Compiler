@@ -1,0 +1,34 @@
+[P0002]: expected `;`, found `let`
+  --> src/main.peep:4:19
+  |
+3 | fn main() {
+4 |     let answer = 1 //~ error[P0002]: expected `;`, found `let`
+  |                   ^
+  |
+  = fix: add missing `;`
+  |
+4 |     let answer = 1; //~ error[P0002]: expected `;`, found `let`
+
+[T0002]: unknown name `answr`
+  --> src/main.peep:6:16
+  |
+5 |     //~ fix: add missing `;`
+6 |     let copy = answr; //~ error[T0002]: unknown name `answr`
+  |                ^^^^^
+  |
+  = help: did you mean `answer`?
+  |
+6 |     let copy = answer; //~ error[T0002]: unknown name `answr`
+
+[P0002]: expected `;`, found `}`
+  --> src/main.peep:8:21
+  |
+7 |     //~ help: did you mean `answer`?
+8 |     let other = copy //~ error[P0002]: expected `;`, found `}`
+  |                     ^
+  |
+  = fix: add missing `;`
+  |
+8 |     let other = copy; //~ error[P0002]: expected `;`, found `}`
+
+Compilation failed with 3 error(s)

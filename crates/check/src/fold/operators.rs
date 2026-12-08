@@ -15,9 +15,10 @@
 use std::borrow::Cow;
 
 use bigint::Limbs;
-use model::constant::Value;
-use model::mir::Class;
-use model::mir::IntegerOp;
+use mir::Class;
+use mir::IntegerOp;
+use mir::constant;
+use model::arithmetic;
 use model::semantic_types::Integer;
 use model::semantic_types::Type;
 use tree::operators::BinaryOp;
@@ -25,8 +26,6 @@ use tree::operators::UnaryOp;
 
 use eval::operations;
 use eval::operations::RegisterValue;
-use lower::arithmetic::BinaryOperation;
-use lower::arithmetic::binary_operation;
 
 /// `left op right`. Both operands have one type, except that a shift count
 /// has its own integer type (`value << count`). Check only gives an operator
@@ -34,10 +33,10 @@ use lower::arithmetic::binary_operation;
 pub fn binary(
     op: BinaryOp,
     left_type: &Type,
-    left: &Value,
+    left: &constant::Value,
     right_type: &Type,
-    right: &Value,
-) -> Result<Value, String> {
+    right: &constant::Value,
+) -> Result<constant::Value, String> {
     debug_assert!(
         matches!(op, BinaryOp::ShiftLeft | BinaryOp::ShiftRight) || left_type == right_type,
         "check gives `{op:?}` operands of one type"
@@ -46,9 +45,9 @@ pub fn binary(
     let (class, bits, left, right) = match (left_type, left, right_type, right) {
         (
             &Type::Integer(integer),
-            Value::Integer(left),
+            constant::Value::Integer(left),
             &Type::Integer(right_type),
-            Value::Integer(right),
+            constant::Value::Integer(right),
         ) => {
             let right = if matches!(op, BinaryOp::ShiftLeft | BinaryOp::ShiftRight) {
                 count = shift_count(integer, right_type, right);
@@ -60,14 +59,14 @@ pub fn binary(
             let class = Class::integer(integer.bits);
             (class, integer.bits, register(left), register(right))
         }
-        (&Type::Float(float), &Value::Float(left), _, &Value::Float(right)) => {
+        (&Type::Float(float), &constant::Value::Float(left), _, &constant::Value::Float(right)) => {
             let class = float.class();
             let register =
                 |bits| RegisterValue::Narrow(operations::float_bits(class, f64::from_bits(bits)));
             (class, class.bits(), register(left), register(right))
         }
-        (Type::Bool, Value::Bool(left), Type::Bool, Value::Bool(right)) => {
-            return Ok(Value::Bool(match op {
+        (Type::Bool, constant::Value::Bool(left), Type::Bool, constant::Value::Bool(right)) => {
+            return Ok(constant::Value::Bool(match op {
                 BinaryOp::LogicalAnd => *left && *right,
                 BinaryOp::LogicalOr => *left || *right,
                 BinaryOp::EqualTo => left == right,
@@ -76,22 +75,22 @@ pub fn binary(
             }));
         }
         // The only constant pointer is `none`.
-        (Type::RawPointer { .. }, Value::Null, _, Value::Null) => {
-            return Ok(Value::Bool(op == BinaryOp::EqualTo));
+        (Type::RawPointer { .. }, constant::Value::Null, _, constant::Value::Null) => {
+            return Ok(constant::Value::Bool(op == BinaryOp::EqualTo));
         }
         _ => {
             unreachable!("check gives `{op:?}` operands of types {left_type:?} and {right_type:?}")
         }
     };
-    Ok(match binary_operation(op, left_type) {
-        BinaryOperation::Integer(operation) => {
+    Ok(match arithmetic::binary_operation(op, left_type) {
+        arithmetic::BinaryOperation::Integer(operation) => {
             integer_value(bits, &operations::integer(operation, bits, &left, &right)?)
         }
-        BinaryOperation::Float(operation) => {
+        arithmetic::BinaryOperation::Float(operation) => {
             let value = operations::float(operation, class, left.narrow(), right.narrow());
-            Value::Float(operations::float_value(class, value).to_bits())
+            constant::Value::Float(operations::float_value(class, value).to_bits())
         }
-        BinaryOperation::Compare {
+        arithmetic::BinaryOperation::Compare {
             comparison,
             swapped,
         } => {
@@ -100,7 +99,7 @@ pub fn binary(
             } else {
                 (left, right)
             };
-            Value::Bool(operations::compare(comparison, class, bits, &left, &right))
+            constant::Value::Bool(operations::compare(comparison, class, bits, &left, &right))
         }
     })
 }
@@ -108,10 +107,12 @@ pub fn binary(
 /// `op value`, where the operand has the type `operand_type`; what
 /// lowering's instructions for it compute, except that a NaN's sign is
 /// flipped too (a float's `Negate`).
-pub fn unary(op: UnaryOp, operand_type: &Type, value: &Value) -> Value {
+pub fn unary(op: UnaryOp, operand_type: &Type, value: &constant::Value) -> constant::Value {
     match (op, operand_type, value) {
-        (UnaryOp::LogicalNot, Type::Bool, Value::Bool(value)) => Value::Bool(!value),
-        (UnaryOp::Negate, &Type::Integer(integer), Value::Integer(value)) => {
+        (UnaryOp::LogicalNot, Type::Bool, constant::Value::Bool(value)) => {
+            constant::Value::Bool(!value)
+        }
+        (UnaryOp::Negate, &Type::Integer(integer), constant::Value::Integer(value)) => {
             let zero = Limbs::new(integer.bits, &[]);
             integer_unary(IntegerOp::Subtract, integer, &zero, value)
         }
@@ -119,8 +120,10 @@ pub fn unary(op: UnaryOp, operand_type: &Type, value: &Value) -> Value {
         // another value than `NAN`. Computing `-0.0 - x` would leave a
         // NaN's sign to the host's arithmetic. A constant `f32` is kept in
         // an `f64`, whose sign is its sign.
-        (UnaryOp::Negate, Type::Float(_), &Value::Float(bits)) => Value::Float(bits ^ (1 << 63)),
-        (UnaryOp::BitNot, &Type::Integer(integer), Value::Integer(value)) => {
+        (UnaryOp::Negate, Type::Float(_), &constant::Value::Float(bits)) => {
+            constant::Value::Float(bits ^ (1 << 63))
+        }
+        (UnaryOp::BitNot, &Type::Integer(integer), constant::Value::Integer(value)) => {
             let ones = vec![u64::MAX; integer.bits.div_ceil(64) as usize];
             integer_unary(
                 IntegerOp::Xor,
@@ -135,7 +138,12 @@ pub fn unary(op: UnaryOp, operand_type: &Type, value: &Value) -> Value {
 
 /// `left operation right` on integers of the type `integer`, which cannot
 /// trap.
-fn integer_unary(operation: IntegerOp, integer: Integer, left: &Limbs, right: &Limbs) -> Value {
+fn integer_unary(
+    operation: IntegerOp,
+    integer: Integer,
+    left: &Limbs,
+    right: &Limbs,
+) -> constant::Value {
     let register = |limbs| RegisterValue::of_limbs(integer.bits, Cow::Borrowed(limbs));
     let value = operations::integer(operation, integer.bits, &register(left), &register(right));
     integer_value(
@@ -145,8 +153,8 @@ fn integer_unary(operation: IntegerOp, integer: Integer, left: &Limbs, right: &L
 }
 
 /// The integer of `bits` bits `register` holds.
-fn integer_value(bits: u32, register: &RegisterValue) -> Value {
-    Value::Integer(register.limbs(bits).into_owned())
+fn integer_value(bits: u32, register: &RegisterValue) -> constant::Value {
+    constant::Value::Integer(register.limbs(bits).into_owned())
 }
 
 /// The count of a shift of a `shifted` value by `count`, of the type
@@ -167,7 +175,7 @@ pub(crate) fn known_trap(
     op: BinaryOp,
     left_type: &Type,
     right_type: &Type,
-    right: &Value,
+    right: &constant::Value,
 ) -> Option<String> {
     let Type::Integer(integer) = left_type else {
         return None; // float division gives an infinity or NaN
@@ -176,6 +184,6 @@ pub(crate) fn known_trap(
     if !op.can_trap() {
         return None;
     }
-    let zero = Value::Integer(Limbs::new(integer.bits, &[]));
+    let zero = constant::Value::Integer(Limbs::new(integer.bits, &[]));
     binary(op, left_type, &zero, right_type, right).err()
 }

@@ -9,13 +9,12 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::mpsc;
 
-use model::DeclarationCopy;
-use model::ModuleId;
-use model::machine::Machine;
-use model::mir;
-use model::mir::DebugTypes;
+use ids::DeclarationCopy;
+use ids::ModuleId;
+use machine::Machine;
+use mir::DebugTypes;
 use rustc_hash::FxHashMap;
-use source::SourceFile;
+use source::SourceMap;
 use source::Span;
 
 use crate::BuildMode;
@@ -36,7 +35,6 @@ struct Batch {
 /// Where a compile puts each function it checked, to be written in its
 /// module's LLVM text.
 pub struct FunctionQueue {
-    mode: BuildMode,
     /// The module whose functions are coming, `None` before the first, and
     /// those so far, with the symbols they need (`Batch`).
     module: Option<ModuleId>,
@@ -55,18 +53,18 @@ impl FunctionQueue {
     /// `module`, the module whose compile built it: its own, or one that
     /// calls a copy of another module's function. `symbol_of` names a
     /// copy for the linker; `debug_name` gives, for a debugger, the name
-    /// this one is shown by and where its name is declared; `debug_types`
-    /// are those of `module`'s type table so far. A program's functions
-    /// come module by module, so a function of another module sends the
-    /// one before to a worker.
+    /// this one is shown by and where its name is declared; `debug_types`,
+    /// in a debug build alone, are those of `module`'s type table so far. A
+    /// program's functions come module by module, so a function of another
+    /// module sends the one before to a worker.
     pub fn add(
         &mut self,
         module: ModuleId,
         copy: DeclarationCopy,
-        body: mir::Body,
+        body: Arc<mir::Body>,
         symbol_of: impl Fn(DeclarationCopy) -> String,
         debug_name: impl FnOnce() -> (String, Span),
-        debug_types: &DebugTypes,
+        debug_types: Option<&DebugTypes>,
     ) {
         if self.module != Some(module) {
             self.send();
@@ -82,12 +80,12 @@ impl FunctionQueue {
         };
         name(copy);
         body.named_functions().for_each(name);
-        let (shown_name, declared_at) = match self.mode {
-            BuildMode::Debug => {
+        let (shown_name, declared_at) = match debug_types {
+            Some(debug_types) => {
                 self.debug_types.copy_new(debug_types);
                 debug_name()
             }
-            BuildMode::Release => (String::new(), Span::default()),
+            None => (String::new(), Span::default()),
         };
         self.functions.push(Defined {
             copy,
@@ -99,8 +97,8 @@ impl FunctionQueue {
 
     /// Sends the functions kept so far, with what they name, to a worker.
     fn send(&mut self) {
-        // The next module's functions are of its own table. A release build
-        // adds none, so this is empty.
+        // A batch carries the compile's debug types so far, which its
+        // functions' ids index. A release build adds none, so this is empty.
         let debug_types = std::mem::take(&mut self.debug_types);
         let Some(module) = self.module.filter(|_| !self.functions.is_empty()) else {
             return;
@@ -117,19 +115,20 @@ impl FunctionQueue {
 }
 
 /// The LLVM text of each module of the project in `root`, whose source
-/// files are `files` in the program's order, built in `mode` for `target`,
+/// files `map` holds by module id, built in `mode` for `target`,
 /// in that order, and what `compile` gave.
 /// `compile` runs on this thread and puts each function it checks in the
 /// queue; up to one worker per core writes the modules meanwhile.
 pub fn write_modules<'p, T>(
     root: &'p Path,
-    files: &[Arc<SourceFile>],
+    map: &SourceMap,
     target: &'static Machine,
     mode: BuildMode,
     compile: impl FnOnce(&mut FunctionQueue) -> T,
 ) -> (Vec<Module<'p>>, T) {
     let (sender, receiver) = mpsc::channel::<Batch>();
     let receiver = Mutex::new(receiver);
+    let files = map.files();
     let count = files.len();
     let workers = std::thread::available_parallelism().map_or(1, NonZero::get);
     let (written, compiled) = std::thread::scope(|scope| {
@@ -146,8 +145,7 @@ pub fn write_modules<'p, T>(
                         let file = files[batch.module.index()].clone();
                         let mut module = Module::new(root, file, batch.module, target, mode);
                         for defined in &batch.functions {
-                            let file = &files[defined.copy.definition.module.index()];
-                            module.add_body(defined, file, &batch.symbols, &batch.debug_types);
+                            module.add_body(defined, map, &batch.symbols, &batch.debug_types);
                         }
                         written.push(module);
                     }
@@ -155,7 +153,6 @@ pub fn write_modules<'p, T>(
             })
             .collect(); // every worker starts before any is waited for
         let mut queue = FunctionQueue {
-            mode,
             module: None,
             functions: Vec::new(),
             symbols: FxHashMap::default(),

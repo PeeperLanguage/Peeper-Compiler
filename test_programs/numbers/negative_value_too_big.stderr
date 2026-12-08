@@ -1,0 +1,21 @@
+[P0011]: `Halves` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
+  --> src/main.peep:5:8
+  |
+4 | // count its bytes.
+5 | struct Halves { //~ error[P0011]: `Halves` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
+  |        ^^^^^^
+
+[P0011]: `Big` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
+   --> src/main.peep:11:8
+   |
+10 | // It is reported once, not again where it is held or pointed to.
+11 | struct Big { //~ error[P0011]: `Big` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
+   |        ^^^
+
+[P0011]: `[18446744073709551615]u64` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
+   --> src/main.peep:21:18
+   |
+21 | fn takes(values: [18446744073709551615]u64) {} //~ error[P0011]: `[18446744073709551615]u64` is too big for x86_64-linux, where a value takes at most 9223372036854775807 bytes
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 3 error(s)

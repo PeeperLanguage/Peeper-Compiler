@@ -6,16 +6,19 @@
 //! (`core:global`) are not copied in; a lookup that misses goes on to the
 //! prelude's exported names.
 
+mod editor;
+
 use arena::Id;
+use arena::List;
 use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
-use model::ConstArguments;
-use model::DefId;
-use model::ModuleId;
+use ids::ConstArguments;
+use ids::DefId;
+use ids::ModuleId;
+use model::editor_facts;
 use model::program::ImportId;
 use model::program::ImportKind;
 use model::semantic_types;
-use model::thir;
 use model::thir::Symbol;
 use rustc_hash::FxHashMap;
 use source::Span;
@@ -32,16 +35,26 @@ pub(crate) enum Owner {
     Type(DefId),
 }
 
-impl<'p> Checker<'p> {
+impl<'p> Checker<'_, 'p> {
     /// What `name` of `owner` stands for in `module` alone (`name_of`),
-    /// read for the table in use (`read_name`).
+    /// read for the module being checked (`read_name`).
     pub(crate) fn name_in(&mut self, module: ModuleId, owner: Owner, name: &str) -> Option<Symbol> {
-        self.read_name(module, owner, name);
-        name_of(self.modules, module, owner, name)
+        let found = name_of(self.modules, module, owner, name);
+        match found {
+            Some(
+                Symbol::Function(definition)
+                | Symbol::Type(definition)
+                | Symbol::Constant(definition),
+            ) => {
+                self.read_found(module, owner, definition);
+            }
+            _ => self.read_name(module, owner, name),
+        }
+        found
     }
 
     /// Every name of `owner` in `module` with what it stands for (`names_of`),
-    /// read for the table in use (`read_names`).
+    /// read for the module being checked (`read_names`).
     pub(crate) fn names_in(
         &mut self,
         module: ModuleId,
@@ -82,7 +95,11 @@ impl<'p> Checker<'p> {
     /// body); else what it stands for around the declaration
     /// (`resolve_around`).
     pub(crate) fn resolve_global(&mut self, name: &str) -> Option<Symbol> {
-        let frame = self.stack.last().expect("a declaration is being checked");
+        let frame = self
+            .tables
+            .stack
+            .last()
+            .expect("a declaration is being checked");
         if frame.arguments != ConstArguments::NONE {
             let file = &self.module().ast.file;
             let found = (model::program::entry(self.modules, frame.definition)
@@ -93,7 +110,7 @@ impl<'p> Checker<'p> {
             .find(|(_, parameter)| parameter.is_some_and(|written| file.slice(written) == name));
             if let Some((place, Some(declared))) = found
                 && let semantic_types::ConstArgument::Type(ty) =
-                    self.types.arguments(frame.arguments)[place]
+                    self.tables.types.arguments(frame.arguments)[place]
             {
                 return Some(Symbol::TypeArgument { ty, declared });
             }
@@ -105,7 +122,7 @@ impl<'p> Checker<'p> {
     /// built-in type, which no declaration takes the name of; else a name in
     /// the module's scope; else an exported name of the prelude.
     fn resolve_around(&mut self, name: &str) -> Option<Symbol> {
-        if let Some(builtin) = self.types.builtin(name) {
+        if let Some(builtin) = self.tables.types.builtin(name) {
             return Some(Symbol::Builtin(builtin));
         }
         if let Some(symbol) = self.name_in(self.current_module(), Owner::Module, name) {
@@ -130,11 +147,12 @@ impl<'p> Checker<'p> {
             Some(Symbol::Type(definition)) => Some(definition),
             _ => return false,
         };
-        let file = &self.module().ast.file;
-        let mut diagnostic = Diagnostic::type_name_taken(file, file.slice(span), what, span);
+        let text = self.module().ast.file.slice(span);
+        let mut diagnostic =
+            Diagnostic::type_name_taken(self.current_declaration(), text, what, span);
         if let Some(definition) = declared {
-            let (declared, declared_in) = model::program::declared_name(self.modules, definition);
-            diagnostic = diagnostic.label(declared_in, declared.span, "the type is declared here");
+            let (declared, _) = model::program::declared_name(self.modules, definition);
+            diagnostic = diagnostic.label(definition, declared.span, "the type is declared here");
         }
         self.report(diagnostic);
         true
@@ -155,16 +173,17 @@ impl<'p> Checker<'p> {
 
     /// What the path written as the type expression `path` stands for:
     /// `module::name`, `Type::name` for a function of `Type`, or
-    /// `module::Type::name`; with the type written before a type's function,
-    /// `Box::<i32>` or an alias such as `IntBox`, whose arguments give the
-    /// owner's parameters first (`copy_called`). A
-    /// path that names nothing or is not supported is reported. Another
-    /// module's name is reachable only if it starts with an upper case
-    /// letter.
+    /// `module::Type::name`; with the type before a type's function given
+    /// type arguments, `Box::<i32>::name` or `module::Box::<i32>::name`, or
+    /// an alias such as `IntBox`, whose arguments give the owner's
+    /// parameters first (`copy_called`). The type arguments written after
+    /// the last name come back with it: a type's (`resolve_type`). A path
+    /// that names nothing or is not supported is reported. Another module's
+    /// name is reachable only if it starts with an upper case letter.
     pub(crate) fn resolve_path(
         &mut self,
         path: Id<ast::Type>,
-    ) -> Option<(Symbol, Option<semantic_types::TypeId>)> {
+    ) -> Option<(Symbol, Option<semantic_types::TypeId>, List<ast::Type>)> {
         let tree = &self.module().ast;
         let span = tree.types.span(path);
         // A `Type::Generic` alone, as `Box<T>`, is one segment.
@@ -172,43 +191,49 @@ impl<'p> Checker<'p> {
             ast::Type::Path(segments) => tree.children.lists.items(segments).collect(),
             _ => vec![path],
         };
-        let (&first, rest) = segments.split_first().expect("a path has a name");
-        // `Box::<i32>::name`: only a type before its function is given
-        // arguments.
-        let given = match tree.types[first] {
-            ast::Type::Generic { name, .. } if !rest.is_empty() => Some(name),
-            _ => None,
-        };
-        let written = |&segment: &Id<ast::Type>| matches!(tree.types[segment], ast::Type::Name);
-        if !(given.is_some() || written(&first)) || !rest.iter().all(written) {
-            self.not_supported(span, "paths with type arguments");
-            return None;
+        // Each segment is a name, given type arguments or not: its name, its
+        // arguments, and where it is written.
+        let mut named = Vec::with_capacity(segments.len());
+        for segment in segments {
+            let written = tree.types.span(segment);
+            match tree.types[segment] {
+                ast::Type::Name => named.push((written, List::EMPTY, written)),
+                ast::Type::Generic { name, arguments } => {
+                    named.push((name.span, arguments, written));
+                }
+                _ => {
+                    self.not_supported(span, "paths with type arguments");
+                    return None;
+                }
+            }
         }
-        // Each name after the first is looked up in what the one before it
-        // names: a module's own names, or a type's functions, which the
-        // module that declares the type holds under the type's id.
-        let mut head_span = given.map_or(tree.types.span(first), |name| name.span);
+        let (&(mut head_span, mut arguments, mut written), rest) =
+            named.split_first().expect("a path has a name");
         let mut head = tree.file.slice(head_span);
-        let mut given_type = given.map(|_| self.resolve_value_type(first));
-        if let Some(ty) = given_type.filter(|&ty| ty != semantic_types::TypeId::INVALID) {
-            self.record(tree.types.span(first), thir::FactKind::PathType(ty));
-        }
-        let mut symbol = if given.is_some() {
-            self.resolve_global(head)? // an unknown type was reported
-        } else if let Some(symbol) = self.resolve_global(head) {
-            self.record(head_span, thir::FactKind::Name(symbol));
-            symbol
-        } else {
+        let Some(mut symbol) = self.resolve_global(head) else {
             self.report_unknown_name(head, head_span, std::iter::empty());
             return None;
         };
+        self.record(head_span, editor_facts::FactKind::Name(symbol));
+        // Each name after the first is looked up in what the one before it
+        // names: a module's own names, or a type's functions, which the
+        // module that declares the type holds under the type's id.
         let mut owner_type = None;
-        for &member in rest {
-            if given_type == Some(semantic_types::TypeId::INVALID) {
-                return None; // reported
-            }
+        for &(member_span, member_arguments, member_written) in rest {
+            // A type given arguments before its function: its copy's.
+            let given_type = if arguments.is_empty() {
+                None
+            } else {
+                let named = self.type_named_by(symbol, head_span, arguments, written);
+                let ty = self.value_type_at(named, written);
+                if ty == semantic_types::TypeId::INVALID {
+                    return None; // reported
+                }
+                self.record(written, editor_facts::FactKind::PathType(ty));
+                Some(ty)
+            };
             let Some((module, owner, head_type)) =
-                self.names_after(Some(symbol), given_type.take(), head_span)
+                self.names_after(Some(symbol), given_type, head_span)
             else {
                 let message = match symbol {
                     Symbol::Type(_) | Symbol::Builtin(_) | Symbol::TypeArgument { .. } => {
@@ -219,10 +244,25 @@ impl<'p> Checker<'p> {
                 self.error(diagnostics::INVALID_OPERATION, message, head_span);
                 return None;
             };
-            let member_span = tree.types.span(member);
-            let found = self.member(module, owner, head, member_span)?;
-            (symbol, head, head_span) = (found, tree.file.slice(member_span), member_span);
+            symbol = self.member(module, owner, head, member_span)?;
+            (head, head_span) = (tree.file.slice(member_span), member_span);
+            (arguments, written) = (member_arguments, member_written);
             owner_type = head_type;
+        }
+        Some((symbol, owner_type, arguments))
+    }
+
+    /// What the path `path`, written as a value, stands for
+    /// (`resolve_path`): a value is given no type arguments after its name.
+    pub(crate) fn resolve_value_path(
+        &mut self,
+        path: Id<ast::Type>,
+    ) -> Option<(Symbol, Option<semantic_types::TypeId>)> {
+        let (symbol, owner_type, arguments) = self.resolve_path(path)?;
+        if !arguments.is_empty() {
+            let span = self.module().ast.types.span(path);
+            self.not_supported(span, "paths with type arguments");
+            return None;
         }
         Some((symbol, owner_type))
     }
@@ -247,37 +287,15 @@ impl<'p> Checker<'p> {
             (Some(Symbol::Type(definition)), None) => self.named_type(definition, head_span),
             _ => return None,
         };
-        let owner = self.functions_of(self.types.real(ty))?;
+        let owner = self.functions_of(self.tables.types.real(ty))?;
         Some((owner.module, Owner::Type(owner), Some(ty)))
-    }
-
-    /// The names that may follow a path head, and its resolved owner type,
-    /// as `resolve_path` finds them. Only exported names cross modules.
-    pub fn path_names(
-        &mut self,
-        head: thir::Fact,
-        module: ModuleId,
-    ) -> (Vec<(&'p str, Symbol)>, Option<semantic_types::TypeId>) {
-        let (symbol, given) = match head.kind {
-            thir::FactKind::Name(symbol) => (Some(symbol), None),
-            thir::FactKind::PathType(ty) => (None, Some(ty)),
-            _ => return (Vec::new(), None),
-        };
-        let Some((holder, owner, ty)) = self.names_after(symbol, given, head.span) else {
-            return (Vec::new(), None);
-        };
-        let names = self
-            .names_in(holder, owner)
-            .filter(|&(name, _)| holder == module || model::program::is_exported(name))
-            .collect();
-        (names, ty)
     }
 
     /// The declaration whose functions (`fn Point::name`) a value of the type
     /// `ty` has; `None` for a type with none. Calls with a dot, paths and
     /// interfaces all find a type's functions through it.
     pub(crate) fn functions_of(&self, ty: semantic_types::TypeId) -> Option<DefId> {
-        (self.types[ty].definition())
+        (self.tables.types[ty].definition())
             .filter(|&owner| model::program::entry(self.modules, owner).is_type())
     }
 
@@ -311,14 +329,14 @@ impl<'p> Checker<'p> {
             self.report_unknown(diagnostics::UNDEFINED_NAME, span, message, meant);
             return None;
         };
-        self.record(span, thir::FactKind::Name(found));
+        self.record(span, editor_facts::FactKind::Name(found));
         if elsewhere && !model::program::is_exported(name) {
             self.report(
                 Diagnostic::new(
                     diagnostics::NOT_EXPORTED,
                     format!("`{name}` is not exported from `{head}`"),
                 )
-                .label(file, span, "")
+                .label(self.current_declaration(), span, "")
                 .note(
                     "names that start with an upper case letter are exported; others are private",
                 ),
@@ -354,30 +372,6 @@ impl<'p> Checker<'p> {
         let exported = (prelude.into_iter().flatten())
             .filter(move |&(name, symbol)| prelude_shares(modules, name, symbol));
         (self.names_in(module, Owner::Module)).chain(exported)
-    }
-
-    /// The names `resolve_global` finds in `definition`, with what each
-    /// stands for, nearest first: its type
-    /// parameters, of no type in its own check, then the built-in types,
-    /// then what its module sees (`visible_symbols`).
-    pub fn global_names(&mut self, definition: DefId) -> Vec<(&'p str, Symbol)> {
-        let modules = self.modules;
-        let file = &modules[definition.module.index()].ast.file;
-        let entry = model::program::entry(modules, definition);
-        let parameters = (entry.copy_parameters.iter().flatten()).map(|&declared| {
-            let ty = semantic_types::TypeId::INVALID;
-            (file.slice(declared), Symbol::TypeArgument { ty, declared })
-        });
-        let mut names: Vec<(&'p str, Symbol)> = parameters.collect();
-        for name in model::semantic_types::builtin::builtin_names() {
-            let ty = self
-                .types
-                .builtin(name)
-                .expect("a built-in name names a type");
-            names.push((name, Symbol::Builtin(ty)));
-        }
-        names.extend(self.visible_symbols(definition.module));
-        names
     }
 }
 
@@ -469,8 +463,8 @@ pub(crate) fn nearest<'d, 'f: 'd>(
 
 #[cfg(test)]
 mod tests {
-    use model::DefId;
-    use model::ModuleId;
+    use ids::DefId;
+    use ids::ModuleId;
     use model::program::Import;
     use model::program::ImportId;
     use model::program::ImportKind;

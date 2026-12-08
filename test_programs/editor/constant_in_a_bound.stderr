@@ -1,0 +1,8 @@
+[T0004]: `Answer` is not an interface or a function
+  --> src/main.peep:8:8
+  |
+7 | where
+8 |     n: Answer //~ error[T0004]: `Answer` is not an interface or a function
+  |        ^^^^^^
+
+Compilation failed with 1 error(s)

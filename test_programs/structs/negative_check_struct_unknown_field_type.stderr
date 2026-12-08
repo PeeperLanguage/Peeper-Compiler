@@ -1,0 +1,15 @@
+[T0002]: unknown type `Missing`
+  --> src/main.peep:4:12
+  |
+3 | struct Holder {
+4 |     first: Missing, //~ error[T0002]: unknown type `Missing`
+  |            ^^^^^^^
+
+[T0021]: `Limit` is a value, not a type
+  --> src/main.peep:5:13
+  |
+4 |     first: Missing, //~ error[T0002]: unknown type `Missing`
+5 |     second: Limit, //~ error[T0021]: `Limit` is a value, not a type
+  |             ^^^^^
+
+Compilation failed with 2 error(s)

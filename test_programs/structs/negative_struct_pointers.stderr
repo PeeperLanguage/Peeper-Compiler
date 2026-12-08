@@ -1,0 +1,91 @@
+[T0013]: `Outer` holds itself
+   --> src/main.peep:7:8
+   |
+ 6 | // a raw pointer to a struct holding a reference, wherever that is declared.
+ 7 | struct Outer { //~ error[T0013]: `Outer` holds itself
+   |        ^^^^^ `Outer` is defined here
+ 8 |     back: *Outer,
+ 9 |     inner: Inner,
+   |            ----- `Outer` holds `Inner`
+...
+12 | struct Inner {
+13 |     outer: Outer,
+   |            ----- `Inner` holds `Outer`, closing the cycle
+
+[T0013]: `First` holds itself
+   --> src/main.peep:16:8
+   |
+16 | struct First { //~ error[T0013]: `First` holds itself
+   |        ^^^^^ `First` is defined here
+17 |     pointer: *Second,
+18 |     second: Second,
+   |             ------ `First` holds `Second`
+...
+21 | struct Second {
+22 |     first: First,
+   |            ----- `Second` holds `First`, closing the cycle
+
+[T0013]: `Group` holds itself
+   --> src/main.peep:26:8
+   |
+25 | // An array's element is complete, and so is what an alias names.
+26 | struct Group { //~ error[T0013]: `Group` holds itself
+   |        ^^^^^ `Group` is defined here
+27 |     members: *[2]Group,
+   |                  ----- `Group` holds `Group`, closing the cycle
+
+[T0013]: `Same` holds itself
+   --> src/main.peep:30:6
+   |
+30 | type Same = Aliased; //~ error[T0013]: `Same` holds itself
+   |      ^^^^   ------- `Same` is an alias of `Aliased`
+   |      |
+   |      ^^^^ `Same` is defined here
+...
+32 | struct Aliased {
+33 |     next: *Same,
+   |            ---- `Aliased` holds `Same`, closing the cycle
+
+[T0002]: unknown type `Missing`
+   --> src/main.peep:44:14
+   |
+43 |     holder: Holder,
+44 |     missing: Missing, //~ error[T0002]: unknown type `Missing`
+   |              ^^^^^^^
+
+[T0043]: raw pointers to structs holding references are not supported
+   --> src/main.peep:70:17
+   |
+69 | fn ReadBefore(pair: *Pair) {
+70 |     let value = pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
+   |                 ^^^^
+
+[T0043]: raw pointers to structs holding references are not supported
+   --> src/main.peep:82:17
+   |
+81 | fn ReadAfter(pair: *Pair) {
+82 |     let value = pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
+   |                 ^^^^
+
+[T0043]: raw pointers to structs holding references are not supported
+   --> src/main.peep:86:17
+   |
+85 | fn ReadField(view: View) {
+86 |     let value = view.pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
+   |                 ^^^^^^^^^
+
+[T0043]: raw pointers to structs holding references are not supported
+   --> src/main.peep:95:16
+   |
+94 | fn ReadSelfish(selfish: *Selfish) {
+95 |     let next = selfish.*.next; //~ error[T0043]: raw pointers to structs holding references are not supported
+   |                ^^^^^^^
+
+[T0043]: raw pointers to structs holding references are not supported
+    --> src/main.peep:100:19
+    |
+ 99 |     let mut held = pair;
+100 |     let pointer = @held; //~ error[T0043]: raw pointers to structs holding references are not supported
+    |                   ^^^^^
+
+Compilation failed with 10 error(s)

@@ -1,0 +1,50 @@
+[T0007]: cannot assign twice to immutable `a`
+  --> src/main.peep:6:5
+  |
+3 | fn Twice() -> i32 {
+4 |     let a: i32; //~ label: declared without `mut` here
+  |         - declared without `mut` here
+5 |     a = 1;
+6 |     a = 2; //~ error[T0007]: cannot assign twice to immutable `a`
+  |     ^^^^^^ `a` is already set here
+  |
+  = help: write `let mut a` to assign it more than once
+
+[T0007]: cannot assign twice to immutable `b`
+   --> src/main.peep:17:5
+   |
+12 | fn MaybeTwice(flag: bool) -> i32 {
+13 |     let b: i32;
+   |         - declared without `mut` here
+...
+16 |     }
+17 |     b = 2; //~ error[T0007]: cannot assign twice to immutable `b`
+   |     ^^^^^^ `b` may already be set here
+   |
+   = help: write `let mut b` to assign it more than once
+
+[T0007]: cannot assign to immutable `c`
+   --> src/main.peep:26:5
+   |
+24 | fn WithValue() -> i32 {
+25 |     let c = 1;
+   |         - declared without `mut` here
+26 |     c = 2; //~ error[T0007]: cannot assign to immutable `c`
+   |     ^
+   |
+   = help: write `let mut c`
+
+[T0007]: cannot assign twice to immutable `d`
+   --> src/main.peep:42:5
+   |
+38 | fn MovedThenSet(n: &i32) {
+39 |     let d: Pair;
+   |         - declared without `mut` here
+...
+41 |     Consume(d);
+42 |     d = Pair::{left = 2, right = n}; //~ error[T0007]: cannot assign twice to immutable `d`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `d` is already set here
+   |
+   = help: write `let mut d` to assign it more than once
+
+Compilation failed with 4 error(s)

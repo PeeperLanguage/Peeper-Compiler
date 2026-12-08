@@ -3,7 +3,7 @@
 
 use crate::base::builder;
 use crate::base::scope;
-use model::constant;
+use mir::constant;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -13,9 +13,9 @@ use tree::ast;
 use arena::Id;
 use arena::List;
 use bigint::Limbs;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
 use model::Callee;
-use model::ConstArguments;
-use model::DeclarationCopy;
 
 /// `print(values)`, or `println(values)` when `newline`: each value of a
 /// type `printable` takes, with a space between each. A plain string
@@ -26,7 +26,7 @@ use model::DeclarationCopy;
 /// when `newline`, then the one that writes out what they kept back, added
 /// to `statements`. `None` at the first that cannot be made, reported.
 fn print_values(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     statements: &mut Vec<Id<thir::Stmt>>,
     values: &[Id<thir::Expr>],
     newline: bool,
@@ -48,7 +48,7 @@ fn print_values(
 /// The calls that print `value`, added to `statements`; `None` when one
 /// cannot be made, reported.
 fn print_value(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     statements: &mut Vec<Id<thir::Stmt>>,
     mut value: Id<thir::Expr>,
     span: Span,
@@ -56,7 +56,7 @@ fn print_value(
     // A reference prints what it refers to. A loop, not recursion:
     // references nest as deep as the source writes.
     while let semantic_types::Type::Reference { .. } =
-        builder.checker.types[builder.body.exprs[value].ty]
+        builder.checker.tables.types[builder.body.exprs[value].ty]
     {
         value = builder.through_pointer(value, span);
     }
@@ -68,8 +68,8 @@ fn print_value(
             &[u64::from(value)],
         ))),
     };
-    let read = |builder: &builder::ThirBuilder<'_, '_>| builder.body.exprs[value].clone();
-    match builder.checker.types[ty] {
+    let read = |builder: &builder::ThirBuilder<'_, '_, '_>| builder.body.exprs[value].clone();
+    match builder.checker.tables.types[ty] {
         // The runtime reads an integer from memory (`widened`): where it
         // is kept or referred to, else a temporary.
         semantic_types::Type::Integer(integer) => {
@@ -90,7 +90,7 @@ fn print_value(
             let (double, bits) = match float {
                 semantic_types::Float::F32 => {
                     let own = builder.body.exprs.span(value);
-                    let conversion = (builder.checker.types)
+                    let conversion = (builder.checker.tables.types)
                         .conversion(semantic_types::TypeId::F32, semantic_types::TypeId::F64);
                     let widened = builder.convert(
                         read(builder),
@@ -137,7 +137,7 @@ fn print_value(
             };
             let arguments = vec![
                 part(0, semantic_types::TypeId::RAWPTR),
-                part(1, builder.checker.types.usize),
+                part(1, builder.checker.tables.types.usize),
             ];
             statements.push(library_call(builder, "PrintBytes", arguments, span)?);
         }
@@ -155,7 +155,7 @@ fn print_value(
 /// every target, all little-endian. So it is widened to a multiple of 64
 /// bits.
 fn widened(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
     integer: semantic_types::Integer,
 ) -> Id<thir::Expr> {
@@ -163,17 +163,15 @@ fn widened(
     if bits == integer.bits {
         return value;
     }
-    let wide =
-        (builder.checker.types).intern(semantic_types::Type::Integer(semantic_types::Integer {
-            bits,
-            ..integer
-        }));
+    let wide = (builder.checker.tables.types).intern(semantic_types::Type::Integer(
+        semantic_types::Integer { bits, ..integer },
+    ));
     // At its own span, where an error in working it out is reported.
     let (narrow, span) = (
         builder.body.exprs[value].clone(),
         builder.body.exprs.span(value),
     );
-    let conversion = builder.checker.types.conversion(narrow.ty, wide);
+    let conversion = builder.checker.tables.types.conversion(narrow.ty, wide);
     let widened = builder.convert(narrow, span, wide, conversion);
     builder
         .body
@@ -182,7 +180,7 @@ fn widened(
 
 /// A hidden variable set to `value` by a statement added to `statements`.
 fn kept(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     statements: &mut Vec<Id<thir::Stmt>>,
     value: Id<thir::Expr>,
     span: Span,
@@ -203,7 +201,7 @@ fn kept(
 
 /// The statement that prints `text` (`library_call`).
 fn print_text(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     text: &[u8],
     span: Span,
 ) -> Option<Id<thir::Stmt>> {
@@ -219,7 +217,7 @@ fn print_text(
 /// it with a parameter of each argument's type and no result, or when its
 /// declaration has an error, reported there.
 fn library_call(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     name: &str,
     arguments: Vec<thir::Expr>,
     span: Span,
@@ -235,7 +233,7 @@ fn library_call(
         }
         _ => None,
     };
-    let types = &checker.types;
+    let types = &checker.tables.types;
     let as_called = declared.filter(|&(_, signature)| match &types[signature] {
         semantic_types::Type::Function {
             parameters, result, ..
@@ -299,7 +297,7 @@ fn printable(types: &semantic_types::Types, mut ty: semantic_types::TypeId) -> O
 /// A block of calls of the prelude's print functions, one for each
 /// value by its type, then one that writes out what they kept back.
 pub(crate) fn check_print(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     newline: bool,
     values: List<ast::Expr>,
     span: Span,
@@ -311,7 +309,7 @@ pub(crate) fn check_print(
         let span = tree.exprs.span(value);
         let expr = builder.check_expr(value, None);
         let ty = expr.ty;
-        let types = &builder.checker.types;
+        let types = &builder.checker.tables.types;
         // Each copy prints a value of a type it decides its own way; a
         // generic body's own check, which never runs, leaves it out.
         let Some(printable) = printable(types, ty) else {
@@ -362,7 +360,7 @@ pub(crate) fn check_print(
             }
             // An integer is kept even alone, as the runtime reads it:
             // from memory, which must not be the program's own variable.
-            if let semantic_types::Type::Integer(integer) = builder.checker.types[*ty] {
+            if let semantic_types::Type::Integer(integer) = builder.checker.tables.types[*ty] {
                 *value = widened(builder, *value, integer);
             } else if alone {
                 continue;

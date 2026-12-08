@@ -1,0 +1,52 @@
+== main.peep:4:4 tokens
+7+5 variable readonly
+14+3 type
+== main.peep:7:4 tokens
+8+4 struct
+15+1 property
+18+3 type
+== main.peep:10:4 tokens
+4+4 struct
+10+3 method
+24+3 type
+== main.peep:12:5 tokens
+17+1 property
+== main.peep:16:4 tokens
+7+5 interface
+18+4 method
+33+3 type
+== main.peep:19:4 tokens
+4+7 function
+12+5 parameter
+20+5 interface
+30+3 type
+== main.peep:21:5 tokens
+12+5 parameter
+18+4 method
+== main.peep:25:4 tokens
+4+4 function
+9+1 typeParameter
+12+5 parameter
+19+1 typeParameter
+25+1 typeParameter
+== main.peep:27:5 tokens
+12+5 parameter
+== main.peep:27:12 highlight
+25:12
+27:12
+== main.peep:33:8 tokens
+11+4 variable readonly
+== main.peep:35:8 tokens
+9+4 variable
+16+4 struct
+24+1 property
+28+5 variable readonly
+== main.peep:37:8 tokens
+9+5 variable
+17+4 function
+24+3 type
+29+4 variable
+34+3 method
+42+6 namespace
+50+5 function
+56+4 variable readonly

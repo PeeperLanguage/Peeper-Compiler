@@ -1,7 +1,6 @@
 use bigint::Limbs;
 
-use model::constant::Value;
-use model::mir;
+use mir::constant;
 use model::semantic_types::Float;
 use model::semantic_types::Integer;
 use model::semantic_types::Type;
@@ -20,7 +19,7 @@ fn int(signed: bool, bits: u32) -> Type {
 }
 
 /// `value` in the type `ty`, sign-extended to every limb before wrapping.
-fn value(ty: &Type, value: i128) -> Value {
+fn value(ty: &Type, value: i128) -> constant::Value {
     let Type::Integer(integer) = ty else {
         unreachable!()
     };
@@ -28,10 +27,10 @@ fn value(ty: &Type, value: i128) -> Value {
     let mut limbs = vec![fill; integer.bits.div_ceil(64) as usize + 2];
     limbs[0] = value as u64;
     limbs[1] = (value >> 64) as u64;
-    Value::Integer(Limbs::new(integer.bits, &limbs))
+    constant::Value::Integer(Limbs::new(integer.bits, &limbs))
 }
 
-fn fold(op: BinaryOp, ty: &Type, left: i128, right: i128) -> Result<Value, String> {
+fn fold(op: BinaryOp, ty: &Type, left: i128, right: i128) -> Result<constant::Value, String> {
     binary(op, ty, &value(ty, left), ty, &value(ty, right))
 }
 
@@ -151,10 +150,10 @@ fn widening_keeps_the_value() {
     );
 }
 
-fn float(ty: &Type, value: f64) -> Value {
+fn float(ty: &Type, value: f64) -> constant::Value {
     match ty {
-        Type::Float(Float::F32) => Value::Float(f64::from(value as f32).to_bits()),
-        _ => Value::Float(value.to_bits()),
+        Type::Float(Float::F32) => constant::Value::Float(f64::from(value as f32).to_bits()),
+        _ => constant::Value::Float(value.to_bits()),
     }
 }
 
@@ -186,19 +185,19 @@ fn floats_compute_in_their_own_precision() {
     );
     assert_eq!(
         fold(BinaryOp::EqualTo, &f64, f64::NAN, f64::NAN),
-        Ok(Value::Bool(false))
+        Ok(constant::Value::Bool(false))
     );
     assert_eq!(
         fold(BinaryOp::NotEqualTo, &f64, f64::NAN, f64::NAN),
-        Ok(Value::Bool(true))
+        Ok(constant::Value::Bool(true))
     );
     assert_eq!(
         fold(BinaryOp::LessThan, &f64, f64::NAN, 1.0),
-        Ok(Value::Bool(false))
+        Ok(constant::Value::Bool(false))
     );
     assert_eq!(
         fold(BinaryOp::EqualTo, &f64, 0.0, -0.0),
-        Ok(Value::Bool(true))
+        Ok(constant::Value::Bool(true))
     );
     assert_eq!(
         unary(UnaryOp::Negate, &f32, &float(&f32, 0.0)),
@@ -209,8 +208,8 @@ fn floats_compute_in_their_own_precision() {
     for (ty, nan) in [(&f32, f64::from(f32::NAN)), (&f64, f64::NAN)] {
         for nan in [nan, -nan] {
             assert_eq!(
-                unary(UnaryOp::Negate, ty, &Value::Float(nan.to_bits())),
-                Value::Float((-nan).to_bits())
+                unary(UnaryOp::Negate, ty, &constant::Value::Float(nan.to_bits())),
+                constant::Value::Float((-nan).to_bits())
             );
         }
     }
@@ -221,14 +220,18 @@ fn bools() {
     let and = binary(
         BinaryOp::LogicalAnd,
         &Type::Bool,
-        &Value::Bool(true),
+        &constant::Value::Bool(true),
         &Type::Bool,
-        &Value::Bool(false),
+        &constant::Value::Bool(false),
     );
-    assert_eq!(and, Ok(Value::Bool(false)));
+    assert_eq!(and, Ok(constant::Value::Bool(false)));
     assert_eq!(
-        unary(UnaryOp::LogicalNot, &Type::Bool, &Value::Bool(false)),
-        Value::Bool(true)
+        unary(
+            UnaryOp::LogicalNot,
+            &Type::Bool,
+            &constant::Value::Bool(false)
+        ),
+        constant::Value::Bool(true)
     );
 }
 
@@ -254,6 +257,6 @@ fn known_traps() {
     assert_eq!(trap(BinaryOp::ShiftRight, &i32, &u8, 31), None);
     assert_eq!(trap(BinaryOp::Add, &i32, &i32, 0), None);
     let f64 = Type::Float(Float::F64);
-    let zero = Value::Float(0f64.to_bits());
+    let zero = constant::Value::Float(0f64.to_bits());
     assert_eq!(known_trap(BinaryOp::Divide, &f64, &f64, &zero), None);
 }

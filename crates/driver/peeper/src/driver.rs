@@ -12,7 +12,8 @@ use diagnostics::fix;
 use diagnostics::printer;
 use eval::interpreter::program::Stream;
 use llvm::BuildMode;
-use model::machine::Machine;
+use machine::Machine;
+use source::SourceMap;
 
 use crate::dump::Dump;
 use crate::dump::Dumps;
@@ -66,7 +67,11 @@ impl<W: Write> Command<W> {
             &self.path,
             &self.installation.join(project::LIBRARIES_FOLDER),
         ) {
-            Ok(project) => project,
+            Ok(Ok(project)) => project,
+            Ok(Err(problem)) => {
+                self.print(&[problem], &SourceMap::new(Vec::new())); // about no place in a file
+                return 1;
+            }
             Err(error) => {
                 _ = writeln!(self.out, "{error}");
                 return 1;
@@ -119,9 +124,10 @@ impl<W: Write> Command<W> {
             return 1;
         }
         if apply_fixes {
-            let fixes = fix::chosen(&diagnostics, &project.root);
+            let map = program.source_map();
+            let fixes = fix::chosen(&diagnostics, &project.root, &map);
             if !fixes.is_empty() {
-                if let Err(error) = fix::write(&fixes, &mut self.out) {
+                if let Err(error) = fix::write(&fixes, &map, &mut self.out) {
                     _ = writeln!(self.out, "peeper: cannot write a fix: {error}");
                     return 1;
                 }
@@ -133,7 +139,7 @@ impl<W: Write> Command<W> {
                 return self.execute(&again);
             }
         }
-        u8::from(!self.print(&diagnostics))
+        u8::from(!self.print(&diagnostics, &program.source_map()))
     }
 
     /// `build`: links the program, built in `mode`, into `output`, by default
@@ -146,7 +152,7 @@ impl<W: Write> Command<W> {
         mode: BuildMode,
     ) -> u8 {
         let (diagnostics, ll, _) = compile(program, &[], mode, self.target, true);
-        if !self.print(&diagnostics) {
+        if !self.print(&diagnostics, &program.source_map()) {
             return 1;
         }
         let output = output.map_or_else(
@@ -175,7 +181,7 @@ impl<W: Write> Command<W> {
         mode: BuildMode,
     ) -> u8 {
         let (diagnostics, ll, _) = compile(program, &[], mode, self.target, true);
-        if !self.print(&diagnostics) {
+        if !self.print(&diagnostics, &program.source_map()) {
             return 1;
         }
         let output = std::env::temp_dir().join(format!(
@@ -202,9 +208,8 @@ impl<W: Write> Command<W> {
     /// it wrote; gives the program's exit code.
     fn execute_interpret(&mut self, program: &model::program::Program) -> u8 {
         let (results, ran) = compile::interpret(program, self.target);
-        let found = compile::reported(program, &results);
-        let diagnostics: Vec<Diagnostic> = found.cloned().collect();
-        if !self.print(&diagnostics) {
+        let diagnostics = compile::reported(program, &results);
+        if !self.print(&diagnostics, &program.source_map()) {
             return 1;
         }
         let ran = ran.expect("a program with no errors starts");
@@ -221,16 +226,16 @@ impl<W: Write> Command<W> {
         ran.exit_code
     }
 
-    /// Prints `diagnostics`; on a terminal, the source they show is colored
+    /// Prints `diagnostics`, each in the file `map` finds; on a terminal, the source they show is colored
     /// by its tokens. Gives whether the command can go on: they were printed
     /// and none is an error.
-    fn print(&mut self, diagnostics: &[Diagnostic]) -> bool {
+    fn print(&mut self, diagnostics: &[Diagnostic], map: &SourceMap) -> bool {
         let highlight: Option<printer::HighlightsOf> = if self.colored {
             Some(&lexer::highlights)
         } else {
             None
         };
-        if let Err(error) = printer::print(&mut self.out, diagnostics, highlight) {
+        if let Err(error) = printer::print(&mut self.out, diagnostics, map, highlight) {
             eprintln!("peeper: cannot write diagnostics: {error}");
             return false;
         }
@@ -272,16 +277,16 @@ fn compile<'p>(
             program,
             target,
             compile::Results::default(),
+            false,
             &mut |checked| {
-                if let Some(mir) = &checked.mir {
-                    dumped.add(checked.function, checked.thir, mir, checked.types);
+                if let (Some(thir), Some(mir)) = (checked.thir, &checked.mir) {
+                    dumped.add(checked.function, thir, mir, checked.types);
                 }
             },
         );
         (Vec::new(), results)
     };
-    let found = compile::reported(program, &results);
-    (found.cloned().collect(), ll, dumped)
+    (compile::reported(program, &results), ll, dumped)
 }
 
 /// The exit code a program ended with; one a signal stopped is 128 plus the
@@ -320,7 +325,7 @@ mod tests {
     use super::Command;
     use super::Goal;
     use llvm::BuildMode;
-    use model::machine::Machine;
+    use machine::Machine;
     use project::path_text;
 
     fn temp_dir(test: &str) -> PathBuf {
@@ -475,7 +480,8 @@ mod tests {
             ("core", "project name `core` is taken by a bundled library"),
         ] {
             let (code, out) = checked(&root.join(folder), &root);
-            assert!(code == 1 && out.contains(want), "{folder}: {code} {out}");
+            let said = out.strip_prefix("[M0007]: ").unwrap_or_default();
+            assert!(code == 1 && said.contains(want), "{folder}: {code} {out}");
         }
     }
 

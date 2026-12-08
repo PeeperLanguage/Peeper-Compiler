@@ -4,7 +4,6 @@
 use std::ops::Range;
 
 use arena::Id;
-use model::mir;
 
 use crate::Bits;
 use crate::dataflow;

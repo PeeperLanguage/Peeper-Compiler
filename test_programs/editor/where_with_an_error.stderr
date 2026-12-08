@@ -1,0 +1,11 @@
+[T0004]: the value of a constant must be known at compile time
+  --> src/main.peep:6:5
+  |
+3 | // after it still answers.
+4 | fn Value(value: i32)
+  |          ----- `value` gets its value only when the program runs
+5 | where
+6 |     value: Positive //~ error[T0004]: the value of a constant must be known at compile time
+  |     ^^^^^
+
+Compilation failed with 1 error(s)

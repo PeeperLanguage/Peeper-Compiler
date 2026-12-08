@@ -1,0 +1,61 @@
+[T0001]: mismatched types: expected `i32`, found `range[i32]`
+  --> src/main.peep:8:23
+  |
+7 |     let a = [_]i32{1, 2, 3};
+8 |     let bare = [_]i32{0..3}; //~ error[T0001]: mismatched types: expected `i32`, found `range[i32]`
+  |                       ^^^^
+
+[T0001]: `...` here spreads a range, an array or a slice of `u8`, found `[3]i32`
+  --> src/main.peep:9:23
+  |
+8 |     let bare = [_]i32{0..3}; //~ error[T0001]: mismatched types: expected `i32`, found `range[i32]`
+9 |     let bytes = [_]u8{a...}; //~ error[T0001]: `...` here spreads a range, an array or a slice of `u8`, found `[3]i32`
+  |                       ^
+
+[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `i32`
+   --> src/main.peep:10:25
+   |
+ 9 |     let bytes = [_]u8{a...}; //~ error[T0001]: `...` here spreads a range, an array or a slice of `u8`, found `[3]i32`
+10 |     let number = [_]i32{n...}; //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `i32`
+   |                         ^
+
+[T0001]: `[2]i32` needs 2 values, found 3
+   --> src/main.peep:11:17
+   |
+10 |     let number = [_]i32{n...}; //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `i32`
+11 |     let short = [2]i32{a...}; //~ error[T0001]: `[2]i32` needs 2 values, found 3
+   |                 ^^^^^^^^^^^^
+
+[T0001]: a slice has a length known only when the program runs; write the length
+   --> src/main.peep:16:27
+   |
+15 | fn slices(s: &[]i32, f: &[]f64) {
+16 |     let inferred = [_]i32{s...}; //~ error[T0001]: a slice has a length known only when the program runs; write the length
+   |                           ^^^^
+
+[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `&[]f64`
+   --> src/main.peep:17:25
+   |
+16 |     let inferred = [_]i32{s...}; //~ error[T0001]: a slice has a length known only when the program runs; write the length
+17 |     let floats = [2]i32{f...}; //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `&[]f64`
+   |                         ^
+
+[T0001]: `[2]i32` needs 2 values, found at least 3
+   --> src/main.peep:18:16
+   |
+17 |     let floats = [2]i32{f...}; //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `&[]f64`
+18 |     let past = [2]i32{1, 2, 3, s...}; //~ error[T0001]: `[2]i32` needs 2 values, found at least 3
+   |                ^^^^^^^^^^^^^^^^^^^^^
+
+[T0037]: `m` is borrowed while a `&mut` reference to it is still in use
+   --> src/main.peep:23:23
+   |
+21 | fn kept(m: &mut []i32) {
+22 |     let element = &mut m[0];
+   |                   --------- reference made here
+23 |     let read = [2]i32{m...}; //~ error[T0037]: `m` is borrowed while a `&mut` reference to it is still in use
+   |                       ^ borrowed here
+24 |     element.* = 1;
+   |     -------------- reference used later here
+
+Compilation failed with 8 error(s)

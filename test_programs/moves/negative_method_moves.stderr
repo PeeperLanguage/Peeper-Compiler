@@ -1,0 +1,22 @@
+[T0035]: cannot move out of a reference or pointer
+   --> src/main.peep:18:12
+   |
+17 | fn shared(c: &Counter) -> i32 {
+18 |     return c.into(); //~ error[T0035]: cannot move out of a reference or pointer
+   |            ^ this value's type moves
+   |
+   = help: borrow it instead, or read only parts that copy
+
+[T0034]: `d` is used after it was moved
+   --> src/main.peep:24:17
+   |
+22 |     let d = Counter::New();
+23 |     let taken = d.into();
+   |                 - `d` is moved here
+24 |     let again = d.get(); //~ error[T0034]: `d` is used after it was moved
+   |                 ^ `d` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `d` again before this use, or stop moving it
+
+Compilation failed with 2 error(s)

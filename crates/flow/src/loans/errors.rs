@@ -3,13 +3,10 @@
 //! behind a pointer; and function tables of a body that stores.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 
 use arena::Id;
 use diagnostics::Diagnostic;
-use model::DeclarationCopy;
-use model::mir;
-use source::SourceFile;
+use ids::DeclarationCopy;
 use source::Span;
 
 use crate::Bits;
@@ -34,9 +31,9 @@ use crate::loans::two_phase::Reservation;
 pub(super) fn function_value_errors<'b>(
     body: &mir::Body,
     summary_of: &dyn Fn(DeclarationCopy) -> Option<&'b LoanSummary>,
-    file: &Arc<SourceFile>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let owner = body.declaration;
     for (index, global) in body.globals.iter().enumerate() {
         let mir::Global::Functions(functions) = global else {
             continue;
@@ -69,7 +66,7 @@ pub(super) fn function_value_errors<'b>(
         };
         let message = "a function that stores a reference through a parameter cannot be called through its address";
         let error = Diagnostic::new(diagnostics::NOT_SUPPORTED, message)
-            .label(file, span, "")
+            .label(owner, span, "")
             .note("a call through an address does not see what the function stores");
         diagnostics.push(error);
     }
@@ -92,11 +89,11 @@ impl<'b> Holders<'b> {
     /// How a message names `slot`: by its name, or, for a hidden one, only
     /// as a temporary, "a temporary value": its code may be long or take
     /// several lines, and the labels show it.
-    fn slot_name(&self, slot: Id<mir::Slot>, file: &SourceFile) -> String {
-        if self.body.slots[slot].hidden {
-            return "a temporary value".to_string();
+    fn slot_name(&self, slot: Id<mir::Slot>) -> String {
+        match &self.body.slots[slot].name {
+            Some(name) => format!("`{name}`"),
+            None => "a temporary value".to_string(),
         }
-        format!("`{}`", file.slice(self.body.slots.span(slot)))
     }
 }
 
@@ -111,8 +108,8 @@ impl<'b> Loans<'b> {
         holder: Id<Holder>,
         block: Id<mir::Block>,
         position: usize,
-        file: &Arc<SourceFile>,
     ) -> Diagnostic {
+        let owner = self.holders.body.declaration;
         let body = self.holders.body;
         let mut seen = vec![false; body.blocks.len()];
         let mut pending = VecDeque::from([(block, position + 1)]);
@@ -153,7 +150,7 @@ impl<'b> Loans<'b> {
             HolderOf::Result | HolderOf::Pointee => &mir::REFERENCE_WORDS,
         };
         let noun = words.noun;
-        error.label(file, later, format!("{noun} used later here"))
+        error.label(owner, later, format!("{noun} used later here"))
     }
 
     /// Adds to `errors` those of the `return` at `span`, whose value, named
@@ -166,9 +163,9 @@ impl<'b> Loans<'b> {
         span: Span,
         loans: &[Id<Loan>],
         reported: &mut Bits<Loan>,
-        file: &Arc<SourceFile>,
         errors: &mut Vec<(u32, Diagnostic)>,
     ) {
+        let owner = self.holders.body.declaration;
         for &loan in loans {
             if reported.has(loan) {
                 continue;
@@ -178,18 +175,18 @@ impl<'b> Loans<'b> {
                     let Some(slot) = borrow.own_slot() else {
                         continue;
                     };
-                    let name = self.holders.slot_name(slot, file);
+                    let name = self.holders.slot_name(slot);
                     let message = format!(
                         "returns {returned} {name}, which is gone once the function returns"
                     );
                     let error = Diagnostic::new(diagnostics::LOCAL_ADDRESS_RETURNED, message)
-                        .label(file, span, "");
+                        .label(owner, span, "");
                     // A borrow inside the `return` is already shown.
                     // shortcut: the renderer draws a second label on one line
                     // a line too high; label it too once that is fixed.
                     let made = self.holders.body.instructions.span(borrow.instruction);
                     if made.start < span.start || made.end > span.end {
-                        error.label(file, made, format!("{} made here", borrow.words.noun))
+                        error.label(owner, made, format!("{} made here", borrow.words.noun))
                     } else {
                         error
                     }
@@ -205,10 +202,10 @@ impl<'b> Loans<'b> {
                             reported.set(loan);
                         }
                     }
-                    let name = self.holders.slot_name(slot, file);
+                    let name = self.holders.slot_name(slot);
                     let message = format!("returns {returned} {name}, which `in` does not name");
                     Diagnostic::new(diagnostics::INVALID_RETURN, message)
-                        .label(file, span, "")
+                        .label(owner, span, "")
                         .help(format!("add {name} to `in`"), Vec::new())
                 }
             };
@@ -229,10 +226,10 @@ impl<'b> Loans<'b> {
         &self,
         indirect: &[StoreBehindPointer],
         id: Id<mir::Instruction>,
-        file: &Arc<SourceFile>,
         errors: &mut Vec<(u32, Diagnostic)>,
         stores: &mut Vec<ParameterStore>,
     ) {
+        let owner = self.holders.body.declaration;
         let holders = &self.holders;
         let span = holders.body.instructions.span(id);
         for StoreBehindPointer { reached, loans } in indirect {
@@ -240,7 +237,7 @@ impl<'b> Loans<'b> {
                 let message = "storing a reference here is not supported";
                 let note = "the loan check follows a store only into a variable of this function or into what a parameter points to";
                 let error = Diagnostic::new(diagnostics::NOT_SUPPORTED, message)
-                    .label(file, span, "")
+                    .label(owner, span, "")
                     .note(note);
                 errors.push((span.start, error));
                 return;
@@ -255,10 +252,10 @@ impl<'b> Loans<'b> {
                                     pointee: false,
                                 }) =>
                         {
-                            let name = holders.slot_name(into.slot(), file);
+                            let name = holders.slot_name(into.slot());
                             let message = format!("stores {name} in what {name} points to");
                             Diagnostic::new(diagnostics::INVALID_ASSIGNMENT, message)
-                                .label(file, span, "")
+                                .label(owner, span, "")
                                 .note("what it points to would then hold a reference to itself")
                         }
                         Lent::Parameter(lent) => {
@@ -269,15 +266,15 @@ impl<'b> Loans<'b> {
                             let Some(slot) = borrow.own_slot() else {
                                 continue;
                             };
-                            let name = holders.slot_name(slot, file);
-                            let into = holders.slot_name(into.slot(), file);
+                            let name = holders.slot_name(slot);
+                            let into = holders.slot_name(into.slot());
                             let words = borrow.words;
                             let message = format!(
                                 "stores a {} {} {name} in what {into} points to, which outlives it",
                                 words.noun, words.to
                             );
                             Diagnostic::new(diagnostics::LOCAL_ADDRESS_RETURNED, message)
-                                .label(file, span, "")
+                                .label(owner, span, "")
                         }
                     };
                     errors.push((span.start, error));
@@ -380,8 +377,8 @@ impl<'b> Loans<'b> {
         live: &Bits<Holder>,
         skip: &dyn Fn(Id<Holder>, Id<Loan>) -> bool,
         reported: &mut Bits<Loan>,
-        file: &Arc<SourceFile>,
     ) -> Option<(Id<Holder>, Diagnostic)> {
+        let owner = self.holders.body.declaration;
         let mir::Root::Slot(slot) = access.place.root else {
             return None; // memory no loan names
         };
@@ -413,7 +410,7 @@ impl<'b> Loans<'b> {
                 continue;
             }
             reported.set(loan);
-            let name = self.holders.slot_name(slot, file);
+            let name = self.holders.slot_name(slot);
             let (noun, to) = (borrow.words.noun, borrow.words.to);
             let kind = if borrow.mutable {
                 format!("a {} {noun}", borrow.words.writable)
@@ -424,14 +421,14 @@ impl<'b> Loans<'b> {
             let message =
                 format!("{subject}{name} is {event} while {kind} {to} it is still in use");
             let mut error = Diagnostic::new(diagnostics::BORROW_CONFLICT, message)
-                .label(file, access.span, format!("{} here", access.label))
+                .label(owner, access.span, format!("{} here", access.label))
                 .label(
-                    file,
+                    owner,
                     self.holders.body.instructions.span(borrow.instruction),
                     format!("{noun} made here"),
                 );
             // How long a temporary lasts is not written in the code.
-            if self.holders.body.slots[slot].hidden {
+            if self.holders.body.slots[slot].name.is_none() {
                 let help = "a temporary lasts until its statement ends, \
                             or as long as the variable a `let` or `=` gives it to";
                 error = error.help(help, Vec::new());
@@ -452,7 +449,6 @@ impl<'b> Loans<'b> {
         held: &Held,
         live: &Bits<Holder>,
         reported: &mut Bits<Loan>,
-        file: &Arc<SourceFile>,
     ) -> Option<(Id<Holder>, Diagnostic)> {
         for &(reservation, borrow) in waiting {
             let borrowed = self.holders.borrowed(borrow);
@@ -462,9 +458,7 @@ impl<'b> Loans<'b> {
             access.reads = false; // it takes hold now
             let own = self.holders.value_holder(borrowed.instruction);
             let skip = |holder, _| holder == own || Some(holder) == reservation.carrier;
-            if let Some((holder, error)) =
-                self.broken_loan(&access, held, live, &skip, reported, file)
-            {
+            if let Some((holder, error)) = self.broken_loan(&access, held, live, &skip, reported) {
                 let note = format!(
                     "a {} argument takes hold when the call starts",
                     borrowed.words.writable

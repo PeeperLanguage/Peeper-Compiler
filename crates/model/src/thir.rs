@@ -7,10 +7,6 @@ use std::fmt::Display;
 use std::fmt::Write;
 
 use crate::Callee;
-use crate::DeclarationCopy;
-use crate::DefId;
-use crate::constant::MAX_AGGREGATE_DEPTH;
-use crate::constant::Value;
 use crate::entries::EntryKind;
 use crate::program;
 use crate::program::ImportId;
@@ -27,7 +23,8 @@ use arena::List;
 use arena::Lists;
 use arena::Node;
 use arena::nodes;
-use source::SourceFile;
+use ids::DefId;
+use mir::constant;
 use source::Span;
 use tree::operators::BinaryOp;
 use tree::operators::UnaryOp;
@@ -118,42 +115,8 @@ pub enum Local {
     Constant(Id<LocalConstant>),
 }
 
-/// What the checker found about the text at `span` of a module. Recorded
-/// only for a caller that asks (`ModuleChecks::facts`), such as an editor;
-/// neither the body nor the module keeps facts.
-#[derive(Clone, Copy, Debug)]
-pub struct Fact {
-    pub span: Span,
-    pub kind: FactKind,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum FactKind {
-    /// A name, where it is declared or used: what it stands for.
-    Name(Symbol),
-    /// A number or string literal: the type it got.
-    Literal(TypeId),
-    /// A qualified path's explicit owner, including its type arguments.
-    PathType(TypeId),
-    /// The name of a function with type or `const` parameters, where it is
-    /// called: the copy the call made, and that copy's function type.
-    Copy {
-        function: DeclarationCopy,
-        ty: TypeId,
-    },
-    /// A field of a struct or a method of an interface, where it is
-    /// declared or used: the type declaration `owner`, and its place among
-    /// the fields or methods.
-    Member { owner: DefId, place: u32 },
-    /// A parameter that is not `const`, where it is declared, with or
-    /// without a body: its type in the function's signature, invalid after
-    /// an error, and whether it is written `mut`. A body's uses of it name
-    /// the variable the body makes for it (`Symbol::Local`).
-    Parameter { ty: TypeId, mutable: bool },
-}
-
 /// A parameter or a `let` binding, or one the checker makes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Variable {
     pub ty: TypeId,
     pub mutable: bool,
@@ -166,12 +129,12 @@ pub struct Variable {
     /// Where its name starts to be visible: the end of the statement that
     /// declares it, or its block's start for a parameter or a loop's
     /// variable. `None` for a name that is never visible: one the scope
-    /// refused, one of a statement cut short, or none at all (`hidden`).
+    /// refused, one of a statement cut short, or none at all (no `name`).
     pub visible_from: Option<u32>,
-    /// Made by the checker, with no name: its span is the code it was made
-    /// for (a `for` loop's array or counter, a temporary's value), not a
-    /// name.
-    pub hidden: bool,
+    /// The name it is declared with; `None` for one the checker made, whose
+    /// span is the code it was made for (a `for` loop's array or counter, a
+    /// temporary's value), not a name.
+    pub name: Option<Box<str>>,
 }
 
 /// A `const` statement or a `const` parameter of a body.
@@ -209,7 +172,7 @@ impl Expr {
 pub enum ExprKind {
     /// A value known at compile time: a literal, a constant, or an operation
     /// on them, folded.
-    Constant(Value),
+    Constant(constant::Value),
     Variable(Id<Variable>),
     Binary {
         op: BinaryOp,
@@ -418,20 +381,26 @@ impl Body {
 
     /// A known value or a field/index read from one, without computing a place.
     /// A temporary, dereference or runtime index needs ordinary lowering.
-    pub fn constant_value<'a>(&'a self, kind: &'a ExprKind, types: &Types) -> Option<&'a Value> {
+    pub fn constant_value<'a>(
+        &'a self,
+        kind: &'a ExprKind,
+        types: &Types,
+    ) -> Option<&'a constant::Value> {
         fn project<'a>(
             body: &'a Body,
             kind: &'a ExprKind,
             types: &Types,
             depth: usize,
-        ) -> Option<&'a Value> {
+        ) -> Option<&'a constant::Value> {
             let (base, index) = match kind {
                 ExprKind::Constant(value) => return Some(value),
                 ExprKind::Field { value, index } => (*value, *index as usize),
                 ExprKind::Index { array, index } => {
                     let Expr { ty, kind } = &body.exprs[*index];
-                    let (ExprKind::Constant(Value::Integer(value)), Type::Integer(integer)) =
-                        (kind, &types[*ty])
+                    let (
+                        ExprKind::Constant(constant::Value::Integer(value)),
+                        Type::Integer(integer),
+                    ) = (kind, &types[*ty])
                     else {
                         return None;
                     };
@@ -440,7 +409,7 @@ impl Body {
                 }
                 _ => return None,
             };
-            let Value::Aggregate(parts) =
+            let constant::Value::Aggregate(parts) =
                 project(body, &body.exprs[base].kind, types, depth.checked_sub(1)?)?
             else {
                 return None;
@@ -449,7 +418,7 @@ impl Body {
         }
 
         // A longer place cannot be read entirely from a constant payload.
-        project(self, kind, types, MAX_AGGREGATE_DEPTH)
+        project(self, kind, types, constant::MAX_AGGREGATE_DEPTH)
     }
 
     /// Whether computing `expression` calls a function, which could change
@@ -503,7 +472,10 @@ impl Body {
                     left,
                     ..
                 } = *kind
-                && !matches!(self.exprs[left].kind, ExprKind::Constant(Value::Bool(_)))
+                && !matches!(
+                    self.exprs[left].kind,
+                    ExprKind::Constant(constant::Value::Bool(_))
+                )
             {
                 pending.push(left);
             } else {
@@ -596,22 +568,15 @@ impl Body {
         }
     }
 
-    /// The body as text, one statement per line, for `peeper -dump`. `file` is
-    /// where the body is written; `name_of` gives a declaration's or type
-    /// parameter's name. A
+    /// The body as text, one statement per line, for `peeper -dump`.
+    /// `name_of` gives a declaration's or type parameter's name. A
     /// variable shows as its name and index (`x.2`), a constant other than a
     /// `bool` with its type (`1:i32`), an operation in parentheses, and a
     /// field by its index (`p.0[1]`, `Point.{ [1] = 2:i32 }`).
-    pub fn text<N: Display>(
-        &self,
-        types: &Types,
-        file: &SourceFile,
-        name_of: impl Fn(Naming) -> N + Copy,
-    ) -> String {
+    pub fn text<N: Display>(&self, types: &Types, name_of: impl Fn(Naming) -> N + Copy) -> String {
         let mut printer = Printer {
             body: self,
             types,
-            file,
             name_of,
             out: String::new(),
         };
@@ -624,7 +589,6 @@ impl Body {
 struct Printer<'b, F> {
     body: &'b Body,
     types: &'b Types,
-    file: &'b SourceFile,
     name_of: F,
     out: String,
 }
@@ -739,11 +703,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
     }
 
     fn write_variable(&mut self, variable: Id<Variable>) {
-        let name = if self.body.variables[variable].hidden {
-            "_"
-        } else {
-            self.file.slice(self.body.variables.span(variable))
-        };
+        let name = self.body.variables[variable].name.as_deref().unwrap_or("_");
         _ = write!(self.out, "{name}.{}", variable.index());
     }
 
@@ -762,7 +722,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
         match kind {
             ExprKind::Constant(value) => {
                 _ = write!(self.out, "{}", value_text(value, &self.types[*ty]));
-                if !matches!(value, Value::Bool(_) | Value::Bytes(_)) {
+                if !matches!(value, constant::Value::Bool(_) | constant::Value::Bytes(_)) {
                     _ = write!(self.out, ":{}", self.types.text(*ty, self.name_of));
                 }
             }
@@ -933,7 +893,7 @@ mod tests {
                 initialized: true,
                 scope: Id::from_index(0),
                 visible_from: None,
-                hidden: false,
+                name: Some("b".into()),
             },
             span,
         );
@@ -956,7 +916,7 @@ mod tests {
             body.exprs[left].kind = ExprKind::Undecided;
             assert!(body.expression_variables(&kind, false).0.is_empty());
             assert_eq!(body.expression_variables(&kind, true).0, [capture]);
-            body.exprs[left].kind = ExprKind::Constant(Value::Bool(continues));
+            body.exprs[left].kind = ExprKind::Constant(constant::Value::Bool(continues));
             assert_eq!(body.expression_variables(&kind, false).0, [capture]);
         }
     }

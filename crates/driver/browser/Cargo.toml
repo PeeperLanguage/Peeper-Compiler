@@ -1,24 +1,45 @@
 [package]
 name = "browser"
-description = "The checker a web page runs: the page's files in as JSON, the program's diagnostics out as JSON"
+description = "The language server a web page runs: LSP messages in and out through one wasm export"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 publish.workspace = true
 
+[lib]
+crate-type = ["cdylib"]
+
 [dependencies]
-compile.workspace = true
-editor.workspace = true
-diagnostics.workspace = true
-eval.workspace = true
-lexer.workspace = true
-model.workspace = true
+lsp.workspace = true
+lsp-server.workspace = true
+machine.workspace = true
 project.workspace = true
 serde_json.workspace = true
-source.workspace = true
 
 [dev-dependencies]
+compile.workspace = true
+diagnostics.workspace = true
+eval.workspace = true
+lsp-types.workspace = true
+model.workspace = true
 test_programs.workspace = true
 
-[lints]
-workspace = true
+# The workspace's lints, but `unsafe_code` is denied rather than forbidden,
+# so the one export the page calls (`receive`) may have its fixed name.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+format_push_string = "warn"
+if_not_else = "warn"
+implicit_clone = "warn"
+manual_let_else = "warn"
+match_bool = "warn"
+needless_collect = "warn"
+needless_continue = "warn"
+ref_patterns = "warn"
+redundant_else = "warn"
+semicolon_if_nothing_returned = "warn"
+single_match_else = "warn"
+uninlined_format_args = "warn"

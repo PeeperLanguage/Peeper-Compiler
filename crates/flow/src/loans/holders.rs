@@ -4,8 +4,7 @@
 use std::ops::Range;
 
 use arena::Id;
-use model::DeclarationCopy;
-use model::mir;
+use ids::DeclarationCopy;
 use source::Span;
 
 use crate::Bits;

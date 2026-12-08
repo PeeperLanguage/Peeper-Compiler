@@ -208,10 +208,12 @@ Additional requirements:
 - when semantic discovery changes accepted methods or conformance, validate accepted/rejected behavior through all affected lowering and backend stages, not typechecker alone;
 - run `bash scripts/build.sh` when packaging or bundled libraries may be affected.
 
-Minimum validation before commit:
+Minimum validation before reporting a change:
 
-- `bash scripts/check.sh`, which is what CI runs: format, clippy, all tests, the bundle, the browser build, and `git diff --check`;
+- the focused tests of the crates and test programs it touches;
 - a source fixture for language/runtime changes, under each affected target (`target = "i686-linux"`).
+
+`bash scripts/check.sh` is what CI runs on every pull request: format, clippy, all tests, the bundle, the browser build, and `git diff --check`. Run it locally when the owner asks.
 
 Do not claim validation passed unless command ran and passed. Do not make tests pass by deleting meaningful checks.
 
@@ -229,7 +231,7 @@ Do not implement feature directly on `main` or `master`. Use `feature/<name>` fo
 
 Every pull request reaches `main` through its merge queue, enforced by a GitHub ruleset: CI must pass on every platform on the pull request, and again on it merged onto the newest `main`, before `main` moves. A collaborator with write access queues a pull request only after reading it in full. Every pull request by someone else requires that collaborator's approving review. While the repository has one maintainer, the maintainer's own pull requests need no second reviewer; once a second collaborator has write access, the ruleset requires one approving review from a human collaborator who is not the author, and new commits make older approval stale. Self-review, AI review, passing CI, and checked template boxes do not satisfy this requirement.
 
-Every pull request that touches source files must begin with an unremoved self-review marker as the first two lines of `README.md`:
+Every pull request from an outside contributor that touches source files must begin with an unremoved self-review marker as the first two lines of `README.md`:
 
 ```text
 > [!IMPORTANT]

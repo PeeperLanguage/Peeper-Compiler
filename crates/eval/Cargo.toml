@@ -9,7 +9,9 @@ publish.workspace = true
 [dependencies]
 arena.workspace = true
 bigint.workspace = true
-model.workspace = true
+ids.workspace = true
+machine.workspace = true
+mir.workspace = true
 runtime_abi.workspace = true
 rustc-hash.workspace = true
 source.workspace = true

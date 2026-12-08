@@ -9,9 +9,12 @@ use model::entries;
 use model::semantic_types;
 use tree::ast::Tree;
 
-/// The names of the declarations of `tree`, whose entries are `entries`,
-/// with the errors of names declared twice.
-pub fn module_names(tree: &Tree, entries: &[entries::Entry]) -> (entries::Names, Vec<Diagnostic>) {
+/// The names of the declarations of `tree`, which are `declarations`, with
+/// the errors of names declared twice.
+pub fn module_names(
+    tree: &Tree,
+    declarations: &entries::Declarations,
+) -> (entries::Names, Vec<Diagnostic>) {
     let file = &tree.file;
     let mut names = entries::Names::default();
     let mut diagnostics = Vec::new();
@@ -19,13 +22,13 @@ pub fn module_names(tree: &Tree, entries: &[entries::Entry]) -> (entries::Names,
         entries::EntryKind::Function(function) => function.owner.is_some(),
         _ => false,
     };
-    for (index, entry) in (0..).zip(entries) {
+    for (slot, entry) in declarations.in_order() {
         let text = entry.name.text(file);
         if is_function_of_type(entry) || text.is_empty() {
             continue; // a type's function below; a name missing after a syntax error
         }
         if let Some(&first) = names.declarations.get(text) {
-            let first = entries[first as usize].name.span;
+            let first = declarations.entry(first).name.span;
             let diagnostic = Diagnostic::redeclared(file, text, "module", entry.name.span, first);
             diagnostics.push(diagnostic);
             continue;
@@ -37,9 +40,9 @@ pub fn module_names(tree: &Tree, entries: &[entries::Entry]) -> (entries::Names,
             diagnostics.push(diagnostic);
             continue;
         }
-        names.declarations.insert(text.into(), index);
+        names.declarations.insert(text.into(), slot);
     }
-    for (index, entry) in (0..).zip(entries) {
+    for (slot, entry) in declarations.in_order() {
         let entries::EntryKind::Function(entries::FunctionEntry {
             owner: Some(owner), ..
         }) = &entry.kind
@@ -47,7 +50,7 @@ pub fn module_names(tree: &Tree, entries: &[entries::Entry]) -> (entries::Names,
             continue;
         };
         let owner_type = (names.declarations.get(owner.text(file)).copied())
-            .filter(|&declared| entries[declared as usize].is_type());
+            .filter(|&declared| declarations.entry(declared).is_type());
         let Some(owner_type) = owner_type else {
             let message = format!(
                 "`{}` is not a type declared in this module",
@@ -63,7 +66,7 @@ pub fn module_names(tree: &Tree, entries: &[entries::Entry]) -> (entries::Names,
         // A struct's fields and an interface's methods are its names too:
         // `p.x` and a call through an interface must each mean one thing.
         let text = entry.name.text(file);
-        let members = match &entries[owner_type as usize].kind {
+        let members = match &declarations.entry(owner_type).kind {
             entries::EntryKind::Struct { fields } => &fields[..],
             entries::EntryKind::Interface { methods } => &methods[..],
             _ => &[],
@@ -72,7 +75,7 @@ pub fn module_names(tree: &Tree, entries: &[entries::Entry]) -> (entries::Names,
             .find(|&member| file.slice(member) == text)
             .or_else(|| {
                 let functions = names.functions.get(&owner_type)?;
-                Some(entries[*functions.get(text)? as usize].name.span)
+                Some(declarations.entry(*functions.get(text)?).name.span)
             });
         if let Some(first) = first {
             let diagnostic = Diagnostic::redeclared(file, text, "type", entry.name.span, first);
@@ -81,7 +84,7 @@ pub fn module_names(tree: &Tree, entries: &[entries::Entry]) -> (entries::Names,
         }
         if !text.is_empty() {
             let functions = names.functions.entry(owner_type).or_default();
-            functions.insert(text.into(), index);
+            functions.insert(text.into(), slot);
         }
     }
     (names, diagnostics)
@@ -114,7 +117,8 @@ mod tests {
             fn Point::origin() -> Point { return .{ x = 0 }; }\n",
         );
         let entries = crate::entries::module_entries(&tree);
-        let (names, errors) = module_names(&tree, &entries);
+        let declarations = model::entries::Declarations::new(entries, &tree.file, None);
+        let (names, errors) = module_names(&tree, &declarations);
         assert!(errors.is_empty());
         // A place counts top-level declarations only: `main`'s body `const`
         // does not move `later`.
@@ -142,7 +146,8 @@ mod tests {
     fn a_name_declared_twice_keeps_its_first_meaning() {
         let tree = parsed("const A: i32 = 1;\nfn A() {}\n");
         let entries = crate::entries::module_entries(&tree);
-        let (names, errors) = module_names(&tree, &entries);
+        let declarations = model::entries::Declarations::new(entries, &tree.file, None);
+        let (names, errors) = module_names(&tree, &declarations);
         assert_eq!(names.declarations.get("A"), Some(&0));
         let messages: Vec<_> = (errors.iter())
             .map(|d| (d.code.id, d.message.as_str(), d.labels.len()))
@@ -164,7 +169,8 @@ mod tests {
             type Other = Point;\nfn Other::d() {}\nfn i32::e() {}\nfn a() {}\n",
         );
         let entries = crate::entries::module_entries(&tree);
-        let (names, errors) = module_names(&tree, &entries);
+        let declarations = model::entries::Declarations::new(entries, &tree.file, None);
+        let (names, errors) = module_names(&tree, &declarations);
         assert_eq!(names.functions[&1].get("a"), Some(&0));
         assert_eq!(names.declarations.get("a"), Some(&9));
         let messages: Vec<&str> = errors.iter().map(|d| d.message.as_str()).collect();
@@ -191,7 +197,8 @@ mod tests {
             fn Point::sum(&self) {}\n",
         );
         let entries = crate::entries::module_entries(&tree);
-        let (names, errors) = module_names(&tree, &entries);
+        let declarations = model::entries::Declarations::new(entries, &tree.file, None);
+        let (names, errors) = module_names(&tree, &declarations);
         let point = &names.functions[&0];
         assert_eq!((point.get("x"), point.get("y")), (None, None));
         assert_eq!(point.get("sum"), Some(&5));
@@ -203,7 +210,7 @@ mod tests {
                 let lines = d
                     .labels
                     .iter()
-                    .map(|label| tree.file.line(label.span.start as usize));
+                    .map(|label| tree.file.line(label.at.span.start as usize));
                 (d.code.id, d.message.as_str(), lines.collect::<Vec<_>>())
             })
             .collect();

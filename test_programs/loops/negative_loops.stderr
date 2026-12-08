@@ -1,0 +1,118 @@
+[P0004]: `break` outside a loop
+  --> src/main.peep:9:21
+  |
+9 | fn BreakOutside() { break; } //~ error[P0004]: `break` outside a loop
+  |                     ^^^^^^
+
+[P0004]: `continue` outside a loop
+   --> src/main.peep:11:24
+   |
+11 | fn ContinueOutside() { continue; } //~ error[P0004]: `continue` outside a loop
+   |                        ^^^^^^^^^
+
+[P0011]: a range's values must be integers, found `f64`
+   --> src/main.peep:13:28
+   |
+13 | fn FloatRange() { for f in 0.5..2.0 {} } //~ error[P0011]: a range's values must be integers, found `f64`
+   |                            ^^^^^^^^
+
+[P0011]: a range's values must be integers, found `f64`
+   --> src/main.peep:15:34
+   |
+15 | fn FloatRangeWithoutName() { for 1.5..3.0 {} } //~ error[P0011]: a range's values must be integers, found `f64`
+   |                                  ^^^^^^^^
+
+[T0007]: cannot assign twice to immutable `x`
+   --> src/main.peep:19:11
+   |
+17 | fn SetTwice() {
+18 |     let x: i32;
+   |         - declared without `mut` here
+19 |     for { x = 1; } //~ error[T0007]: cannot assign twice to immutable `x`
+   |           ^^^^^^ `x` may already be set here
+   |
+   = help: write `let mut x` to assign it more than once
+
+[T0034]: `p` is used after it was moved
+   --> src/main.peep:24:26
+   |
+23 |     let p = Point::{ x = 1, y = 2 };
+24 |     for count > 0 { take(p); } //~ error[T0034]: `p` is used after it was moved
+   |                          ^ `p` is used here
+   |                            `p` is moved here
+   |
+   = note: it was moved in an earlier pass of the loop
+   = note: a value moves when used by value, unless its type copies
+   = help: set `p` again before this use, or stop moving it
+
+[T0037]: `v` is gone while a reference to it is still in use
+   --> src/main.peep:35:5
+   |
+31 |     for i in 0..3 {
+32 |         let total = read(r);
+   |                          - reference used later here
+33 |         let v = i;
+34 |         r = &v;
+   |             -- reference made here
+35 |     } //~ error[T0037]: `v` is gone while a reference to it is still in use
+   |     ^ gone here
+
+[T0037]: `v` is gone while a reference to it is still in use
+   --> src/main.peep:45:9
+   |
+43 |         let v = 1;
+44 |         r = &v;
+   |             -- reference made here
+45 |         break; //~ error[T0037]: `v` is gone while a reference to it is still in use
+   |         ^^^^^^ gone here
+46 |     }
+47 |     return read(r);
+   |                 - reference used later here
+
+[T0037]: `a` is gone while a reference to it is still in use
+   --> src/main.peep:61:5
+   |
+55 |     for i in 0..2 {
+56 |         let total = read(r) + read(s);
+   |                          - reference used later here
+...
+58 |         let b = 2;
+59 |         r = &a;
+   |             -- reference made here
+60 |         s = &b;
+61 |     } //~ error[T0037]: `b` is gone while a reference to it is still in use
+   |     ^ gone here
+
+[T0037]: `b` is gone while a reference to it is still in use
+   --> src/main.peep:61:5
+   |
+55 |     for i in 0..2 {
+56 |         let total = read(r) + read(s);
+   |                                    - reference used later here
+...
+59 |         r = &a;
+60 |         s = &b;
+   |             -- reference made here
+61 |     } //~ error[T0037]: `b` is gone while a reference to it is still in use
+   |     ^ gone here
+
+[T0017]: not all control paths return a value
+   --> src/main.peep:67:9
+   |
+66 | fn MissingReturn(n: i32) -> i32 {
+67 |     for n > 0 { return 1; } //~ error[T0017]: not all control paths return a value
+   |         ^^^^^ if this is false, nothing is returned
+68 | }
+   | - function ends without returning `i32`
+   |
+   = note: execution can reach the end of the function without a `return`
+   = help: add a `return` at the end of the function, or make each path shown return a value
+
+[W0001]: unreachable code
+   --> src/main.peep:72:5
+   |
+71 |     for {}
+72 |     let after = 1; //~ warning[W0001]: unreachable code
+   |     ^^^^^^^^^^^^^^ this never runs
+
+Compilation failed with 11 error(s) and 1 warning(s)

@@ -1,0 +1,201 @@
+[T0004]: slice `0..5` is outside `[4]i32`, whose length is 4
+   --> src/main.peep:10:19
+   |
+ 9 |     let mut a = [4]i32{1, 2, 3, 4};
+10 |     let past = &a[0..5]; //~ error[T0004]: slice `0..5` is outside `[4]i32`, whose length is 4
+   |                   ^^^^
+
+[T0004]: slice `1..=4` is outside `[4]i32`, whose length is 4
+   --> src/main.peep:11:29
+   |
+10 |     let past = &a[0..5]; //~ error[T0004]: slice `0..5` is outside `[4]i32`, whose length is 4
+11 |     let inclusive_past = &a[1..=4]; //~ error[T0004]: slice `1..=4` is outside `[4]i32`, whose length is 4
+   |                             ^^^^^
+
+[T0004]: slice `-1i32..2` is outside `[4]i32`, whose length is 4
+   --> src/main.peep:12:23
+   |
+11 |     let inclusive_past = &a[1..=4]; //~ error[T0004]: slice `1..=4` is outside `[4]i32`, whose length is 4
+12 |     let negative = &a[-1i32..2]; //~ error[T0004]: slice `-1i32..2` is outside `[4]i32`, whose length is 4
+   |                       ^^^^^^^^
+
+[T0004]: slice `5..` is outside `[4]i32`, whose length is 4
+   --> src/main.peep:13:25
+   |
+12 |     let negative = &a[-1i32..2]; //~ error[T0004]: slice `-1i32..2` is outside `[4]i32`, whose length is 4
+13 |     let start_past = &a[5..]; //~ error[T0004]: slice `5..` is outside `[4]i32`, whose length is 4
+   |                         ^^^
+
+[P0003]: inclusive range requires an end bound
+   --> src/main.peep:14:22
+   |
+13 |     let start_past = &a[5..]; //~ error[T0004]: slice `5..` is outside `[4]i32`, whose length is 4
+14 |     let no_end = &a[1..=]; // only the parser's error, not "outside" too //~ error[P0003]: inclusive range requires an end bound
+   |                      ^^^ add the inclusive end bound after `..=`
+
+[T0004]: slice `..18446744073709551616u128` is outside `[4]i32`, whose length is 4
+   --> src/main.peep:15:19
+   |
+14 |     let no_end = &a[1..=]; // only the parser's error, not "outside" too //~ error[P0003]: inclusive range requires an end bound
+15 |     let wide = &a[..18446744073709551616u128]; //~ error[T0004]: slice `..18446744073709551616u128` is outside `[4]i32`, whose length is 4
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: slice `3..1` starts after it ends
+   --> src/main.peep:16:24
+   |
+15 |     let wide = &a[..18446744073709551616u128]; //~ error[T0004]: slice `..18446744073709551616u128` is outside `[4]i32`, whose length is 4
+16 |     let backwards = &a[3..1]; //~ error[T0004]: slice `3..1` starts after it ends
+   |                        ^^^^
+
+[T0004]: slice `3..=1` starts after it ends
+   --> src/main.peep:17:34
+   |
+16 |     let backwards = &a[3..1]; //~ error[T0004]: slice `3..1` starts after it ends
+17 |     let inclusive_backwards = &a[3..=1]; //~ error[T0004]: slice `3..=1` starts after it ends
+   |                                  ^^^^^
+
+[T0004]: a slice has no step
+   --> src/main.peep:18:27
+   |
+17 |     let inclusive_backwards = &a[3..=1]; //~ error[T0004]: slice `3..=1` starts after it ends
+18 |     let stepped = &a[0..4:2]; //~ error[T0004]: a slice has no step
+   |                           ^
+
+[T0004]: slicing borrows; write `&a[1..3]`
+   --> src/main.peep:19:16
+   |
+18 |     let stepped = &a[0..4:2]; //~ error[T0004]: a slice has no step
+19 |     let bare = a[1..3]; //~ error[T0004]: slicing borrows; write `&a[1..3]`
+   |                ^^^^^^^
+
+[T0043]: range values as indexes are not supported
+   --> src/main.peep:21:23
+   |
+20 |     let r = 0..2;
+21 |     let by_value = &a[r]; //~ error[T0043]: range values as indexes are not supported
+   |                       ^
+
+[T0001]: an index must be an integer, found `f64`
+   --> src/main.peep:22:21
+   |
+21 |     let by_value = &a[r]; //~ error[T0043]: range values as indexes are not supported
+22 |     let floats = &a[x..y]; //~ error[T0001]: an index must be an integer, found `f64`
+   |                     ^
+
+[T0007]: cannot mutably borrow `r[0..2]` through shared reference `r`
+   --> src/main.peep:26:25
+   |
+25 | fn through(r: &[4]i32, s: &[]i32, p: *[4]i32) {
+   |            - declared as a shared reference here
+26 |     let writable = &mut r[0..2]; //~ error[T0007]: cannot mutably borrow `r[0..2]` through shared reference `r`
+   |                         ^^^^^^^
+   |
+   = help: make `r` a `&mut` reference
+
+[T0007]: cannot mutably borrow the elements of shared slice `s`
+   --> src/main.peep:27:31
+   |
+25 | fn through(r: &[4]i32, s: &[]i32, p: *[4]i32) {
+   |                        - declared as a shared slice here
+26 |     let writable = &mut r[0..2]; //~ error[T0007]: cannot mutably borrow `r[0..2]` through shared reference `r`
+27 |     let writable_slice = &mut s[0..1]; //~ error[T0007]: cannot mutably borrow the elements of shared slice `s`
+   |                               ^
+   |
+   = help: make `s` a `&mut []` slice
+
+[T0004]: slice `-1i32..` is outside every `&[]i32`
+   --> src/main.peep:28:27
+   |
+27 |     let writable_slice = &mut s[0..1]; //~ error[T0007]: cannot mutably borrow the elements of shared slice `s`
+28 |     let negative_end = &s[-1i32..]; //~ error[T0004]: slice `-1i32..` is outside every `&[]i32`
+   |                           ^^^^^^^
+
+[T0004]: slice `..18446744073709551616u128` is outside every `&[]i32`
+   --> src/main.peep:29:25
+   |
+28 |     let negative_end = &s[-1i32..]; //~ error[T0004]: slice `-1i32..` is outside every `&[]i32`
+29 |     let past_usize = &s[..18446744073709551616u128]; //~ error[T0004]: slice `..18446744073709551616u128` is outside every `&[]i32`
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: slice `2..1` starts after it ends
+   --> src/main.peep:30:30
+   |
+29 |     let past_usize = &s[..18446744073709551616u128]; //~ error[T0004]: slice `..18446744073709551616u128` is outside every `&[]i32`
+30 |     let slice_backwards = &s[2..1]; //~ error[T0004]: slice `2..1` starts after it ends
+   |                              ^^^^
+
+[T0004]: `.*` needs a reference or a typed raw pointer, found `&[]i32`
+   --> src/main.peep:31:21
+   |
+30 |     let slice_backwards = &s[2..1]; //~ error[T0004]: slice `2..1` starts after it ends
+31 |     let elements = &s.*; //~ error[T0004]: `.*` needs a reference or a typed raw pointer, found `&[]i32`
+   |                     ^^^
+   |
+   = help: a slice is lent again as it is (`f(s)`), or as `&s[..]` / `&mut s[..]`
+
+[T0043]: slices taken through raw pointers are not supported
+   --> src/main.peep:33:16
+   |
+32 |     //~ help: a slice is lent again as it is (`f(s)`), or as `&s[..]` / `&mut s[..]`
+33 |     let raw = &p[0..2]; //~ error[T0043]: slices taken through raw pointers are not supported
+   |                ^
+
+[T0037]: `a` is borrowed as `&mut []` while a `&mut []` slice of it is still in use
+   --> src/main.peep:39:17
+   |
+37 |     let mut a = [4]i32{1, 2, 3, 4};
+38 |     let left = &mut a[0..2];
+   |                ------------ slice made here
+39 |     let right = &mut a[2..4]; //~ error[T0037]: `a` is borrowed as `&mut []` while a `&mut []` slice of it is still in use
+   |                 ^^^^^^^^^^^^ borrowed as `&mut []` here
+40 |     left[0] = right[0];
+   |     ------------------- slice used later here
+
+[T0037]: `s` is changed while a slice of it is still in use
+   --> src/main.peep:45:5
+   |
+43 | fn slice_loans(s: &mut []i32) {
+44 |     let view = &s[0..2];
+   |                -------- slice made here
+45 |     s[0] = 1; //~ error[T0037]: `s` is changed while a slice of it is still in use
+   |     ^^^^^^^^^ changed here
+46 |     let read = view[0];
+   |                ------- slice used later here
+
+[T0037]: `s` is read while a `&mut []` slice of it is still in use
+   --> src/main.peep:48:17
+   |
+46 |     let read = view[0];
+47 |     let part = &mut s[1..];
+   |                ----------- slice made here
+48 |     let first = s[1]; //~ error[T0037]: `s` is read while a `&mut []` slice of it is still in use
+   |                 ^^^^ read here
+49 |     part[0] = first;
+   |     ---------------- slice used later here
+
+[T0037]: `s` is borrowed while a `&mut` reference to it is still in use
+   --> src/main.peep:55:16
+   |
+53 | fn slice_while_element_lent(s: &mut []i32) {
+54 |     let x = &mut s[1];
+   |             --------- reference made here
+55 |     let rest = &s[1..2]; //~ error[T0037]: `s` is borrowed while a `&mut` reference to it is still in use
+   |                ^^^^^^^^ borrowed here
+56 |     x.* = rest[0];
+   |     -------------- reference used later here
+
+[T0036]: returns a slice of `a`, which is gone once the function returns
+   --> src/main.peep:61:5
+   |
+60 |     let a = [2]i32{1, 2};
+61 |     return &a[0..1]; //~ error[T0036]: returns a slice of `a`, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^^
+
+[T0036]: returns a slice of `values`, which is gone once the function returns
+   --> src/main.peep:66:5
+   |
+65 | fn from_parameter(values: [3]i32, view: &[]i32) -> &[]i32 {
+66 |     return &values[0..1]; //~ error[T0036]: returns a slice of `values`, which is gone once the function returns
+   |     ^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 25 error(s)

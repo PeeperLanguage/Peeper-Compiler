@@ -2,36 +2,34 @@
 //! machine (`CAbi`, measured with clang 23): lowering works it out from the
 //! types, so the MIR carries it and no backend reads a type.
 
-use model::machine::CAbi;
-use model::machine::Machine;
-use model::mir::CPassing;
-use model::mir::CSignature;
-use model::mir::Extension;
+use machine::CAbi;
+use mir::CPassing;
+use mir::CSignature;
+use mir::Extension;
 use model::semantic_types::Integer;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
 
-/// How C on `target` passes a call's arguments, of the types `parameters`,
+/// How C on the target of `types` passes a call's arguments, of the types `parameters`,
 /// and its result of the type `result`. x86-64 System V passes the first
 /// six integer words in registers and two pieces that no longer fit there
 /// whole on the stack, so a parameter's way depends on those before it.
 pub(super) fn c_signature(
     types: &Types,
-    target: &Machine,
     symbol: String,
     result: TypeId,
     parameters: impl Iterator<Item = TypeId>,
 ) -> CSignature {
-    let result =
-        (types.real(result) != TypeId::VOID).then(|| c_passing(types, target, result, true));
+    let target = types.target;
+    let result = (types.real(result) != TypeId::VOID).then(|| c_passing(types, result, true));
     let mut registers = if let Some(CPassing::Memory { .. }) = result {
         5
     } else {
         6
     };
     let parameters = parameters.map(|ty| {
-        let passing = c_passing(types, target, ty, false);
+        let passing = c_passing(types, ty, false);
         if target.c_abi != CAbi::SystemV {
             return passing;
         }
@@ -62,11 +60,12 @@ pub(super) fn c_signature(
     }
 }
 
-/// How C on `target` passes a value of the type `ty` as a parameter, or
+/// How C on the target of `types` passes a value of the type `ty` as a parameter, or
 /// else as a `result`, while registers are left (`c_signature`). Only
 /// scalars pass to C (`resolve_signature_type`). An integer in memory takes
 /// whole words: 4 bytes on i386, else 8.
-fn c_passing(types: &Types, target: &Machine, ty: TypeId, result: bool) -> CPassing {
+fn c_passing(types: &Types, ty: TypeId, result: bool) -> CPassing {
+    let target = types.target;
     let abi = target.c_abi;
     let direct = |extension| CPassing::Register { extension };
     let Integer { signed, bits } = match types[ty] {

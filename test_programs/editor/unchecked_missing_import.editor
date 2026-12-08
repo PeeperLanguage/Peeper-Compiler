@@ -1,0 +1,8 @@
+== main.peep:4:7 hover
+```peeper
+const A = Point::{ x = 1 }.x;
+```
+
+---
+
+*in* `unchecked_missing_import:main` *· line 4*

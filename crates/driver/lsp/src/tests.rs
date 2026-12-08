@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::fmt::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,24 +15,33 @@ use lsp_server::Notification;
 use lsp_server::Request;
 use lsp_server::RequestId;
 use lsp_server::Response;
+use lsp_types::CompletionItem;
+use lsp_types::CompletionTextEdit;
 use lsp_types::DiagnosticSeverity;
 use lsp_types::NumberOrString;
 use lsp_types::Position;
 use lsp_types::PublishDiagnosticsParams;
 use lsp_types::Url;
+use machine::Machine;
 use serde_json::json;
+use source::Origin;
+use source::Owner;
 use source::SourceFile;
+use source::SourceMap;
 use source::Span;
+use test_programs::Asked;
+use test_programs::Mark;
+use test_programs::Mode;
+use test_programs::Question;
+use test_programs::TestProgram;
 use token::TokenKind;
 use tree::ast;
-use tree::operators::BinaryOp;
-use tree::operators::UnaryOp;
 
 use crate::DEBOUNCE;
-use crate::OpenFile;
+use crate::HeldText;
+use crate::convert::TOKEN_TYPES;
 use crate::convert::lsp_diagnostics;
 use crate::convert::position;
-use crate::host;
 use crate::serve_connection;
 use crate::server::Server;
 
@@ -78,7 +88,12 @@ fn converts_labels_and_notes() {
         .label(&file, Span::new(4, 5), "used later here")
         .note("a note")
         .help("a help line", Vec::new());
-    let converted = lsp_diagnostics(&diagnostic, &HashMap::new(), true);
+    let converted = lsp_diagnostics(
+        &diagnostic,
+        &SourceMap::new(Vec::new()),
+        &HashMap::new(),
+        true,
+    );
     let [converted, hint] = converted.as_slice() else {
         panic!("one diagnostic and one hint: {converted:?}");
     };
@@ -123,28 +138,30 @@ fn help_fixes_become_quick_fixes() {
     let file = Arc::new(SourceFile::new(MAIN_FILE, "let a = cout;\n"));
     let at = Span::new(8, 12);
     let fix = Fix {
-        file: file.clone(),
-        span: at,
+        at: Origin {
+            owner: Owner::File(file.clone()),
+            span: at,
+        },
         new_text: "count".to_string(),
     };
     let diagnostic = Diagnostic::new(diagnostics::UNDEFINED_NAME, "unknown name `cout`")
         .label(&file, at, "")
         .guess("did you mean `count`?", vec![fix])
         .help("a help line without a fix", Vec::new());
-    let open = OpenFile {
+    let open = HeldText {
         text: file.text.clone(),
-        version: 7,
+        version: Some(7),
     };
-    let open_files = HashMap::from([(PathBuf::from(MAIN_FILE), open)]);
-    let published = lsp_diagnostics(&diagnostic, &open_files, true).remove(0);
+    let texts = HashMap::from([(PathBuf::from(MAIN_FILE), open)]);
+    let published =
+        lsp_diagnostics(&diagnostic, &SourceMap::new(Vec::new()), &texts, true).remove(0);
     let uri = Url::from_file_path(MAIN_FILE).unwrap();
     let params = json!({
         "textDocument": { "uri": uri },
         "range": published.range,
         "context": { "diagnostics": [published] },
     });
-    let (connection, _client) = Connection::memory();
-    let server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let server = started(Path::new("no-libraries"), versioned_edits());
     let Response { result, error, .. } =
         server.answer_code_actions(RequestId::from(1), params.clone());
     assert!(error.is_none(), "{error:?}");
@@ -164,15 +181,16 @@ fn help_fixes_become_quick_fixes() {
     );
     // An editor that takes no versioned edits gets none for text not
     // checked, as this file is not; else it gets them in `changes`.
-    let unchecked = Server::new(&connection, Path::new("no-libraries"), false, false);
+    let unchecked = started(Path::new("no-libraries"), json!({}));
     let refused = unchecked.answer_code_actions(RequestId::from(2), params);
     assert_eq!(refused.result, Some(json!([])));
-    let unversioned = lsp_diagnostics(&diagnostic, &open_files, false).remove(0);
+    let unversioned =
+        lsp_diagnostics(&diagnostic, &SourceMap::new(Vec::new()), &texts, false).remove(0);
     let edit = &unversioned.data.unwrap()[0]["edit"];
     assert_eq!(edit.get("documentChanges"), None);
     assert_eq!(&edit["changes"][uri.as_str()], edits);
     let plain = Diagnostic::new(diagnostics::UNDEFINED_NAME, "no help");
-    let plain = lsp_diagnostics(&plain, &open_files, true).remove(0);
+    let plain = lsp_diagnostics(&plain, &SourceMap::new(Vec::new()), &texts, true).remove(0);
     assert_eq!(plain.data, None, "nothing to fix, nothing in `data`");
 }
 
@@ -189,8 +207,9 @@ fn publishes_and_clears_diagnostics() {
     let uri = Url::from_file_path(&file).unwrap();
 
     let (server, client) = Connection::memory();
-    let thread =
-        std::thread::spawn(move || serve_connection(server, Path::new("no-libraries")).unwrap());
+    let thread = std::thread::spawn(move || {
+        serve_connection(server, Path::new("no-libraries"), Machine::host().unwrap()).unwrap();
+    });
     let send = |message: Message| client.sender.send(message).unwrap();
     let request = |id: i32, method: &str, params: serde_json::Value| {
         Message::Request(Request::new(
@@ -273,13 +292,11 @@ fn fixes_all_sure_problems() {
     let text = "fn main() {\n    let count = 1\n    let a = cout\n}\n";
     std::fs::write(&file, text).unwrap();
     let uri = Url::from_file_path(&file).unwrap();
-    let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 3, "text": text });
     let open = json!({ "textDocument": document });
     let open = Notification::new("textDocument/didOpen".to_string(), open);
-    server.apply_notification(open).unwrap();
-    let Ok(Message::Notification(published)) = client.receiver.try_recv() else {
+    let Some(Message::Notification(published)) = server.receive(open.into()).pop() else {
         panic!("the open did not publish");
     };
     let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
@@ -318,23 +335,20 @@ fn a_save_checks_at_once() {
     let file = folder.join("main.peep");
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
-    let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let change = json!({
         "textDocument": { "uri": uri, "version": 2 },
         "contentChanges": [{ "text": "fn main() { a $ b; }\n" }],
     });
     let change = Notification::new("textDocument/didChange".to_string(), change);
-    server.apply_notification(change).unwrap();
     assert!(
-        client.receiver.try_recv().is_err(),
+        server.receive(change.into()).is_empty(),
         "a change was checked at once"
     );
     assert!(server.deadline.is_some());
     let save = json!({ "textDocument": { "uri": uri } });
     let save = Notification::new("textDocument/didSave".to_string(), save);
-    server.apply_notification(save).unwrap();
-    let Ok(Message::Notification(published)) = client.receiver.try_recv() else {
+    let Some(Message::Notification(published)) = server.receive(save.into()).pop() else {
         panic!("the save did not publish at once");
     };
     let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
@@ -374,12 +388,9 @@ fn a_save_verifies_closed_dependencies() {
     settled(&answer, "const Answer: i32 = 42;\n");
     settled(&stable, "const Stable: i32 = 10;\n");
     let uri = Url::from_file_path(&main).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let notify = |server: &mut Server, method: &str, params: serde_json::Value| {
-        server
-            .apply_notification(Notification::new(method.to_string(), params))
-            .unwrap();
+        server.receive(Notification::new(method.to_string(), params).into());
     };
     let hover = |server: &Server, needle: &str, expected: &str| {
         let params = place(&uri, text, needle, 0);
@@ -413,7 +424,7 @@ fn a_save_verifies_closed_dependencies() {
     });
     notify(&mut server, "textDocument/didChange", change);
     hover(&server, "Answer", "const Answer: i32 = 42"); // still pending
-    server.check_pending().unwrap();
+    server.check_pending();
     hover(&server, "Answer", "const Answer: i32 = 42"); // settled-stamp fast path
     notify(
         &mut server,
@@ -437,18 +448,17 @@ fn hover_reads_text_not_checked_yet() {
     let file = folder.join("main.peep");
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": "fn main() {}\n" } });
     let open = Notification::new("textDocument/didOpen".to_string(), open);
-    server.apply_notification(open).unwrap();
+    server.receive(open.into());
     let text = "fn main() {\n    let count: i64 = 2;\n}\n";
     let change = json!({
         "textDocument": { "uri": uri, "version": 2 },
         "contentChanges": [{ "text": text }],
     });
     let change = Notification::new("textDocument/didChange".to_string(), change);
-    server.apply_notification(change).unwrap();
+    server.receive(change.into());
     assert!(!server.pending.is_empty(), "the change was checked");
     let ask = |method: &str| {
         let params = place(&uri, text, "count", 0);
@@ -464,270 +474,87 @@ fn hover_reads_text_not_checked_yet() {
     _ = std::fs::remove_dir_all(&folder);
 }
 
-/// Go to definition and hover over a name answer where it is declared and
-/// its type, from the open text; hover over a keyword or an operator,
-/// it alone and what it does; elsewhere they answer null.
+/// Answers from kept facts wait for the compile of a change: semantic
+/// tokens are null, so the editor keeps its colors, and a rename, whose
+/// places would be the old text's, is refused. The compile then asks the
+/// editor to ask for tokens again, once, and they hold the new text's
+/// names.
 #[test]
-fn answers_definition_and_hover() {
-    let folder = std::env::temp_dir().join(format!("peeper-lsp-name-{}", std::process::id()));
+fn kept_fact_answers_wait_for_the_compile() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-tokens-{}", std::process::id()));
     _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join("main.peep");
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
-    let text = "type Meters = i64;\nfn main() {\n    let total: Meters = 1;\n    let more = total;\n}\n// let me\nstruct Run {\n    length: Meters,\n}\nfn ops(a: i32, x: f64) -> f64 {\n    let q = a/2;\n    const C = -(7 / 2);\n    return x - -1.0;\n}\nfn refs(m: i32) -> i32 {\n    let r = &m;\n    let both = m & 3;\n    let mut x = 1;\n    let p = @x;\n    let s = [2]i32{1, 2};\n    return r.* + s[0];\n}\nconst SMALL: u8 = 200;\nfn literals(n: u8) -> u8 {\n    let wide: f32 = 2;\n    let low: i8 = -128;\n    println(\"hi\", c\"x\");\n    let big: u8 = 300;\n    return n * 3;\n}\nfn walks(r: range[i32]) {}\n#[extern(\"cap\")]\nfn cap() -> u8;\nfn many(values: ...i32) -> &[]i32 in values {\n    return values;\n}\n";
-    let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
-    let open = Notification::new(
-        "textDocument/didOpen".to_string(),
-        json!({ "textDocument": document }),
-    );
-    server.apply_notification(open).unwrap();
-    let ask = |method: &str, needle: &str| {
-        let request = Request::new(
-            RequestId::from(1),
-            method.to_string(),
-            place(&uri, text, needle, 0),
-        );
+    let capabilities = json!({
+        "workspace": { "workspaceEdit": { "documentChanges": true }, "semanticTokens": { "refreshSupport": true } },
+    });
+    let mut server = started(Path::new("no-libraries"), capabilities);
+    let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": "fn main() {}\n" } });
+    let open = Notification::new("textDocument/didOpen".to_string(), open);
+    server.receive(open.into());
+    let tokens = |server: &Server| {
+        let params = json!({ "textDocument": { "uri": uri } });
+        let method = "textDocument/semanticTokens/full".to_string();
+        let request = Request::new(RequestId::from(1), method, params);
         let Response { result, error, .. } = server.answer_request(request);
         assert!(error.is_none(), "{error:?}");
         result.unwrap()
     };
-    let definition = ask("textDocument/definition", "more = to̲tal");
-    assert_eq!(definition["uri"], json!(uri));
-    assert_eq!(
-        definition["range"]["start"],
-        json!({ "line": 2, "character": 8 })
-    );
-    assert_eq!(
-        definition["range"]["end"],
-        json!({ "line": 2, "character": 13 })
-    );
-    // Right after a name, before the `;`, is on the name.
-    assert_eq!(ask("textDocument/definition", "more = total;̲"), definition);
-    let hover = ask("textDocument/hover", "more = to̲tal");
-    assert_eq!(
-        hover["contents"]["value"],
-        json!("```peeper\ntotal: Meters (aka i64)\n```\n\n---\n\n*in* `main` *· line 3*\n")
-    );
-    assert_eq!(
-        ask("textDocument/hover", "\n  ̲  let total"),
-        serde_json::Value::Null
-    );
-    // A `...` parameter is a plain slice inside; its function, as written.
-    assert_eq!(
-        ask("textDocument/hover", "return v̲alues")["contents"]["value"],
-        json!("```peeper\nvalues: &[]i32\n```\n\n---\n\n*in* `main` *· line 34*\n")
-    );
-    assert_eq!(
-        ask("textDocument/hover", "fn m̲any")["contents"]["value"],
-        json!(
-            "```peeper\nfn many(values: ...i32) -> &[]i32 in values { /* ... */ }\n```\n\n---\n\n*in* `main` *· line 34*\n"
-        )
-    );
-    // A type's name: a declared one answers as its declaration does; a
-    // built-in one, what it holds, and is declared nowhere.
-    assert_eq!(
-        ask("textDocument/hover", "total: M̲eters")["contents"]["value"],
-        json!("```peeper\ntype Meters = i64;\n```\n\n---\n\n*in* `main` *· line 1*\n")
-    );
-    assert_eq!(
-        ask("textDocument/definition", "total: M̲eters")["range"]["start"],
-        json!({ "line": 0, "character": 5 })
-    );
-    // In a struct field, outside any body.
-    assert_eq!(
-        ask("textDocument/hover", "length: M̲eters")["contents"]["value"],
-        ask("textDocument/hover", "total: M̲eters")["contents"]["value"]
-    );
-    assert_eq!(
-        ask("textDocument/hover", "type Meters = i̲64")["contents"]["value"],
-        json!(
-            "```peeper\ni64\n```\n\n---\n\nA signed 64-bit integer: from `-9223372036854775808` to `9223372036854775807`.\n"
-        )
-    );
-    assert_eq!(
-        ask("textDocument/definition", "type Meters = i̲64"),
-        serde_json::Value::Null
-    );
-    // A keyword answers what it does; the same word in a comment, nothing.
-    let keyword = ask("textDocument/hover", "le̲t total");
-    let keyword = keyword["contents"]["value"].as_str().unwrap();
-    assert!(keyword.starts_with("```peeper\nlet\n```\n\n---\n\n Declares a variable."));
-    assert_eq!(
-        ask("textDocument/definition", "le̲t total"),
-        serde_json::Value::Null
-    );
-    assert_eq!(
-        ask("textDocument/hover", "// le̲t me"),
-        serde_json::Value::Null
-    );
-    // An operator right after a name is the operator; the name is still
-    // the name. `-` subtracts or negates, as the tree says.
-    let hover = |needle: &str| ask("textDocument/hover", needle)["contents"]["value"].clone();
-    let doc =
-        |symbol: &str, doc: &str| json!(format!("```peeper\n{symbol}\n```\n\n---\n\n{doc}\n"));
-    assert_eq!(hover("q = a/̲2"), doc("/", BinaryOp::Divide.doc()));
-    let name = hover("q = a̲/2");
-    assert!(name.as_str().unwrap().starts_with("```peeper\na: i32\n```"));
-    assert_eq!(hover("C = -̲(7"), doc("-", UnaryOp::Negate.doc()));
-    assert_eq!(hover("(7 /̲ 2)"), doc("/", BinaryOp::Divide.doc()));
-    assert_eq!(hover("x -̲ -1.0"), doc("-", BinaryOp::Subtract.doc()));
-    assert_eq!(hover("x - -̲1.0"), doc("-", UnaryOp::Negate.doc()));
-    assert_eq!(
-        ask("textDocument/definition", "(7 /̲ 2)"),
-        serde_json::Value::Null
-    );
-    // A token's own doc covers its uses that are not an operator of the
-    // tree: `&` is a reference, but in `m & 3` a bit-and; the `*` of
-    // `r.*` reads through `r`, and its `.` reaches into `r`.
-    let starts = |needle: &str, text: &str| {
-        let found = hover(needle);
-        let found = found.as_str().unwrap();
-        assert!(found.starts_with(text), "{needle}: {found}");
+    let rename = |server: &Server| {
+        let params = json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 0, "character": 4 },
+            "newName": "start",
+        });
+        let request = Request::new(
+            RequestId::from(1),
+            "textDocument/rename".to_string(),
+            params,
+        );
+        server.answer_request(request).error
     };
-    starts("r = &̲m", "```peeper\n&\n```\n\n---\n\n Refers to a value");
-    assert_eq!(hover("m &̲ 3"), doc("&", BinaryOp::BitAnd.doc()));
-    starts("p = @̲x", "```peeper\n@\n```\n\n---\n\n The address");
-    starts(
-        "s = [̲2]i32",
-        "```peeper\n[\n```\n\n---\n\n Indexes an array",
-    );
-    starts("s[̲0]", "```peeper\n[\n```\n\n---\n\n Indexes an array");
-    starts("r.*̲ +", "```peeper\n*\n```\n\n---\n\n Points at a value");
-    starts("r.̲* +", "```peeper\n.\n```\n\n---\n\n Reaches into");
-    // A literal shows the type its check gave it, the type its place
-    // expects or its own, though its value does not fit; an array
-    // length, which is not checked as a value, its kind. Neither is declared anywhere, and the place after
-    // one is not a name.
-    let number = |ty: &str| format!("```peeper\n{ty}\n```\n\n---\n\n A number literal.\n");
-    starts("SMALL: u8 = 2̲00", &number("u8"));
-    starts("f32 = 2̲", &number("f32"));
-    assert_eq!(hover("i8 = -̲128"), doc("-", UnaryOp::Negate.doc()));
-    starts("i8 = -12̲8", &number("i8"));
-    starts(
-        "(\"h̲i\"",
-        "```peeper\n&str\n```\n\n---\n\n A string literal",
-    );
-    starts(
-        "c\"̲x\"",
-        "```peeper\n&cstr\n```\n\n---\n\n A c string literal",
-    );
-    starts("u8 = 3̲00", &number("u8"));
-    starts("n * 3̲", &number("u8"));
-    starts("s = [2̲]i32", &number("number"));
+    let token_count = |tokens: serde_json::Value| tokens["data"].as_array().unwrap().len() / 5;
+    assert_eq!(token_count(tokens(&server)), 1, "`main`");
+    assert!(rename(&server).is_none(), "the compiled text renames");
+    let change = json!({
+        "textDocument": { "uri": uri, "version": 2 },
+        "contentChanges": [{ "text": "fn main() {\n    let count: i64 = 2;\n}\n" }],
+    });
+    let change = Notification::new("textDocument/didChange".to_string(), change);
+    let sent = server.receive(change.into());
     assert_eq!(
-        ask("textDocument/definition", "n * 3̲"),
-        serde_json::Value::Null
+        tokens(&server),
+        json!(null),
+        "the change is not compiled yet"
     );
-    assert_eq!(ask("textDocument/hover", "n * 3;̲"), serde_json::Value::Null);
-    // A declaration shows its attributes.
-    starts(
-        "fn c̲ap",
-        "```peeper\n#[extern(\"cap\")]\nfn cap() -> u8;\n```",
+    let refused = rename(&server).expect("a rename of old places is refused");
+    assert!(
+        refused.message.contains("changed since the last check"),
+        "{}",
+        refused.message
     );
-    // `range` is a built-in type, declared nowhere.
-    starts(
-        "r: ra̲nge",
-        "```peeper\nrange\n```\n\n---\n\n The integers from a start",
-    );
-    assert_eq!(
-        ask("textDocument/definition", "r: ra̲nge"),
-        serde_json::Value::Null
-    );
-}
-
-/// A type's function, called by a dot or by its path, answers as its
-/// declaration does; `self`, on the parameter and on a use, shows its
-/// binding with the owner's type, then what `self` is; the struct, its
-/// functions.
-#[test]
-fn answers_on_a_types_functions() {
-    let folder = std::env::temp_dir().join(format!("peeper-lsp-self-{}", std::process::id()));
+    let refreshes = |sent: Vec<Message>| {
+        let refreshes = sent.iter().filter(|message| {
+            matches!(message, Message::Request(request) if request.method == "workspace/semanticTokens/refresh")
+        });
+        refreshes.count()
+    };
+    assert_eq!(refreshes(sent), 0);
+    assert_eq!(refreshes(server.check_pending()), 1);
+    assert_eq!(token_count(tokens(&server)), 3, "`main`, `count` and `i64`");
     _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    let file = folder.join("main.peep");
-    let text = "struct P { x: i32 }
-fn P::Sum(&self) -> i32 {
-    return self.x;
-}
-fn P::Grow(mut self) -> P {
-    self.x = self.x + 1;
-    return self;
-}
-fn main() {
-    let p = P::{ x = 1 };
-    let a = p.Sum();
-    let b = P::Sum(&p);
-}
-fn P::half(&self) -> i32 {
-    return self.x / 2;
-}
-";
-    std::fs::write(&file, text).unwrap();
-    let uri = Url::from_file_path(&file).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
-    let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
-    let open = Notification::new(
-        "textDocument/didOpen".to_string(),
-        json!({ "textDocument": document }),
-    );
-    server.apply_notification(open).unwrap();
-    // Asks `method` on the `nth` `needle` of the text.
-    let ask = |method: &str, needle: &str, nth: usize| {
-        let request = Request::new(
-            RequestId::from(1),
-            method.to_string(),
-            place(&uri, text, needle, nth),
-        );
-        let Response { result, error, .. } = server.answer_request(request);
-        assert!(error.is_none(), "{error:?}");
-        result.unwrap()
-    };
-    let hover = |needle: &str, nth: usize| {
-        let hover = ask("textDocument/hover", needle, nth);
-        hover["contents"]["value"].as_str().unwrap().to_string()
-    };
-    let is_self = |needle: &str, nth: usize, binding: &str| {
-        let found = hover(needle, nth);
-        let expected = format!("```peeper\n{binding}\n```\n\n---\n\n The value a type's function");
-        assert!(found.starts_with(&expected), "{needle} {nth}: {found}");
-    };
-    is_self("self", 0, "self: &P");
-    is_self("self", 1, "self: &P");
-    is_self("self", 2, "mut self: P");
-    is_self("self", 5, "mut self: P");
-    // A struct lists its functions, a private one too in its own module.
-    assert_eq!(
-        hover("P", 0),
-        "```peeper\nstruct P { x: i32 }\n\nfn P::Sum(&self) -> i32 { /* ... */ }\nfn P::Grow(mut self) -> P { /* ... */ }\nfn P::half(&self) -> i32 { /* ... */ }\n```\n\n---\n\n*in* `main` *· line 1*\n"
-    );
-    let declared = "```peeper\nfn P::Sum(&self) -> i32 { /* ... */ }\n```";
-    for nth in [1, 2] {
-        assert!(
-            hover("Sum", nth).starts_with(declared),
-            "{}",
-            hover("Sum", nth)
-        );
-        let definition = ask("textDocument/definition", "Sum", nth);
-        assert_eq!(
-            definition["range"]["start"],
-            json!({ "line": 1, "character": 6 })
-        );
-    }
 }
 
-/// Names across modules: each kind of name answers where it is declared
-/// and what it is, in a body with an error too; a constant with its
-/// value. After an edit of `main` only, `utils` is reused and `Limit`
-/// keeps its value. After an edit that moves `Add` but leaves `utils`'
-/// declarations as they were, `main` is reused, and its use of `Add`
-/// still finds where `Add` is now. After an edit of only `Twice`'s body,
-/// `BIG`, which ran it, has its new value.
+/// Names across modules after edits (what each answers is
+/// `test_programs/editor/names_across_modules`). After an edit of `main`
+/// only, `utils` is reused and `Limit` keeps its value. After an edit that
+/// moves `Add` but leaves `utils`' declarations as they were, `main` is
+/// reused, and its use of `Add` still finds where `Add` is now. After an
+/// edit of only `Twice`'s body, `BIG`, which ran it, has its new value.
 #[test]
-fn names_across_modules() {
+fn names_across_modules_after_edits() {
     let folder = std::env::temp_dir().join(format!("peeper-lsp-modules-{}", std::process::id()));
     _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join("src")).unwrap();
@@ -755,12 +582,9 @@ const NAME: &str = \"Ada\";
     let (main_file, utils_file) = (folder.join("src/main.peep"), folder.join("src/utils.peep"));
     std::fs::write(&main_file, main).unwrap();
     std::fs::write(&utils_file, utils).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let notify = |server: &mut Server, method: &str, params: serde_json::Value| {
-        server
-            .apply_notification(Notification::new(method.to_string(), params))
-            .unwrap();
+        server.receive(Notification::new(method.to_string(), params).into());
     };
     let open = |file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
@@ -786,110 +610,15 @@ const NAME: &str = \"Ada\";
         let name = file.file_name().unwrap().to_str().unwrap().to_string();
         (name, found["range"]["start"]["line"].clone())
     };
-    assert_eq!(
-        hover(&server, "count", 1),
-        json!("```peeper\ncount: i64\n```\n\n---\n\n*in* `app:main` *· line 2*\n")
-    );
-    assert_eq!(
-        declared(&server, "count", 1),
-        ("main.peep".to_string(), json!(1))
-    );
-    assert_eq!(
-        hover(&server, "total", 1),
-        json!("```peeper\nmut total: i64\n```\n\n---\n\n*in* `app:main` *· line 3*\n")
-    );
-    assert_eq!(
-        declared(&server, "total", 1),
-        ("main.peep".to_string(), json!(2))
-    );
-    assert_eq!(
-        hover(&server, "utils", 1),
-        json!("```peeper\nimport \"app:utils\"\n```\n")
-    );
-    assert_eq!(
-        hover(&server, "main", 0),
-        json!(
-            "```peeper\nfn main(count: i64) { /* ... */ }\n```\n\n---\n\n*in* `app:main` *· line 2*\n"
-        )
-    );
-    assert_eq!(
-        declared(&server, "main", 0),
-        ("main.peep".to_string(), json!(1))
-    );
-    assert_eq!(
-        hover(&server, "Add", 0),
-        json!(
-            "```peeper\nfn Add(a: i32, b: i32) -> i32 { /* ... */ }\n```\n\n---\n\n*in* `app:utils` *· line 1*\n"
-        )
-    );
-    assert_eq!(
-        declared(&server, "Add", 0),
-        ("utils.peep".to_string(), json!(0))
-    );
     let limit =
         "```peeper\nconst Limit: u8 = 200\n```\n\n---\n\n*in* `app:utils` *· line 4*\n\nThe cap.\n";
-    assert_eq!(hover(&server, "Limit", 0), json!(limit));
-    // A path in a type answers on both of its names, as one in a value.
-    assert_eq!(
-        hover(&server, "Spot", 0),
-        json!(
-            "```peeper\nstruct Spot { x: i32 }\n\nfn Spot::Get(&self) -> i32 { /* ... */ }\n```\n\n---\n\n*in* `app:utils` *· line 8*\n"
-        )
-    );
-    assert_eq!(
-        declared(&server, "Spot", 0),
-        ("utils.peep".to_string(), json!(7))
-    );
-    assert_eq!(
-        hover(&server, "utils", 6),
-        json!("```peeper\nimport \"app:utils\"\n```\n")
-    );
-    // `main` has an error, and its names are still there.
-    assert_eq!(
-        hover(&server, "total", 2),
-        json!("```peeper\nmut total: i64\n```\n\n---\n\n*in* `app:main` *· line 3*\n")
-    );
-    assert_eq!(
-        hover(&server, "DOUBLE", 0),
-        json!(
-            "```peeper\nconst DOUBLE: i32 = 42\n\n// from\n2 * 21\n```\n\n---\n\n*in* `app:main` *· line 8*\n"
-        )
-    );
     let big = |value: &str| {
         format!(
             "```peeper\nconst BIG: i32 = {value}\n\n// from\nutils::Twice(21)\n```\n\n---\n\n*in* `app:main` *· line 12*\n"
         )
     };
-    assert_eq!(hover(&server, "BIG", 0), json!(big("42")));
-    // A name in a module constant's value, outside any body.
-    assert_eq!(
-        hover(&server, "Twice", 0),
-        json!(
-            "```peeper\nfn Twice(n: i32) -> i32 { /* ... */ }\n```\n\n---\n\n*in* `app:utils` *· line 5*\n"
-        )
-    );
     let i64_hover = "```peeper\ni64\n```\n\n---\n\nA signed 64-bit integer: from `-9223372036854775808` to `9223372036854775807`.\n";
-    assert_eq!(hover(&server, "i64", 0), json!(i64_hover));
-    assert_eq!(
-        hover(&server, "bool", 0),
-        json!("```peeper\nbool\n```\n\n---\n\n A truth value: `true` or `false`.\n")
-    );
-    // An `f32` in its own precision, so its initializer says no more; a
-    // constant with an error, as written.
-    assert_eq!(
-        hover(&server, "Ratio", 0),
-        json!("```peeper\nconst Ratio: f32 = 0.1\n```\n\n---\n\n*in* `app:utils` *· line 6*\n")
-    );
-    // A `&str` as a plain literal, a `&cstr` would show its `c`.
-    assert_eq!(
-        hover(&server, "NAME", 0),
-        json!("```peeper\nconst NAME: &str = \"Ada\"\n```\n\n---\n\n*in* `app:main` *· line 14*\n")
-    );
-    assert_eq!(
-        hover(&server, "Broken", 0),
-        json!("```peeper\nconst Broken: i32 = true;\n```\n\n---\n\n*in* `app:utils` *· line 7*\n")
-    );
-
+    assert_eq!(hover(&server, "BIG", 0), json!(big("42")));
     let edited = format!("{main}// edited\n");
     notify(
         &mut server,
@@ -897,7 +626,11 @@ const NAME: &str = \"Ada\";
         open(&main_file, &edited),
     );
     let checked = server.checked.values().next().unwrap();
-    let utils_reused = (checked.results.reused()).any(|file| file.path.ends_with("utils.peep"));
+    let program = checked.program.as_ref().unwrap();
+    let utils_reused = (checked.results.reused()).any(|definition| {
+        let file = &program.modules[definition.module.index()].ast.file;
+        file.path.ends_with("utils.peep")
+    });
     assert!(utils_reused);
     assert_eq!(hover(&server, "Limit", 0), json!(limit));
 
@@ -939,13 +672,12 @@ const NAME: &str = \"Ada\";
     assert_eq!(hover(&server, "BIG", 0), json!(big("63")));
 }
 
-/// A function with a `const` parameter is built only as its copies, and an
-/// editor asks about its text all the same: the names in its body are
-/// found in its own module, in every branch, called or not, and stay when
-/// that module alone is checked again. A variable of a type its `const T:
-/// type` gives has no one type, so it shows its name.
+/// A function with a `const` parameter is built only as its copies; the
+/// editor's answers on its text (`test_programs/editor/const_parameter_names`)
+/// stay the same when `main`, which makes the copies, is reused and its
+/// module is checked again alone, and when `main` makes no copy at all.
 #[test]
-fn names_in_a_function_with_const_parameters() {
+fn names_in_a_function_with_const_parameters_stay_after_edits() {
     let folder = std::env::temp_dir().join(format!("peeper-lsp-copies-{}", std::process::id()));
     _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join("src")).unwrap();
@@ -988,8 +720,7 @@ fn main() {
     let (main_file, utils_file) = (folder.join("src/main.peep"), folder.join("src/utils.peep"));
     std::fs::write(&main_file, main).unwrap();
     std::fs::write(&utils_file, utils).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let notify = |server: &mut Server, method: &str, file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -998,8 +729,8 @@ fn main() {
             _ => json!({ "textDocument": document, "contentChanges": [{ "text": text }] }),
         };
         let notification = Notification::new(method.to_string(), params);
-        server.apply_notification(notification).unwrap();
-        server.check_pending().unwrap();
+        server.receive(notification.into());
+        server.check_pending();
     };
     let hover = |server: &Server, text: &str, needle: &str, nth: usize| {
         let params = place(
@@ -1013,105 +744,47 @@ fn main() {
         assert!(error.is_none(), "{error:?}");
         result.unwrap()["contents"]["value"].clone()
     };
-    let shown = |facts: &str, line: u32| {
-        json!(format!(
-            "```peeper\n{facts}\n```\n\n---\n\n*in* `app:utils` *· line {line}*\n"
-        ))
-    };
-    notify(&mut server, "textDocument/didOpen", &main_file, main);
-    // Checked again alone, as `main`, which makes the copies, is reused.
-    let edited = utils.replace("return 1;", "return 10;");
-    let steps = [
-        ("textDocument/didOpen", &utils_file, utils, utils),
-        (
-            "textDocument/didChange",
-            &main_file,
-            "fn main() {}\n",
-            utils,
-        ),
-        ("textDocument/didChange", &utils_file, &*edited, &*edited),
+    // A name of each branch, a module constant, variables, calls that make
+    // copies or none, type parameters and names after `where`.
+    let asked = [
+        ("Small", 1),
+        ("Large", 1),
+        ("Limit", 1),
+        ("kept", 1),
+        ("Small", 2),
+        ("Pick", 1),
+        ("Pick", 2),
+        ("Above", 1),
+        ("Keep", 1),
+        ("Keep", 0),
+        ("given", 1),
+        ("held", 0),
+        ("Item", 3),
+        ("Item", 4),
+        ("Sized", 1),
+        ("Positive", 1),
+        ("COUNT", 1),
     ];
-    for (method, file, text, utils) in steps {
-        notify(&mut server, method, file, text);
-        // A name of each branch, and a module constant.
-        let small = shown("fn Small() -> i32 { /* ... */ }", 1);
-        assert_eq!(hover(&server, utils, "Small", 1), small);
-        assert_eq!(
-            hover(&server, utils, "Large", 1),
-            shown("fn Large() -> i32 { /* ... */ }", 2)
-        );
-        assert_eq!(
-            hover(&server, utils, "Limit", 1),
-            shown("const Limit: i32 = 3", 3)
-        );
-        // Its variables: one of a type every copy has, at a use.
-        assert_eq!(hover(&server, utils, "kept", 1), shown("kept: i32", 5));
-        // No call copies `Unused`. What it calls is found, a call that
-        // would make a copy too; a value of its `T` is of the type `T`.
-        assert_eq!(hover(&server, utils, "Small", 2), small);
-        assert_eq!(
-            hover(&server, utils, "Pick", 1),
-            shown(
-                "fn Pick(const N: usize, value: i32) -> i32 { /* ... */ }",
-                4
-            )
-        );
-        // A call shows the copy it made, then the function as written.
-        assert_eq!(
-            hover(&server, utils, "Pick", 2),
-            shown(
-                "fn Pick(const N: u64 = 0, value: i32) -> i32\n\n// from\nfn Pick(const N: usize, value: i32) -> i32 { /* ... */ }",
-                4
-            )
-        );
-        // A value's type is the one the copy gives: `usize` is a `u64`
-        // here, and the `T` of `Above` an `i32`.
-        assert_eq!(
-            hover(&server, utils, "Above", 1),
-            shown(
-                "fn Above(const n: i32 = 5) -> bool\n\n// from\nfn Above<T>(const n: T) -> bool { /* ... */ }",
-                24
-            )
-        );
-        assert_eq!(
-            hover(&server, utils, "Keep", 1),
-            shown(
-                "fn Keep(kept: &i32, rest: ...i32) -> &i32 in kept\n\n// from\nfn Keep<T>(kept: &T, rest: ...i32) -> &T in kept { /* ... */ }",
-                12
-            )
-        );
-        // Its declaration is no call.
-        assert_eq!(
-            hover(&server, utils, "Keep", 0),
-            shown(
-                "fn Keep<T>(kept: &T, rest: ...i32) -> &T in kept { /* ... */ }",
-                12
-            )
-        );
-        assert_eq!(hover(&server, utils, "given", 1), shown("given: T", 8));
-        assert_eq!(hover(&server, utils, "held", 0), shown("mut held: T", 9));
-        // A type parameter shows where it is declared; only a copy knows its type.
-        let item = shown("Item: type", 16);
-        assert_eq!(hover(&server, utils, "Item", 3), item); // after `where`
-        assert_eq!(hover(&server, utils, "Item", 4), item); // in the body
-        assert_eq!(
-            hover(&server, utils, "Sized", 1),
-            shown(
-                "fn Sized(const T: type, const N: usize) -> bool { /* ... */ }",
-                15
-            )
-        );
-        assert_eq!(
-            hover(&server, utils, "Positive", 1),
-            shown("fn Positive(const N: usize) -> bool { /* ... */ }", 14)
-        );
-        assert_eq!(
-            hover(&server, utils, "COUNT", 1),
-            shown("const COUNT: usize", 16)
-        );
-    }
+    let answers =
+        |server: &Server, text: &str| asked.map(|(needle, nth)| hover(server, text, needle, nth));
+    notify(&mut server, "textDocument/didOpen", &main_file, main);
+    notify(&mut server, "textDocument/didOpen", &utils_file, utils);
+    let before = answers(&server, utils);
+    assert!(before.iter().all(|answer| answer.is_string()), "{before:?}");
+    notify(
+        &mut server,
+        "textDocument/didChange",
+        &main_file,
+        "fn main() {}\n",
+    );
+    assert_eq!(answers(&server, utils), before);
+    let edited = utils.replace("return 1;", "return 10;");
+    notify(&mut server, "textDocument/didChange", &utils_file, &edited);
+    assert_eq!(answers(&server, &edited), before);
     // What a body with no type for its `T` reports is not shown.
-    assert_eq!(server.checked[&folder].results.diagnostics().count(), 0);
+    let checked = &server.checked[&folder];
+    let program = checked.program.as_ref().expect("the folder was loaded");
+    assert!(compile::reported(program, &checked.results).is_empty());
 }
 
 /// A file the project's entry does not import is checked while it is open.
@@ -1130,15 +803,13 @@ fn checks_an_open_file_nothing_imports() {
     let text = "fn Broken() { let x: bool = 3; }\n";
     std::fs::write(&unused, text).unwrap();
     let uri = Url::from_file_path(&unused).unwrap();
-    let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
     let open = Notification::new(
         "textDocument/didOpen".to_string(),
         json!({ "textDocument": document }),
     );
-    server.apply_notification(open).unwrap();
-    let Message::Notification(published) = client.receiver.recv().unwrap() else {
+    let Some(Message::Notification(published)) = server.receive(open.into()).pop() else {
         panic!("no publish");
     };
     let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
@@ -1171,8 +842,7 @@ fn checks_a_library_by_its_folder() {
     std::fs::write(&used, "fn Used() -> i32 { return 1; }\n").unwrap();
     let wrong = folder.join("src/wrong.peep");
     std::fs::write(&wrong, "fn Wrong() -> i32 { return true; }\n").unwrap();
-    let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let text = std::fs::read_to_string(&used).unwrap();
     let uri = Url::from_file_path(&used).unwrap();
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -1180,8 +850,7 @@ fn checks_a_library_by_its_folder() {
         "textDocument/didOpen".to_string(),
         json!({ "textDocument": document }),
     );
-    server.apply_notification(open).unwrap();
-    let Message::Notification(published) = client.receiver.recv().unwrap() else {
+    let Some(Message::Notification(published)) = server.receive(open.into()).pop() else {
         panic!("no publish");
     };
     let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
@@ -1202,8 +871,7 @@ fn checks_a_library_by_its_folder() {
         "textDocument/didSave".to_string(),
         json!({ "textDocument": { "uri": uri } }),
     );
-    server.apply_notification(save).unwrap();
-    let cleared = client.receiver.try_iter().any(|message| {
+    let cleared = server.receive(save.into()).into_iter().any(|message| {
         let Message::Notification(published) = message else {
             return false;
         };
@@ -1212,6 +880,237 @@ fn checks_a_library_by_its_folder() {
     });
     assert!(cleared, "wrong.peep keeps its diagnostic");
     assert_eq!(server.checked.keys().collect::<Vec<_>>(), [&folder]);
+}
+
+/// An open peeper.toml is read as typed, as an open source file is: with
+/// none on disk, its folder is a project while the editor holds one, an
+/// edit of its name is what the next check sees, and a name that gives no
+/// project is reported on it.
+#[test]
+fn reads_an_open_manifest_as_typed() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-manifest-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    let main = folder.join("src/main.peep");
+    std::fs::write(&main, "import \"app:util\";\nfn main() { util::Help(); }\n").unwrap();
+    std::fs::write(folder.join("src/util.peep"), "fn Help() {}\n").unwrap();
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
+    let manifest = Url::from_file_path(folder.join("peeper.toml")).unwrap();
+    let document =
+        json!({ "uri": manifest, "languageId": "toml", "version": 1, "text": "name = \"app\"\n" });
+    let open = Notification::new(
+        "textDocument/didOpen".to_string(),
+        json!({ "textDocument": document }),
+    );
+    assert!(
+        server.receive(open.into()).is_empty(),
+        "the import is found"
+    );
+    assert_eq!(server.checked.keys().collect::<Vec<_>>(), [&folder]);
+    let change = json!({
+        "textDocument": { "uri": manifest, "version": 2 },
+        "contentChanges": [{ "text": "name = \"other\"\n" }],
+    });
+    server.receive(Notification::new("textDocument/didChange".to_string(), change).into());
+    let Some(Message::Notification(published)) = server.check_pending().pop() else {
+        panic!("the renamed project did not publish");
+    };
+    let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
+    assert_eq!(published.uri, Url::from_file_path(&main).unwrap());
+    assert_eq!(
+        published.diagnostics[0].code,
+        Some(NumberOrString::String("M0003".to_string())),
+        "no package `app` in the project `other`"
+    );
+    // A name that is no package name gives no project: that is shown on
+    // peeper.toml, and main.peep's diagnostic is cleared; a good name again
+    // clears it.
+    let mut edit = |version: i32, text: &str| {
+        let change = json!({
+            "textDocument": { "uri": manifest, "version": version },
+            "contentChanges": [{ "text": text }],
+        });
+        server.receive(Notification::new("textDocument/didChange".to_string(), change).into());
+        let sent = server.check_pending().into_iter().map(|message| {
+            let Message::Notification(published) = message else {
+                panic!("not a publish: {message:?}");
+            };
+            serde_json::from_value::<PublishDiagnosticsParams>(published.params).unwrap()
+        });
+        sent.map(|published| (published.uri, published.diagnostics))
+            .collect::<HashMap<_, _>>()
+    };
+    let bad = edit(3, "name = \"my-app\"\n");
+    let [problem] = bad[&manifest].as_slice() else {
+        panic!("{bad:?}");
+    };
+    assert_eq!(
+        problem.code,
+        Some(NumberOrString::String("M0007".to_string()))
+    );
+    assert!(
+        problem.message.contains("name must start with a letter"),
+        "{}",
+        problem.message
+    );
+    assert_eq!(problem.range.start, Position::new(0, 0));
+    assert_eq!(bad[&Url::from_file_path(&main).unwrap()], []);
+    let fixed = edit(4, "name = \"app\"\n");
+    assert_eq!(fixed[&manifest], [], "the fixed name clears it");
+    _ = std::fs::remove_dir_all(&folder);
+}
+
+/// `peeper/run` runs the project its files make up, with no file open:
+/// a failed build prints as the terminal does and does not start, a
+/// warning stays apart from what the program prints, the output keeps the
+/// order it was written in, and a library says it has no `main`.
+#[test]
+fn runs_the_files_it_is_given() {
+    let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
+    let server = started(&libraries, json!({}));
+    let run = |manifest: &str, main: &str| {
+        let files = json!({ "peeper.toml": manifest, "src/main.peep": main });
+        let method = "peeper/run".to_string();
+        let request = Request::new(RequestId::from(1), method, json!({ "files": files }));
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        result.unwrap()
+    };
+    // The text, with the codes that color it taken out.
+    let plain = |colored: &serde_json::Value| {
+        let colored = colored.as_str().expect("diagnostics are text");
+        let mut parts = colored.split('\u{1b}');
+        let first = parts.next().unwrap_or_default().to_string();
+        parts.fold(first, |text, part| {
+            text + part.split_once('m').map_or(part, |(_, rest)| rest)
+        })
+    };
+    let program = "name = \"playground\"\n";
+
+    let failed = run(
+        program,
+        "fn main() {\n    let total: i32 = true;\n    println(total);\n}\n",
+    );
+    let expected = "[T0001]: mismatched types: expected `i32`, found `bool`\n  \
+        --> src/main.peep:2:22\n  | \n1 | fn main() {\n2 |     let total: i32 = true;\n  \
+        |                      ^^^^\n  | \n  \
+        = help: add `as i32` to convert, which can change the value\n  | \n\
+        2 |     let total: i32 = true as i32;\n\nCompilation failed with 1 error(s)\n";
+    assert_eq!(plain(&failed["diagnostics"]), expected);
+    assert_eq!(failed["run"], json!(null));
+
+    let warned = run(
+        program,
+        "fn main() {\n    println(1);\n    return;\n    println(2);\n}\n",
+    );
+    assert!(plain(&warned["diagnostics"]).contains("Compilation succeeded with 1 warning(s)"));
+    assert_eq!(
+        warned["run"],
+        json!({ "output": [{ "stream": "stdout", "text": "1\n" }], "exit_code": 0 })
+    );
+
+    let streams = "import \"core:global\";\nfn main() {\n    \
+        global::Write(global::Stderr, c\"a\", 1);\n    println(1);\n    println(2);\n    \
+        global::Write(global::Stderr, c\"b\", 1);\n}\n";
+    let expected = json!([
+        { "stream": "stderr", "text": "a" },
+        { "stream": "stdout", "text": "1\n2\n" },
+        { "stream": "stderr", "text": "b" },
+    ]);
+    assert_eq!(run(program, streams)["run"]["output"], expected);
+
+    let library = run("name = \"playground\"\nbuild = \"lib\"\n", "fn main() {}\n");
+    let message =
+        "`playground` is a library (`build = \"lib\"`), so it has no `main` to build or run";
+    assert_eq!(library, json!({ "diagnostics": message, "run": null }));
+}
+
+/// Completion writes a generic call with the type arguments it cannot
+/// infer, as a snippet: each call written at the end of `main` completes
+/// the name with the snippet given, or with none.
+#[test]
+fn completes_generic_calls_with_what_they_cannot_infer() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-generic-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let uri = Url::from_file_path(folder.join("main.peep")).unwrap();
+    let snippets = json!({ "textDocument": { "completion": { "completionItem": { "snippetSupport": true } } } });
+    let mut server = started(Path::new("no-libraries"), snippets);
+    let mut complete = |typed: &str, name: &str| {
+        let text = format!(
+            "struct Box<T> {{ value: T }}\n\
+            type Small = Box<u8>;\n\
+            fn Keep<T>(x: T) -> T {{ return x; }}\n\
+            fn Pick<T>(x: i32) -> i32 {{ return x; }}\n\
+            fn Mixed<T, U>(x: T) -> T {{ return x; }}\n\
+            fn Box<T>::Tag() -> i32 {{ return 9; }}\n\
+            fn Box<T>::Choose<U>(x: T) -> T {{ return x; }}\n\
+            fn main() {{\n    {typed};\n}}\n\
+            fn Box<T>::New(x: T) -> Box<T> {{ return .{{ value = x }}; }}\n\
+            fn Box<T>::Inferred<U>(&self, x: U) -> T {{ return self.value; }}\n\
+            fn Box<T>::Explicit<U>(&self, x: i32) -> T {{ return self.value; }}\n\
+            fn Tail<T>(items: ...T) -> i32 {{ return 0; }}\n\
+            fn Const<T>(const x: T) -> T {{ return x; }}\n"
+        );
+        let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
+        let open = json!({ "textDocument": document });
+        server.receive(Notification::new("textDocument/didOpen".to_string(), open).into());
+        let at = json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 8, "character": 4 + typed.len() },
+        });
+        let request = Request::new(
+            RequestId::from(1),
+            "textDocument/completion".to_string(),
+            at,
+        );
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        let items: Vec<CompletionItem> = serde_json::from_value(result.unwrap()).unwrap();
+        let item = items.into_iter().find(|item| item.label == name);
+        item.unwrap_or_else(|| panic!("{typed}: no completion for {name}"))
+    };
+    let snippet = |item: &CompletionItem| match &item.text_edit {
+        Some(CompletionTextEdit::Edit(edit)) if item.insert_text_format.is_some() => {
+            Some(edit.new_text.clone())
+        }
+        _ => None,
+    };
+    let cases = [
+        ("Ke", "Keep", Some("Keep(${1:x})$0")),
+        ("Pi", "Pick", Some("Pick::<${1:T}>(${2:x})$0")),
+        ("Mi", "Mixed", Some("Mixed::<${1:T}, ${2:U}>(${3:x})$0")),
+        ("Small::Ta", "Tag", Some("Tag()$0")),
+        ("Box::<u8>::Ta", "Tag", Some("Tag()$0")),
+        (
+            "Box::Ch",
+            "Choose",
+            Some("::<${1:T}>::Choose::<${2:U}>(${3:x})$0"),
+        ),
+        ("Small::Ch", "Choose", Some("Choose::<${1:U}>(${2:x})$0")),
+        ("7 |> Ke", "Keep", Some("Keep()$0")),
+        ("Ta", "Tail", Some("Tail::<${1:T}>()$0")),
+        ("Co", "Const", Some("Const(${1:x})$0")),
+        (
+            "let b = Small::New(7); b.In",
+            "Inferred",
+            Some("Inferred(${1:x})$0"),
+        ),
+        ("let b = Small::New(7); b.Ex", "Explicit", None),
+    ];
+    for (typed, name, expected) in cases {
+        let item = complete(typed, name);
+        assert_eq!(snippet(&item).as_deref(), expected, "{typed}");
+    }
+    // The type arguments go before `::`, so the edit starts there.
+    let tag = complete("Box::Ta", "Tag");
+    assert_eq!(snippet(&tag).as_deref(), Some("::<${1:T}>::Tag()$0"));
+    let Some(CompletionTextEdit::Edit(edit)) = &tag.text_edit else {
+        panic!("no edit");
+    };
+    assert_eq!(edit.range.start, Position::new(8, 7));
+    assert_eq!(tag.filter_text.as_deref(), Some("::Tag"));
+    _ = std::fs::remove_dir_all(&folder);
 }
 
 /// A request answers only from a check of the text the editor has now:
@@ -1239,8 +1138,7 @@ fn answers_only_from_the_current_text() {
         main
     };
     let (first, second) = (project("first"), project("second"));
-    let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, &libraries, true, false);
+    let mut server = started(&libraries, versioned_edits());
     let notify = |server: &mut Server, method: &str, file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -1249,7 +1147,7 @@ fn answers_only_from_the_current_text() {
             _ => json!({ "textDocument": document, "contentChanges": [{ "text": text }] }),
         };
         let notification = Notification::new(method.to_string(), params);
-        server.apply_notification(notification).unwrap();
+        server.receive(notification.into());
     };
     // Hover on `Value` in `file`.
     let hover = |server: &Server, file: &Path| {
@@ -1285,7 +1183,7 @@ fn answers_only_from_the_current_text() {
         serde_json::Value::Null,
         "not checked yet"
     );
-    server.check_pending().unwrap();
+    server.check_pending();
     // A syntax hole is checked around: hover answers from the current text.
     let holed = format!("{uses}fn (\n");
     notify(&mut server, "textDocument/didOpen", &second, &holed);
@@ -1300,7 +1198,6 @@ fn answers_only_from_the_current_text() {
     );
     notify(&mut server, "textDocument/didOpen", &second, uses);
     assert_eq!(hover(&server, &second), value("2"), "loaded again");
-    for _ in client.receiver.try_iter() {}
 
     // Both callers' text stays unchanged while the shared dependency drops
     // the constant and adds a broken import alongside a valid one.
@@ -1311,12 +1208,12 @@ fn answers_only_from_the_current_text() {
     for caller in [&first, &second] {
         assert_eq!(hover(&server, caller), json!(null), "bad edit is pending");
     }
-    server.check_pending().unwrap();
+    let sent = server.check_pending();
     for caller in [&first, &second] {
         assert_eq!(hover(&server, caller), json!(null), "latest load failed");
     }
-    let published = || {
-        client.receiver.try_iter().map(|message| {
+    let published = |sent: Vec<Message>| {
+        sent.into_iter().map(|message| {
             let Message::Notification(notification) = message else {
                 panic!("not a diagnostic notification: {message:?}");
             };
@@ -1325,8 +1222,8 @@ fn answers_only_from_the_current_text() {
         })
     };
     let library_uri = Url::from_file_path(&library).unwrap();
-    let expect_missing = || {
-        let diagnostics: Vec<_> = published().collect();
+    let expect_missing = |sent: Vec<Message>| {
+        let diagnostics: Vec<_> = published(sent).collect();
         assert_eq!(
             diagnostics.len(),
             3,
@@ -1341,7 +1238,7 @@ fn answers_only_from_the_current_text() {
             );
         }
     };
-    expect_missing();
+    expect_missing(sent);
     // The helper is held only in the failed load, but its edit still
     // rechecks both callers.
     notify(
@@ -1350,8 +1247,7 @@ fn answers_only_from_the_current_text() {
         &helper,
         "fn Help() { }\n",
     );
-    server.check_pending().unwrap();
-    expect_missing();
+    expect_missing(server.check_pending());
     notify(
         &mut server,
         "textDocument/didChange",
@@ -1361,127 +1257,23 @@ fn answers_only_from_the_current_text() {
     for caller in [&first, &second] {
         assert_eq!(hover(&server, caller), value("2"), "repair is pending");
     }
-    server.check_pending().unwrap();
+    let sent = server.check_pending();
     for caller in [&first, &second] {
         assert_eq!(hover(&server, caller), value("2"), "recovered load");
         let key = caller.parent().unwrap().parent().unwrap();
-        assert!(
-            server.checked[key]
-                .results
-                .reused()
-                .any(|file| Path::new(&file.path) == caller)
-        );
+        let checked = &server.checked[key];
+        let program = checked.program.as_ref().unwrap();
+        assert!(checked.results.reused().any(|definition| {
+            let file = &program.modules[definition.module.index()].ast.file;
+            Path::new(&file.path) == caller
+        }));
     }
-    let cleared: Vec<_> = published().collect();
+    let cleared: Vec<_> = published(sent).collect();
     assert_eq!(cleared.len(), 3);
     for publish in cleared {
         assert_eq!(publish.uri, library_uri);
         assert!(publish.diagnostics.is_empty());
     }
-}
-
-/// Names outside bodies and members, each answering what it is and where:
-/// an import's alias, the type in `fn Box<T>::get`, each kind of type
-/// parameter where declared, a name after `in`; a field where declared,
-/// read and given in a literal, in this module and another; an interface
-/// method where declared and called; a parameter of a function without a
-/// body.
-#[test]
-fn answers_on_declared_names_and_members() {
-    let folder = std::env::temp_dir().join(format!("peeper-lsp-members-{}", std::process::id()));
-    _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(folder.join("src")).unwrap();
-    std::fs::write(
-        folder.join("peeper.toml"),
-        "name = \"app\"\nbuild = \"program\"\n",
-    )
-    .unwrap();
-    let utils = "fn One() -> i32 { return 1; }\nstruct Spot { x: i32 }\n";
-    std::fs::write(folder.join("src/utils.peep"), utils).unwrap();
-    let text = "import \"app:utils\" as u;
-struct Box<T> { value: T }
-fn Box<T>::get(&self) -> i32 {
-    return 1;
-}
-fn first<T>(left: &T, right: &T) -> &T in left {
-    return left;
-}
-fn size(const T: type) -> i32 {
-    return u::One();
-}
-iface Shape {
-    fn area(&self, scale: i32) -> i32
-}
-struct Square { side: i32 }
-fn Square::area(&self, scale: i32) -> i32 {
-    return self.side * scale;
-}
-#[extern(\"abs\")] fn Abs(value: i32) -> i32;
-fn measured(shape: &Shape) -> i32 {
-    return shape.area(2);
-}
-fn read(spot: &u::Spot) -> i32 {
-    return spot.x;
-}
-fn main() {
-    let square = Square::{ side = 2 };
-    println(measured(&square));
-}
-";
-    let file = folder.join("src/main.peep");
-    std::fs::write(&file, text).unwrap();
-    let uri = Url::from_file_path(&file).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
-    let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
-    let open = Notification::new(
-        "textDocument/didOpen".to_string(),
-        json!({ "textDocument": document }),
-    );
-    server.apply_notification(open).unwrap();
-    server.check_pending().unwrap();
-    let ask = |method: &str, needle: &str, nth: usize| {
-        let params = place(&uri, text, needle, nth);
-        let request = Request::new(RequestId::from(1), method.to_string(), params);
-        let Response { result, error, .. } = server.answer_request(request);
-        assert!(error.is_none(), "{error:?}");
-        result.unwrap()
-    };
-    // The first line of the hover, and the file and line it is declared at.
-    let answer = |needle: &str, nth: usize| {
-        let hover = ask("textDocument/hover", needle, nth);
-        let hover = hover["contents"]["value"].as_str().unwrap();
-        let shown = hover.lines().nth(1).unwrap().to_string();
-        let found = ask("textDocument/definition", needle, nth);
-        let declared: Url = serde_json::from_value(found["uri"].clone()).unwrap();
-        let declared = declared.to_file_path().unwrap();
-        let name = declared.file_name().unwrap().to_str().unwrap().to_string();
-        let line = found["range"]["start"]["line"].as_u64().unwrap();
-        (shown, name, line)
-    };
-    let shown = |written: &str, line: u64| (written.to_string(), "main.peep".to_string(), line);
-    let import = "import \"app:utils\" as u".to_string();
-    assert_eq!(answer("u;", 0), (import, "utils.peep".to_string(), 0));
-    assert_eq!(answer("Box", 1), shown("struct Box<T> { value: T }", 1));
-    assert_eq!(answer("T", 0), shown("T: type", 1)); // a type's
-    assert_eq!(answer("T", 2), shown("T: type", 2)); // its owner's
-    assert_eq!(answer("T", 3), shown("T: type", 5)); // a function's
-    assert_eq!(answer("T", 7), shown("T: type", 8)); // `const T: type`
-    assert_eq!(answer("left", 1), shown("left: &T", 5));
-    assert_eq!(answer("side", 0), shown("side: i32", 14)); // declared
-    assert_eq!(answer("side", 1), shown("side: i32", 14)); // read
-    assert_eq!(answer("side", 2), shown("side: i32", 14)); // in a literal
-    let area = "fn area(&self, scale: i32) -> i32";
-    assert_eq!(answer("area", 0), shown(area, 12)); // declared
-    assert_eq!(answer("area", 2), shown(area, 12)); // called through the interface
-    assert_eq!(answer("scale", 0), shown("scale: i32", 12));
-    // `self` shows its binding, as in a function with a body.
-    let hover = ask("textDocument/hover", "self", 1);
-    let hover = hover["contents"]["value"].as_str().unwrap();
-    assert_eq!(hover.lines().nth(1), Some("self: &Shape"), "{hover}");
-    assert_eq!(answer("value: i32", 0), shown("value: i32", 18));
-    let spot = ("x: i32".to_string(), "utils.peep".to_string(), 1);
-    assert_eq!(answer("x;", 0), spot);
 }
 
 /// What a name is written as, for the names hover gives nothing for yet,
@@ -1546,7 +1338,6 @@ fn kinds_without_hover(tree: &ast::Tree) -> HashMap<Span, &'static str> {
 fn checks_and_hovers_every_test_program() {
     let projects = std::env::temp_dir().join(format!("peeper-lsp-programs-{}", std::process::id()));
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
-    let (connection, _client) = Connection::memory();
     let mut panicked = Vec::new();
     let mut unexplained = Vec::new();
     let mut open_kinds = HashSet::new();
@@ -1554,18 +1345,7 @@ fn checks_and_hovers_every_test_program() {
         let folder = projects.join(&program.name);
         program.write_project(&folder);
         let check = || {
-            let mut server = Server::new(&connection, &libraries, true, false);
-            for (file, text) in &program.sources {
-                let uri = Url::from_file_path(folder.join("src").join(file)).unwrap();
-                let document =
-                    json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
-                let open = Notification::new(
-                    "textDocument/didOpen".to_string(),
-                    json!({ "textDocument": document }),
-                );
-                server.apply_notification(open).unwrap();
-                server.check_pending().unwrap();
-            }
+            let (server, _) = opened(&program, &folder, &libraries);
             for (name, _) in &program.sources {
                 let path = project::canonical_path(&folder.join("src").join(name)).unwrap();
                 let Some((checked, module)) = server.modules_of(&path).next() else {
@@ -1578,7 +1358,8 @@ fn checks_and_hovers_every_test_program() {
                 for token in tokens.iter().filter(|token| token.kind == TokenKind::Ident) {
                     let (line, column) = file.utf16_position(token.span.start as usize);
                     let programs = [checked.program.as_ref().unwrap()];
-                    let hover = editor::hover(&programs, &path, line, column, host());
+                    let hover =
+                        editor::hover(&programs, &path, line, column, Machine::host().unwrap());
                     if hover.is_some() || program.has_errors() {
                         continue;
                     }
@@ -1605,247 +1386,255 @@ fn checks_and_hovers_every_test_program() {
     assert_eq!(open_kinds, KINDS_WITHOUT_HOVER, "a kind is closed or new");
 }
 
-/// A name after `where` is a local of its own function, though another
-/// function's body asks for its signature first.
-#[test]
-fn names_after_where_are_of_their_own_function() {
-    let folder = std::env::temp_dir().join(format!("peeper-lsp-where-{}", std::process::id()));
-    _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    let file = folder.join("main.peep");
-    std::fs::write(&file, "fn main() {}\n").unwrap();
-    let uri = Url::from_file_path(&file).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
-    let text = "fn Positive(const N: i32) -> bool { return N > 0; }
-fn main() {
-    const Ratio = 1.5;
-    let total = Pick(3, 4);
-}
-fn Pick(const N: i32, value: i32) -> i32
-where
-    N: Positive
-{
-    return N + value;
-}
-";
-    let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
-    let open = Notification::new(
-        "textDocument/didOpen".to_string(),
-        json!({ "textDocument": document }),
-    );
-    server.apply_notification(open).unwrap();
-    server.check_pending().unwrap();
-    let params = place(&uri, text, "N: Positive", 0);
-    let request = Request::new(RequestId::from(1), "textDocument/hover".to_string(), params);
-    let Response { result, error, .. } = server.answer_request(request);
-    assert!(error.is_none(), "{error:?}");
-    assert_eq!(
-        result.unwrap()["contents"]["value"],
-        "```peeper\nconst N: i32\n```\n\n---\n\n*in* `main` *· line 6*\n"
-    );
+/// A server with each file of `program`, written as a project in `folder`,
+/// opened one by one, as an editor opens them, and what it sent.
+fn opened(program: &TestProgram, folder: &Path, libraries: &Path) -> (Server, Vec<Message>) {
+    let mut server = started(libraries, versioned_edits());
+    let mut sent = Vec::new();
+    for (file, text) in &program.sources {
+        let uri = Url::from_file_path(folder.join("src").join(file)).unwrap();
+        let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
+        let open = Notification::new(
+            "textDocument/didOpen".to_string(),
+            json!({ "textDocument": document }),
+        );
+        sent.extend(server.receive(open.into()));
+        sent.extend(server.check_pending());
+    }
+    (server, sent)
 }
 
-/// Completion offers the names that may be written at a place in text not
-/// checked yet: in a body its locals in scope, the nearest first, then the
-/// module's names and the built-in types; after `module::` what the module
-/// exports; after `Type::` the type's functions; after `value.` the value's
-/// fields and methods. A local declared after the place, in a block closed
-/// before it, or set by the `let` whose value holds it is not offered. In a
-/// comment, a literal or between declarations it answers null. Each name
-/// has its kind, and its declaration on one line as its detail: without
-/// comments, an import as written, a constant with its checked type.
-#[test]
-fn completes_names_by_place() {
-    let folder = std::env::temp_dir().join(format!("peeper-lsp-completion-{}", std::process::id()));
-    _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(folder.join("src")).unwrap();
-    std::fs::write(
-        folder.join("peeper.toml"),
-        "name = \"app\"\nbuild = \"program\"\n",
-    )
-    .unwrap();
-    let utils = "fn Add() -> i32 { return 1; }\nfn helper() -> i32 { return 2; }\nstruct Spot { x: i32 }\niface Thing {\n    fn go(&self) -> i32\n}\nconst Limit: u8 = 200;\ntype Meters = i64;\nconst Top = 3;\nfn Join(\n    a: i32, // the first\n    b: i32,\n) -> i32 {\n    return a + b;\n}\n";
-    std::fs::write(folder.join("src/utils.peep"), utils).unwrap();
-    let file = folder.join("src/main.peep");
-    let program = |typed: &str| {
-        format!(
-            "import \"app:utils\";
-import \"app:utils\" as tools;
-iface Shape {{
-    fn area(&self) -> i32
-}}
-struct Point {{ x: i32, y: i32 }}
-fn Point::norm(&self) -> i32 {{
-    return self.x;
-}}
-fn Point::origin() -> Point {{
-    return Point::{{ x = 0, y = 0 }};
-}}
-// a comment
-fn Keep<T>(kept: T) -> T {{
-    return kept;
-}}
-fn Sized(const N: u8) -> u8 {{
-    const M = N + 1;
-    return M;
-}}
-fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot) {{
-    let total = 1;
-    const TOP = 1;
-    {{
-        let inner = 2;
-        const DEEP = 2;
-    }}
-    let p = Point::origin();
-    let s = \"text\";
-    {typed}
-    let later = 3;
-}}
-"
-        )
-    };
-    std::fs::write(&file, program("")).unwrap();
-    let uri = Url::from_file_path(&file).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
-    let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": program("") } });
+/// A server started by an editor that said it can do `capabilities`, beside
+/// the bundled libraries in `libraries`.
+fn started(libraries: &Path, capabilities: serde_json::Value) -> Server {
+    let packages = project::bundled_libraries(libraries).unwrap();
+    let mut server = Server::new(Machine::host().unwrap(), packages, HashMap::new());
+    let initialize = Request::new(
+        RequestId::from(0),
+        "initialize".to_string(),
+        json!({ "capabilities": capabilities }),
+    );
+    server.receive(initialize.into());
     server
-        .apply_notification(Notification::new("textDocument/didOpen".to_string(), open))
-        .unwrap();
-    let mut version = 1;
-    // What is offered at `needle` once `typed` is written in `main`: each
-    // name with its kind and detail; `None` when the answer is null.
-    let mut complete = |typed: &str, needle: &str| {
-        version += 1;
-        let text = program(typed);
-        let change = json!({
-            "textDocument": { "uri": uri, "version": version },
-            "contentChanges": [{ "text": text }],
-        });
-        let change = Notification::new("textDocument/didChange".to_string(), change);
-        server.apply_notification(change).unwrap();
-        let params = place(&uri, &text, needle, 0);
-        let request = Request::new(
-            RequestId::from(1),
-            "textDocument/completion".to_string(),
-            params,
-        );
-        let Response { result, error, .. } = server.answer_request(request);
-        assert!(error.is_none(), "{error:?}");
-        let result = result.unwrap();
-        let items = result.as_array()?.iter().map(|item| {
-            let label = item["label"].as_str().unwrap().to_string();
-            (
-                label,
-                item["kind"].as_u64().unwrap(),
-                item["detail"].clone(),
-            )
-        });
-        Some(items.collect::<Vec<_>>())
-    };
-    let labels = |items: &[(String, u64, serde_json::Value)]| {
-        let labels = items.iter().map(|(label, _, _)| label.clone());
-        labels.collect::<Vec<_>>()
-    };
-    // The kind and detail of `label` among `items`.
-    let described = |items: &[(String, u64, serde_json::Value)], label: &str| {
-        let item = items.iter().find(|(offered, _, _)| offered == label);
-        let (_, kind, detail) = item.unwrap_or_else(|| panic!("no {label}: {items:?}"));
-        (*kind, detail.clone())
-    };
-    let items = complete("let after = to;", "to;̲").unwrap();
-    let names = labels(&items);
-    let nearest = ["s", "p", "TOP", "total", "spot", "thing", "shape"];
-    assert_eq!(names[..7], nearest, "{names:?}");
-    for name in ["Point", "Shape", "main", "utils", "i32", "bool"] {
-        assert!(
-            names.iter().any(|offered| offered == name),
-            "{name}: {names:?}"
-        );
+}
+
+/// The capabilities of an editor that takes versioned edits.
+fn versioned_edits() -> serde_json::Value {
+    json!({ "workspace": { "workspaceEdit": { "documentChanges": true } } })
+}
+
+/// Every test program, opened as an editor opens it. One that the command
+/// line checks shows each of its marked diagnostics at its line here too;
+/// the answers to its `^` questions are its `.editor` file, which
+/// `PEEPER_BLESS=1` rewrites.
+#[test]
+fn test_programs_in_the_editor() {
+    let projects = std::env::temp_dir().join(format!("peeper-lsp-marked-{}", std::process::id()));
+    let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
+    let libraries_text = project::path_text(&project::canonical_path(&libraries).unwrap());
+    let mut failures = Vec::new();
+    let mut compared = 0;
+    for program in test_programs::all() {
+        let folder = projects.join(&program.name);
+        program.write_project(&folder);
+        let (server, sent) = opened(&program, &folder, &libraries);
+        let folder_text = project::path_text(&project::canonical_path(&folder).unwrap());
+        // As the command line writes paths: from the project's folder.
+        let shown = |text: &str| {
+            text.replace(&format!("{folder_text}/"), "")
+                .replace(&libraries_text, "<libraries>")
+        };
+        let mut published = HashMap::new();
+        for message in sent {
+            if let Message::Notification(notification) = message
+                && notification.method == "textDocument/publishDiagnostics"
+            {
+                let params: PublishDiagnosticsParams =
+                    serde_json::from_value(notification.params).unwrap();
+                published.insert(params.uri, params.diagnostics); // the last list counts
+            }
+        }
+        if program.mode == Mode::Check && program.target.is_none() {
+            let reported = published.iter().flat_map(|(uri, diagnostics)| {
+                let path = shown(&project::path_text(&uri.to_file_path().unwrap()));
+                let file = path.strip_prefix("src/").unwrap_or(&path).to_string();
+                (diagnostics.iter())
+                    .filter(|diagnostic| diagnostic.severity != Some(DiagnosticSeverity::HINT))
+                    .map(move |diagnostic| {
+                        let severity = match diagnostic.severity {
+                            Some(DiagnosticSeverity::ERROR) => "error".to_string(),
+                            Some(DiagnosticSeverity::WARNING) => "warning".to_string(),
+                            other => format!("{other:?}"),
+                        };
+                        let Some(NumberOrString::String(code)) = &diagnostic.code else {
+                            panic!("a diagnostic without a code: {diagnostic:?}");
+                        };
+                        let message = diagnostic.message.lines().next().unwrap_or_default();
+                        Mark {
+                            file: file.clone(),
+                            line: diagnostic.range.start.line as usize + 1,
+                            text: format!("{severity}[{code}]: {}", shown(message)),
+                        }
+                    })
+            });
+            let reported: Vec<Mark> = reported.collect();
+            let marked: Vec<Mark> = (program.marks.iter())
+                .filter(|mark| mark.is_diagnostic())
+                .cloned()
+                .collect();
+            for problem in test_programs::mismatches(&marked, &reported) {
+                failures.push(format!("{}: {problem}", program.name));
+            }
+            compared += 1;
+        }
+        let answers: String = (program.questions.iter())
+            .map(|question| shown(&editor_answer(&server, &folder, question)))
+            .collect();
+        failures.extend(program.compare("editor", &answers));
     }
-    for name in ["inner", "DEEP", "after", "later", "norm", "x", "Add"] {
-        assert!(
-            !names.iter().any(|offered| offered == name),
-            "{name}: {names:?}"
-        );
-    }
-    // LSP's kinds: method 2, function 3, field 5, variable 6, interface 8,
-    // module 9, constant 21, struct 22, type parameter 25.
-    let expected = [
-        ("s", 6, json!("s: &str")),
-        ("TOP", 21, json!("const TOP: i32")),
-        ("shape", 6, json!("shape: &Shape")),
-        ("Point", 22, json!("struct Point")),
-        ("Shape", 8, json!("iface Shape")),
-        (
-            "main",
-            3,
-            json!("fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot)"),
-        ),
-        ("utils", 9, json!("import \"app:utils\"")),
-        ("tools", 9, json!("import \"app:utils\" as tools")),
-        ("i32", 22, json!(null)),
-    ];
-    for (label, kind, detail) in expected {
-        assert_eq!(described(&items, label), (kind, detail), "{label}");
-    }
-    let generic = complete("", "return ke̲pt").unwrap();
-    assert_eq!(described(&generic, "kept"), (6, json!("kept: T")));
-    assert_eq!(described(&generic, "T"), (25, json!("T: type")));
-    let sized = complete("", "return M\u{332}").unwrap();
-    assert_eq!(described(&sized, "N"), (21, json!("const N: u8")));
-    assert_eq!(described(&sized, "M"), (21, json!("const M: u8")));
-    // The place is before the `;` that ends `typed`.
-    let mut offered = |typed: &str| complete(typed, &format!("{typed}\u{332}")).unwrap();
-    let point = offered("let a = p.;");
-    assert_eq!(
-        described(&point, "norm"),
-        (2, json!("fn Point::norm(&self) -> i32"))
-    );
-    assert_eq!(described(&point, "x"), (5, json!("x: i32")));
-    let shape = offered("let a = shape.;");
-    assert_eq!(
-        described(&shape, "area"),
-        (2, json!("fn area(&self) -> i32"))
-    );
-    let origin = offered("let a = Point::;");
-    assert_eq!(
-        described(&origin, "origin"),
-        (3, json!("fn Point::origin() -> Point"))
-    );
-    let utils = offered("let a = utils::;");
-    assert_eq!(described(&utils, "Spot"), (22, json!("struct Spot")));
-    assert_eq!(described(&utils, "Limit"), (21, json!("const Limit: u8")));
-    assert_eq!(
-        described(&utils, "Meters"),
-        (22, json!("type Meters = i64"))
-    );
-    assert_eq!(described(&utils, "Top"), (21, json!("const Top")));
-    assert_eq!(
-        described(&utils, "Join"),
-        (3, json!("fn Join(a: i32, b: i32) -> i32"))
-    );
-    assert_eq!(described(&offered("let a = s.;"), "len"), (5, json!(null)));
-    // The names of a module or a type in any order.
-    let mut members = |typed: &str| {
-        let mut names = labels(&offered(typed));
-        names.sort();
-        names
+    _ = std::fs::remove_dir_all(&projects);
+    assert!(compared > 0, "no checked test programs");
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The server's answer to `question` about the program in `folder`, as an
+/// `.editor` file writes it: where it was asked, then the answer.
+fn editor_answer(server: &Server, folder: &Path, question: &Question) -> String {
+    let method = match &question.asked {
+        Asked::Hover => "textDocument/hover",
+        Asked::Definition => "textDocument/definition",
+        Asked::Completion => "textDocument/completion",
+        Asked::References => "textDocument/references",
+        Asked::Highlight => "textDocument/documentHighlight",
+        Asked::Rename(_) => "textDocument/rename",
+        Asked::Tokens => "textDocument/semanticTokens/full",
     };
-    let exported = ["Add", "Join", "Limit", "Meters", "Spot", "Thing", "Top"];
-    assert_eq!(members("let a = utils::;"), exported);
-    assert_eq!(members("let a = Point::;"), ["norm", "origin"]);
-    assert_eq!(members("let a = p.;"), ["norm", "x", "y"]);
-    assert_eq!(members("let a = shape.;"), ["area"]);
-    assert_eq!(members("let a = s.;"), ["len"]);
-    assert_eq!(members("let a = spot.;"), ["x"]);
-    assert_eq!(members("let a = thing.;"), ["go"]);
-    // In a comment, in a string, and between declarations.
-    assert_eq!(complete("// a note", "a no̲te"), None);
-    assert_eq!(complete("", "te̲xt"), None);
-    assert_eq!(complete("", "/̲/ a comment"), None);
-    _ = std::fs::remove_dir_all(&folder);
+    let uri = Url::from_file_path(folder.join("src").join(&question.file)).unwrap();
+    let mut place = json!({
+        "textDocument": { "uri": uri },
+        "position": { "line": question.line - 1, "character": question.column },
+    });
+    if let Asked::Rename(new_name) = &question.asked {
+        place["newName"] = json!(new_name);
+    }
+    let request = Request::new(RequestId::from(1), method.to_string(), place);
+    let Response { result, error, .. } = server.answer_request(request);
+    let result = match (error, &question.asked) {
+        (Some(refused), Asked::Rename(_)) => json!(format!("refused: {}", refused.message)),
+        (error, _) => {
+            assert!(error.is_none(), "{method}: {error:?}");
+            result.unwrap_or_default()
+        }
+    };
+    let answer = match &question.asked {
+        _ if result.is_null() => "nothing\n".to_string(),
+        Asked::Hover => {
+            let text = result["contents"]["value"]
+                .as_str()
+                .expect("a hover is text");
+            format!("{}\n", text.trim_end())
+        }
+        Asked::Definition => {
+            let path = Url::parse(result["uri"].as_str().expect("a definition is a place"));
+            let path = project::path_text(&path.unwrap().to_file_path().unwrap());
+            let start = &result["range"]["start"];
+            let line = start["line"].as_u64().unwrap() + 1;
+            let column = start["character"].as_u64().unwrap() + 1;
+            format!("{path}:{line}:{column}\n")
+        }
+        Asked::Completion => {
+            let items: Vec<CompletionItem> = serde_json::from_value(result).unwrap();
+            (items.into_iter())
+                .map(|item| {
+                    let kind = item.kind.expect("each name has a kind");
+                    let detail = item.detail.unwrap_or_default();
+                    let line = format!("{} {kind:?} {detail}", item.label);
+                    format!("{}\n", line.trim_end())
+                })
+                .collect()
+        }
+        // Each place: the file for references, then its line and column.
+        Asked::References | Asked::Highlight => {
+            let places = result.as_array().expect("places are a list");
+            (places.iter())
+                .map(|place| {
+                    let start = &place["range"]["start"];
+                    let line = start["line"].as_u64().unwrap() + 1;
+                    let column = start["character"].as_u64().unwrap() + 1;
+                    match place["uri"].as_str() {
+                        Some(uri) => {
+                            let path = Url::parse(uri).unwrap().to_file_path().unwrap();
+                            format!("{}:{line}:{column}\n", project::path_text(&path))
+                        }
+                        None => format!("{line}:{column}\n"),
+                    }
+                })
+                .collect()
+        }
+        // Each token of the line: its column, length and type.
+        Asked::Tokens => {
+            let tokens: lsp_types::SemanticTokens = serde_json::from_value(result).unwrap();
+            let mut place = (0, 0);
+            let mut on_line = String::new();
+            for token in tokens.data {
+                place = match token.delta_line {
+                    0 => (place.0, place.1 + token.delta_start),
+                    down => (place.0 + down, token.delta_start),
+                };
+                if place.0 + 1 != question.line as u32 {
+                    continue;
+                }
+                let token_type = &TOKEN_TYPES[token.token_type as usize];
+                let readonly = if token.token_modifiers_bitset == 1 {
+                    " readonly"
+                } else {
+                    ""
+                };
+                let (column, length) = (place.1 + 1, token.length);
+                writeln!(
+                    on_line,
+                    "{column}+{length} {}{readonly}",
+                    token_type.as_str()
+                )
+                .unwrap();
+            }
+            on_line
+        }
+        Asked::Rename(_) if result.is_string() => format!("{}\n", result.as_str().unwrap()),
+        // Each edited place, by file, then line and column.
+        Asked::Rename(_) => {
+            let edit: lsp_types::WorkspaceEdit = serde_json::from_value(result).unwrap();
+            let Some(lsp_types::DocumentChanges::Edits(documents)) = edit.document_changes else {
+                panic!("a rename is edits of documents");
+            };
+            let mut places: Vec<(String, u32, u32)> = (documents.into_iter())
+                .flat_map(|document| {
+                    let uri = document.text_document.uri;
+                    let path = project::path_text(&uri.to_file_path().unwrap());
+                    (document.edits.into_iter()).map(move |edit| {
+                        let lsp_types::OneOf::Left(edit) = edit else {
+                            panic!("a rename edit is plain");
+                        };
+                        let start = edit.range.start;
+                        (path.clone(), start.line + 1, start.character + 1)
+                    })
+                })
+                .collect();
+            places.sort();
+            (places.into_iter())
+                .map(|(path, line, column)| format!("{path}:{line}:{column}\n"))
+                .collect()
+        }
+    };
+    let asked = match &question.asked {
+        Asked::Rename(new_name) => format!("rename {new_name}"),
+        asked => asked.word().to_string(),
+    };
+    let column = question.column + 1;
+    format!(
+        "== {}:{}:{column} {asked}\n{answer}",
+        question.file, question.line
+    )
 }
 
 #[test]
@@ -1963,7 +1752,7 @@ fn after() { let done = Keep::<i32>(1); }
     for snippet_support in [true, false] {
         let (server, client) = Connection::memory();
         let thread = std::thread::spawn(move || {
-            serve_connection(server, Path::new("no-libraries")).unwrap();
+            serve_connection(server, Path::new("no-libraries"), Machine::host().unwrap()).unwrap();
         });
         let request = |method: &str, params| {
             let id = RequestId::from(1);

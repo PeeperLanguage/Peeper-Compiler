@@ -1,12 +1,8 @@
 //! The missing-return check (T0017): a function with a result whose
 //! closing `}` can be reached.
 
-use std::sync::Arc;
-
 use arena::Id;
 use diagnostics::Diagnostic;
-use model::mir;
-use source::SourceFile;
 use source::Span;
 
 use crate::predecessors;
@@ -14,7 +10,7 @@ use crate::predecessors;
 /// The most paths one missing-return error names.
 const SHOWN_CAUSES: usize = 3;
 
-/// Reports a function, written in `file` and giving a result, whose end
+/// Reports a function giving a result whose end
 /// can be reached without a `return`. `result_text` names the result's
 /// type, asked only for the error.
 ///
@@ -26,10 +22,10 @@ const SHOWN_CAUSES: usize = 3;
 /// `return` there fixes every path.
 pub fn report_missing_return(
     body: &mir::Body,
-    file: &Arc<SourceFile>,
     result_text: impl FnOnce() -> String,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let owner = body.declaration;
     if body.signature.result.is_none() {
         return; // such a function returns at its closing brace
     }
@@ -56,10 +52,10 @@ pub fn report_missing_return(
         "not all control paths return a value",
     );
     for &(span, label) in &causes[..causes.len() - hidden] {
-        error = error.label(file, span, label);
+        error = error.label(owner, span, label);
     }
     error = error
-        .label(file, end_span, end_label)
+        .label(owner, end_span, end_label)
         .note("execution can reach the end of the function without a `return`");
     if hidden > 0 {
         error = error.note(format!("{hidden} more path(s) like these are not shown"));

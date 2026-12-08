@@ -1,0 +1,13 @@
+[T0044]: this call cannot be evaluated at compile time
+  --> src/main.peep:5:17
+  |
+5 | const TOO_BIG = caller::Outer(); //~ error[T0044]: this call cannot be evaluated at compile time
+  |                 ^^^^^^^^^^^^^^^
+
+  --> src/caller.peep:4:12
+  |
+3 | fn Outer() -> i32 {
+4 |     return callee::Inner(); //~ label: this ran out of stack
+  |            --------------- this ran out of stack
+
+Compilation failed with 1 error(s)

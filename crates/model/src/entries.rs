@@ -4,21 +4,24 @@
 //! another module's declaration reads its entry, never that module's tree;
 //! only work in that module's context reads it (the checker's
 //! `declaration`).
-//! Entries hold places in the module's file (`ast.file`), not text.
+//! Entries hold places in the module's file (`ast.file`) and tree, not text.
 
 use std::hash::Hash;
 use std::hash::Hasher;
 
+use arena::Id;
 use rustc_hash::FxHashMap;
 use source::SourceFile;
 use source::Span;
+use tree::ast;
 use tree::ast::Ident;
 
 /// What other modules and later phases read of one declaration.
 pub struct Entry {
     pub name: Ident,
-    /// All of its text, which another module's copy of it is made from.
-    pub declaration: Span,
+    /// Its node in its module's tree, whose text another module's copy of
+    /// it is made from.
+    pub declaration: Id<ast::Decl>,
     /// What a copy of it is made for, in order (`program::copy_parameters`
     /// for a function, a type's `<T>`): where each that stands for a type
     /// is named, `None` for a `const` value.
@@ -90,16 +93,30 @@ pub enum Runs {
     Nothing,
 }
 
-/// The declarations of a module by name, each by its place: what its
+/// A module's top-level declarations, each in its slot, its `DefId::index`.
+/// A key, a declared path and which of the declarations with that path it
+/// is, keeps one slot while loads follow each other, so the same text gives
+/// the same slots. A removed declaration leaves its slot empty, keeping its
+/// key for one written again; every walk goes in source order (`in_order`),
+/// so no one reads an empty slot.
+#[derive(Default)]
+pub struct Declarations {
+    entries: Vec<Option<Entry>>, // by slot
+    order: Vec<u32>,             // the slots in source order
+    /// The key of each empty slot.
+    removed: FxHashMap<(String, u32), u32>,
+}
+
+/// The declarations of a module by name, each by its slot: what its
 /// top-level names and its types' functions (`fn Point::name`) stand for.
-/// A name declared twice keeps its first place. Its imports are not here:
+/// A name declared twice keeps its first slot. Its imports are not here:
 /// which of them resolve can change while the text does not, and this is
 /// kept with the tree. Made by `project`'s `module_names`.
 #[derive(Default)]
 pub struct Names {
     /// Each top-level name but a type's function.
     pub declarations: FxHashMap<Box<str>, u32>,
-    /// Each type's functions, by the type's place, then their names.
+    /// Each type's functions, by the type's slot, then their names.
     pub functions: FxHashMap<u32, FxHashMap<Box<str>, u32>>,
 }
 
@@ -111,7 +128,94 @@ pub const EXTERN_ATTRIBUTE: &str = "extern";
 /// from the type it is given.
 pub const BUILTIN_ATTRIBUTE: &str = "builtin";
 
+impl Declarations {
+    /// `entries`, a module's in source order, from its file `file`: each in
+    /// the slot its key had in `previous`, the module's declarations in the
+    /// load before with that load's file, or else in a new slot. Without
+    /// `previous`, slots follow the source.
+    pub fn new(
+        entries: Vec<Entry>,
+        file: &SourceFile,
+        previous: Option<(&Declarations, &SourceFile)>,
+    ) -> Declarations {
+        let Some((previous, previous_file)) = previous else {
+            let count = u32::try_from(entries.len()).expect("fewer than 2^32 declarations");
+            return Declarations {
+                entries: entries.into_iter().map(Some).collect(),
+                order: (0..count).collect(),
+                removed: FxHashMap::default(),
+            };
+        };
+        let kept = keyed(previous.in_order().map(|(_, entry)| entry), previous_file);
+        let mut slot_of = previous.removed.clone();
+        slot_of.extend(kept.into_iter().zip(previous.order.iter().copied()));
+        let mut by_slot: Vec<Option<Entry>> = previous.entries.iter().map(|_| None).collect();
+        let mut order = Vec::with_capacity(entries.len());
+        for (key, entry) in keyed(entries.iter(), file).into_iter().zip(entries) {
+            let slot = slot_of.remove(&key).unwrap_or_else(|| {
+                by_slot.push(None);
+                u32::try_from(by_slot.len() - 1).expect("fewer than 2^32 declarations")
+            });
+            by_slot[slot as usize] = Some(entry);
+            order.push(slot);
+        }
+        Declarations {
+            entries: by_slot,
+            order,
+            removed: slot_of, // the keys no declaration took
+        }
+    }
+
+    /// The declaration in `slot`, which a declaration of this load holds.
+    pub fn entry(&self, slot: u32) -> &Entry {
+        self.get(slot)
+            .expect("a declaration of this load is in its slot")
+    }
+
+    /// The declaration in `slot`, if this load holds one there: a slot an
+    /// earlier load kept may be empty now.
+    pub fn get(&self, slot: u32) -> Option<&Entry> {
+        self.entries.get(slot as usize)?.as_ref()
+    }
+
+    /// Each declaration with its slot, in source order.
+    pub fn in_order(&self) -> impl Iterator<Item = (u32, &Entry)> {
+        self.order.iter().map(|&slot| (slot, self.entry(slot)))
+    }
+
+    /// How many slots there are, so a list by slot has one for each.
+    pub fn slots(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// The key of each of `entries`, in order, in `file`: its declared path, and
+/// how many before it have that path.
+fn keyed<'e>(entries: impl Iterator<Item = &'e Entry>, file: &SourceFile) -> Vec<(String, u32)> {
+    let mut before: FxHashMap<String, u32> = FxHashMap::default();
+    let keys = entries.map(|entry| {
+        let path = entry.declared_path(file);
+        let count = before.entry(path.clone()).or_default();
+        let nth = *count;
+        *count += 1;
+        (path, nth)
+    });
+    keys.collect()
+}
+
 impl Entry {
+    /// The name a program calls it by, in `file`: its own, or `Owner::name`
+    /// for a function of the type `Owner`.
+    pub fn declared_path(&self, file: &SourceFile) -> String {
+        let name = self.name.text(file);
+        match &self.kind {
+            EntryKind::Function(FunctionEntry {
+                owner: Some(owner), ..
+            }) => format!("{}::{name}", owner.text(file)),
+            _ => name.to_string(),
+        }
+    }
+
     /// A struct's fields' names, in order.
     pub fn fields(&self) -> &[Ident] {
         match &self.kind {

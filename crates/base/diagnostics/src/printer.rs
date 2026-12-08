@@ -12,11 +12,13 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use source::SourceFile;
+use source::SourceMap;
 use source::Span;
 use unicode_general_category::GeneralCategory;
 use unicode_general_category::get_general_category;
 
 use crate::Diagnostic;
+use crate::Label;
 use crate::NoteKind;
 use crate::Severity;
 use crate::colors::BLUE;
@@ -69,14 +71,20 @@ pub type HighlightsOf<'a> = &'a dyn Fn(&Arc<SourceFile>) -> Vec<(Span, Option<Hi
 pub fn print(
     out: &mut impl Write,
     diagnostics: &[Diagnostic],
+    map: &SourceMap,
     colored: Option<HighlightsOf>,
 ) -> io::Result<()> {
     let mut ordered: Vec<&Diagnostic> = diagnostics.iter().collect();
+    let place = |label: &Label| {
+        let (file, span) = map.locate(&label.at);
+        (file.path.clone(), span.start)
+    };
     ordered.sort_by(|a, b| match (a.labels.first(), b.labels.first()) {
-        (Some(a), Some(b)) => (&a.file.path, a.span.start).cmp(&(&b.file.path, b.span.start)),
+        (Some(a), Some(b)) => place(a).cmp(&place(b)),
         (a, b) => a.is_some().cmp(&b.is_some()),
     });
     let mut p = Printer {
+        map,
         out: String::new(),
         colored,
         width: 0,
@@ -116,6 +124,7 @@ pub fn print(
 }
 
 struct Printer<'a> {
+    map: &'a SourceMap, // finds the file of each label and fix
     out: String,
     colored: Option<HighlightsOf<'a>>,
     width: usize, // digits of the largest line number shown
@@ -179,8 +188,8 @@ impl Printer<'_> {
     }
 
     fn write_diagnostic(&mut self, d: &Diagnostic) {
-        let snippets = snippets(d);
-        self.width = line_number_width(d, &snippets);
+        let snippets = snippets(d, self.map);
+        self.width = line_number_width(d, &snippets, self.map);
         let header = match d.code.severity {
             Severity::Error => BOLD_RED,
             Severity::Warning => BOLD_YELLOW,
@@ -389,27 +398,33 @@ impl Printer<'_> {
     fn write_fixed_lines(&mut self, fixes: &[Fix]) -> bool {
         let mut lines: Vec<(&Arc<SourceFile>, usize, Vec<&Fix>)> = Vec::new();
         for fix in fixes {
-            let (start, end) = (fix.span.start as usize, fix.span.end as usize);
+            let (file, span) = self.map.locate(&fix.at);
+            let (start, end) = (span.start as usize, span.end as usize);
             if end < start
-                || !fix.file.text.is_char_boundary(start)
-                || !fix.file.text.is_char_boundary(end)
+                || !file.text.is_char_boundary(start)
+                || !file.text.is_char_boundary(end)
                 || fix.new_text.contains(['\r', '\n'])
-                || fix.file.line(start) != fix.file.line(end)
+                || file.line(start) != file.line(end)
             {
                 return false;
             }
-            let number = fix.file.line(start);
+            let number = file.line(start);
             match lines
                 .iter_mut()
-                .find(|(file, n, _)| Arc::ptr_eq(file, &fix.file) && *n == number)
+                .find(|(shown, n, _)| Arc::ptr_eq(shown, file) && *n == number)
             {
                 Some((_, _, fixes)) => fixes.push(fix),
-                None => lines.push((&fix.file, number, vec![fix])),
+                None => lines.push((file, number, vec![fix])),
             }
         }
         for (_, _, fixes) in &mut lines {
-            fixes.sort_by_key(|f| (f.span.start, f.span.end));
-            if fixes.windows(2).any(|w| w[1].span.start < w[0].span.end) {
+            let map = self.map;
+            fixes.sort_by_key(|fix| {
+                let span = map.locate(&fix.at).1;
+                (span.start, span.end)
+            });
+            if (fixes.windows(2)).any(|w| map.locate(&w[1].at).1.start < map.locate(&w[0].at).1.end)
+            {
                 return false;
             }
         }
@@ -422,7 +437,7 @@ impl Printer<'_> {
             let span = file.line_span(number);
             let (mut cells, mut position) = (0, span.start as usize);
             for fix in fixes {
-                let range = fix.span.range();
+                let range = self.map.locate(&fix.at).1.range();
                 cells = self.write_cells(&file.text[position..range.start], cells, None);
                 let (kept, added, kept_after) =
                     split_change(&file.text[range.clone()], &fix.new_text);

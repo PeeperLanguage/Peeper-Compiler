@@ -11,7 +11,7 @@ use arena::Id;
 use diagnostics::Code;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
-use model::constant::Value;
+use mir::constant;
 use model::semantic_types::CheckedConstant;
 use model::semantic_types::Constant;
 use model::semantic_types::Conversion;
@@ -19,6 +19,8 @@ use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::thir::Expr;
 use model::thir::ExprKind;
+use source::Origin;
+use source::Owner;
 use source::Span;
 use tree::ast;
 use tree::operators::Precedence;
@@ -42,7 +44,7 @@ pub(crate) fn constant_expr(constant: Option<CheckedConstant>) -> Expr {
     }
 }
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// `expression` (`check_expr`), added to the body.
     pub(crate) fn add_expr(
         &mut self,
@@ -79,7 +81,7 @@ impl builder::ThirBuilder<'_, '_> {
         }
         let span = self.checker.module().ast.exprs.span(expression);
         let found = expr.ty;
-        let conversion = self.checker.types.conversion(found, to);
+        let conversion = self.checker.tables.types.conversion(found, to);
         if !matches!(conversion, Conversion::NeedsCast(_))
             && let Some(converted) = self.convert(expr, span, to, conversion)
         {
@@ -87,7 +89,7 @@ impl builder::ThirBuilder<'_, '_> {
         }
         let (expected, actual) = self.checker.type_texts(to, found);
         let message = format!("mismatched types: expected `{expected}`, found `{actual}`");
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         Err(self.type_error(
             diagnostics::TYPE_MISMATCH,
             message,
@@ -114,7 +116,7 @@ impl builder::ThirBuilder<'_, '_> {
         found: TypeId,
         to: TypeId,
     ) -> Diagnostic {
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         if !matches!(types.conversion(found, to), Conversion::NeedsCast(_)) {
             return mismatch;
         }
@@ -141,7 +143,7 @@ impl builder::ThirBuilder<'_, '_> {
             Conversion::Same => expr.kind,
             Conversion::Implicit(cast) | Conversion::NeedsCast(cast) => match expr.kind {
                 ExprKind::Constant(constant) => {
-                    let types = &self.checker.types;
+                    let types = &self.checker.tables.types;
                     ExprKind::Constant(crate::fold::conversions::convert(
                         cast,
                         &types[expr.ty],
@@ -162,7 +164,7 @@ impl builder::ThirBuilder<'_, '_> {
     /// Check conformance for either interface conversion. An own check has
     /// no method table when it only checked signatures, and is not lowered.
     fn interface_conversion(&mut self, expr: Expr, span: Span, to: TypeId) -> Expr {
-        let types = &self.checker.types;
+        let types = &self.checker.tables.types;
         let (target, interface, share_mutable) = match (&types[expr.ty], &types[to]) {
             (_, Type::Interface { .. }) => (expr.ty, to, false),
             (
@@ -193,7 +195,7 @@ impl builder::ThirBuilder<'_, '_> {
             self.owned_interface_reference(expr, span)
         } else if share_mutable {
             // A `&mut T` made a `&I` is lent as `&T`, so it can be lent twice.
-            let shared = self.checker.types.intern(Type::Reference {
+            let shared = self.checker.tables.types.intern(Type::Reference {
                 mutable: false,
                 target,
             });
@@ -225,7 +227,7 @@ impl builder::ThirBuilder<'_, '_> {
             kept_by: None,
         };
         let stored = self.body.add(Expr { ty: target, kind }, span);
-        let ty = (self.checker.types).intern(Type::Reference {
+        let ty = (self.checker.tables.types).intern(Type::Reference {
             mutable: true,
             target,
         });
@@ -300,7 +302,7 @@ impl builder::ThirBuilder<'_, '_> {
                 ast::Expr::Type(ty) => {
                     let message = format!("`{}` is a type, not a value", tree.file.slice(span));
                     let mut diagnostic = Diagnostic::new(diagnostics::INVALID_OPERATION, message)
-                        .label(&tree.file, span, "");
+                        .label(self.checker.current_declaration(), span, "");
                     // `*p` of a variable `p` reads as C's dereference, which
                     // is written `p.*`.
                     if let ast::Type::Pointer {
@@ -319,7 +321,10 @@ impl builder::ThirBuilder<'_, '_> {
                 ast::Expr::Path(path) => {
                     // A function as a value is refused, so a type's
                     // arguments before it are not needed.
-                    let symbol = self.checker.resolve_path(path).map(|(symbol, _)| symbol);
+                    let symbol = self
+                        .checker
+                        .resolve_value_path(path)
+                        .map(|(symbol, _)| symbol);
                     self.check_symbol_value(symbol, span)
                 }
                 ast::Expr::Call {
@@ -347,7 +352,7 @@ impl builder::ThirBuilder<'_, '_> {
                 ast::Expr::None => self.check_none(span, expected),
                 ast::Expr::Bool(value) => Expr {
                     ty: TypeId::BOOL,
-                    kind: ExprKind::Constant(Value::Bool(value)),
+                    kind: ExprKind::Constant(constant::Value::Bool(value)),
                 },
                 ast::Expr::String(kind) => {
                     let ty = match kind {
@@ -376,7 +381,7 @@ impl builder::ThirBuilder<'_, '_> {
             return self.check_slice(mutable, value);
         }
         // `&5` where a `&i64` is wanted lends an `i64`.
-        let target = expected.and_then(|ty| self.checker.types[ty].pointee());
+        let target = expected.and_then(|ty| self.checker.tables.types[ty].pointee());
         let place = self.add_expr(value, target);
         // A constant has no storage: each use is a new value, so a
         // write through the reference would not change it.
@@ -430,10 +435,10 @@ impl builder::ThirBuilder<'_, '_> {
         found: TypeId,
         accepts: impl Fn(TypeId) -> bool,
     ) -> Diagnostic {
-        let tree = &self.checker.module().ast;
-        let diagnostic = Diagnostic::new(code, message).label(&tree.file, span, "");
+        let diagnostic =
+            Diagnostic::new(code, message).label(self.checker.current_declaration(), span, "");
         // Not a raw pointer's: it may be `none`, so `.*` is no safe fix.
-        let Type::Reference { target, .. } = self.checker.types[found] else {
+        let Type::Reference { target, .. } = self.checker.tables.types[found] else {
             return diagnostic;
         };
         if !accepts(target) {
@@ -455,8 +460,10 @@ impl builder::ThirBuilder<'_, '_> {
         let tree = &self.checker.module().ast;
         let span = tree.exprs.span(operand);
         let insert = |at: u32, new_text: String| Fix {
-            file: tree.file.clone(),
-            span: Span { start: at, end: at },
+            at: Origin {
+                owner: Owner::Declaration(self.checker.current_declaration()),
+                span: Span { start: at, end: at },
+            },
             new_text,
         };
         if tree.exprs[operand].precedence() >= precedence {

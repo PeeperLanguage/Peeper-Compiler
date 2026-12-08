@@ -12,12 +12,14 @@ use std::time::SystemTime;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
 use diagnostics::suggest::nearest_name;
-use model::ModuleId;
+use ids::ModuleId;
 use model::entries;
 use model::program::FileStamp;
 use model::program::Import;
 use model::program::ImportKind;
 use model::program::Module;
+use source::Origin;
+use source::Owner;
 use source::SourceFile;
 use source::Span;
 use tree::ast::Tree;
@@ -33,10 +35,10 @@ use crate::path_text;
 pub(crate) struct Loaded {
     pub(crate) path: String,
     pub(crate) ast: Arc<Tree>,
-    pub(crate) entries: Arc<[entries::Entry]>, // of `ast`
-    pub(crate) names: Arc<entries::Names>,     // of `ast`
-    pub(crate) imports: Vec<(ImportKind, String)>, // with the imported module's path
-    pub(crate) imports_complete: bool,         // every written import names a module it brings in
+    pub(crate) declarations: Arc<entries::Declarations>, // of `ast`
+    pub(crate) names: Arc<entries::Names>,               // of `ast`
+    pub(crate) imports: Vec<(ImportKind, String)>,       // with the imported module's path
+    pub(crate) imports_complete: bool, // every written import names a module it brings in
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) stamp: Option<FileStamp>,
 }
@@ -48,34 +50,47 @@ pub(crate) struct Job<'m> {
     /// Taken before the file is read, so a write after it gives the next
     /// load another stamp; `None` for an editor's text.
     stamp: Option<FileStamp>,
-    /// The module the load before read from the file, whose tree is taken
-    /// while the text is the same.
-    kept: Option<&'m Module>,
+    /// The module the load before read from the file: its declarations'
+    /// slots are kept, and its tree is taken while the text is the same if
+    /// `may_keep`.
+    previous: Option<&'m Module>,
+    /// Whether the previous module's tree may be taken: it was complete and
+    /// gave no diagnostic, which a parse would give again.
+    may_keep: bool,
 }
 
 impl<'m> Job<'m> {
-    /// The job of loading `file`, with the module of `unchanged` (by file)
-    /// read from it before.
+    /// The job of loading `file`, with the module of `previous` (by file)
+    /// read from it before, and whether its tree may be taken.
     pub(crate) fn new(
         path: String,
         file: PathBuf,
         standalone: bool,
         open_files: &HashMap<PathBuf, impl AsRef<str>>,
-        unchanged: &HashMap<&str, &'m Module>,
+        previous: &HashMap<&str, (&'m Module, bool)>,
     ) -> Job<'m> {
         let stamp = if open_files.contains_key(&file) {
             None
         } else {
             stamp_of(&file)
         };
-        let kept = unchanged.get(path_text(&file).as_str()).copied();
+        let (previous, may_keep) = match previous.get(path_text(&file).as_str()) {
+            Some(&(module, may_keep)) => (Some(module), may_keep),
+            None => (None, false),
+        };
         Job {
             path,
             file,
             standalone,
             stamp,
-            kept,
+            previous,
+            may_keep,
         }
+    }
+
+    /// The previous module, when its tree may be taken.
+    fn kept(&self) -> Option<&'m Module> {
+        self.previous.filter(|_| self.may_keep)
     }
 
     /// The kept module when its stamp matches and the load trusts stamps.
@@ -83,7 +98,7 @@ impl<'m> Job<'m> {
         if verify_disk || self.stamp.is_none() {
             return None;
         }
-        self.kept.filter(|module| module.stamp == self.stamp)
+        self.kept().filter(|module| module.stamp == self.stamp)
     }
 }
 
@@ -94,7 +109,7 @@ const SETTLED: Duration = Duration::from_secs(2);
 
 /// Reads, parses and resolves the imports of one module, taking
 /// its text from `open_files` when it is open there. A file whose text is
-/// that of the job's kept module takes its tree, its entries and its
+/// that of the job's kept module takes its tree, its declarations and its
 /// names, and is not parsed again; a matching stamp skips the read unless
 /// this load verifies disk text. A file that cannot be read, or is not UTF-8, gets an
 /// empty tree and one error.
@@ -106,7 +121,7 @@ pub(crate) fn load_module(
     verify_disk: bool,
 ) -> Loaded {
     let path = path_text(&job.file);
-    let kept = job.kept;
+    let kept = job.kept();
     let same_on_disk = job.same_on_disk(verify_disk);
     let text = match open_files.get(&job.file) {
         // Copied: every worker shares the map, and a source file owns its text.
@@ -121,11 +136,12 @@ pub(crate) fn load_module(
         text => text,
     });
     let keep = |module: &Module| {
-        let (ast, entries) = (module.ast.clone(), module.entries.clone());
-        (ast, entries, module.names.clone(), Vec::new())
+        let (ast, declarations) = (module.ast.clone(), module.declarations.clone());
+        (ast, declarations, module.names.clone(), Vec::new())
     };
-    // A tree that is not parsed has no declarations, so no entries.
-    let (ast, entries, names, diagnostics) = match text.map(|text| text.map(String::from_utf8)) {
+    // A tree that is not parsed has no declarations.
+    let (ast, declarations, names, diagnostics) = match text.map(|text| text.map(String::from_utf8))
+    {
         None => keep(same_on_disk.expect("a file is not read only when it is as it was")),
         Some(Ok(Ok(text)))
             if let Some(module) = kept
@@ -136,9 +152,16 @@ pub(crate) fn load_module(
         Some(Ok(Ok(text))) => {
             let (tree, mut errors) = parser::parse(&Arc::new(SourceFile::new(path, text)));
             let entries = crate::entries::module_entries(&tree);
-            let (names, name_errors) = names::module_names(&tree, &entries);
+            let previous = (job.previous).map(|module| (&*module.declarations, &*module.ast.file));
+            let declarations = entries::Declarations::new(entries, &tree.file, previous);
+            let (names, name_errors) = names::module_names(&tree, &declarations);
             errors.extend(name_errors);
-            (Arc::new(tree), entries.into(), Arc::new(names), errors)
+            (
+                Arc::new(tree),
+                Arc::new(declarations),
+                Arc::new(names),
+                errors,
+            )
         }
         Some(Ok(Err(error))) => {
             // The text up to the bad byte is kept as is, so the error points at it.
@@ -164,7 +187,7 @@ pub(crate) fn load_module(
     let mut loaded = Loaded {
         path: job.path,
         ast,
-        entries,
+        declarations,
         names,
         imports: Vec::new(),
         imports_complete: true,
@@ -186,7 +209,7 @@ impl Loaded {
             path: self.path,
             ast: self.ast,
             imports: imports.collect(),
-            entries: self.entries,
+            declarations: self.declarations,
             names: self.names,
             stamp: self.stamp,
         }
@@ -216,8 +239,10 @@ impl Loaded {
                     let literal = format!("\"{meant}\"");
                     let message = format!("did you mean {literal}?");
                     let fix = Fix {
-                        file: file.clone(),
-                        span: import.path,
+                        at: Origin {
+                            owner: Owner::File(file.clone()),
+                            span: import.path,
+                        },
                         new_text: literal,
                     };
                     diagnostic.guess(message, vec![fix])
@@ -265,7 +290,7 @@ impl Loaded {
             aliases.insert(alias.to_string(), path.clone());
             // The import keeps the name; a declaration of it is the error.
             if let Some(&declared) = self.names.declarations.get(alias) {
-                let again = self.entries[declared as usize].name.span;
+                let again = self.declarations.entry(declared).name.span;
                 let diagnostic = Diagnostic::redeclared(&file, alias, "module", again, import.span);
                 self.diagnostics.push(diagnostic);
             }

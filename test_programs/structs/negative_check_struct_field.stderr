@@ -1,0 +1,33 @@
+[T0010]: `Point` has no field `w`
+   --> src/main.peep:10:15
+   |
+ 9 |     let p = Point::{ x = 1, y = 2 };
+10 |     let a = p.w; //~ error[T0010]: `Point` has no field `w`
+   |               ^
+
+[T0010]: `Point` has no field `xx`
+   --> src/main.peep:11:15
+   |
+10 |     let a = p.w; //~ error[T0010]: `Point` has no field `w`
+11 |     let b = p.xx; //~ error[T0010]: `Point` has no field `xx`
+   |               ^^
+   |
+   = help: did you mean `x`?
+   |
+11 |     let b = p.x; //~ error[T0010]: `Point` has no field `xx`
+
+[T0004]: `i32` has no fields
+   --> src/main.peep:14:20
+   |
+13 |     let number = 3;
+14 |     let c = number.x; //~ error[T0004]: `i32` has no fields
+   |                    ^
+
+[T0004]: operator `==` cannot be applied to `Point`
+   --> src/main.peep:15:16
+   |
+14 |     let c = number.x; //~ error[T0004]: `i32` has no fields
+15 |     let same = p == p; //~ error[T0004]: operator `==` cannot be applied to `Point`
+   |                ^^^^^^
+
+Compilation failed with 4 error(s)

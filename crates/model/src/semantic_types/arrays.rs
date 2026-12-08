@@ -1,30 +1,13 @@
 //! `[N]T`: arrays, and the arrays in arrays they can be.
 
-use super::ArrayInternals;
 use super::CheckedConstant;
 use super::Constant;
 use super::Type;
 use super::TypeId;
 use super::Types;
-use crate::constant::Value;
+use mir::constant;
 
 impl Types {
-    /// The type `[length]element`, `length` a `usize` constant
-    /// (`array_length`), or one each copy gives (`CheckedConstant::PerCopy`).
-    pub fn array(&mut self, element: TypeId, length: CheckedConstant) -> TypeId {
-        let (base, inner) = match self[element] {
-            Type::Array { internals, .. } => (internals.base, internals.count),
-            _ => (self.real(element), Some(1)),
-        };
-        let count = inner.zip(length.known_length());
-        let count = count.map(|(inner, length)| inner.saturating_mul(length));
-        self.intern(Type::Array {
-            element,
-            length,
-            internals: ArrayInternals { base, count },
-        })
-    }
-
     /// The array length `length`, a `usize` constant.
     pub fn array_length(&self, length: u64) -> CheckedConstant {
         let Type::Integer(usize) = self[self.usize] else {
@@ -32,7 +15,7 @@ impl Types {
         };
         CheckedConstant::Known(Constant {
             ty: self.usize,
-            value: Value::Integer(bigint::Limbs::new(usize.bits, &[length])),
+            value: constant::Value::Integer(bigint::Limbs::new(usize.bits, &[length])),
         })
     }
 
@@ -56,7 +39,7 @@ impl CheckedConstant {
     pub(crate) fn known_length(&self) -> Option<u64> {
         match self {
             CheckedConstant::Known(Constant {
-                value: Value::Integer(length),
+                value: constant::Value::Integer(length),
                 ..
             }) => Some(length.as_slice()[0]),
             _ => None,

@@ -17,7 +17,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use llvm::link::TOOLCHAIN_FOLDER;
-use model::machine::Machine;
+use machine::Machine;
 
 const MODULES: usize = 10;
 const FUNCTIONS: usize = 2000; // in each module
@@ -81,13 +81,10 @@ fn main() {
         assert!(program.checkable, "{:?}", program.diagnostics);
         let start = Instant::now();
         let (ll, results) = peeper::write_program(&program, target, mode, true, |_, _, _, _| {});
-        assert_eq!(
-            results.diagnostics().count(),
-            0,
-            "the program has no errors"
-        );
         let text: usize = ll.iter().map(|module| module.text().len()).sum();
         compile.push(start.elapsed());
+        let reported = compile::reported(&program, &results);
+        assert!(reported.is_empty(), "the program has no errors");
         std::hint::black_box(text);
         if link {
             let start = Instant::now();

@@ -1,6 +1,6 @@
 [package]
 name = "model"
-description = "The program's data after parsing: THIR, MIR, types, constant values and the shared ids"
+description = "The program's data after parsing: the loaded program, THIR and types"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
@@ -10,8 +10,10 @@ publish.workspace = true
 arena.workspace = true
 bigint.workspace = true
 diagnostics.workspace = true
+ids.workspace = true
 literal.workspace = true
-runtime_abi.workspace = true
+machine.workspace = true
+mir.workspace = true
 rustc-hash.workspace = true
 source.workspace = true
 tree.workspace = true

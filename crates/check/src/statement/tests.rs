@@ -1,9 +1,8 @@
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
 use model::semantic_types::Naming;
 use model::thir::Body;
-use source::SourceFile;
 use tree::ast;
 
 use crate::testing::Reported;
@@ -27,14 +26,15 @@ fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
                 index: index as u32,
             };
             let mut body = Body::default();
+            let signature = checker.function_type(definition, function.name.span);
             let checked = checker.check_body(
                 DeclarationCopy {
                     definition,
                     arguments: ConstArguments::NONE,
                 },
+                signature,
                 function.name.span,
                 &mut body,
-                true,
             );
             if checked && !body.has_errors {
                 bodies.push(body);
@@ -42,17 +42,13 @@ fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
         }
         (bodies, declared)
     });
-    let file = SourceFile::new("main.peep", text);
     // A called function's name, by its place among the declarations.
     let names: Vec<String> = (0..declared).map(|index| format!("f{index}")).collect();
     let name = |naming: Naming| match naming {
         Naming::Declaration(function) => names[function.index as usize].as_str(),
         Naming::Parameter { .. } => unreachable!("no type parameter here"),
     };
-    let shown = bodies
-        .iter()
-        .map(|body| body.text(&types, &file, name))
-        .collect();
+    let shown = bodies.iter().map(|body| body.text(&types, name)).collect();
     (shown, reported)
 }
 
@@ -277,7 +273,6 @@ fn errors_are_located() {
                 let y = utils::Nope;
                 let z = nothing(missing);
                 const C = 1; C = 2;
-                const D: i32 = p;
                 let n;
                 if 1 {}
                 break;
@@ -325,11 +320,6 @@ fn errors_are_located() {
         ("T0002", "unknown name `nothing`", "nothing"),
         ("T0002", "unknown name `missing`", "missing"),
         ("T0018", "cannot assign to constant `C`", "C"),
-        (
-            "T0004",
-            "the value of a constant must be known at compile time",
-            "p",
-        ),
         ("P0007", "`n` needs a type or a value", "n"),
         (
             "T0001",
@@ -378,14 +368,15 @@ fn notes(text: &str) -> Vec<(String, Option<String>)> {
             module: main,
             index: 0,
         };
+        let signature = checker.function_type(definition, function.name.span);
         checker.check_body(
             DeclarationCopy {
                 definition,
                 arguments: ConstArguments::NONE,
             },
+            signature,
             function.name.span,
             &mut Body::default(),
-            true,
         );
         let note = |diagnostic: &diagnostics::Diagnostic| {
             let first = diagnostic.notes.first();
@@ -394,10 +385,10 @@ fn notes(text: &str) -> Vec<(String, Option<String>)> {
                 first.map(|note| note.text.clone()),
             )
         };
-        checker.module_checks[main.index()]
-            .diagnostics
+        checker.tables.module_checks[main.index()]
+            .findings
             .iter()
-            .map(note)
+            .map(|finding| note(&finding.diagnostic))
             .collect()
     });
     notes
@@ -544,19 +535,4 @@ fn a_panic_message_is_a_string_literal() {
     assert_eq!(found[0], (refused, "a"));
     assert_eq!(found[1], (refused, "c\"stop\""));
     assert_eq!(found[2].1, "missing");
-}
-
-/// A C string a compile-time run gives back is its text, read up to the
-/// zero byte that ends it, as C reads it.
-#[test]
-fn a_run_gives_back_a_c_string_without_its_end() {
-    let (bodies, found) = bodies(
-        "fn hello() -> &cstr { return c\"hello\"; }
-         fn g() {
-             const Greeting = hello();
-             let greeting = Greeting;
-         }",
-    );
-    assert!(found.is_empty(), "{found:?}");
-    assert_eq!(bodies[1], "    let greeting.0 = c\"hello\"\n");
 }

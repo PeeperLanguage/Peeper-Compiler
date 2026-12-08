@@ -1,0 +1,145 @@
+== utils.peep:6:24 hover
+```peeper
+fn Small() -> i32 { /* ... */ }
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 1*
+== utils.peep:6:56 hover
+```peeper
+fn Large() -> i32 { /* ... */ }
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 2*
+== utils.peep:6:66 hover
+```peeper
+const Limit: i32 = 3
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 3*
+== utils.peep:6:34 hover
+```peeper
+kept: i32
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 5*
+== utils.peep:13:20 hover
+```peeper
+given: T
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 12*
+== utils.peep:13:13 hover
+```peeper
+mut held: T
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 13*
+== utils.peep:16:20 hover
+```peeper
+fn Small() -> i32 { /* ... */ }
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 1*
+== utils.peep:16:12 hover
+```peeper
+fn Pick(const N: usize, value: i32) -> i32 { /* ... */ }
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 4*
+== utils.peep:20:4 hover
+```peeper
+fn Keep<T>(kept: &T, rest: ...i32) -> &T in kept { /* ... */ }
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 20*
+== utils.peep:22:32 hover
+```peeper
+fn Pick(const N: u64 = 0, value: i32) -> i32
+
+// from
+fn Pick(const N: usize, value: i32) -> i32 { /* ... */ }
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 4*
+== utils.peep:22:51 hover
+```peeper
+fn Keep(kept: &i32, rest: ...i32) -> &i32 in kept
+
+// from
+fn Keep<T>(kept: &T, rest: ...i32) -> &T in kept { /* ... */ }
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 20*
+== utils.peep:29:5 hover
+```peeper
+Item: type
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 27*
+== utils.peep:29:11 hover
+```peeper
+fn Sized(const T: type, const N: usize) -> bool { /* ... */ }
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 26*
+== utils.peep:32:12 hover
+```peeper
+fn Positive(const N: usize) -> bool { /* ... */ }
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 25*
+== utils.peep:32:5 hover
+```peeper
+const COUNT: usize
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 27*
+== utils.peep:36:17 hover
+```peeper
+Item: type
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 27*
+== utils.peep:41:29 hover
+```peeper
+fn Above(const n: i32 = 5) -> bool
+
+// from
+fn Above<T>(const n: T) -> bool { /* ... */ }
+```
+
+---
+
+*in* `const_parameter_names:utils` *· line 40*

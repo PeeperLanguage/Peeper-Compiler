@@ -1,0 +1,19 @@
+[T0001]: mismatched types: expected `bool`, found `i64`
+   --> src/main.peep:22:23
+   |
+21 |     //                ^ hover
+22 |     let wrong: bool = total; //~ error[T0001]: mismatched types: expected `bool`, found `i64`
+   |                       ^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+  --> src/utils.peep:7:21
+  |
+6 | const Ratio: f32 = 0.1;
+7 | const Broken: i32 = true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+  |                     ^^^^
+  |
+  = help: add `as i32` to convert, which can change the value
+  |
+7 | const Broken: i32 = true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+Compilation failed with 2 error(s)

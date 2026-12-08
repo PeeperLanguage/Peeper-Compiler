@@ -1,0 +1,159 @@
+== main.peep:4:4 hover
+```peeper
+fn main(count: i64) { /* ... */ }
+```
+
+---
+
+*in* `names_across_modules:main` *· line 4*
+== main.peep:4:4 definition
+src/main.peep:4:4
+== main.peep:4:16 hover
+```peeper
+i64
+```
+
+---
+
+A signed 64-bit integer: from `-9223372036854775808` to `9223372036854775807`.
+== main.peep:8:21 hover
+```peeper
+count: i64
+```
+
+---
+
+*in* `names_across_modules:main` *· line 4*
+== main.peep:8:21 definition
+src/main.peep:4:9
+== main.peep:11:5 hover
+```peeper
+mut total: i64
+```
+
+---
+
+*in* `names_across_modules:main` *· line 8*
+== main.peep:11:5 definition
+src/main.peep:8:13
+== main.peep:11:5 highlight
+8:13
+11:5
+22:23
+== main.peep:15:15 hover
+```peeper
+import "names_across_modules:utils"
+```
+== main.peep:15:22 hover
+```peeper
+fn Add(a: i32, b: i32) -> i32 { /* ... */ }
+```
+
+---
+
+*in* `names_across_modules:utils` *· line 1*
+== main.peep:15:22 definition
+src/utils.peep:1:4
+== main.peep:15:22 references
+src/main.peep:15:22
+src/utils.peep:1:4
+== main.peep:20:23 hover
+```peeper
+const Limit: u8 = 200
+```
+
+---
+
+*in* `names_across_modules:utils` *· line 4*
+
+The cap.
+== main.peep:22:23 hover
+```peeper
+mut total: i64
+```
+
+---
+
+*in* `names_across_modules:main` *· line 8*
+== main.peep:22:16 hover
+```peeper
+bool
+```
+
+---
+
+ A truth value: `true` or `false`.
+== main.peep:25:11 hover
+```peeper
+const DOUBLE: i32 = 42
+
+// from
+2 * 21
+```
+
+---
+
+*in* `names_across_modules:main` *· line 25*
+== main.peep:27:24 hover
+```peeper
+const Ratio: f32 = 0.1
+```
+
+---
+
+*in* `names_across_modules:utils` *· line 6*
+== main.peep:29:25 hover
+```peeper
+const Broken: i32 = true;
+```
+
+---
+
+*in* `names_across_modules:utils` *· line 7*
+== main.peep:32:7 hover
+```peeper
+const BIG: i32 = 42
+
+// from
+utils::Twice(21)
+```
+
+---
+
+*in* `names_across_modules:main` *· line 32*
+== main.peep:32:20 hover
+```peeper
+fn Twice(n: i32) -> i32 { /* ... */ }
+```
+
+---
+
+*in* `names_across_modules:utils` *· line 5*
+== main.peep:35:31 hover
+```peeper
+struct Spot { x: i32 }
+
+fn Spot::Get(&self) -> i32 { /* ... */ }
+```
+
+---
+
+*in* `names_across_modules:utils` *· line 8*
+== main.peep:35:31 definition
+src/utils.peep:8:8
+== main.peep:35:24 hover
+```peeper
+import "names_across_modules:utils"
+```
+== main.peep:39:7 hover
+```peeper
+const NAME: &str = "Ada"
+```
+
+---
+
+*in* `names_across_modules:main` *· line 39*
+== utils.peep:8:15 references
+src/utils.peep:8:15
+src/utils.peep:10:42
+src/utils.peep:11:42

@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use model::machine::Machine;
+use machine::Machine;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);

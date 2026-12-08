@@ -1,0 +1,7 @@
+[T0043]: function types are not supported
+  --> src/main.peep:1:20
+  |
+1 | fn apply(callback: fn(_: i32, x: i32)) {} //~ error[T0043]: function types are not supported
+  |                    ^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 1 error(s)

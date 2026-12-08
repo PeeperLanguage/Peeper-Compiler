@@ -1,0 +1,48 @@
+[T0016]: `in` needs a reference or slice result
+   --> src/main.peep:10:32
+   |
+ 9 | iface Raw { fn raw(&self) -> *i32, }
+10 | fn Box<T>::raw(&self) -> *T in self { return none; } //~ error[T0016]: `in` needs a reference or slice result
+   |                                ^^^^
+...
+22 |     let variadic: &VariadicPick = number; //~ error[T0001]: `Box<i32>` does not implement `VariadicPick`: its `pick_many` is `fn(&Box<i32>, &[]i32) -> &i32`, but `VariadicPick` needs `fn(&Box<i32>, ...i32) -> &i32`; its `pick_many` can return a reference from parameters [1], but `VariadicPick` requires [2] (counting from 1)
+23 |     let raw: &Raw = number; //~ label: in `Box::raw<i32>`, the copy made here
+   |                     ------ in `Box::raw<i32>`, the copy made here
+
+[P0011]: a range's values must be integers, found `bool`
+   --> src/main.peep:14:12
+   |
+13 | fn Box<T>::range_value(&self,
+14 |     given: range[T] //~ error[P0011]: a range's values must be integers, found `bool`
+   |            ^^^^^^^^
+...
+23 |     let raw: &Raw = number; //~ label: in `Box::raw<i32>`, the copy made here
+24 |     let numbers: &Range = flag; //~ label: in `Box::range_value<bool>`, the copy made here
+   |                           ---- in `Box::range_value<bool>`, the copy made here
+
+[P0011]: a range's values must be integers, found `bool`
+   --> src/main.peep:15:6
+   |
+14 |     given: range[T] //~ error[P0011]: a range's values must be integers, found `bool`
+15 | ) -> range[T] { //~ error[P0011]: a range's values must be integers, found `bool`
+   |      ^^^^^^^^
+...
+23 |     let raw: &Raw = number; //~ label: in `Box::raw<i32>`, the copy made here
+24 |     let numbers: &Range = flag; //~ label: in `Box::range_value<bool>`, the copy made here
+   |                           ---- in `Box::range_value<bool>`, the copy made here
+
+[T0001]: `Box<i32>` does not implement `Pick`: its `pick` can return a reference from parameters [2], but `Pick` requires [1] (counting from 1)
+   --> src/main.peep:21:23
+   |
+20 | fn unused<U>(number: &Box<i32>, flag: &Box<bool>) {
+21 |     let view: &Pick = number; //~ error[T0001]: `Box<i32>` does not implement `Pick`: its `pick` can return a reference from parameters [2], but `Pick` requires [1] (counting from 1)
+   |                       ^^^^^^
+
+[T0001]: `Box<i32>` does not implement `VariadicPick`: its `pick_many` is `fn(&Box<i32>, &[]i32) -> &i32`, but `VariadicPick` needs `fn(&Box<i32>, ...i32) -> &i32`; its `pick_many` can return a reference from parameters [1], but `VariadicPick` requires [2] (counting from 1)
+   --> src/main.peep:22:35
+   |
+21 |     let view: &Pick = number; //~ error[T0001]: `Box<i32>` does not implement `Pick`: its `pick` can return a reference from parameters [2], but `Pick` requires [1] (counting from 1)
+22 |     let variadic: &VariadicPick = number; //~ error[T0001]: `Box<i32>` does not implement `VariadicPick`: its `pick_many` is `fn(&Box<i32>, &[]i32) -> &i32`, but `VariadicPick` needs `fn(&Box<i32>, ...i32) -> &i32`; its `pick_many` can return a reference from parameters [1], but `VariadicPick` requires [2] (counting from 1)
+   |                                   ^^^^^^
+
+Compilation failed with 5 error(s)

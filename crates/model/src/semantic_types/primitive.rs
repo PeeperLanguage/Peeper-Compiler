@@ -2,8 +2,6 @@
 //! an error. Their row in `builtin.rs` says nearly all they need; what more
 //! they need is here, which is a float's register class.
 
-use crate::mir;
-
 use super::Float;
 
 impl Float {

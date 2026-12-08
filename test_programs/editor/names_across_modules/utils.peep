@@ -1,0 +1,11 @@
+fn Add(a: i32, b: i32) -> i32 { return a + b; }
+#[extern("cap")] fn Cap() -> u8;
+/// The cap.
+const Limit: u8 = 200;
+fn Twice(n: i32) -> i32 { return n * 2; }
+const Ratio: f32 = 0.1;
+const Broken: i32 = true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+struct Spot { x: i32 }
+//            ^ references
+fn Spot::Get(&self) -> i32 { return self.x; }
+fn Spot::raw(&self) -> i32 { return self.x; }

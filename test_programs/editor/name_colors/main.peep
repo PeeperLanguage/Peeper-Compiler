@@ -1,0 +1,39 @@
+// Name colors: each name written, by what it stands for.
+import "name_colors:shapes";
+
+const LIMIT: i32 = 10;
+// ^ tokens
+
+struct Spot { x: i32 }
+// ^ tokens
+
+fn Spot::Get(&self) -> i32 {
+// ^ tokens
+    return self.x;
+//  ^ tokens
+}
+
+iface Sized { fn area(&self) -> i32 }
+// ^ tokens
+
+fn Measure(shape: &Sized) -> i32 {
+// ^ tokens
+    return shape.area();
+//  ^ tokens
+}
+
+fn Keep<T>(value: T) -> T {
+// ^ tokens
+    return value;
+//  ^ tokens
+//         ^ highlight
+}
+
+fn main() {
+    const STEP = 2;
+    // ^ tokens
+    let spot = Spot::{ x = LIMIT };
+    // ^ tokens
+    let moved = Keep::<i32>(spot.Get() + shapes::Twice(STEP));
+    // ^ tokens
+}

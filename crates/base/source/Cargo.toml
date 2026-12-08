@@ -7,6 +7,7 @@ license-file.workspace = true
 publish.workspace = true
 
 [dependencies]
+ids.workspace = true
 stacker.workspace = true
 
 [lints]

@@ -21,10 +21,10 @@ pub(crate) struct Declared<'p> {
 
 /// Building the THIR of one piece of code: a function's body, or a
 /// constant's value. It checks the code as it builds it.
-pub(crate) struct ThirBuilder<'a, 'p> {
+pub(crate) struct ThirBuilder<'a, 'c, 'p> {
     /// The checker, borrowed for the build: its module, tables and
     /// diagnostics.
-    pub checker: &'a mut Checker<'p>,
+    pub checker: &'a mut Checker<'c, 'p>,
     pub body: &'a mut Body,
     /// The names declared in the enclosing blocks so far, innermost last.
     pub(crate) names: Vec<Declared<'p>>,
@@ -42,13 +42,13 @@ pub(crate) struct ThirBuilder<'a, 'p> {
     pub(crate) in_constant: bool,
 }
 
-impl<'a, 'p> ThirBuilder<'a, 'p> {
+impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
     /// Building code into `body` whose `return` gives `result`.
     pub(crate) fn new(
-        checker: &'a mut Checker<'p>,
+        checker: &'a mut Checker<'c, 'p>,
         body: &'a mut Body,
         result: TypeId,
-    ) -> ThirBuilder<'a, 'p> {
+    ) -> ThirBuilder<'a, 'c, 'p> {
         ThirBuilder {
             checker,
             body,

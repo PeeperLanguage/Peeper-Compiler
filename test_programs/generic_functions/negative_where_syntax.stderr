@@ -1,0 +1,14 @@
+[P0002]: expected `:`, found `{`
+  --> src/main.peep:2:30
+  |
+1 | // Each item after `where` is `name: Bound`.
+2 | fn Bare<T>(value: T) where T {} //~ error[P0002]: expected `:`, found `{`
+  |                              ^ expected `:` here
+
+[P0002]: expected `identifier`, found `{`
+  --> src/main.peep:4:29
+  |
+4 | fn Empty<T>(value: T) where {} //~ error[P0002]: expected `identifier`, found `{`
+  |                             ^ expected `identifier` here
+
+Compilation failed with 2 error(s)

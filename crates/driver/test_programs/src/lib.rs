@@ -18,8 +18,14 @@
 //! help shows. Every diagnostic is marked; the other marks are checked when
 //! written. A line of marks alone marks the nearest line above with code.
 //!
+//! A comment line whose text starts with `^` asks the editor about the place
+//! above the `^`, on the nearest line above with code: `//    ^ hover`,
+//! `^ definition` or `^ completion`.
+//!
 //! Beside a program, `<name>.out` and `<name>.err` hold what a run writes to
-//! stdout and stderr, and `<name>.mir` or `<name>.ll` its dump.
+//! stdout and stderr, `<name>.mir` or `<name>.ll` its dump, `<name>.stderr`
+//! the diagnostics the compiler prints, and `<name>.editor` the editor's
+//! answers to its `^` questions. `PEEPER_BLESS=1` rewrites them all.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -39,6 +45,7 @@ pub struct TestProgram {
     pub release: bool,
     pub exit_code: u8,
     pub marks: Vec<Mark>,
+    pub questions: Vec<Question>,
 }
 
 /// What is done with a test program.
@@ -65,6 +72,47 @@ impl Mark {
     /// Whether this marks a diagnostic, not one of its parts.
     pub fn is_diagnostic(&self) -> bool {
         self.text.starts_with("error[") || self.text.starts_with("warning[")
+    }
+}
+
+/// What a `^` line asks the editor, and where.
+#[derive(Debug)]
+pub struct Question {
+    /// the file's path under `src/`
+    pub file: String,
+    /// 1-based
+    pub line: usize,
+    /// 0-based, in UTF-16 code units, as the editor counts
+    pub column: usize,
+    pub asked: Asked,
+}
+
+/// The editor request a `^` line makes.
+#[derive(Clone, Debug)]
+pub enum Asked {
+    Hover,
+    Definition,
+    Completion,
+    References,
+    Highlight,
+    /// `^ rename <new name>`
+    Rename(Box<str>),
+    /// The semantic tokens of the line, wherever the `^` is.
+    Tokens,
+}
+
+impl Asked {
+    /// The word a `^` line writes for it.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Asked::Hover => "hover",
+            Asked::Definition => "definition",
+            Asked::Completion => "completion",
+            Asked::References => "references",
+            Asked::Highlight => "highlight",
+            Asked::Rename(_) => "rename",
+            Asked::Tokens => "tokens",
+        }
     }
 }
 
@@ -118,6 +166,7 @@ impl TestProgram {
             release: false,
             exit_code: 0,
             marks: Vec::new(),
+            questions: Vec::new(),
         };
         let header = (sources.iter())
             .flat_map(|(_, text)| text.lines().map_while(|line| line.strip_prefix("//@ ")));
@@ -135,7 +184,7 @@ impl TestProgram {
             }
         }
         for (file, text) in &sources {
-            program.marks.extend(marks(file, text));
+            read_marks(file, text, &mut program.marks, &mut program.questions);
         }
         program.sources = sources;
         program
@@ -170,6 +219,27 @@ impl TestProgram {
         std::fs::read_to_string(self.beside(extension)).unwrap_or_default()
     }
 
+    /// Why `found` is not what the file beside it that ends in `extension`
+    /// holds; with `PEEPER_BLESS` set, that file is rewritten to `found`
+    /// instead, or removed when `found` is empty.
+    pub fn compare(&self, extension: &str, found: &str) -> Option<String> {
+        if std::env::var_os("PEEPER_BLESS").is_some() {
+            let file = self.beside(extension);
+            if found.is_empty() {
+                _ = std::fs::remove_file(file);
+            } else {
+                std::fs::write(file, found).expect("an expected file is written");
+            }
+            return None;
+        }
+        (self.expected(extension) != found).then(|| {
+            format!(
+                "{}: differs from its .{extension} (PEEPER_BLESS=1 rewrites it)\n{found}",
+                self.name
+            )
+        })
+    }
+
     /// Whether its marks say the compiler reports an error.
     pub fn has_errors(&self) -> bool {
         self.marks
@@ -201,33 +271,69 @@ fn read_folder(root: &Path, folder: &Path, found: &mut Vec<(String, String)>) {
     }
 }
 
-/// The `//~` marks in `text`, the file `file`.
-fn marks(file: &str, text: &str) -> Vec<Mark> {
-    let mut found = Vec::new();
-    let mut code_line = 0;
+/// Adds the `//~` marks and the `^` questions in `text`, the file `file`, to
+/// `marks` and `questions`.
+fn read_marks(file: &str, text: &str, marks: &mut Vec<Mark>, questions: &mut Vec<Question>) {
+    // The nearest line above with code: its number and its text.
+    let mut code: Option<(usize, &str)> = None;
     for (index, line) in text.lines().enumerate() {
+        let number = index + 1;
+        let comment = line.trim_start().strip_prefix("//");
+        if let Some(after_caret) =
+            comment.and_then(|comment| comment.trim_start().strip_prefix('^'))
+        {
+            let (code_line, code_text) =
+                code.unwrap_or_else(|| panic!("{file}:{number}: a `^` question before any code"));
+            let word = after_caret.trim();
+            let renamed = word.strip_prefix("rename ").map(str::trim);
+            let asked = renamed.map(|new_name| Asked::Rename(new_name.into()));
+            let asked = asked.unwrap_or_else(|| {
+                [
+                    Asked::Hover,
+                    Asked::Definition,
+                    Asked::Completion,
+                    Asked::References,
+                    Asked::Highlight,
+                    Asked::Tokens,
+                ]
+                .into_iter()
+                .find(|asked| asked.word() == word)
+                .unwrap_or_else(|| panic!("{file}:{number}: unknown question `^ {word}`"))
+            });
+            // The first `^` of a question line is its caret: `//` comes first.
+            let caret = line[..line.find('^').expect("a question line holds a `^`")]
+                .chars()
+                .count();
+            assert!(
+                caret <= code_text.chars().count(),
+                "{file}:{number}: the `^` is past the end of line {code_line}"
+            );
+            questions.push(Question {
+                file: file.to_string(),
+                line: code_line,
+                column: (code_text.chars().take(caret)).map(char::len_utf16).sum(),
+                asked,
+            });
+            continue;
+        }
         let Some(at) = line.find("//~") else {
             if !line.trim().is_empty() {
-                code_line = index + 1;
+                code = Some((number, line));
             }
             continue;
         };
         if !line[..at].trim().is_empty() {
-            code_line = index + 1;
+            code = Some((number, line));
         }
-        assert!(
-            code_line > 0,
-            "{file}:{}: a mark before any code",
-            index + 1
-        );
+        let (line_number, _) =
+            code.unwrap_or_else(|| panic!("{file}:{number}: a mark before any code"));
         let text = line[at + 3..].trim().to_string();
-        found.push(Mark {
+        marks.push(Mark {
             file: file.to_string(),
-            line: code_line,
+            line: line_number,
             text,
         });
     }
-    found
 }
 
 /// What `marked` and `reported` disagree on: each diagnostic must be
@@ -257,21 +363,30 @@ pub fn mismatches(marked: &[Mark], reported: &[Mark]) -> Vec<String> {
     problems
 }
 
-/// The diagnostics in `stderr`, a compile of the project in `folder`, as
-/// marks, with what follows them: the program's own stderr. A path in them
-/// is from the folder, as a page writes it; a line they show is without its
-/// marks.
-pub fn reported<'a>(stderr: &'a str, folder: &Path) -> (Vec<Mark>, &'a str) {
+/// The stderr of a compile, read by `reported`.
+pub struct Reported<'a> {
+    /// The diagnostics, as marks.
+    pub marks: Vec<Mark>,
+    /// What the compiler printed for them, through its summary line.
+    pub printed: &'a str,
+    /// What follows: the program's own stderr.
+    pub program_stderr: &'a str,
+}
+
+/// What `stderr`, a compile of the project in `folder`, reports. A path in
+/// the marks is from the folder, as a page writes it; a line they show is
+/// without its marks.
+pub fn reported<'a>(stderr: &'a str, folder: &Path) -> Reported<'a> {
     // The compiler writes a path with `/` on every system.
     let folder = folder.to_string_lossy().replace('\\', "/");
     let sources = format!("{folder}/src/");
-    let (diagnostics, program) = match stderr.find("\nCompilation ") {
+    let (diagnostics, printed, program_stderr) = match stderr.find("\nCompilation ") {
         Some(at) => {
             let rest = &stderr[at + 1..];
             let end = rest.find('\n').map_or(rest.len(), |end| end + 1);
-            (&stderr[..at], &rest[end..])
+            (&stderr[..at], &stderr[..at + 1 + end], &rest[end..])
         }
-        None => ("", stderr),
+        None => ("", "", stderr),
     };
     let mut found = Vec::new();
     // The diagnostic being read, and its place once read.
@@ -340,5 +455,9 @@ pub fn reported<'a>(stderr: &'a str, folder: &Path) -> (Vec<Mark>, &'a str) {
             previews = true;
         }
     }
-    (found, program)
+    Reported {
+        marks: found,
+        printed,
+        program_stderr,
+    }
 }

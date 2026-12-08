@@ -663,7 +663,7 @@ mod tests {
             assert!(
                 errors.len() == 1
                     && errors[0].message == message
-                    && errors[0].labels[0].span.range() == (start..start + literal.len()),
+                    && errors[0].labels[0].at.span.range() == (start..start + literal.len()),
                 "{literal}: {errors:?}"
             );
         }

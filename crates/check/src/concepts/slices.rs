@@ -6,7 +6,7 @@
 
 use crate::base::builder;
 use arena::Id;
-use model::constant::Value;
+use mir::constant;
 use model::semantic_types;
 use model::thir;
 use tree::ast;
@@ -16,7 +16,7 @@ use tree::ast;
 /// `..=` when `inclusive`, written as the range `range`: each end left out
 /// or an integer, as an index is (`check_slice_ends`).
 pub(crate) fn check_slice(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     mutable: bool,
     array: Id<thir::Expr>,
     viewed: semantic_types::TypeId,
@@ -24,14 +24,15 @@ pub(crate) fn check_slice(
     inclusive: bool,
     range: Id<ast::Expr>,
 ) -> thir::Expr {
-    let (element, length) = builder.checker.types[viewed]
+    let (element, length) = builder.checker.tables.types[viewed]
         .elements()
         .expect("only an array or a slice is sliced");
     let ends = check_slice_ends(builder, [start, end], inclusive, viewed, length, range);
     let Some([start, end]) = ends else {
         return thir::Expr::INVALID;
     };
-    let slice = (builder.checker.types).intern(semantic_types::Type::Slice { mutable, element });
+    let slice =
+        (builder.checker.tables.types).intern(semantic_types::Type::Slice { mutable, element });
     builder.check_lending(slice, array);
     thir::Expr {
         ty: slice,
@@ -51,7 +52,7 @@ pub(crate) fn check_slice(
 /// time must be inside the array, or fit a `usize` for a slice, and in
 /// order when both are; `None` after an error.
 pub(crate) fn check_slice_ends(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     ends: [Option<Id<ast::Expr>>; 2],
     inclusive: bool,
     viewed: semantic_types::TypeId,
@@ -59,8 +60,9 @@ pub(crate) fn check_slice_ends(
     range: Id<ast::Expr>,
 ) -> Option<[Option<Id<thir::Expr>>; 2]> {
     // No slice is longer than the largest `usize`.
-    let limit = length.unwrap_or(u64::MAX >> (64 - builder.checker.target.pointer_bits));
-    let usize = Some(builder.checker.types.usize);
+    let limit =
+        length.unwrap_or(u64::MAX >> (64 - builder.checker.tables.types.target.pointer_bits));
+    let usize = Some(builder.checker.tables.types.usize);
     let ends = match ends {
         [Some(start), Some(end)] => {
             let (start, end) = builder.check_range_ends(start, end, usize);
@@ -79,7 +81,9 @@ pub(crate) fn check_slice_ends(
             continue;
         };
         let integer = builder.integer_index(end)?;
-        let thir::ExprKind::Constant(Value::Integer(value)) = &builder.body.exprs[end].kind else {
+        let thir::ExprKind::Constant(constant::Value::Integer(value)) =
+            &builder.body.exprs[end].kind
+        else {
             *before = None;
             continue;
         };

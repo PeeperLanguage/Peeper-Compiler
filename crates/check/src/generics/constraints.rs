@@ -6,15 +6,16 @@
 use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
-use model::constant;
+use mir::constant;
 use model::semantic_types;
 use model::thir;
+use source::Span;
 use tree::ast;
 
 use crate::Checker;
 use crate::base::builder;
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// Whether the constraints of `signature`, after `where`, hold for what
     /// is being checked, whose parameters are of the types `parameters`
     /// (`constraint_value`). Its `const` values are declared as in a body.
@@ -26,7 +27,7 @@ impl Checker<'_> {
         signature: ast::Signature,
         parameters: &[semantic_types::TypeId],
     ) -> bool {
-        let frame = (self.stack.last()).expect("a declaration is being checked");
+        let frame = (self.tables.stack.last()).expect("a declaration is being checked");
         let (arguments, copy) = (frame.arguments, frame.copy());
         let known = !self.in_own_check();
         let module = copy.definition.module.index();
@@ -45,42 +46,39 @@ impl Checker<'_> {
         let mut holds = true;
         let mut false_ones = Vec::new();
         for constraint in constraints {
-            let reported = builder.checker.module_checks[module].diagnostics.len();
+            let reported = builder.checker.tables.module_checks[module].findings.len();
             match builder.constraint_value(constraint) {
                 Some(true) => {}
                 Some(false) => false_ones.push(constraint),
                 None if known => holds = false, // reported
                 None => {
-                    let found = &builder.checker.module_checks[module].diagnostics[reported..];
-                    holds &= !found.iter().any(Diagnostic::is_error);
+                    let found = &builder.checker.tables.module_checks[module].findings[reported..];
+                    holds &= !found.iter().any(|finding| finding.diagnostic.is_error());
                 }
             }
         }
-        let used =
-            (self.table_work.copies.get(&copy)).map(|copied| (copied.used_in, copied.used_at));
-        let made = used.map_or(String::new(), |_| {
-            let name = model::program::copy_name(self.modules, &self.types, copy);
-            format!(" for `{name}`")
-        });
-        for constraint in false_ones {
-            holds = false;
-            let tree = &self.module().ast;
-            let span = tree.children.constraints.span(constraint);
-            let text = tree.file.slice(span);
-            let message = format!("`{text}` is false{made}");
-            let mut diagnostic = Diagnostic::new(diagnostics::INVALID_OPERATION, message);
-            if let Some((used_in, used_at)) = used {
-                let file = &self.modules[used_in.index()].ast.file;
-                diagnostic = diagnostic.label(file, used_at, "");
-            }
-            // A copy's is moved to the use's module (`report_from_copy`).
-            self.report(diagnostic.label(&tree.file, span, ""));
+        let tree = &self.module().ast;
+        let spans: Vec<Span> = (false_ones.iter())
+            .map(|&constraint| tree.children.constraints.span(constraint))
+            .collect();
+        holds &= spans.is_empty();
+        // A made copy's false constraint is each caller's error, reported at
+        // each use (`use_copy`); a copy checked without being made is the
+        // use's own check.
+        if let Some(copied) = self.tables.copies.get_mut(&copy) {
+            copied.false_constraints = spans;
+            return holds;
+        }
+        for span in spans {
+            let message = format!("`{}` is false", tree.file.slice(span));
+            let diagnostic = Diagnostic::new(diagnostics::INVALID_OPERATION, message);
+            self.report(diagnostic.label(self.current_declaration(), span, ""));
         }
         holds
     }
 }
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// Whether `constraint`, after a function's `where`, holds: its subject,
     /// a type, implements the interface its bound names, or the function its
     /// bound names gives `true` when called at compile time with the subject
@@ -101,7 +99,7 @@ impl builder::ThirBuilder<'_, '_> {
             .chain(tree.children.lists.items(arguments))
             .collect();
         let (symbol, written_owner) = match tree.exprs[bound] {
-            ast::Expr::Path(path) => self.checker.resolve_path(path),
+            ast::Expr::Path(path) => self.checker.resolve_value_path(path),
             _ => self.resolve(bound_span).map(|symbol| (symbol, None)),
         }?;
         match symbol {
@@ -161,10 +159,10 @@ impl builder::ThirBuilder<'_, '_> {
                 }
                 let ty = self.written_type_argument(subject);
                 // Reported, or each copy knows it.
-                if ty == semantic_types::TypeId::INVALID || self.checker.types.is_open(ty) {
+                if ty == semantic_types::TypeId::INVALID || self.checker.tables.types.is_open(ty) {
                     return None;
                 }
-                if self.checker.types[ty].members().is_none() {
+                if self.checker.tables.types.members(ty).is_none() {
                     return Some(false);
                 }
                 // `None` after reporting what the type lacks.

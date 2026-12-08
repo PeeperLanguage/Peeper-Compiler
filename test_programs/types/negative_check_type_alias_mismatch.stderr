@@ -1,0 +1,51 @@
+[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+  --> src/main.peep:5:14
+  |
+4 | fn measure(mut length: Meters) -> Meters {
+5 |     length = true; //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+  |              ^^^^
+  |
+  = help: add `as i64` to convert, which can change the value
+  |
+5 |     length = true as i64; //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+
+[T0016]: `return` needs a value of type `Meters (aka i64)`
+  --> src/main.peep:6:5
+  |
+5 |     length = true; //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+6 |     return; //~ error[T0016]: `return` needs a value of type `Meters (aka i64)`
+  |     ^^^^^^^
+
+[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+   --> src/main.peep:10:27
+   |
+ 9 | fn main() {
+10 |     let mut ready: Flag = 1; //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+   |                           ^
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:11:23
+   |
+10 |     let mut ready: Flag = 1; //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
+11 |     let plain: bool = 2; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                       ^
+
+[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+   --> src/main.peep:12:13
+   |
+11 |     let plain: bool = 2; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+12 |     measure(true); //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+   |             ^^^^
+   |
+   = help: add `as i64` to convert, which can change the value
+   |
+12 |     measure(true as i64); //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+
+[T0001]: mismatched types: expected `Flag (aka bool)`, found `i64`
+   --> src/main.peep:13:13
+   |
+12 |     measure(true); //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
+13 |     ready = 5i64; //~ error[T0001]: mismatched types: expected `Flag (aka bool)`, found `i64`
+   |             ^^^^
+
+Compilation failed with 6 error(s)

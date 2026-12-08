@@ -1,0 +1,2 @@
+fn One() -> i32 { return 1; }
+struct Spot { x: i32 }

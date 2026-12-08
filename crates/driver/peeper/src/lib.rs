@@ -2,10 +2,9 @@
 //! loading and linking. It is here, not in the command, so the compile
 //! benchmark times the work a build does.
 
+use ids::DeclarationCopy;
 use llvm::BuildMode;
-use model::DeclarationCopy;
-use model::machine::Machine;
-use model::mir;
+use machine::Machine;
 use model::program::Program;
 use model::semantic_types::Types;
 use model::thir;
@@ -24,11 +23,14 @@ pub fn write_program<'p>(
     require_main: bool,
     mut each_function: impl FnMut(DeclarationCopy, &thir::Body, &mir::Body, &Types),
 ) -> (Vec<llvm::Module<'p>>, compile::Results) {
-    let files: Vec<_> = (program.modules.iter())
-        .map(|module| module.ast.file.clone())
-        .collect();
-    let (mut modules, (results, entry)) =
-        llvm::write::write_modules(&program.root, &files, target, mode, |queue| {
+    // Only a debug build's machine code holds what a debugger reads.
+    let debug_info = mode == llvm::BuildMode::Debug;
+    let (mut modules, (results, entry)) = llvm::write::write_modules(
+        &program.root,
+        &program.source_map(),
+        target,
+        mode,
+        |queue| {
             let mut write = |checked: compile::CheckedFunction| {
                 let compile::CheckedFunction {
                     function,
@@ -41,7 +43,9 @@ pub fn write_program<'p>(
                 let Some(body) = mir else {
                     return; // it has errors
                 };
-                each_function(function, thir, &body, types);
+                if let Some(thir) = thir {
+                    each_function(function, thir, &body, types);
+                }
                 queue.add(
                     module,
                     function,
@@ -59,14 +63,21 @@ pub fn write_program<'p>(
                 );
             };
             if require_main {
-                compile::run_hosted(program, target, &mut write)
+                compile::run_hosted(program, target, debug_info, &mut write)
             } else {
                 (
-                    compile::run(program, target, compile::Results::default(), &mut write),
+                    compile::run(
+                        program,
+                        target,
+                        compile::Results::default(),
+                        debug_info,
+                        &mut write,
+                    ),
                     None,
                 )
             }
-        });
+        },
+    );
     if let Some((main, exit_code)) = entry {
         let symbol = model::program::symbol(&program.modules, main);
         modules[main.module.index()].add_entry_point(&symbol, exit_code);

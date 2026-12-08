@@ -110,12 +110,6 @@ impl Tree {
         }
     }
 
-    /// The top-level declaration at `index` of `top_level`, the place a
-    /// `DefId` names.
-    pub fn declaration(&self, index: u32) -> Id<Decl> {
-        self.children.lists.get(self.top_level, index as usize)
-    }
-
     /// Whether `parameter` of a function is `self`, `&self` or `&mut self`:
     /// of the type the function belongs to.
     pub fn is_self(&self, parameter: Param) -> bool {

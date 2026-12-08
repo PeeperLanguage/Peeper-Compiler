@@ -42,9 +42,11 @@ scheduled per declaration, on demand (Zig, Rust), not module by module.
   arithmetic in `eval`; see "Constant evaluation" for where each one stops.
 - **decided** Scheduling is per declaration, on demand.
 - **decided** LLVM IR is written as text and compiled by clang.
-- **decided** One `model` crate owns the program's data: the syntax tree, the
-  THIR and MIR node types, the type model, definition ids, constant values
-  and operator kinds. What each operation gives on constant values is
+- **decided** The `model` crate owns the checked program's data: the THIR
+  node types and the type model. The MIR and constant values are the `mir`
+  crate's, the ids every phase shares (`ModuleId`, `DefId`) the `ids` crate's,
+  and the target machines the `machine` crate's, so the phases after
+  lowering never see a checked type. What each operation gives on constant values is
   `eval`'s (`eval::operations`; owner, 2026-10-26: "move them to eval");
   check's folder only reads a constant's type into it (`check::fold`), so
   nothing after lowering reads the checker's types. The crates that build them
@@ -83,23 +85,28 @@ that is built once and kept.
 ## Crates
 
 ```
-peeper ─► build ─► project ─► parser ─► syntax ─► arena
-            │                  └─► model ─► syntax
-            ├─► check ─► syntax, model, project, eval, lower, flow   AST -> THIR, signatures, folding; builds bodies
-            ├─► eval ──► model, runtime_abi   what each MIR operation gives; the MIR interpreter
-            ├─► lower ─► syntax, model    THIR -> MIR; path checks
-            └─► llvm ──► model, runtime_abi   MIR -> LLVM text; clang
+peeper ─► compile ─► project ─► parser ─► tree ─► arena
+   │          │                    └─► model ─► mir ─► ids
+   │          ├─► check ─► tree, model, eval   AST -> THIR, signatures, folding
+   │          ├─► lower ─► model, mir          THIR -> MIR
+   │          ├─► flow ──► mir                 path checks
+   │          └─► eval ──► mir, runtime_abi    what each MIR operation gives; the MIR interpreter
+   └─► llvm ──► mir, runtime_abi               MIR -> LLVM text; clang
 ```
 
-The parser writes the tree in `tree`; every later phase reads and writes
-its data in `model`; only `lower` reads THIR, and
-`llvm` and the interpreter read MIR and signatures. Signatures (struct fields,
+The parser writes the tree in `tree`; the checker and lowering read and
+write their data in `model`, and the phases after lowering read only `mir`;
+only `lower` reads THIR, and `llvm` and the interpreter read MIR and its
+signatures. Signatures (struct fields,
 enum variants, function types) are `model` data, written by check.
 
 | crate | owns |
 |---|---|
 | `tree` | the syntax tree (`ast`) and operator kinds (`operators`: `BinaryOp`, `UnaryOp`, `Precedence`) |
-| `model` | data only: `thir` (THIR nodes), `mir` (MIR graphs); `semantic_types` (`TypeId`, the type interner, the built-in types table); `constant` (constant values); `ModuleId`, `DefId`; signatures |
+| `model` | data only: `thir` (THIR nodes); `semantic_types` (`TypeId`, the type interner, the built-in types table); signatures |
+| `mir` | data only: MIR graphs; `constant` (constant values) |
+| `ids` | the ids every phase shares: `ModuleId`, `DefId`, `ConstArguments`, `DeclarationCopy` |
+| `machine` | the machines a program is checked and built for |
 | `check` | the checker: scopes, name lookup, building THIR, writing signatures; the declaration tables (`Checker`); folding operators and `as` on constants (`fold`: `binary`, `unary`, `convert`, `known_trap`) |
 | `eval` | what each MIR operation gives on register values (`operations`), which folding computes with; the MIR interpreter (`interpreter::run_function` for a constant's call, `interpreter::program::run` for a whole program) |
 | `runtime_abi` | what a running program does as seen from outside, shared by `llvm` and `eval`: streams and the exit code, runtime function names, panic messages, number text. The two `runtime/` files the runtime library needs too are read from there by `#[path]`, as that library is built with no crates |
@@ -109,8 +116,8 @@ enum variants, function types) are `model` data, written by check.
 
 A `project::Module` holds only what loading read and never changes. What a
 compile finds (each module's `Scope`, types, declaration results, diagnostics)
-is kept apart, in `check::Checker`, in vectors indexed by `ModuleId`, and
-everything links by id. `Checker::new` collects every module's scope, after
+is kept apart, in `check::Tables`, in vectors indexed by `ModuleId`, and
+everything links by id. `Tables::new` collects every module's scope, after
 every module is loaded. So its checks take `&mut self` and nothing needs a `RefCell`:
 holding a type across a check is a compile error, not a run-time panic. A
 scope holds declarations; a name it
@@ -292,10 +299,11 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   at each use on the path (the checker keeps a stack of the declarations being
   checked and where each was named); the other declarations of the cycle become
   silently invalid.
-- `check::Checker` holds the tables and checks each declaration once
-  (`check_once`). The `compile` crate runs a compile: it walks the
-  modules, reuses unchanged ones and lowers each body. `Checker::new`
-  collects the scopes of all modules before any is checked.
+- `check::Tables` holds the tables; a `check::Checker`, a short view over
+  them, checks each declaration once (`check_once`). The `compile` crate
+  runs a compile: its session owns the tables, walks the modules, reuses
+  unchanged ones and lowers each body. `Tables::new` collects the scopes of
+  all modules before any is checked.
   Programs with a missing module or an import cycle are not checked. One
   with a syntax hole is checked, for an editor's facts, but what the check
   finds is reported only once the hole is filled (`compile::reported`).
@@ -307,14 +315,15 @@ mir(d)            MIR of function d (needs body(d)); also asked for by a call ru
   contract of `architecture.md`.
 - Every declaration is checked, used or not, so errors in unused code are still
   reported (unlike Zig).
-- A function's body is built (THIR, MIR, the path checks) by
-  `Checker::build_function`, for the compile's walk and for a call run at
-  compile time; check calls `lower` and `flow` itself (owner, 2026-10-26).
-  Its first build reports what its checks find; a later one finds the same
-  and drops it. MIR built for a run is kept in `TableWork::built_bodies` for the
-  next run; the compile's walk still hands its MIR on and keeps none. A run
-  first builds every function it may reach, except one still being checked,
-  then only reads the table. A run that calls a function still being checked
+- A function's body is built (THIR, MIR, the path checks) once per compile
+  by the compile's session (`compile::session`), for the compile's walk or
+  for a call run at compile time, whichever comes first; a check asks the
+  session for a run through `check::Demands`, and `check` no longer calls
+  `lower` or `flow` (session-owns-scheduling.md, 2026-12-06, which replaces
+  the owner's 2026-10-26 choice that check call them). The session keeps
+  every body's MIR, and a body a run built before the walk reached it keeps
+  its THIR until the walk hands it on. A run first builds every function it
+  may reach, except one still being checked, then only reads the session. A run that calls a function still being checked
   (its body asks, through a constant, for a run that reaches it) is a cycle
   (T0013); one that only may call it is not.
 
@@ -374,7 +383,7 @@ once. Saving verifies closed dependencies on disk even when their stamps match.
 
 Go to definition and hover (owner's choice, 2026-10-18: the checker records
 names, not a second resolver). While checking a body, the checker appends a
-`thir::Fact` for each name written in it (in `declare`, `resolve`, which
+`editor_facts::Fact` for each name written in it (in `declare`, `resolve`, which
 looks every written name up, and module paths), and for each number or string
 literal, with the type it got. A name's `Symbol` is what the
 checker resolved, not a copy: a local or body `const` by its id (the body's
@@ -407,7 +416,7 @@ conversion, an auto reference) are explicit nodes.
 
 ## MIR
 
-One graph per function, of core concepts only (`model::mir`; every
+One graph per function, of core concepts only (the `mir` crate; every
 instruction is in docs/feature-free-mir.md, section 3): registers of a
 machine class (`i8` to `i128`, `f32`, `f64`, `ptr`) and slots of bytes. No
 part of it names a language feature: a struct is a slot with offsets, a
@@ -805,9 +814,10 @@ rewrites the expected files.
 ## LLVM
 
 `crates/backend/llvm` writes one module's LLVM text from its functions'
-MIR of core concepts (`model::mir`), one walk per function (`peeper
+MIR of core concepts (the `mir` crate), one walk per function (`peeper
 -dump ll` shows it). It reads no language type while writing a body: only
-classes, sizes, how each value is passed and the debug types lowering made.
+classes, sizes, how each value is passed and, in a debug build, the debug
+types lowering made.
 
 - Each slot is an `alloca [size x i8]` with its alignment in an `entry`
   block, then a branch to `bb0`; a slot a debugger shows has
@@ -883,7 +893,7 @@ PATH; `scripts/setup.sh` puts the CI-built pack, or an installed LLVM 23, in
 `build/toolchains/native`. `build` names the program after the project or file
 in the current folder; `run` links to a temporary file, runs it and exits with
 its code (a signal gives 128 plus its number). `-target <name>` checks and
-builds for a row of `model::machine::MACHINES`, the host's row otherwise: each
+builds for a row of `machine::MACHINES`, the host's row otherwise: each
 row is a machine's name, clang triple, pointer bits and the alignment of `i64`
 and `f64` in a struct (4 on `i686-linux`, 8 elsewhere), so a new target is a new
 row. Clang gets `--target=<triple>` only for a target that is not the host, and

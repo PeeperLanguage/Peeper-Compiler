@@ -42,9 +42,15 @@ fn compile_growth_kb(text: String) -> u64 {
         project::Load::Fresh,
     );
     assert!(program.checkable);
-    let target = model::machine::Machine::named("x86_64-linux").unwrap();
-    let results = compile::run(&program, target, compile::Results::default(), &mut |_| {});
-    assert_eq!(results.diagnostics().count(), 0);
+    let target = machine::Machine::named("x86_64-linux").unwrap();
+    let results = compile::run(
+        &program,
+        target,
+        compile::Results::default(),
+        false,
+        &mut |_| {},
+    );
+    assert!(compile::reported(&program, &results).is_empty());
     status_kb("VmHWM:") - before
 }
 

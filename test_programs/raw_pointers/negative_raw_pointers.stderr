@@ -1,0 +1,135 @@
+[T0004]: `.*` needs a reference or a typed raw pointer, found `rawptr`
+  --> src/main.peep:4:44
+  |
+3 | // `rawptr` does not say what it points to.
+4 | fn untyped_read(p: rawptr) -> i32 { return p.*; } //~ error[T0004]: `.*` needs a reference or a typed raw pointer, found `rawptr`
+  |                                            ^^^
+
+[T0004]: operator `<` cannot be applied to `*i32`
+  --> src/main.peep:7:48
+  |
+6 | // Addresses compare only for equality.
+7 | fn ordering(a: *i32, b: *i32) -> bool { return a < b; } //~ error[T0004]: operator `<` cannot be applied to `*i32`
+  |                                                ^^^^^
+
+[T0004]: cannot take address of a temporary value
+  --> src/main.peep:9:32
+  |
+9 | fn literal_address() { let p = @5; } //~ error[T0004]: cannot take address of a temporary value
+  |                                ^^
+
+[T0007]: cannot take the address of immutable `x`
+   --> src/main.peep:12:38
+   |
+11 | // `@x` can write `x`, so `x` must be `mut`; and a shared reference's.
+12 | fn immutable() { let x = 1; let p = @x; } //~ error[T0007]: cannot take the address of immutable `x`
+   |                      -               ^
+   |                      |
+   |                      - declared without `mut` here
+   |
+   = help: write `let mut x`
+
+[T0007]: cannot take the address of `r.*` through shared reference `r`
+   --> src/main.peep:14:31
+   |
+14 | fn shared(r: &i32) { let p = @r.*; } //~ error[T0007]: cannot take the address of `r.*` through shared reference `r`
+   |           -                   ^^^
+   |           |
+   |           - declared as a shared reference here
+   |
+   = help: make `r` a `&mut` reference
+
+[T0001]: mismatched types: expected `*i32`, found `rawptr`
+   --> src/main.peep:17:50
+   |
+16 | // Without `as`, only a typed pointer converts, and only to `rawptr`.
+17 | fn typed_from_untyped(p: rawptr) { let q: *i32 = p; } //~ error[T0001]: mismatched types: expected `*i32`, found `rawptr`
+   |                                                  ^
+   |
+   = help: add `as *i32` to convert, which can change the value
+   |
+17 | fn typed_from_untyped(p: rawptr) { let q: *i32 = p as *i32; } //~ error[T0001]: mismatched types: expected `*i32`, found `rawptr`
+
+[T0001]: mismatched types: expected `*i64`, found `*i32`
+   --> src/main.peep:19:40
+   |
+19 | fn other_type(p: *i32) { let q: *i64 = p; } //~ error[T0001]: mismatched types: expected `*i64`, found `*i32`
+   |                                        ^
+   |
+   = help: add `as *i64` to convert, which can change the value
+   |
+19 | fn other_type(p: *i32) { let q: *i64 = p as *i64; } //~ error[T0001]: mismatched types: expected `*i64`, found `*i32`
+
+[T0001]: mismatched types: expected `i32`, found `none`
+   --> src/main.peep:22:33
+   |
+21 | // `none` is a pointer, and takes its type from where it is used.
+22 | fn none_number() { let x: i32 = none; } //~ error[T0001]: mismatched types: expected `i32`, found `none`
+   |                                 ^^^^
+
+[P0007]: `none` needs its type from where it is used: write `let p: *T = none`
+   --> src/main.peep:24:29
+   |
+24 | fn untyped_none() { let p = none; } //~ error[P0007]: `none` needs its type from where it is used: write `let p: *T = none`
+   |                             ^^^^
+
+[T0043]: raw pointers to references are not supported
+   --> src/main.peep:27:55
+   |
+26 | // No loan follows a reference behind a raw pointer.
+27 | fn reference_target(r: &i32) { let mut s = r; let p = @s; } //~ error[T0043]: raw pointers to references are not supported
+   |                                                       ^^
+
+[T0043]: raw pointers to slices are not supported
+   --> src/main.peep:30:53
+   |
+29 | // Nor a slice, taken or written.
+30 | fn slice_target(s: &[]i32) { let mut t = s; let p = @t; } //~ error[T0043]: raw pointers to slices are not supported
+   |                                                     ^^
+
+[T0043]: raw pointers to slices are not supported
+   --> src/main.peep:32:21
+   |
+32 | fn slice_pointer(p: *&[]i32) {} //~ error[T0043]: raw pointers to slices are not supported
+   |                     ^^^^^^^
+
+[T0037]: address of `r` is being taken while a `&mut` reference to it is still in use
+   --> src/main.peep:37:17
+   |
+35 | fn while_lent(r: &mut [3]i32) {
+36 |     for v in r {
+   |              - reference made here
+   |                reference used later here
+37 |         let p = @r.*[0]; //~ error[T0037]: address of `r` is being taken while a `&mut` reference to it is still in use
+   |                 ^^^^^^^ address taken here
+
+[T0037]: address of `x` is being taken while a reference to it is still in use
+   --> src/main.peep:45:13
+   |
+43 |     let mut x = 1;
+44 |     let shared = &x;
+   |                  -- reference made here
+45 |     let p = @x; //~ error[T0037]: address of `x` is being taken while a reference to it is still in use
+   |             ^^ address taken here
+46 |     return shared.*;
+   |            -------- reference used later here
+
+[T0036]: returns a pointer to `local`, which is gone once the function returns
+   --> src/main.peep:51:12
+   |
+49 | fn escape() -> *i32 {
+50 |     let mut local = 1; //~ label: declared here
+   |             ----- declared here
+51 |     return @local; //~ error[T0036]: returns a pointer to `local`, which is gone once the function returns
+   |            ^^^^^^
+
+[T0036]: returns a pointer to `kept`, which is gone once the function returns
+   --> src/main.peep:56:12
+   |
+54 | fn untyped_escape() -> rawptr {
+55 |     let mut kept = 1; //~ label: declared here
+   |             ---- declared here
+56 |     return @kept; //~ error[T0036]: returns a pointer to `kept`, which is gone once the function returns
+   |            ^^^^^
+
+Compilation failed with 16 error(s)

@@ -9,7 +9,10 @@ publish.workspace = true
 [dependencies]
 arena.workspace = true
 check.workspace = true
+compile.workspace = true
+ids.workspace = true
 lexer.workspace = true
+machine.workspace = true
 model.workspace = true
 source.workspace = true
 token.workspace = true

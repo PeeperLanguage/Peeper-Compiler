@@ -7,7 +7,7 @@ use source::Span;
 
 /// A character literal at `span`, which no check exists for.
 pub(crate) fn check_char_literal(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     span: Span,
 ) -> thir::Expr {
     builder.checker.not_supported(span, "character literals");

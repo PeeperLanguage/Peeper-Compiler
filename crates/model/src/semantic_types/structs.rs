@@ -1,42 +1,48 @@
 //! Structs: the type a struct declaration makes, and its fields.
 
 use super::Members;
-use super::StructInternals;
 use super::Type;
 use super::TypeId;
 use super::Types;
+use crate::layout;
 
 impl Types {
-    /// Makes the declared name `named` the struct of `fields`, laid out as
-    /// `struct_layout` gives (`offsets`, `size`, `align`), under its id, so a
-    /// `*T` written before `T` was complete is the `*T` of after.
-    pub fn define_struct(
-        &mut self,
-        named: TypeId,
-        fields: Box<[TypeId]>,
-        (offsets, size, align): (Vec<u64>, u64, u64),
-    ) {
-        let internals = StructInternals {
-            offsets: offsets.into(),
-            size,
-            align,
-            holders: self.holders_in_fields(&fields),
-            mutable_holder: (fields.iter()).any(|&field| self.holds_loans(field) == Some(true)),
-        };
-        let slot = &mut self.types[named.0 as usize].ty;
+    /// Makes the declared name `named` the struct laid out as `record`
+    /// (`layout::record` of its fields), under its id, so a `*T` written
+    /// before `T` was complete is the `*T` of after.
+    pub fn define_struct(&mut self, named: TypeId, record: layout::Representation) {
+        let entry = &mut self.types[named.0 as usize];
         let Type::Named {
             definition,
             arguments,
-        } = *slot
+        } = entry.ty
         else {
             unreachable!("only a declared name becomes a struct");
         };
-        *slot = Type::Struct {
+        entry.ty = Type::Struct {
             definition,
             arguments,
-            fields,
-            internals,
         };
+        entry.representation = Some(record);
+    }
+
+    /// What a name after `.` can mean on the type `id`: its fields, for a
+    /// struct. A type with members can also have functions with it as owner.
+    pub fn members(&self, id: TypeId) -> Option<Members<'_>> {
+        let Type::Struct { definition, .. } = self[id] else {
+            return None;
+        };
+        let Some(layout::Representation::Record {
+            fields, offsets, ..
+        }) = self.representation(id)
+        else {
+            unreachable!("a struct is a record")
+        };
+        Some(Members {
+            definition,
+            fields,
+            offsets,
+        })
     }
 }
 
@@ -45,23 +51,5 @@ impl Type {
     /// an open type, whose fields are read with what it is given.
     pub fn has_fields(&self) -> bool {
         matches!(self, Type::Struct { .. } | Type::Named { .. })
-    }
-
-    /// What a name after `.` can mean on the type: its fields, for a struct.
-    /// A type with members can also have functions with it as owner.
-    pub fn members(&self) -> Option<Members<'_>> {
-        match self {
-            Type::Struct {
-                definition,
-                fields,
-                internals,
-                ..
-            } => Some(Members {
-                definition: *definition,
-                fields,
-                offsets: &internals.offsets,
-            }),
-            _ => None,
-        }
     }
 }

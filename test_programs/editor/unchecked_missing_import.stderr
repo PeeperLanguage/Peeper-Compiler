@@ -1,0 +1,8 @@
+[M0001]: module not found: src/nothere.peep
+  --> src/main.peep:3:1
+  |
+2 | // constant as written.
+3 | import "unchecked_missing_import:nothere"; //~ error[M0001]: module not found: src/nothere.peep
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 1 error(s)

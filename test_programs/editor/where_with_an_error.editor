@@ -1,0 +1,10 @@
+== main.peep:6:6 hover
+nothing
+== main.peep:6:13 hover
+```peeper
+fn Positive(const n: i32) -> bool { /* ... */ }
+```
+
+---
+
+*in* `where_with_an_error:main` *· line 10*

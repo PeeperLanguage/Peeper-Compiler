@@ -17,11 +17,15 @@ use std::sync::Arc;
 
 use arena::Id;
 use check::Checker;
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
-use model::ModuleId;
-use model::machine::Machine;
+use check::Tables;
+use compile::session::Session;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
+use ids::ModuleId;
+use machine::Machine;
+use model::editor_facts;
+use model::entries::EntryKind;
 use model::program::ImportId;
 use model::program::Module;
 use model::program::Program;
@@ -52,7 +56,7 @@ pub fn hover(
     }
     let (index, fact) = name_at(&checks)?;
     let found = &mut checks[index];
-    if let thir::FactKind::Name(thir::Symbol::Builtin(_)) = fact.kind {
+    if let editor_facts::FactKind::Name(thir::Symbol::Builtin(_)) = fact.kind {
         let written = found.module().ast.file.slice(fact.span);
         let doc = semantic_types::builtin::builtin_doc(written, target.pointer_bits)?;
         return Some(markdown::doc_hover(written, &doc));
@@ -74,6 +78,343 @@ pub fn definition<'p>(
     let checks: Vec<Found> = checks_at(programs, file, line, column, target).collect();
     let (index, fact) = name_at(&checks)?;
     checks[index].definition_of(fact)
+}
+
+/// What a name stands for, as references count its uses: a declaration, a
+/// member of a struct or interface, or a local of one function, whose
+/// signature's facts and body's facts name the same locals.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Named {
+    Declaration(DefId),
+    Member { owner: DefId, place: u32 },
+    Local { function: DefId, local: thir::Local },
+}
+
+/// What the fact `fact`, found by `by`, names, if a name.
+fn named(by: check::Checking, fact: &editor_facts::Fact) -> Option<Named> {
+    match fact.kind {
+        editor_facts::FactKind::Name(
+            thir::Symbol::Function(definition)
+            | thir::Symbol::Type(definition)
+            | thir::Symbol::Constant(definition),
+        ) => Some(Named::Declaration(definition)),
+        editor_facts::FactKind::Copy { function, .. } => {
+            Some(Named::Declaration(function.definition))
+        }
+        editor_facts::FactKind::Member { owner, place } => Some(Named::Member { owner, place }),
+        editor_facts::FactKind::Name(thir::Symbol::Local(local)) => Some(Named::Local {
+            function: by.definition(),
+            local,
+        }),
+        _ => None,
+    }
+}
+
+/// Every place the name at the 1-based `line` and UTF-16 `column` of `file`
+/// is written, its declaration included, in `program` as `results`, a
+/// reusable compile of it, found it: the facts they kept that name the
+/// same declaration, member or local. Ordered by file and place; none when
+/// no name is there, or a built-in one.
+pub fn references<'p>(
+    program: &'p Program,
+    results: &compile::Results,
+    file: &Path,
+    line: usize,
+    column: usize,
+) -> Vec<(&'p Arc<SourceFile>, Span)> {
+    let target = named_at(program, results, file, line, column);
+    target.map_or_else(Vec::new, |target| places_of(program, results, target))
+}
+
+/// The places `references` gives, to be written as `new_name`, or why the
+/// rename is refused: `new_name` is not a name; it is written as a name
+/// already where the rename reaches (the function of a local, else the
+/// declaration's module and each function that uses it), so it could
+/// stand for something else; it changes whether a declaration another
+/// module uses is exported; or a place is in a module of a package other
+/// than `package`, the project's, as a bundled library's are, which the
+/// editor does not change. A lone file is in no package, and is the
+/// project's.
+pub fn rename<'p>(
+    program: &'p Program,
+    results: &compile::Results,
+    package: &str,
+    (file, line, column): (&Path, usize, usize),
+    new_name: &str,
+) -> Result<Vec<(&'p Arc<SourceFile>, Span)>, String> {
+    let written = Arc::new(SourceFile::new("", new_name));
+    let (tokens, errors) = lexer::scan(&written);
+    let one_name = (tokens.iter())
+        .filter(|token| token.kind != TokenKind::Eof)
+        .count()
+        == 1
+        && tokens[0].kind == TokenKind::Ident
+        && tokens[0].span.end as usize == new_name.len()
+        && errors.is_empty();
+    if !one_name {
+        return Err(format!("`{new_name}` is not a name"));
+    }
+    let Some(target) = named_at(program, results, file, line, column) else {
+        return Err("no name here to rename".to_string());
+    };
+    let places = places_of(program, results, target);
+    // A file in no package, a lone file's, is the project's own.
+    let in_other_package = |file: &SourceFile| {
+        let module = program.module_of(Path::new(&file.path));
+        let path = module.map(|module| module.path.as_str());
+        path.and_then(|path| path.split_once(':'))
+            .is_some_and(|(of, _)| of != package)
+    };
+    if let Some((outside, span)) = places.iter().find(|(file, _)| in_other_package(file)) {
+        return Err(format!(
+            "`{}` is written in `{}`, outside this project",
+            outside.slice(*span),
+            outside.path
+        ));
+    }
+    let modules = program.modules.as_slice();
+    let text_of = |module: ModuleId, span: Span| modules[module.index()].ast.file.slice(span);
+    // The functions the rename reaches, and the names written in them.
+    let reached: Vec<DefId> = match target {
+        Named::Local { function, .. } => vec![function],
+        Named::Declaration(_) | Named::Member { .. } => {
+            let uses = (results.facts()).filter(|&(by, fact)| named(by, fact) == Some(target));
+            let mut users: Vec<DefId> = uses.map(|(by, _)| by.definition()).collect();
+            users.sort_by_key(|definition| (definition.module.index(), definition.index));
+            users.dedup();
+            users
+        }
+    };
+    let written_there = (results.facts())
+        .filter(|&(by, fact)| reached.contains(&by.definition()) && named(by, fact).is_some())
+        .any(|(by, fact)| text_of(by.definition().module, fact.span) == new_name);
+    // A member's names, a type's function's too, are its type's members.
+    let member_of = match target {
+        Named::Member { owner, .. } => Some(owner),
+        Named::Declaration(definition) => {
+            let declared = &modules[definition.module.index()];
+            let owner = match &model::program::entry(modules, definition).kind {
+                EntryKind::Function(function) => function.owner,
+                _ => None,
+            };
+            let owner = owner.map(|owner| owner.text(&declared.ast.file));
+            let index = owner.and_then(|owner| declared.names.declarations.get(owner));
+            index.map(|&index| DefId {
+                module: definition.module,
+                index,
+            })
+        }
+        Named::Local { .. } => None,
+    };
+    let declared_there = match (member_of, target) {
+        (Some(owner), _) => {
+            let mut fields = model::program::field_names(modules, owner);
+            let methods = modules[owner.module.index()]
+                .names
+                .functions
+                .get(&owner.index);
+            fields.any(|field| field == new_name)
+                || methods.is_some_and(|methods| methods.contains_key(new_name))
+        }
+        (None, Named::Declaration(definition)) => {
+            let names = &modules[definition.module.index()].names;
+            names.declarations.contains_key(new_name)
+        }
+        (None, Named::Member { .. } | Named::Local { .. }) => false,
+    };
+    if written_there || declared_there {
+        return Err(format!(
+            "`{new_name}` is a name already where this one is written"
+        ));
+    }
+    if let Named::Declaration(definition) = target {
+        let old = modules[definition.module.index()]
+            .declarations
+            .entry(definition.index);
+        let old = text_of(definition.module, old.name.span);
+        let elsewhere = places
+            .iter()
+            .any(|(file, _)| file.path != modules[definition.module.index()].ast.file.path);
+        if model::program::is_exported(old) != model::program::is_exported(new_name) && elsewhere {
+            return Err(format!(
+                "another module uses `{old}`, and `{new_name}` would change whether it is exported"
+            ));
+        }
+    }
+    Ok(places)
+}
+
+/// What a name stands for, as an editor colors it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameClass {
+    Module,
+    /// A built-in type or a type alias.
+    Type,
+    Struct,
+    Interface,
+    Enum,
+    TypeParameter,
+    Function,
+    /// A type's function, or an interface's method.
+    Method,
+    Field,
+    Parameter,
+    Variable,
+    /// A `const`, at module scope or in a body.
+    Constant,
+}
+
+/// Each name written in `file`, with what it stands for, from the facts
+/// `results`, a reusable compile of `program`, kept: ordered by place, none
+/// overlapping another. A word the lexer reads as a keyword or a built-in
+/// name, such as `self`, is the grammar's to color, and has none. Empty
+/// when no module of `program` is `file`.
+pub fn name_classes(
+    program: &Program,
+    results: &compile::Results,
+    file: &Path,
+) -> Vec<(Span, NameClass)> {
+    let modules = program.modules.as_slice();
+    let holds_file = |id: &&ModuleId| Path::new(&modules[id.index()].ast.file.path) == file;
+    let Some(&module) = program.order.iter().find(holds_file) else {
+        return Vec::new();
+    };
+    let facts: Vec<(check::Checking, &editor_facts::Fact)> = (results.facts())
+        .filter(|&(by, _)| by.definition().module == module)
+        .collect();
+    // A function's parameters are the locals its signature's facts name.
+    let parameters: Vec<(DefId, thir::Local)> = (facts.iter())
+        .filter_map(|&(by, fact)| match (by, fact.kind) {
+            (
+                check::Checking::Declaration(_),
+                editor_facts::FactKind::Name(thir::Symbol::Local(local)),
+            ) => Some((by.definition(), local)),
+            _ => None,
+        })
+        .collect();
+    let declared_class = |definition: DefId| match &model::program::entry(modules, definition).kind
+    {
+        EntryKind::Function(function) if function.owner.is_some() => NameClass::Method,
+        EntryKind::Function(_) => NameClass::Function,
+        EntryKind::Constant => NameClass::Constant,
+        EntryKind::Struct { .. } => NameClass::Struct,
+        EntryKind::Interface { .. } => NameClass::Interface,
+        EntryKind::Enum => NameClass::Enum,
+        EntryKind::Alias => NameClass::Type,
+    };
+    let written = &modules[module.index()].ast.file;
+    let is_word = |span: Span| {
+        let text = written.slice(span);
+        (token::KEYWORDS.iter().chain(token::NAMES)).any(|word| word.text() == text)
+    };
+    let used = (facts.iter()).filter_map(|&(by, fact)| {
+        if is_word(fact.span) {
+            return None;
+        }
+        let class = match fact.kind {
+            editor_facts::FactKind::Name(thir::Symbol::Module(_)) => NameClass::Module,
+            editor_facts::FactKind::Name(
+                thir::Symbol::Function(definition)
+                | thir::Symbol::Constant(definition)
+                | thir::Symbol::Type(definition),
+            ) => declared_class(definition),
+            editor_facts::FactKind::Copy { function, .. } => declared_class(function.definition),
+            editor_facts::FactKind::Name(thir::Symbol::Builtin(_)) => NameClass::Type,
+            editor_facts::FactKind::Name(thir::Symbol::TypeArgument { .. }) => {
+                NameClass::TypeParameter
+            }
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(_))) => {
+                NameClass::Constant
+            }
+            editor_facts::FactKind::Name(thir::Symbol::Local(local)) => {
+                if parameters.contains(&(by.definition(), local)) {
+                    NameClass::Parameter
+                } else {
+                    NameClass::Variable
+                }
+            }
+            editor_facts::FactKind::Member { owner, .. } => {
+                match model::program::entry(modules, owner).kind {
+                    EntryKind::Interface { .. } => NameClass::Method,
+                    _ => NameClass::Field,
+                }
+            }
+            editor_facts::FactKind::Parameter { .. } => NameClass::Parameter,
+            editor_facts::FactKind::Literal(_) | editor_facts::FactKind::PathType(_) => {
+                return None;
+            }
+        };
+        Some((fact.span, class))
+    });
+    // A declaration's own name is not a fact: its check names what it declares.
+    let declared = (modules[module.index()].declarations.in_order()).map(|(index, entry)| {
+        let class = declared_class(DefId { module, index });
+        (entry.name.span, class)
+    });
+    let mut classes: Vec<(Span, NameClass)> = used.chain(declared).collect();
+    classes.sort_by_key(|&(span, _)| (span.start, span.end));
+    let mut end = 0;
+    classes.retain(|&(span, _)| {
+        let apart = span.start >= end;
+        end = end.max(span.end);
+        apart
+    });
+    classes
+}
+
+/// What the name at the 1-based `line` and UTF-16 `column` of `file` stands
+/// for, from the facts `results` kept, else the declaration whose name is
+/// there; `None` for no name, or a built-in one.
+fn named_at(
+    program: &Program,
+    results: &compile::Results,
+    file: &Path,
+    line: usize,
+    column: usize,
+) -> Option<Named> {
+    let modules = program.modules.as_slice();
+    let holds_file = |id: &&ModuleId| Path::new(&modules[id.index()].ast.file.path) == file;
+    let &module = program.order.iter().find(holds_file)?;
+    let loaded = &modules[module.index()];
+    let offset = loaded.ast.file.utf16_offset(line, column) as u32;
+    // A cursor right after a word is on it.
+    let holds = |span: Span| span.start <= offset && offset <= span.end;
+    let in_module = |by: check::Checking| by.definition().module == module;
+    let at_fact = (results.facts())
+        .filter(|&(by, fact)| in_module(by) && holds(fact.span))
+        .find_map(|(by, fact)| named(by, fact));
+    at_fact.or_else(|| {
+        let mut entries = loaded.declarations.in_order();
+        let (index, _) = entries.find(|(_, entry)| holds(entry.name.span))?;
+        Some(Named::Declaration(DefId { module, index }))
+    })
+}
+
+/// Every place `target` is written, by `results`' kept facts and a
+/// declaration's own name, ordered by file and place.
+fn places_of<'p>(
+    program: &'p Program,
+    results: &compile::Results,
+    target: Named,
+) -> Vec<(&'p Arc<SourceFile>, Span)> {
+    let modules = program.modules.as_slice();
+    let file_of = |module: ModuleId| &modules[module.index()].ast.file;
+    let used = (results.facts())
+        .filter(|&(by, fact)| named(by, fact) == Some(target))
+        .map(|(by, fact)| (by.definition().module, fact.span));
+    // A declaration's own name is not a fact: its check names what it declares.
+    let name = match target {
+        Named::Declaration(definition) => (modules[definition.module.index()].declarations)
+            .get(definition.index)
+            .map(|entry| (definition.module, entry.name.span)),
+        Named::Member { .. } | Named::Local { .. } => None,
+    };
+    let mut places: Vec<(ModuleId, Span)> = used.chain(name).collect();
+    places.sort_by_key(|&(module, span)| (file_of(module).path.clone(), span.start, span.end));
+    places.dedup();
+    (places.into_iter())
+        .map(|(module, span)| (file_of(module), span))
+        .collect()
 }
 
 /// Suggestions at one source position and the text they replace.
@@ -103,7 +444,7 @@ pub struct CallSnippet {
 
 /// What a name completion offers stands for, as an editor groups names.
 /// Worked out only in `Found::described`, from what the compiler records
-/// (`thir::FactKind`, `entries::EntryKind`); a driver renames it to its
+/// (`editor_facts::FactKind`, `entries::EntryKind`); a driver renames it to its
 /// protocol's kind and decides nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NameKind {
@@ -141,9 +482,10 @@ struct Found<'p> {
     module: ModuleId,
     offset: u32,                // the place, in the module's text
     declaration: Option<DefId>, // the one holding the place, checked
-    checker: Checker<'p>,
+    tables: Tables,
+    session: Session<'p>,
     body: thir::Body, // the checked function's; empty for another declaration
-    facts: Vec<thir::Fact>,
+    facts: Vec<editor_facts::Fact>,
 }
 
 /// The check of the declaration at the 1-based `line` and UTF-16 `column`
@@ -158,9 +500,9 @@ fn checks_at<'a, 'p>(
 ) -> impl Iterator<Item = Found<'p>> + 'a {
     programs.iter().filter_map(move |program| {
         let modules = program.modules.as_slice();
-        let index = (modules.iter()).position(|module| Path::new(&module.ast.file.path) == file)?;
-        let module = ModuleId::from_index(index);
-        let file = &modules[index].ast.file;
+        let holds_file = |id: &&ModuleId| Path::new(&modules[id.index()].ast.file.path) == file;
+        let module = *program.order.iter().find(holds_file)?;
+        let file = &modules[module.index()].ast.file;
         let offset = file.utf16_offset(line, column) as u32;
         Some(Found::check(program, module, offset, target))
     })
@@ -172,7 +514,7 @@ fn checks_at<'a, 'p>(
 /// holds the bytes of its span, and else one ending at the place is taken,
 /// as a cursor right after a word is on it; each rule is tried in every
 /// check before the next.
-fn name_at(checks: &[Found<'_>]) -> Option<(usize, thir::Fact)> {
+fn name_at(checks: &[Found<'_>]) -> Option<(usize, editor_facts::Fact)> {
     let holds: [fn(Span, u32) -> bool; 2] = [
         |span, offset| span.start <= offset && offset < span.end,
         |span, offset| span.end == offset,
@@ -199,19 +541,25 @@ impl<'p> Found<'p> {
     ) -> Found<'p> {
         let modules = program.modules.as_slice();
         let tree = &modules[module.index()].ast;
-        let mut checker = Checker::new(modules, target, true);
-        checker.use_table(module);
+        let types = semantic_types::Types::new(target);
+        let mut tables = Tables::new(modules, types, true);
+        let mut session = Session::new(modules, false);
+        let mut checker = Checker::new(modules, &mut tables, &mut session);
+        checker.begin_module(module);
         if program.checkable {
             checker.declare_types(module);
         }
         let mut body = thir::Body::default();
-        let declared = tree.declarations().enumerate().find(|&(_, declaration)| {
-            let span = tree.decls.span(declaration);
-            span.start <= offset && offset <= span.end
-        });
-        let declaration = declared.map(|(index, _)| DefId {
+        let declarations = modules[module.index()].declarations.in_order();
+        let declared = declarations
+            .map(|(slot, entry)| (slot, entry.declaration))
+            .find(|&(_, declaration)| {
+                let span = tree.decls.span(declaration);
+                span.start <= offset && offset <= span.end
+            });
+        let declaration = declared.map(|(slot, _)| DefId {
             module,
-            index: index as u32,
+            index: slot,
         });
         let facts = match declared.zip(declaration) {
             _ if !program.checkable => Vec::new(),
@@ -223,10 +571,10 @@ impl<'p> Found<'p> {
                             definition,
                             arguments: ConstArguments::NONE,
                         };
-                        checker.function_type(definition, name);
+                        let signature = checker.function_type(definition, name);
                         // Without a checked body, no local its names stand
                         // for is declared (`other_facts`).
-                        if checker.check_body(function, name, &mut body, true) {
+                        if checker.check_body(function, signature, name, &mut body) {
                             checker.function_facts(function)
                         } else {
                             checker.other_facts(module)
@@ -249,10 +597,16 @@ impl<'p> Found<'p> {
             module,
             offset,
             declaration,
-            checker,
+            tables,
+            session,
             body,
             facts,
         }
+    }
+
+    /// A checker over this check's tables.
+    fn checker(&mut self) -> Checker<'_, 'p> {
+        Checker::new(&self.program.modules, &mut self.tables, &mut self.session)
     }
 
     fn module(&self) -> &'p Module {
@@ -263,40 +617,46 @@ impl<'p> Found<'p> {
     /// check did not find, as after an error.
     fn known_type(&self, ty: semantic_types::TypeId) -> Option<String> {
         (ty != semantic_types::TypeId::INVALID)
-            .then(|| model::program::type_text(&self.program.modules, &self.checker.types, ty))
+            .then(|| model::program::type_text(&self.program.modules, &self.tables.types, ty))
     }
 
     /// The first name whose span `holds`, with what it stands for, a local's
     /// use giving the local where it is declared; else the name of one of
     /// the module's declarations.
-    fn name_holding(&self, holds: impl Fn(Span) -> bool) -> Option<thir::Fact> {
+    fn name_holding(&self, holds: impl Fn(Span) -> bool) -> Option<editor_facts::Fact> {
         let mut names = (self.facts.iter()).filter(|fact| {
             !matches!(
                 fact.kind,
-                thir::FactKind::Literal(_) | thir::FactKind::PathType(_)
+                editor_facts::FactKind::Literal(_) | editor_facts::FactKind::PathType(_)
             ) && holds(fact.span)
         });
         if let Some(name) = names.next() {
             let span = match name.kind {
-                thir::FactKind::Name(thir::Symbol::Local(local)) => self.body.declared_at(local),
+                editor_facts::FactKind::Name(thir::Symbol::Local(local)) => {
+                    self.body.declared_at(local)
+                }
                 _ => name.span,
             };
-            return Some(thir::Fact {
+            return Some(editor_facts::Fact {
                 span,
                 kind: name.kind,
             });
         }
         let tree = &self.module().ast;
-        let mut declarations = tree.declarations().enumerate();
-        let (index, declaration) =
-            declarations.find(|&(_, declaration)| holds(tree.decls[declaration].name().span))?;
+        let mut declarations = self.module().declarations.in_order();
+        let (slot, entry) =
+            declarations.find(|&(_, entry)| holds(tree.decls[entry.declaration].name().span))?;
+        let declaration = entry.declaration;
         let definition = DefId {
             module: self.module,
-            index: index as u32,
+            index: slot,
         };
-        Some(thir::Fact {
+        Some(editor_facts::Fact {
             span: tree.decls[declaration].name().span,
-            kind: thir::FactKind::Name(thir::Symbol::declared(&self.program.modules, definition)),
+            kind: editor_facts::FactKind::Name(thir::Symbol::declared(
+                &self.program.modules,
+                definition,
+            )),
         })
     }
 
@@ -337,18 +697,20 @@ impl<'p> Found<'p> {
         let fact = self.facts.iter().find(|fact| fact.span == token.span);
         let text = token.kind.text();
         let shown = match fact.map(|fact| fact.kind) {
-            Some(thir::FactKind::Literal(ty)) => {
-                model::program::type_text(&self.program.modules, &self.checker.types, ty)
+            Some(editor_facts::FactKind::Literal(ty)) => {
+                model::program::type_text(&self.program.modules, &self.tables.types, ty)
             }
-            Some(thir::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable)))) => {
-                let variable = self.body.variables[variable];
+            Some(editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(
+                variable,
+            )))) => {
+                let variable = &self.body.variables[variable];
                 binding(
                     variable.mutable,
                     text,
                     self.known_type(variable.ty).as_deref(),
                 )
             }
-            Some(thir::FactKind::Parameter { ty, mutable }) => {
+            Some(editor_facts::FactKind::Parameter { ty, mutable }) => {
                 binding(mutable, text, self.known_type(ty).as_deref())
             }
             _ => text.to_string(),
@@ -357,67 +719,68 @@ impl<'p> Found<'p> {
     }
 
     /// Where the resolved name is declared, without asking for its value or type.
-    fn definition_of(&self, fact: thir::Fact) -> Option<(&'p Arc<SourceFile>, Span)> {
+    fn definition_of(&self, fact: editor_facts::Fact) -> Option<(&'p Arc<SourceFile>, Span)> {
         match fact.kind {
-            thir::FactKind::Name(thir::Symbol::Local(_)) | thir::FactKind::Parameter { .. } => {
+            editor_facts::FactKind::Name(thir::Symbol::Local(_))
+            | editor_facts::FactKind::Parameter { .. } => {
                 Some((&self.module().ast.file, fact.span))
             }
-            thir::FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
+            editor_facts::FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
                 Some((&self.module().ast.file, declared))
             }
-            thir::FactKind::Name(
+            editor_facts::FactKind::Name(
                 thir::Symbol::Function(definition)
                 | thir::Symbol::Constant(definition)
                 | thir::Symbol::Type(definition),
             )
-            | thir::FactKind::Copy {
+            | editor_facts::FactKind::Copy {
                 function: DeclarationCopy { definition, .. },
                 ..
             } => {
                 let (name, file) = model::program::declared_name(&self.program.modules, definition);
                 Some((file, name.span))
             }
-            thir::FactKind::Member { owner, place } => {
+            editor_facts::FactKind::Member { owner, place } => {
                 let tree = &self.program.modules[owner.module.index()].ast;
-                let name = match member(tree, owner, place)? {
+                let name = match member(&self.program.modules, owner, place)? {
                     Member::Field(field) => tree.children.fields[field].name,
                     Member::Method(method) => tree.decls[method].name(),
                 };
                 Some((&tree.file, name.span))
             }
-            thir::FactKind::Name(thir::Symbol::Module(import)) => {
+            editor_facts::FactKind::Name(thir::Symbol::Module(import)) => {
                 let imported = import.resolve(&self.program.modules).module;
                 Some((
                     &self.program.modules[imported.index()].ast.file,
                     Span::at(0),
                 ))
             }
-            thir::FactKind::Name(thir::Symbol::Builtin(_)) => None,
-            thir::FactKind::Literal(_) | thir::FactKind::PathType(_) => {
+            editor_facts::FactKind::Name(thir::Symbol::Builtin(_)) => None,
+            editor_facts::FactKind::Literal(_) | editor_facts::FactKind::PathType(_) => {
                 unreachable!("`name_at` gives only names")
             }
         }
     }
 
     /// Hover details for a resolved name, including a constant's value when known.
-    fn name_hover(&mut self, fact: thir::Fact) -> Option<String> {
-        let thir::Fact { span, kind } = fact;
+    fn name_hover(&mut self, fact: editor_facts::Fact) -> Option<String> {
+        let editor_facts::Fact { span, kind } = fact;
         let modules = self.program.modules.as_slice();
         let module = self.module();
         match kind {
-            thir::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable))) => {
-                let variable = self.body.variables[variable];
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable))) => {
+                let variable = &self.body.variables[variable];
                 let ty = self.known_type(variable.ty);
                 Some(self.binding_hover(variable.mutable, span, ty.as_deref()))
             }
-            thir::FactKind::Parameter { ty, mutable } => {
+            editor_facts::FactKind::Parameter { ty, mutable } => {
                 let ty = self.known_type(ty);
                 Some(self.binding_hover(mutable, span, ty.as_deref()))
             }
-            thir::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(constant))) => {
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(constant))) => {
                 let text = match &self.body.constants[constant].value {
                     Some(semantic_types::CheckedConstant::Known(constant)) => Some(
-                        markdown::ConstantText::new(modules, constant, &self.checker.types),
+                        markdown::ConstantText::new(modules, constant, &self.tables.types),
                     ),
                     // Each copy gives the value.
                     Some(semantic_types::CheckedConstant::PerCopy(_)) | None => None,
@@ -446,11 +809,11 @@ impl<'p> Found<'p> {
                 };
                 Some(hover)
             }
-            thir::FactKind::Member { owner, place } => {
+            editor_facts::FactKind::Member { owner, place } => {
                 let declared_in = &modules[owner.module.index()];
                 let tree = &declared_in.ast;
                 let path = &declared_in.path;
-                Some(match member(tree, owner, place)? {
+                Some(match member(modules, owner, place)? {
                     Member::Field(field) => {
                         let declared = tree.children.fields[field].name.span;
                         let shown = tree.file.slice(tree.children.fields.span(field));
@@ -462,27 +825,27 @@ impl<'p> Found<'p> {
                     }
                 })
             }
-            thir::FactKind::Name(
+            editor_facts::FactKind::Name(
                 thir::Symbol::Function(definition)
                 | thir::Symbol::Constant(definition)
                 | thir::Symbol::Type(definition),
             ) => Some(self.declared_hover(definition, None)),
-            thir::FactKind::Copy { function, ty } => {
-                let copy = markdown::copy_signature(modules, function, ty, &self.checker.types);
+            editor_facts::FactKind::Copy { function, ty } => {
+                let copy = markdown::copy_signature(modules, function, ty, &self.tables.types);
                 Some(self.declared_hover(function.definition, Some(&copy)))
             }
-            thir::FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
+            editor_facts::FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
                 // Only a copy knows its type.
                 Some(self.binding_hover(false, declared, Some("type")))
             }
-            thir::FactKind::Name(thir::Symbol::Module(import)) => {
+            editor_facts::FactKind::Name(thir::Symbol::Module(import)) => {
                 let written = self.written_import(import);
                 Some(format!("```peeper\n{written}\n```\n"))
             }
-            thir::FactKind::Name(thir::Symbol::Builtin(_)) => {
+            editor_facts::FactKind::Name(thir::Symbol::Builtin(_)) => {
                 unreachable!("`hover` answers a built-in name from its docs")
             }
-            thir::FactKind::Literal(_) | thir::FactKind::PathType(_) => {
+            editor_facts::FactKind::Literal(_) | editor_facts::FactKind::PathType(_) => {
                 unreachable!("`name_at` gives only names")
             }
         }
@@ -515,16 +878,16 @@ impl<'p> Found<'p> {
         let modules = self.program.modules.as_slice();
         let declared_in = &modules[definition.module.index()];
         let tree = &declared_in.ast;
-        let declaration = tree.declaration(definition.index);
+        let declaration = declared_in.declarations.entry(definition.index).declaration;
         let declared = tree.decls[declaration].name().span;
         let constant = match tree.decls[declaration] {
             ast::Decl::Const { .. } if self.program.checkable => {
-                self.checker.constant(definition, declared)
+                self.checker().constant(definition, declared)
             }
             _ => None,
         };
         let constant = (constant.as_ref())
-            .map(|constant| markdown::ConstantText::new(modules, constant, &self.checker.types));
+            .map(|constant| markdown::ConstantText::new(modules, constant, &self.tables.types));
         let elsewhere = declared_in.path != self.module().path;
         markdown::declaration_hover(
             tree,
@@ -543,10 +906,11 @@ enum Member {
     Method(Id<ast::Decl>), // of an interface
 }
 
-/// The member at `place` of the type declaration `owner`, written in `tree`
-/// (`thir::FactKind::Member`); `None` past its last.
-fn member(tree: &ast::Tree, owner: DefId, place: u32) -> Option<Member> {
-    let &ast::Decl::Type(written) = &tree.decls[tree.declaration(owner.index)] else {
+/// The member at `place` of the type declaration `owner` of `modules`
+/// (`editor_facts::FactKind::Member`); `None` past its last.
+fn member(modules: &[Module], owner: DefId, place: u32) -> Option<Member> {
+    let tree = &modules[owner.module.index()].ast;
+    let &ast::Decl::Type(written) = model::program::declaration(modules, owner) else {
         unreachable!("a member's owner is a type declaration")
     };
     let lists = &tree.children.lists;

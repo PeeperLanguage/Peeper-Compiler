@@ -1,0 +1,63 @@
+[T0037]: `x` is changed while a reference to it is still in use
+  --> src/main.peep:7:5
+  |
+5 |     let mut x = 1;
+6 |     let r = &x;
+  |             -- reference made here
+7 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+  |     ^^^^^^ changed here
+8 |     return r; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+  |            - reference used later here
+
+[T0036]: returns a reference into `x`, which is gone once the function returns
+  --> src/main.peep:8:5
+  |
+5 |     let mut x = 1;
+6 |     let r = &x;
+  |             -- reference made here
+7 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+8 |     return r; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+  |     ^^^^^^^^^
+
+[T0037]: `x` is changed while a reference to it is still in use
+   --> src/main.peep:14:5
+   |
+12 |     let mut x = 1;
+13 |     let r = &x;
+   |             -- reference made here
+14 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+15 |     if c {
+16 |         return r; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+   |                - reference used later here
+
+[T0036]: returns a reference into `x`, which is gone once the function returns
+   --> src/main.peep:16:9
+   |
+12 |     let mut x = 1;
+13 |     let r = &x;
+   |             -- reference made here
+...
+15 |     if c {
+16 |         return r; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+   |         ^^^^^^^^^
+
+[T0036]: returns a reference into `x`, which is gone once the function returns
+   --> src/main.peep:25:5
+   |
+24 |     let x = 1;
+25 |     return &x; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+   |     ^^^^^^^^^^
+
+[T0036]: returns a reference into `x`, which is gone once the function returns
+   --> src/main.peep:36:9
+   |
+32 |         let x = 1;
+33 |         r = &x;
+   |             -- reference made here
+...
+35 |     if c {
+36 |         return r; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+   |         ^^^^^^^^^
+
+Compilation failed with 6 error(s)

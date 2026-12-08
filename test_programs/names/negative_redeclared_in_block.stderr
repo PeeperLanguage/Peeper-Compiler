@@ -1,0 +1,36 @@
+[T0003]: `total` is already declared in this block
+  --> src/main.peep:9:9
+  |
+7 | fn SameBlock() -> i32 {
+8 |     let mut total = 0; //~ label: first declared here
+  |             ----- first declared here
+9 |     let total = total + 1; //~ error[T0003]: `total` is already declared in this block
+  |         ^^^^^ declared again here
+
+[T0003]: `Size` is already declared in this block
+   --> src/main.peep:16:9
+   |
+14 | fn ConstantAgain() -> u8 {
+15 |     const Size: u8 = 1;
+   |           ---- first declared here
+16 |     let Size: u8 = 2; //~ error[T0003]: `Size` is already declared in this block
+   |         ^^^^ declared again here
+
+[T0003]: `inner` is already declared in this block
+   --> src/main.peep:23:13
+   |
+21 |     if ready {
+22 |         let inner = 1;
+   |             ----- first declared here
+23 |         let inner = 2; //~ error[T0003]: `inner` is already declared in this block
+   |             ^^^^^ declared again here
+
+[T0003]: `value` is already declared in this parameter list
+   --> src/main.peep:29:32
+   |
+29 | fn ParametersTwice(value: i32, value: i64) -> i32 { //~ error[T0003]: `value` is already declared in this parameter list
+   |                    -----       ^^^^^ declared again here
+   |                    |
+   |                    ----- first declared here
+
+Compilation failed with 4 error(s)

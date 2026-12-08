@@ -11,14 +11,17 @@ use tree::ast;
 use crate::Checker;
 
 /// An enum type at `span`, which no check exists for.
-pub(crate) fn resolve_enum_type(checker: &mut Checker<'_>, span: Span) -> semantic_types::TypeId {
+pub(crate) fn resolve_enum_type(
+    checker: &mut Checker<'_, '_>,
+    span: Span,
+) -> semantic_types::TypeId {
     checker.not_supported(span, "enum types")
 }
 
 /// The declaration of an enum, written `written`, which no check exists
 /// for.
 pub(crate) fn declare_enum_type(
-    checker: &mut Checker<'_>,
+    checker: &mut Checker<'_, '_>,
     written: ast::TypeDecl,
 ) -> semantic_types::TypeId {
     checker.not_supported(written.name.span, "enum declarations")
@@ -26,7 +29,7 @@ pub(crate) fn declare_enum_type(
 
 /// Variant literals, at `span`, which no check exists for.
 pub(crate) fn check_variant_literal(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     span: Span,
 ) -> thir::Expr {
     builder.checker.not_supported(span, "variant literals");
@@ -35,7 +38,7 @@ pub(crate) fn check_variant_literal(
 
 /// `is` tests, at `span`, which no check exists for.
 pub(crate) fn check_case_test(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     span: Span,
 ) -> thir::Expr {
     builder.checker.not_supported(span, "`is` tests");
@@ -44,7 +47,7 @@ pub(crate) fn check_case_test(
 
 /// A `match` at `span`, which no check exists for.
 pub(crate) fn check_match(
-    builder: &mut builder::ThirBuilder<'_, '_>,
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
     span: Span,
 ) -> Option<thir::Stmt> {
     builder.checker.not_supported(span, "`match` statements");

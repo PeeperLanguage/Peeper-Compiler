@@ -23,7 +23,7 @@ use std::sync::Mutex;
 use std::sync::mpsc;
 
 use diagnostics::Diagnostic;
-use model::ModuleId;
+use ids::ModuleId;
 use model::program::Program;
 use packages::SOURCE_EXTENSION;
 use packages::file_of;
@@ -33,6 +33,7 @@ use packages::is_source_file;
 use crate::loading::Job;
 use crate::loading::load_module;
 use crate::order::sort_modules;
+use source::Owner;
 
 /// Imported by every module except itself.
 const PRELUDE_PATH: &str = "core:global";
@@ -99,49 +100,59 @@ pub fn path_text(path: &Path) -> String {
 /// The project at `path`: a folder holding peeper.toml, whose program starts
 /// at src/main.peep and whose library is each file of src, or a single file,
 /// checked on its own with no imports.
-/// `libraries` holds the bundled libraries, one folder each. The error is a
-/// full message naming the file it is about.
-pub fn find(path: &Path, libraries: &Path) -> Result<Project, String> {
+/// `libraries` holds the bundled libraries, one folder each. The outer error
+/// is a full message about `path` or `libraries`, which could not be read;
+/// the inner one is why the project file gives no project (`project_in`).
+pub fn find(path: &Path, libraries: &Path) -> Result<Result<Project, Diagnostic>, String> {
     let path = canonical_path(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let is_dir = std::fs::metadata(&path)
         .map_err(|error| format!("{}: {error}", path.display()))?
         .is_dir();
     let packages = bundled_libraries(libraries)?;
     if !is_dir {
-        let root = path.parent().unwrap_or(Path::new("")).to_path_buf();
-        let name = path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        return Ok(Project {
-            packages,
-            entry: Some(path),
-            root,
-            name,
-        });
+        return Ok(Ok(lone_file(path, packages)));
     }
-    let manifest = manifest::read(&path)?;
-    project_in(path, manifest, packages)
+    let manifest = manifest::read(&path);
+    Ok(project_in(path, manifest, packages))
 }
 
-/// The project in the folder `root`, which `manifest` describes, beside the
-/// bundled libraries `packages`. A library of a bundled library's name is
-/// that library being worked on, so it takes its place. The error is a full
-/// message naming the file it is about.
+/// The project of `file` alone, in no project's folder, beside the bundled
+/// libraries `packages`: it is checked on its own and cannot import.
+pub fn lone_file(file: PathBuf, packages: HashMap<String, PathBuf>) -> Project {
+    let root = file.parent().unwrap_or(Path::new("")).to_path_buf();
+    let name = file
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    Project {
+        packages,
+        entry: Some(file),
+        root,
+        name,
+    }
+}
+
+/// The project in the folder `root`, which `manifest`, what reading its
+/// project file gave, describes, beside the bundled libraries `packages`. A
+/// library of a bundled library's name is that library being worked on, so
+/// it takes its place. When the project file gives no project, the error is
+/// its one diagnostic, whose message names the file.
 pub fn project_in(
     root: PathBuf,
-    manifest: manifest::Manifest,
+    manifest: Result<manifest::Manifest, String>,
     mut packages: HashMap<String, PathBuf>,
-) -> Result<Project, String> {
+) -> Result<Project, Diagnostic> {
+    let invalid = |message| Diagnostic::new(diagnostics::INVALID_PROJECT_FILE, message);
+    let manifest = manifest.map_err(invalid)?;
     let library = manifest.build == manifest::Build::Library;
     if !library && packages.contains_key(&manifest.name) {
         let file = root.join(manifest::FILE_NAME);
-        return Err(format!(
+        return Err(invalid(format!(
             "{}: project name `{}` is taken by a bundled library",
             file.display(),
             manifest.name
-        ));
+        )));
     }
     let source = root.join(SOURCE_FOLDER);
     let entry = (!library).then(|| entry(&source));
@@ -197,7 +208,7 @@ pub fn create(dir: &Path, name: &str, libraries: &Path) -> Result<bool, String> 
 /// Maps the name of each library in `libraries` to its src folder: each
 /// folder in it is a library (`library_packages`). No libraries folder
 /// means no bundled libraries.
-fn bundled_libraries(libraries: &Path) -> Result<HashMap<String, PathBuf>, String> {
+pub fn bundled_libraries(libraries: &Path) -> Result<HashMap<String, PathBuf>, String> {
     let libraries =
         canonical_path(libraries).map_err(|error| format!("{}: {error}", libraries.display()))?;
     let entries = match std::fs::read_dir(&libraries) {
@@ -309,23 +320,35 @@ pub fn load(
     };
     let entry_path =
         (project.entry.as_ref()).map(|entry| import_path_of(&project.packages, entry).0);
-    // A file that gave a diagnostic is parsed again, which gives it again; an
-    // unreadable file's has no place, but its tree is not complete.
-    let unchanged: HashMap<&str, &model::program::Module> =
+    // Each module of the load before, by file, and whether its tree may be
+    // taken. A file that gave a diagnostic is parsed again, which gives it
+    // again; an unreadable file's has no place, but its tree is not complete.
+    let previous_modules: HashMap<&str, (&model::program::Module, bool)> =
         previous.map_or_else(HashMap::new, |previous| {
             let labels = previous
                 .diagnostics
                 .iter()
                 .flat_map(|diagnostic| &diagnostic.labels);
-            let reported: HashSet<&str> = labels.map(|label| label.file.path.as_str()).collect();
+            let reported: HashSet<&str> = (labels.map(|label| match &label.at.owner {
+                Owner::File(file) => file.path.as_str(),
+                Owner::Declaration(definition) => previous.modules[definition.module.index()]
+                    .ast
+                    .file
+                    .path
+                    .as_str(),
+            }))
+            .collect();
             (previous.modules.iter())
-                .filter(|module| {
-                    module.ast.complete && !reported.contains(module.ast.file.path.as_str())
+                .map(|module| {
+                    let path = module.ast.file.path.as_str();
+                    (
+                        path,
+                        (module, module.ast.complete && !reported.contains(path)),
+                    )
                 })
-                .map(|module| (module.ast.file.path.as_str(), module))
                 .collect()
         });
-    let unchanged = &unchanged;
+    let previous_modules = &previous_modules;
     let mut modules = HashMap::new();
     let (send_job, jobs) = mpsc::channel::<Job>();
     let jobs = Mutex::new(jobs);
@@ -367,7 +390,13 @@ pub fn load(
         for file in starts {
             let (path, in_package) = import_path_of(&project.packages, &file);
             if seen.insert(path.clone()) {
-                found.push(Job::new(path, file, !in_package, open_files, unchanged));
+                found.push(Job::new(
+                    path,
+                    file,
+                    !in_package,
+                    open_files,
+                    previous_modules,
+                ));
             }
         }
         // A module of the project that an editor has open is checked even
@@ -375,7 +404,13 @@ pub fn load(
         for file in open_files.keys().filter(|file| is_source_file(file)) {
             let (path, in_package) = import_path_of(&project.packages, file);
             if in_package && seen.insert(path.clone()) {
-                found.push(Job::new(path, file.clone(), false, open_files, unchanged));
+                found.push(Job::new(
+                    path,
+                    file.clone(),
+                    false,
+                    open_files,
+                    previous_modules,
+                ));
             }
         }
         // The jobs done on this thread: with no workers, every one; else a
@@ -416,7 +451,13 @@ pub fn load(
                 if seen.insert(path.clone()) {
                     let file =
                         file_of(&project.packages, path).expect("an import's package is known");
-                    found.push(Job::new(path.clone(), file, false, open_files, unchanged));
+                    found.push(Job::new(
+                        path.clone(),
+                        file,
+                        false,
+                        open_files,
+                        previous_modules,
+                    ));
                 }
             }
             modules.insert(loaded.path.clone(), loaded);
@@ -425,27 +466,41 @@ pub fn load(
     });
 
     let (order, cycles) = sort_modules(&modules);
-    // The order holds every module: the sort visits each.
-    let ids: HashMap<String, ModuleId> = order
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(index, path)| (path, ModuleId::from_index(index)))
+    // Each path keeps the id the load before gave it, so results kept by id
+    // still name it; a new path takes the next id, in the program's order.
+    let kept = previous.iter().flat_map(|previous| &previous.modules);
+    let mut ids: HashMap<String, ModuleId> = (kept.enumerate())
+        .map(|(index, module)| (module.path.clone(), ModuleId::from_index(index)))
         .collect();
+    for path in &order {
+        let next = ModuleId::from_index(ids.len());
+        ids.entry(path.clone()).or_insert(next);
+    }
     let mut diagnostics = cycles;
     diagnostics.extend(unlisted_library);
     let mut checkable = !diagnostics.iter().any(Diagnostic::is_error);
-    let modules = order
-        .iter()
-        .filter_map(|path| modules.remove(path))
-        .map(|mut loaded| {
-            checkable &= loaded.imports_complete;
-            diagnostics.append(&mut loaded.diagnostics);
-            loaded.into_module(&ids)
+    let mut by_id: Vec<Option<model::program::Module>> = ids.values().map(|_| None).collect();
+    // The order holds every module: the sort visits each.
+    for path in &order {
+        let mut loaded = modules
+            .remove(path)
+            .expect("the order holds each loaded module once");
+        checkable &= loaded.imports_complete;
+        diagnostics.append(&mut loaded.diagnostics);
+        by_id[ids[path].index()] = Some(loaded.into_module(&ids));
+    }
+    // A module the load before had and this one did not reach keeps its id.
+    let modules = (by_id.into_iter().enumerate())
+        .map(|(index, module)| {
+            module.unwrap_or_else(|| {
+                let previous = previous.expect("an id this load did not give is the load before's");
+                previous.modules[index].clone()
+            })
         })
         .collect();
     Program {
         modules,
+        order: order.iter().map(|path| ids[path]).collect(),
         diagnostics,
         checkable,
         root: project.root.clone(),

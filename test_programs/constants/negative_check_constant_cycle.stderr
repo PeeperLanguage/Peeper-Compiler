@@ -1,0 +1,13 @@
+[T0013]: `First` depends on itself
+  --> src/main.peep:1:7
+  |
+1 | const First = Second + 1; //~ error[T0013]: `First` depends on itself
+  |       ^^^^^   ------ `First` uses `Second`
+  |       |
+  |       ^^^^^ `First` is defined here
+...
+3 | //~ label: `First` uses `Second`
+4 | const Second = First; //~ label: `Second` uses `First`, closing the cycle
+  |                ----- `Second` uses `First`, closing the cycle
+
+Compilation failed with 1 error(s)

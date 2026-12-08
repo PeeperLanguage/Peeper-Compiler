@@ -1,0 +1,33 @@
+[T0037]: `point` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:13:32
+   |
+12 |     let mut point = Point::{ x = 1 };
+   |                   ---------- reference made here
+   |                   |
+   |                   ----------   ^^^^^^^ read here
+13 |     println(inner(&mut point), point.x); //~ error[T0037]: `point` is read while a `&mut` reference to it is still in use
+   |     ----------------------------------- reference used later here
+
+[T0037]: `wide` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:20:13
+   |
+18 |     let mut wide: i64 = 1;
+19 |     let changed = &mut wide;
+   |                   --------- reference made here
+20 |     println(wide); //~ error[T0037]: `wide` is read while a `&mut` reference to it is still in use
+   |             ^^^^ read here
+21 |     changed.* = 2; //~ label: reference used later here
+   |     -------------- reference used later here
+
+[T0037]: `point` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:27:13
+   |
+25 |     let mut point = Point::{ x = 1 };
+26 |     let changed = &mut point;
+   |                   ---------- reference made here
+27 |     println(point.x); //~ error[T0037]: `point` is read while a `&mut` reference to it is still in use
+   |             ^^^^^^^ read here
+28 |     changed.x = 2; //~ label: reference used later here
+   |     -------------- reference used later here
+
+Compilation failed with 3 error(s)

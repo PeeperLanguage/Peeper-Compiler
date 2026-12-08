@@ -2,8 +2,7 @@
 
 use std::borrow::Cow;
 
-use model::constant::Value;
-use model::mir;
+use mir::constant;
 use model::semantic_types::Type;
 
 use eval::operations;
@@ -15,24 +14,29 @@ use eval::operations::RegisterValue;
 /// bits, `true` is 1, a float rounds to the nearest value of its new type
 /// (ties to even), and a float becomes an integer cut toward zero,
 /// saturated at the ends of the integer's range, and 0 when NaN.
-pub fn convert(cast: mir::Cast, from: &Type, to: &Type, value: &Value) -> Value {
+pub fn convert(
+    cast: mir::Cast,
+    from: &Type,
+    to: &Type,
+    value: &constant::Value,
+) -> constant::Value {
     let register = match value {
-        Value::Integer(limbs) => {
+        constant::Value::Integer(limbs) => {
             let Type::Integer(from) = from else {
                 unreachable!("an integer value has an integer type")
             };
             RegisterValue::of_limbs(from.bits, Cow::Borrowed(limbs))
         }
-        &Value::Bool(value) => RegisterValue::Narrow(u128::from(value)),
-        &Value::Float(bits) => {
+        &constant::Value::Bool(value) => RegisterValue::Narrow(u128::from(value)),
+        &constant::Value::Float(bits) => {
             let Type::Float(from) = *from else {
                 unreachable!("a float value has a float type")
             };
             RegisterValue::Narrow(operations::float_bits(from.class(), f64::from_bits(bits)))
         }
         // The only constant pointer is `none`, null as every pointer type.
-        Value::Null => return Value::Null,
-        Value::Bytes(_) | Value::Aggregate(_) => {
+        constant::Value::Null => return constant::Value::Null,
+        constant::Value::Bytes(_) | constant::Value::Aggregate(_) => {
             unreachable!("a numeric conversion does not take strings or aggregates")
         }
     };
@@ -40,9 +44,9 @@ pub fn convert(cast: mir::Cast, from: &Type, to: &Type, value: &Value) -> Value 
     let converted = operations::convert(cast, from_class, from_bits, to_class, to_bits, &register);
     match to {
         Type::Float(_) => {
-            Value::Float(operations::float_value(to_class, converted.narrow()).to_bits())
+            constant::Value::Float(operations::float_value(to_class, converted.narrow()).to_bits())
         }
-        _ => Value::Integer(converted.limbs(to_bits).into_owned()),
+        _ => constant::Value::Integer(converted.limbs(to_bits).into_owned()),
     }
 }
 

@@ -10,8 +10,8 @@ and inside a phase one list, one dispatch and one file per concept.
 
 1. **One list per phase.** Each phase names every kind it knows once, as
    a closed Rust `enum`: tokens (`token`), syntax nodes (`syntax/tree`
-   `ast.rs`), checked types (`model` `semantic_types.rs`), THIR and MIR
-   nodes (`model`). The list holds names and shapes, no logic.
+   `ast.rs`), checked types (`model` `semantic_types.rs`), THIR nodes
+   (`model`) and MIR nodes (`mir`). The list holds names and shapes, no logic.
 2. **One dispatch per phase, exhaustive.** A phase reaches a kind's work
    through one `match` with no `_ =>` arm, so a new kind is a compile
    error at the exact place its handler goes. A dispatch function carries
@@ -113,7 +113,8 @@ Each step reports these before and after:
    compile errors, 2 before); a node is named in 3 crates (tree, parser,
    semantic), 4 before.
 2. Type facts. Done. `borrows`, `holds_loans` and `holders_in` lost
-   their `_ =>`; `layout::held` (register, two words, memory, nothing)
+   their `_ =>`; `layout::held` (register, two words, memory, nothing; since
+   replaced by `layout::Representation`, kept beside each type)
    replaces lowering's `class` list and `layout::in_memory`; lowering's
    list of types lent again on a move reads `borrows`. A probe `Type`
    variant now stops the build at 8 facts (4 before); facts with a
@@ -148,8 +149,8 @@ Each step reports these before and after:
    `declaration.rs`, `expression.rs` and `statement.rs`, and its
    `literals.rs` is `expression/literals.rs`, as in the checker. A `bool`
    converts as `Integer::BOOL` in the conversions file and in lowering, so
-   its cast is written once. The files that name `mir::Cast` and
-   `layout::held` import their modules (`use model::mir;`), two levels
-   deep, as every other `use`.
+   its cast is written once. The files that name `layout::Representation`
+   import its module (`use model::layout;`), two levels deep, as every other
+   `use`; `mir::Cast` needs no `use`, `mir` being a crate of its own.
 </content>
 </invoke>

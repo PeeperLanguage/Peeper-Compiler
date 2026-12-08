@@ -1,0 +1,13 @@
+[M0002]: modules import each other in a cycle
+  --> src/geo.peep:1:1
+  |
+1 | import "unchecked_cycle:main"; //~ error[M0002]: modules import each other in a cycle
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `unchecked_cycle:geo` imports `unchecked_cycle:main`
+
+  --> src/main.peep:3:1
+  |
+2 | // constant as written.
+3 | import "unchecked_cycle:geo";
+  | ----------------------------- `unchecked_cycle:main` imports `unchecked_cycle:geo`, closing the cycle
+
+Compilation failed with 1 error(s)

@@ -1,0 +1,129 @@
+[T0035]: cannot move an element out of its array
+  --> src/main.peep:9:18
+  |
+8 |     let points = [2]Point{Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }};
+9 |     for point in points { //~ error[T0035]: cannot move an element out of its array
+  |                  ^^^^^^ `for` takes each element of this `[2]Point`, and `Point` moves
+  |
+  = help: loop over `&points` for a reference to each element
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:11:23
+   |
+10 |     //~ help: loop over `&points` for a reference to each element
+11 |         let x: bool = point.x; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                       ^^^^^^^
+
+[T0037]: `values` is changed while a `&mut` reference to it is still in use
+   --> src/main.peep:18:9
+   |
+16 |     let mut values = [3]i32{1, 2, 3};
+17 |     for value in &mut values {
+   |                  ----------- reference made here
+   |                              reference used later here
+18 |         values[0] = 5; //~ error[T0037]: `values` is changed while a `&mut` reference to it is still in use
+   |         ^^^^^^^^^^^^^^ changed here
+
+[T0037]: `values` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:26:21
+   |
+24 |     let mut values = [3]i32{1, 2, 3};
+25 |     for value in &mut values {
+   |                  ----------- reference made here
+   |                              reference used later here
+26 |         let first = values[0]; //~ error[T0037]: `values` is read while a `&mut` reference to it is still in use
+   |                     ^^^^^^^^^ read here
+
+[T0043]: `for` over values other than ranges, arrays and slices are not supported
+   --> src/main.peep:32:18
+   |
+31 | fn NotAnArray() {
+32 |     for value in 5 { //~ error[T0043]: `for` over values other than ranges, arrays and slices are not supported
+   |                  ^
+
+[T0002]: unknown name `missing`
+   --> src/main.peep:33:9
+   |
+32 |     for value in 5 { //~ error[T0043]: `for` over values other than ranges, arrays and slices are not supported
+33 |         missing(value); //~ error[T0002]: unknown name `missing`
+   |         ^^^^^^^
+
+[T0007]: cannot assign to `value.*` through shared reference `value`
+   --> src/main.peep:40:9
+   |
+38 |     let values = [3]i32{1, 2, 3};
+39 |     for value in &values {
+   |         ----- declared as a shared reference here
+40 |         value.* = 1; //~ error[T0007]: cannot assign to `value.*` through shared reference `value`
+   |         ^^^^^^^
+   |
+   = help: make `value` a `&mut` reference
+
+[T0037]: `s` is read while a `&mut []` slice of it is still in use
+   --> src/main.peep:50:15
+   |
+48 | fn SliceUsedInLoop(s: &mut []i32) {
+49 |     for v in s {
+   |              - slice made here
+   |                slice used later here
+50 |         v.* = s[0]; //~ error[T0037]: `s` is read while a `&mut []` slice of it is still in use
+   |               ^^^^ read here
+
+[T0037]: `s` is changed while a `&mut []` slice of it is still in use
+   --> src/main.peep:53:9
+   |
+51 |     }
+52 |     for v in s {
+   |              - slice made here
+   |                slice used later here
+53 |         s[0] = 1; //~ error[T0037]: `s` is changed while a `&mut []` slice of it is still in use
+   |         ^^^^^^^^^ changed here
+
+[T0037]: `s` is borrowed while a `&mut []` slice of it is still in use
+   --> src/main.peep:56:21
+   |
+54 |     }
+55 |     for v in s {
+   |              - slice made here
+   |                slice used later here
+56 |         v.* = First(s); //~ error[T0037]: `s` is borrowed while a `&mut []` slice of it is still in use
+   |                     ^ borrowed here
+
+[T0037]: `s` is borrowed as `&mut []` while a `&mut` reference to it is still in use
+   --> src/main.peep:63:14
+   |
+61 | fn SliceElementKept(s: &mut []i32) {
+62 |     let mut keep = &mut s[0];
+   |                    --------- reference made here
+63 |     for v in s { //~ error[T0037]: `s` is borrowed as `&mut []` while a `&mut` reference to it is still in use
+   |              ^ borrowed as `&mut []` here
+...
+65 |     }
+66 |     keep.* = 3;
+   |     ----------- reference used later here
+
+[T0037]: `s` is changed while a `&mut []` slice of it is still in use
+   --> src/main.peep:76:5
+   |
+72 |     let mut keep = &mut other[0];
+73 |     for v in s {
+   |              - slice made here
+...
+75 |     }
+76 |     s[1] = 2; //~ error[T0037]: `s` is changed while a `&mut []` slice of it is still in use
+   |     ^^^^^^^^^ changed here
+77 |     keep.* = 3;
+   |     ----------- reference used later here
+
+[T0007]: cannot assign to `v.*` through shared reference `v`
+   --> src/main.peep:82:9
+   |
+80 | fn ReadOnlySliceElement(s: &[]i32) {
+81 |     for v in s {
+   |         - declared as a shared reference here
+82 |         v.* = 1; //~ error[T0007]: cannot assign to `v.*` through shared reference `v`
+   |         ^^^
+   |
+   = help: make `v` a `&mut` reference
+
+Compilation failed with 13 error(s)

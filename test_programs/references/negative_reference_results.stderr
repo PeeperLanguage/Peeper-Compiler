@@ -1,0 +1,79 @@
+[T0036]: returns a reference into `x`, which is gone once the function returns
+   --> src/main.peep:27:5
+   |
+26 |     let x = 1;
+27 |     return &x; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
+   |     ^^^^^^^^^^
+
+[T0036]: returns a reference into `n`, which is gone once the function returns
+   --> src/main.peep:31:5
+   |
+30 | fn ValueParameter(n: i32, a: &i32) -> &i32 {
+31 |     return &n; //~ error[T0036]: returns a reference into `n`, which is gone once the function returns
+   |     ^^^^^^^^^^
+
+[T0016]: returns a reference into `b`, which `in` does not name
+   --> src/main.peep:35:5
+   |
+34 | fn UndeclaredSource(a: &i32, b: &i32) -> &i32 in a {
+35 |     return b; //~ error[T0016]: returns a reference into `b`, which `in` does not name
+   |     ^^^^^^^^^
+   |
+   = help: add `b` to `in`
+
+[T0037]: `a` is changed while a `&mut` reference to it is still in use
+   --> src/main.peep:42:5
+   |
+40 | fn ChangedBeforeReturn(a: &mut i32) -> &mut i32 {
+41 |     let r = &mut a.*; //~ label: reference made here
+   |             -------- reference made here
+42 |     a.* = 3; //~ error[T0037]: `a` is changed while a `&mut` reference to it is still in use
+   |     ^^^^^^^^ changed here
+43 |     return r; //~ label: reference used later here
+   |            - reference used later here
+
+[T0037]: `x` is changed while a reference to it is still in use
+   --> src/main.peep:51:5
+   |
+49 |     let y = 2;
+50 |     let r = left(&x, &y);
+   |                  -- reference made here
+51 |     x = 3; //~ error[T0037]: `x` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+52 |     return read(r);
+   |                 - reference used later here
+
+[T0037]: `y` is changed while a reference to it is still in use
+   --> src/main.peep:59:5
+   |
+57 |     let mut y = 2;
+58 |     let r = larger(&x, &y);
+   |                        -- reference made here
+59 |     y = 3; // no `in`, so `r` borrows `y` too //~ error[T0037]: `y` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+60 |     return read(r);
+   |                 - reference used later here
+
+[T0037]: `x` is gone while a reference to it is still in use
+   --> src/main.peep:68:5
+   |
+66 |         let x = 1;
+67 |         r = larger(&x, &x);
+   |                    -- reference made here
+68 |     } //~ error[T0037]: `x` is gone while a reference to it is still in use
+   |     ^ gone here
+69 |     return read(r); // `x` is gone, `r` still points into it
+   |                 - reference used later here
+
+[T0037]: `x` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:75:13
+   |
+73 |     let mut x = 1;
+74 |     let m = pick(&mut x);
+   |                  ------ reference made here
+75 |     let v = x; //~ error[T0037]: `x` is read while a `&mut` reference to it is still in use
+   |             ^ read here
+76 |     m.* = 2;
+   |     -------- reference used later here
+
+Compilation failed with 8 error(s)

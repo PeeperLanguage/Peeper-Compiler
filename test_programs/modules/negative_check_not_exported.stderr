@@ -1,0 +1,10 @@
+[M0004]: `helper` is not exported from `tools`
+  --> src/main.peep:4:12
+  |
+3 | fn main() {
+4 |     tools::helper(); //~ error[M0004]: `helper` is not exported from `tools`
+  |            ^^^^^^
+  |
+  = note: names that start with an upper case letter are exported; others are private
+
+Compilation failed with 1 error(s)

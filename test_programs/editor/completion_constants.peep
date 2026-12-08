@@ -1,0 +1,6 @@
+// Completion writes a module constant as declared, with no checked type
+// when none is written, so it checks no initializer.
+const Unknown = 42;
+const Written: u8 = 200;
+fn main() { println(Written); }
+//                  ^ completion

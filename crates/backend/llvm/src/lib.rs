@@ -16,8 +16,8 @@ use std::fmt::Write;
 use std::path::Path;
 use std::sync::Arc;
 
-use model::ModuleId;
-use model::machine::Machine;
+use ids::ModuleId;
+use machine::Machine;
 use rustc_hash::FxHashMap;
 use source::SourceFile;
 

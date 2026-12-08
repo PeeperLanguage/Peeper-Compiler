@@ -1,0 +1,7 @@
+[T0004]: a constant cannot hold a mutable reference, as all its uses would share one value
+   --> src/main.peep:10:27
+   |
+10 | const SHAPE: &mut Shape = &mut Square::{ side = 3 }; //~ error[T0004]: a constant cannot hold a mutable reference, as all its uses would share one value
+   |                           ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 1 error(s)

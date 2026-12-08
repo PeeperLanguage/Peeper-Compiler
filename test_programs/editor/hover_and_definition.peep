@@ -1,0 +1,80 @@
+// Hover and go to definition on names, types, keywords, operators and
+// literals: each `^` line asks the editor about the place above it.
+type Meters = i64;
+//            ^ hover
+//            ^ definition
+fn main() {
+    let total: Meters = 1;
+// ^ hover
+    //         ^ hover
+    //         ^ definition
+//   ^ hover
+//   ^ definition
+    let more = total;
+    //          ^ definition
+    //          ^ hover
+    //              ^ definition
+}
+// let me
+//  ^ hover
+struct Run {
+    length: Meters,
+    //      ^ hover
+}
+fn ops(a: i32, x: f64) -> f64 {
+    let q = a/2;
+    //       ^ hover
+    //      ^ hover
+    const C = -(7 / 2);
+    //        ^ hover
+    //            ^ hover
+    //            ^ definition
+    return x - -1.0;
+    //       ^ hover
+    //         ^ hover
+}
+fn refs(m: i32) -> i32 {
+    let r = &m;
+    //      ^ hover
+    let both = m & 3;
+    //           ^ hover
+    let mut x = 1;
+    let p = @x;
+    //      ^ hover
+    let s = [2]i32{1, 2};
+    //      ^ hover
+    //       ^ hover
+    return r.* + s[0];
+    //            ^ hover
+    //       ^ hover
+    //      ^ hover
+}
+const SMALL: u8 = 200;
+//                ^ hover
+fn literals(n: u8) -> u8 {
+    let wide: f32 = 2;
+    //              ^ hover
+    let low: i8 = -128;
+    //            ^ hover
+    //              ^ hover
+    println("hi", c"x");
+    //       ^ hover
+    //             ^ hover
+    let big: u8 = 300; //~ error[L0003]: literal `300` does not fit `u8`
+    //            ^ hover
+    return n * 3;
+    //         ^ hover
+    //         ^ definition
+    //          ^ hover
+}
+fn walks(r: range[i32]) {}
+//           ^ hover
+//           ^ definition
+#[extern("cap")]
+fn cap() -> u8;
+// ^ hover
+fn many(values: ...i32) -> &[]i32 in values {
+// ^ hover
+    return values;
+    //     ^ hover
+}

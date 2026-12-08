@@ -1,0 +1,61 @@
+[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+  --> src/main.peep:6:12
+  |
+5 | #[extern("walk")]
+6 | fn walk(r: range[i32]); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+  |            ^^^^^^^^^^
+
+[P0011]: a range's values must be integers, found `f32`
+  --> src/main.peep:8:14
+  |
+8 | fn floats(r: range[f32]) {} //~ error[P0011]: a range's values must be integers, found `f32`
+  |              ^^^^^^^^^^
+
+[P0011]: `range` needs the type of its values: `range[T]`
+   --> src/main.peep:10:12
+   |
+10 | fn bare(r: range) {} //~ error[P0011]: `range` needs the type of its values: `range[T]`
+   |            ^^^^^
+
+[T0002]: unknown type `Nope`
+   --> src/main.peep:13:21
+   |
+12 | // One error: the unknown name, not also a non-integer range.
+13 | fn unknown(r: range[Nope]) {} //~ error[T0002]: unknown type `Nope`
+   |                     ^^^^
+
+[P0011]: `i32` takes no type in brackets
+   --> src/main.peep:15:17
+   |
+15 | fn bracketed(n: i32[u8]) {} //~ error[P0011]: `i32` takes no type in brackets
+   |                 ^^^^^^^
+
+[T0043]: ranges without both ends are not supported
+   --> src/main.peep:20:16
+   |
+19 |     let r = 0..3;
+20 |     let open = ..5; //~ error[T0043]: ranges without both ends are not supported
+   |                ^^^
+
+[T0001]: a range needs constant ends and step; write the length
+   --> src/main.peep:21:25
+   |
+20 |     let open = ..5; //~ error[T0043]: ranges without both ends are not supported
+21 |     let values = [_]i32{r...}; //~ error[T0001]: a range needs constant ends and step; write the length
+   |                         ^^^^
+
+[T0004]: `range[i32]` cannot be printed
+   --> src/main.peep:22:13
+   |
+21 |     let values = [_]i32{r...}; //~ error[T0001]: a range needs constant ends and step; write the length
+22 |     println(r); //~ error[T0004]: `range[i32]` cannot be printed
+   |             ^
+
+[T0001]: mismatched types: expected `range[i64]`, found `range[u8]`
+   --> src/main.peep:24:29
+   |
+23 |     let mixed: range[u8] = 0..3;
+24 |     let wrong: range[i64] = mixed; //~ error[T0001]: mismatched types: expected `range[i64]`, found `range[u8]`
+   |                             ^^^^^
+
+Compilation failed with 9 error(s)

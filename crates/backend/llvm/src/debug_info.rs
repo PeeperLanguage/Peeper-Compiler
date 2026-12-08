@@ -6,14 +6,15 @@ use std::fmt::Write;
 use std::path::Path;
 
 use arena::Id;
-use model::mir::Body;
-use model::mir::DebugScope;
-use model::mir::DebugType;
-use model::mir::DebugTypeId;
-use model::mir::DebugTypes;
-use model::mir::Passing;
+use mir::Body;
+use mir::DebugScope;
+use mir::DebugType;
+use mir::DebugTypeId;
+use mir::DebugTypes;
+use mir::Passing;
 use rustc_hash::FxHashMap;
 use source::SourceFile;
+use source::SourceMap;
 use source::Span;
 
 use crate::Module;
@@ -225,7 +226,7 @@ impl fmt::Display for DebugLocation {
 
 impl Module<'_> {
     /// Adds the debug info of the function whose name is declared at
-    /// `declared_at` in `source`, linked as `symbol` and shown as `shown_name`, whose MIR
+    /// `declared_at` in its body's text, which `map` finds, linked as `symbol` and shown as `shown_name`, whose MIR
     /// is `body`:
     /// its `DISubprogram`, and a `DILexicalBlock` for each block that
     /// declares a variable a debugger shows. Gives the subprogram and the
@@ -236,7 +237,7 @@ impl Module<'_> {
     pub(crate) fn add_debug_info(
         &mut self,
         declared_at: Span,
-        source: &SourceFile,
+        map: &SourceMap,
         symbol: &str,
         shown_name: &str,
         body: &Body,
@@ -244,6 +245,7 @@ impl Module<'_> {
     ) -> Option<(usize, Vec<usize>)> {
         let pointer_bits = self.target.pointer_bits;
         let metadata = self.metadata.as_mut()?;
+        let (source, declared_at) = map.locate_in_declaration(body.declaration, declared_at);
         let (line, _) = source.position(declared_at.start as usize);
         // As the function is passed them: a value kept in memory by its
         // address, a result kept in memory where a first parameter points,
@@ -303,8 +305,9 @@ impl Module<'_> {
                 scopes.push(parent);
                 continue;
             }
-            let start = body.debug_scopes.span(scope).start as usize;
-            let (line, column) = debug_position(source, start);
+            let scope_span = body.debug_scopes.span(scope);
+            let (scope_file, scope_span) = map.locate_in_declaration(body.declaration, scope_span);
+            let (line, column) = debug_position(scope_file, scope_span.start as usize);
             scopes.push(metadata.add(format_args!(
                 "!DILexicalBlock(scope: !{parent}, file: !{file}, line: {line}, column: {column})"
             )));

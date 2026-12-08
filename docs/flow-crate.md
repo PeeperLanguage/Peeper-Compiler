@@ -8,16 +8,16 @@ The path checks: errors that depend on which routes execution can take
 through one function. Source: `crates/flow/src/`: `lib.rs` (the
 shared engine), `missing_return.rs`, `unreachable.rs`, `variable_state.rs`,
 and `loans/` (`mod.rs`, `places.rs`, `holders.rs`, `two_phase.rs`,
-`passes.rs`, `errors.rs`, `callees.rs`). Each check reads one function's
+`passes.rs`, `errors.rs`). Each check reads one function's
 `mir::Body` and pushes `Diagnostic`s; the loan check also reads the
 summaries of the functions it calls and gives the function's own
 (`LoanSummary`).
 
 ## 1. Who calls it, what it gives
 
-The checker runs the four checks on each function's MIR
-(`lower_function` in `crates/check/src/functions/bodies.rs`; the loan
-check from `check_loans` there, and `finish_loan_checks` at a module's end).
+The compile's session runs the four checks on each function's MIR
+(`Session::build` in `crates/driver/compile/src/session.rs`, the loan
+check there too, and `finish_loan_checks` at a module's end).
 
 ```mermaid
 flowchart LR
@@ -133,7 +133,7 @@ result may hold (`result`) and the stores it makes through its parameters
 (`CalleeLoans`: a summary, the signature only, or not checked yet); a body
 that calls one not checked yet waits, and the waiting bodies of a module are
 checked together at its end, callees first (`report_waiting_loan_errors`,
-`callee_groups`).
+`arena::graphs::groups`).
 
 Which file holds what. `Loans` is defined in `mod.rs`, `Holders` in
 `holders.rs`; each file adds the methods of its job in its own `impl` block.
@@ -141,7 +141,6 @@ Which file holds what. `Loans` is defined in `mod.rs`, `Holders` in
 | File | Holds |
 | --- | --- |
 | `mod.rs` | `Holder`, `Loan`, `ParameterHolder`, `ParameterLoan`, `ParameterStore`, `LoanSummary`, `CalleeLoans`, `report_loan_errors`, `report_waiting_loan_errors`, `report_body_loan_errors`, `holder_ids`, `Loans` and its walk `Loans::report` |
-| `callees.rs` | `callee_groups`: the waiting bodies that call each other, callees first |
 | `places.rs` | `Bytes`, `Holders::levels`, `Holders::first_level`, `known_until_through`, `exactly_named_slot`, the `Bytes` tests |
 | `holders.rs` | `Holders`, its numbering (`Holders::new`, `holder_of`, `holders_of_slot` ... `lent`, `borrowed`), `summary`, `argument_holder`, `kept_holders` (which argument loans a call keeps), `uses`, `defines`, `Held`, `Lent`, `Borrowed` |
 | `two_phase.rs` | `Reservation`, `Holders::reserved_loans` |
@@ -220,7 +219,7 @@ classDiagram
 ```mermaid
 flowchart TD
     RLE["report_loan_errors(body, pointer_bytes, callee_loans, file, diagnostics)<br/>None when a callee is not checked yet: the body waits"] --> RB
-    RWE["report_waiting_loan_errors(bodies, ...)<br/>callee_groups, callees first; a group that calls itself repeats until its summaries stop changing"] --> RB
+    RWE["report_waiting_loan_errors(bodies, ...)<br/>graphs::groups, callees first; a group that calls itself repeats until its summaries stop changing"] --> RB
     RB["report_body_loan_errors<br/>finds borrows; function_value_errors"] -->|no Borrow, no result holding a loan, no store behind a pointer| STOP[empty summary]
     RB --> H["Holders::new: numbers holders and loans"]
     H --> RES["reserved_loans()<br/>which &mut loans wait for a call (two-phase)"]

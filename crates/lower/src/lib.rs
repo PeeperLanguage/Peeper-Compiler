@@ -1,11 +1,10 @@
 //! Lowering checked THIR into the MIR of core concepts
-//! (`model::mir`, docs/feature-free-mir.md): the only phase after
+//! (the `mir` crate, docs/feature-free-mir.md): the only phase after
 //! checking that reads the checker's types. Every language feature is
 //! written here as bytes, offsets, loads, stores and calls; nothing after
 //! it names one.
 
 mod aggregates;
-pub mod arithmetic;
 mod c_abi;
 mod expression;
 mod statement;
@@ -17,9 +16,8 @@ use std::num::NonZeroU32;
 use arena::Arena;
 use arena::Id;
 use arena::Lists;
+use ids::DefId;
 use model::layout;
-use model::machine;
-use model::mir;
 use model::program;
 use model::semantic_types;
 use model::thir;
@@ -47,16 +45,18 @@ enum SlotOrder<'a> {
     },
 }
 
-/// Lowers the body of the function of the type `function` for `target`;
-/// `None` for a body with errors. `modules` names types for a debugger
-/// (`debug_types`, shared by the bodies of `types`).
+/// Lowers the body of the function of the type `function`, written in
+/// `declaration`, for the target of `types`; `None` for a body with errors.
+/// Its variables and result get debug types only given `debug_types`, the
+/// compile's, which a debug build alone makes. `modules` names types and C
+/// functions.
 pub fn lower_function(
     body: &thir::Body,
+    declaration: DefId,
     function: semantic_types::TypeId,
     types: &semantic_types::Types,
-    target: &'static machine::Machine,
     modules: &[program::Module],
-    debug_types: &mut TableDebugTypes,
+    debug_types: Option<&mut TableDebugTypes>,
 ) -> Option<mir::Body> {
     if body.has_errors {
         return None;
@@ -68,15 +68,16 @@ pub fn lower_function(
     let span = body.blocks.span(function_block);
     let mut lowering = Lowering::new(
         body,
+        declaration,
         SlotOrder::Function,
         result,
         types,
-        target,
         modules,
         debug_types,
     );
     lowering.mir.signature = lowering.signature(function);
-    lowering.mir.result_debug_type = (types.real(result) != semantic_types::TypeId::VOID)
+    lowering.mir.result_debug_type = (lowering.debug_types.is_some()
+        && types.real(result) != semantic_types::TypeId::VOID)
         .then(|| lowering.debug_type(result, 0));
     lowering.add_scopes_and_slots()?;
     lowering.block = lowering.new_block(span);
@@ -101,23 +102,20 @@ pub fn lower_function(
     Some(lowering.mir)
 }
 
-/// Lowers the checked value expression `expression` of `body` for `target`,
+/// Lowers the checked value expression `expression` of `body`, written in
+/// `declaration`,
 /// with no complete body around it: its `captures` and `temporaries`
 /// (`SlotOrder::Constant`) are all its slots. `None` when its type is
-/// invalid. `modules` and `debug_types` as for `lower_function`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each is one input of the lowering"
-)]
+/// invalid. `modules` as for `lower_function`; it runs only while
+/// compiling, so it gets no debug types.
 pub fn lower_constant(
     body: &thir::Body,
+    declaration: DefId,
     expression: Id<thir::Expr>,
     captures: &[Id<thir::Variable>],
     temporaries: &[Id<thir::Variable>],
     types: &semantic_types::Types,
-    target: &'static machine::Machine,
     modules: &[program::Module],
-    debug_types: &mut TableDebugTypes,
 ) -> Option<mir::Body> {
     let result = body.exprs[expression].ty;
     if result == semantic_types::TypeId::INVALID {
@@ -128,22 +126,14 @@ pub fn lower_constant(
         captures,
         temporaries,
     };
-    let mut lowering = Lowering::new(
-        body,
-        slot_order,
-        result,
-        types,
-        target,
-        modules,
-        debug_types,
-    );
+    let mut lowering = Lowering::new(body, declaration, slot_order, result, types, modules, None);
     lowering.mir.signature.result = lowering.result_passing(result);
     lowering
         .mir
         .debug_scopes
         .push(mir::DebugScope { parent: None }, span);
     for (index, &id) in captures.iter().chain(temporaries).enumerate() {
-        let mut slot = lowering.variable_slot(body.variables[id])?;
+        let mut slot = lowering.variable_slot(&body.variables[id])?;
         // Evaluation rejects capture access only if it actually executes.
         slot.initialized |= index < captures.len();
         lowering.mir.slots.push(slot, body.variables.span(id));
@@ -158,9 +148,9 @@ pub fn lower_constant(
 struct Lowering<'t> {
     thir: &'t thir::Body,
     types: &'t semantic_types::Types,
-    target: &'static machine::Machine,
     modules: &'t [program::Module],
-    debug_types: &'t mut TableDebugTypes,
+    /// The compile's, in a debug build alone.
+    debug_types: Option<&'t mut TableDebugTypes>,
     mir: mir::Body,
     block: Id<mir::Block>,            // the block being filled
     instructions: Vec<NonZeroU32>,    // that block's instructions so far
@@ -231,20 +221,20 @@ impl<'t> Lowering<'t> {
     /// each add their own.
     fn new(
         thir: &'t thir::Body,
+        declaration: DefId,
         slot_order: SlotOrder<'t>,
         result: semantic_types::TypeId,
         types: &'t semantic_types::Types,
-        target: &'static machine::Machine,
         modules: &'t [program::Module],
-        debug_types: &'t mut TableDebugTypes,
+        debug_types: Option<&'t mut TableDebugTypes>,
     ) -> Lowering<'t> {
         Lowering {
             thir,
             types,
-            target,
             modules,
             debug_types,
             mir: mir::Body {
+                declaration,
                 blocks: Arena::default(),
                 instructions: Arena::default(),
                 slots: Arena::default(),
@@ -274,13 +264,13 @@ impl<'t> Lowering<'t> {
             loops: Vec::new(),
             declared: Vec::new(),
             kept: Vec::new(),
-            usize: mir::Class::integer(target.pointer_bits),
+            usize: mir::Class::integer(types.target.pointer_bits),
         }
     }
 
     /// A function body's debug scopes and slots: debug scope `i` for THIR
     /// block `i`, and slot `i` for THIR variable `i`, in its block's scope
-    /// and with its debug type unless hidden; with the temporaries each
+    /// and with its debug type when it has a name; with the temporaries each
     /// variable keeps (`kept`). `None` for a variable whose type is invalid.
     fn add_scopes_and_slots(&mut self) -> Option<()> {
         let body = self.thir;
@@ -293,9 +283,9 @@ impl<'t> Lowering<'t> {
                 .push(mir::DebugScope { parent }, body.blocks.span(block));
         }
         for id in body.variables.ids() {
-            let variable = body.variables[id];
+            let variable = &body.variables[id];
             let mut slot = self.variable_slot(variable)?;
-            if !variable.hidden {
+            if self.debug_types.is_some() && variable.name.is_some() {
                 slot.debug_type = Some(self.debug_type(self.types.real(variable.ty), 0));
             }
             slot.debug_scope = Id::from_index(variable.scope.index());
@@ -319,12 +309,12 @@ impl<'t> Lowering<'t> {
     /// The slot of `variable`, in the first debug scope and without a debug
     /// type, which a function's slots then get; `None` for a variable whose
     /// type is invalid.
-    fn variable_slot(&mut self, variable: thir::Variable) -> Option<mir::Slot> {
+    fn variable_slot(&mut self, variable: &thir::Variable) -> Option<mir::Slot> {
         if variable.ty == semantic_types::TypeId::INVALID {
             return None;
         }
         let ty = self.types.real(variable.ty);
-        let (size, align) = layout::layout(self.types, ty, self.target);
+        let (size, align) = layout::layout(self.types, ty);
         Some(mir::Slot {
             size,
             align,
@@ -333,7 +323,7 @@ impl<'t> Lowering<'t> {
             debug_scope: self.debug_scope,
             mutable: variable.mutable,
             initialized: variable.initialized,
-            hidden: variable.hidden,
+            name: variable.name.clone(),
         })
     }
 
@@ -390,7 +380,7 @@ impl<'t> Lowering<'t> {
     #[inline(always)]
     fn emit(&mut self, kind: mir::InstructionKind, span: Span) -> mir::Operand {
         let instruction = self.mir.instructions.push(
-            model::mir::Instruction {
+            mir::Instruction {
                 kind,
                 debug_scope: self.debug_scope,
             },
@@ -520,7 +510,7 @@ impl<'t> Lowering<'t> {
         if from == place {
             return; // `a = a`: the bytes are already there
         }
-        let (size, _) = layout::layout(self.types, ty, self.target);
+        let (size, _) = layout::layout(self.types, ty);
         let kind = mir::InstructionKind::Copy {
             to: place,
             from: from.clone(),
@@ -589,7 +579,7 @@ impl<'t> Lowering<'t> {
                 ".*"
             }
         });
-        let (size, _) = layout::layout(self.types, ty, self.target);
+        let (size, _) = layout::layout(self.types, ty);
         let kind = mir::InstructionKind::Moved {
             place,
             size,
@@ -601,7 +591,7 @@ impl<'t> Lowering<'t> {
     /// A new slot for a value of the type `ty` made at `span`, in scope
     /// until the statement ends (`declared`).
     fn temporary(&mut self, ty: semantic_types::TypeId, span: Span) -> Id<mir::Slot> {
-        let (size, align) = layout::layout(self.types, ty, self.target);
+        let (size, align) = layout::layout(self.types, ty);
         let holders = self.holders(ty).into();
         let slot = self.hidden_slot(size, align, holders, span);
         self.declared.push(slot);
@@ -611,7 +601,7 @@ impl<'t> Lowering<'t> {
     /// A new slot holding one register of `class`, in scope until the
     /// statement ends.
     fn register_slot(&mut self, class: mir::Class, span: Span) -> Id<mir::Slot> {
-        let size = class.bytes(self.target.pointer_bytes());
+        let size = class.bytes(self.types.target.pointer_bytes());
         let slot = self.hidden_slot(size, size.min(16), Box::default(), span);
         self.declared.push(slot);
         slot
@@ -634,7 +624,7 @@ impl<'t> Lowering<'t> {
                 debug_scope: self.debug_scope,
                 mutable: true,
                 initialized: true,
-                hidden: true,
+                name: None,
             },
             span,
         )
@@ -647,12 +637,19 @@ impl<'t> Lowering<'t> {
     }
 
     /// The class of a value of the type `ty`, or `None` for a value kept
-    /// in memory.
+    /// in memory. Two words, a record and a repeat are kept in memory however
+    /// small: LLVM splits a value of such a type into one operation per
+    /// part, so a big array as one value made clang slow, then crash; the
+    /// interpreter copies such a value as its bytes.
     fn class(&self, ty: semantic_types::TypeId) -> Option<mir::Class> {
-        match layout::held(self.types, ty) {
-            layout::Held::Register(class) => Some(class),
-            layout::Held::TwoWords | layout::Held::Memory => None,
-            layout::Held::Nothing => unreachable!("no value has this type"),
+        match self.types.representation(ty) {
+            Some(&layout::Representation::Register(class)) => Some(class),
+            Some(
+                layout::Representation::TwoWords { .. }
+                | layout::Representation::Record { .. }
+                | layout::Representation::Repeat { .. },
+            ) => None,
+            Some(layout::Representation::Nothing) | None => unreachable!("no value has this type"),
         }
     }
 
@@ -668,7 +665,7 @@ impl<'t> Lowering<'t> {
                 ),
             };
         }
-        let (size, align) = layout::layout(self.types, ty, self.target);
+        let (size, align) = layout::layout(self.types, ty);
         mir::Passing::Memory { size, align }
     }
 
@@ -716,44 +713,55 @@ impl<'t> Lowering<'t> {
         if self.types.holders_in(ty) == 0 {
             return;
         }
-        match &self.types[ty] {
-            semantic_types::Type::Slice { .. } => holders.push(mir::Holder {
-                offset: at,
-                words: &mir::SLICE_WORDS,
-            }),
-            semantic_types::Type::Reference { .. }
-            | semantic_types::Type::InterfaceReference { .. }
-            | semantic_types::Type::Interface { .. } => {
-                holders.push(mir::Holder {
-                    offset: at,
-                    words: &mir::REFERENCE_WORDS,
-                });
-            }
-            ty if let Some(members) = ty.members() => {
-                for (&field, &offset) in members.fields.iter().zip(members.offsets) {
+        // A value with holders that is one register or two words is one
+        // holder: a reference, or a slice or interface.
+        let words = match self.types.representation(ty) {
+            Some(layout::Representation::Record {
+                fields, offsets, ..
+            }) => {
+                for (&field, &offset) in fields.iter().zip(offsets) {
                     self.add_holders(field, at + offset, holders);
                 }
+                return;
             }
-            semantic_types::Type::Array { internals, .. } => {
-                let base = self.types.real(internals.base);
-                let (size, _) = layout::layout(self.types, base, self.target);
-                for index in 0..internals.laid_out_count() {
+            Some(&layout::Representation::Repeat { base, count }) => {
+                let (size, _) = layout::layout(self.types, base);
+                let count = count.expect("only a type whose lengths are all known is laid out");
+                for index in 0..count {
                     self.add_holders(base, at + index * size, holders);
                 }
+                return;
             }
-            _ => {}
-        }
+            Some(layout::Representation::TwoWords {
+                second: layout::SecondWord::Length,
+            }) => &mir::SLICE_WORDS,
+            Some(
+                layout::Representation::Register(_)
+                | layout::Representation::TwoWords {
+                    second: layout::SecondWord::Table,
+                },
+            ) => &mir::REFERENCE_WORDS,
+            Some(layout::Representation::Nothing) | None => {
+                unreachable!("a type with holders has values")
+            }
+        };
+        holders.push(mir::Holder { offset: at, words });
     }
 
     /// The debug type of the language type `ty`, made once per program;
     /// `depth` pointers, slices and structs in from the type a variable or
     /// result has.
+    /// The compile's debug types, which only a debug build asks for.
+    fn debug_table(&mut self) -> &mut TableDebugTypes {
+        (self.debug_types.as_deref_mut()).expect("debug types are made in a debug build")
+    }
+
     fn debug_type(&mut self, ty: semantic_types::TypeId, depth: u32) -> mir::DebugTypeId {
         let ty = self.types.real(ty);
-        if let Some(&id) = self.debug_types.of_type.get(&ty) {
+        if let Some(&id) = self.debug_table().of_type.get(&ty) {
             return id;
         }
-        let pointer_bits = self.target.pointer_bits;
+        let pointer_bits = self.types.target.pointer_bits;
         let basic = |name: &str, bits: u32, encoding: &'static str| mir::DebugType::Basic {
             name: name.into(),
             bits,
@@ -776,10 +784,7 @@ impl<'t> Lowering<'t> {
                 basic("f64", 64, "DW_ATE_float")
             }
             semantic_types::Type::CString => {
-                let char = self
-                    .debug_types
-                    .table
-                    .push(basic("char", 8, "DW_ATE_signed_char"));
+                let char = (self.debug_table().table).push(basic("char", 8, "DW_ATE_signed_char"));
                 mir::DebugType::Pointer {
                     name: "cstr".into(),
                     to: Some(char),
@@ -817,84 +822,54 @@ impl<'t> Lowering<'t> {
                 // source does.
                 let base = (depth < DEEPEST_DEBUG_TYPE)
                     .then(|| source::grow_stack(|| self.debug_type(element, depth + 1)));
-                let name = model::program::type_text(self.modules, self.types, ty);
                 let pointer = mir::DebugType::Pointer {
                     name: "".into(),
                     to: base,
                 };
-                let pointer = self.debug_types.table.push(pointer);
+                let pointer = self.debug_table().table.push(pointer);
                 let usize = basic("usize", pointer_bits, "DW_ATE_unsigned");
-                let usize = self.debug_types.table.push(usize);
-                let pointer_bytes = self.target.pointer_bytes();
-                let members = [
-                    mir::DebugMember {
-                        name: "ptr".into(),
-                        offset: 0,
-                        ty: pointer,
-                    },
-                    mir::DebugMember {
-                        name: "len".into(),
-                        offset: pointer_bytes,
-                        ty: usize,
-                    },
-                ];
-                mir::DebugType::Composite {
-                    name: name.into(),
-                    size: 2 * pointer_bytes,
-                    members: members.into(),
-                }
+                let usize = self.debug_table().table.push(usize);
+                self.debug_two_words(ty, [("ptr", pointer), ("len", usize)])
             }
             // Its address and its methods' table, neither of a known type.
             semantic_types::Type::InterfaceReference { .. }
             | semantic_types::Type::Interface { .. } => {
-                let name = model::program::type_text(self.modules, self.types, ty);
                 let pointer = mir::DebugType::Pointer {
                     name: "".into(),
                     to: None,
                 };
-                let pointer = self.debug_types.table.push(pointer);
-                let pointer_bytes = self.target.pointer_bytes();
-                let members = [
-                    mir::DebugMember {
-                        name: "ptr".into(),
-                        offset: 0,
-                        ty: pointer,
-                    },
-                    mir::DebugMember {
-                        name: "table".into(),
-                        offset: pointer_bytes,
-                        ty: pointer,
-                    },
-                ];
-                mir::DebugType::Composite {
-                    name: name.into(),
-                    size: 2 * pointer_bytes,
-                    members: members.into(),
-                }
+                let pointer = self.debug_table().table.push(pointer);
+                self.debug_two_words(ty, [("ptr", pointer), ("table", pointer)])
             }
             // One node with a range per level, as C's debug info has.
-            semantic_types::Type::Array { internals, .. } => {
+            semantic_types::Type::Array { .. } => {
+                let Some(&layout::Representation::Repeat { base, .. }) =
+                    self.types.representation(ty)
+                else {
+                    unreachable!("an array is a repeat")
+                };
                 // Its base is no array: a pointer, slice or struct in it
                 // counts the depth.
-                let element = self.debug_type(internals.base, depth);
+                let element = self.debug_type(base, depth);
                 let lengths = (self.types.array_lengths(ty))
                     .map(semantic_types::CheckedConstant::laid_out_length)
                     .collect();
-                let (size, _) = layout::layout(self.types, ty, self.target);
+                let (size, _) = layout::layout(self.types, ty);
                 mir::DebugType::Array {
                     element,
                     size,
                     lengths,
                 }
             }
-            semantic_types::Type::Struct {
-                definition, fields, ..
-            } => {
+            semantic_types::Type::Struct { .. } => {
+                let members = self.types.members(ty).expect("a struct has members");
                 // A generic struct's copy as written: `Box<i32>`.
                 let name = model::program::type_text(self.modules, self.types, ty);
-                let names = model::program::field_names(self.modules, *definition);
-                let fields: Vec<(String, semantic_types::TypeId)> =
-                    (names.map(str::to_string).zip(fields.iter().copied())).collect();
+                let names = model::program::field_names(self.modules, members.definition);
+                let fields: Vec<(String, semantic_types::TypeId)> = (names
+                    .map(str::to_string)
+                    .zip(members.fields.iter().copied()))
+                .collect();
                 return self.debug_struct(ty, &name, &fields, depth);
             }
             semantic_types::Type::Range { element } => {
@@ -918,9 +893,31 @@ impl<'t> Lowering<'t> {
             }
             semantic_types::Type::Alias { .. } => unreachable!("indexing looks through aliases"),
         };
-        let id = self.debug_types.table.push(debug_type);
-        self.debug_types.of_type.insert(ty, id);
+        let id = self.debug_table().table.push(debug_type);
+        self.debug_table().of_type.insert(ty, id);
         id
+    }
+
+    /// The debug type of `ty`, a value of two words, with each word's name
+    /// and debug type.
+    fn debug_two_words(
+        &self,
+        ty: semantic_types::TypeId,
+        words: [(&str, mir::DebugTypeId); 2],
+    ) -> mir::DebugType {
+        let name = model::program::type_text(self.modules, self.types, ty);
+        let members = (words.into_iter().enumerate())
+            .map(|(index, (word, debug_type))| mir::DebugMember {
+                name: word.into(),
+                offset: layout::field_placed(self.types, ty, index).0,
+                ty: debug_type,
+            })
+            .collect();
+        mir::DebugType::Composite {
+            name: name.into(),
+            size: layout::layout(self.types, ty).0,
+            members,
+        }
     }
 
     /// The debug type of the struct `name`, of type `ty`, with `fields`:
@@ -933,13 +930,13 @@ impl<'t> Lowering<'t> {
         fields: &[(String, semantic_types::TypeId)],
         depth: u32,
     ) -> mir::DebugTypeId {
-        let composite = self.debug_types.table.reserve();
-        self.debug_types.of_type.insert(ty, composite);
-        let (size, _) = layout::layout(self.types, ty, self.target);
+        let composite = self.debug_table().table.reserve();
+        self.debug_table().of_type.insert(ty, composite);
+        let (size, _) = layout::layout(self.types, ty);
         let mut members = Vec::with_capacity(fields.len());
         if depth < DEEPEST_DEBUG_TYPE {
             for (index, (field_name, field)) in fields.iter().enumerate() {
-                let (offset, _) = layout::field_placed(self.types, ty, index, self.target);
+                let (offset, _) = layout::field_placed(self.types, ty, index);
                 // Structs hold structs as deep as the declarations nest.
                 let base = source::grow_stack(|| self.debug_type(*field, depth + 1));
                 members.push(mir::DebugMember {
@@ -954,7 +951,7 @@ impl<'t> Lowering<'t> {
             size,
             members: members.into(),
         };
-        self.debug_types.table.define(composite, debug_type);
+        self.debug_table().table.define(composite, debug_type);
         composite
     }
 
@@ -966,7 +963,7 @@ impl<'t> Lowering<'t> {
         ty: semantic_types::TypeId,
         index: usize,
     ) -> (mir::Place, semantic_types::TypeId) {
-        let (offset, field) = layout::field_placed(self.types, ty, index, self.target);
+        let (offset, field) = layout::field_placed(self.types, ty, index);
         (
             place.then(mir::Step::Offset(offset)),
             self.types.real(field),
@@ -976,6 +973,6 @@ impl<'t> Lowering<'t> {
     /// The second word of a two-word value at `place`: a slice's length,
     /// an interface value's table (the first word is the address).
     fn second_word(&self, place: mir::Place) -> mir::Place {
-        place.then(mir::Step::Offset(self.target.pointer_bytes()))
+        place.then(mir::Step::Offset(self.types.target.pointer_bytes()))
     }
 }

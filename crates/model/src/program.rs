@@ -9,15 +9,11 @@ use std::time::SystemTime;
 
 use diagnostics::Diagnostic;
 use source::SourceFile;
+use source::SourceMap;
 use source::Span;
 
-use crate::DeclarationCopy;
-use crate::DefId;
-use crate::ModuleId;
-use crate::constant::Value;
+use crate::entries::Declarations;
 use crate::entries::Entry;
-use crate::entries::EntryKind;
-use crate::entries::FunctionEntry;
 use crate::entries::Names;
 use crate::entries::Runs;
 use crate::semantic_types::CheckedConstant;
@@ -26,21 +22,26 @@ use crate::semantic_types::Constant;
 use crate::semantic_types::Naming;
 use crate::semantic_types::TypeId;
 use crate::semantic_types::Types;
+use ids::DeclarationCopy;
+use ids::DefId;
+use ids::ModuleId;
+use mir::constant;
 use tree::ast;
 use tree::ast::Ident;
 use tree::ast::Tree;
 
 /// One source file, read and parsed. Its source file is `ast.file`. What
 /// `load` read never changes; what a compile finds, its scope included, is
-/// kept by the compile (`check::Checker`).
+/// kept by the compile (`check::Tables`).
+#[derive(Clone)]
 pub struct Module {
     pub path: String,         // import path, such as "myapp:utils/file" or "core:global"
     pub ast: Arc<Tree>,       // shared with the next load while its text stays the same
     pub imports: Vec<Import>, // in source order; the implicit prelude import last, in every module but the prelude
     /// What other modules and later phases read of each top-level
-    /// declaration, by its place (`entry`): `entries::module_entries` of
+    /// declaration, by its slot (`entry`): `entries::module_entries` of
     /// `ast`, shared with the next load with it.
-    pub entries: Arc<[Entry]>,
+    pub declarations: Arc<Declarations>,
     /// Its declarations by name: `project`'s `module_names` of `ast`,
     /// shared with the next load with it.
     pub names: Arc<Names>,
@@ -59,13 +60,15 @@ pub struct FileStamp {
 /// What other modules and later phases read of the declaration
 /// `definition` of `modules`: its entry.
 pub fn entry(modules: &[Module], definition: DefId) -> &Entry {
-    &modules[definition.module.index()].entries[definition.index as usize]
+    modules[definition.module.index()]
+        .declarations
+        .entry(definition.index)
 }
 
 /// The declaration `definition` of `modules` names.
 pub fn declaration(modules: &[Module], definition: DefId) -> &ast::Decl {
     let tree = &modules[definition.module.index()].ast;
-    &tree.decls[tree.declaration(definition.index)]
+    &tree.decls[entry(modules, definition).declaration]
 }
 
 /// The text of the name the declaration `definition` of `modules` declares.
@@ -95,14 +98,8 @@ pub fn is_exported(name: &str) -> bool {
 /// The name of the declaration `definition` of `modules` as a program calls
 /// it: its own name, or `Owner::name` for a function of the type `Owner`.
 pub fn declared_path(modules: &[Module], definition: DefId) -> String {
-    let (name, file) = declared_name(modules, definition);
-    let name = name.text(file);
-    match &entry(modules, definition).kind {
-        EntryKind::Function(FunctionEntry {
-            owner: Some(owner), ..
-        }) => format!("{}::{name}", owner.text(file)),
-        _ => name.to_string(),
-    }
+    let file = &modules[definition.module.index()].ast.file;
+    entry(modules, definition).declared_path(file)
 }
 
 /// The type `ty` of `types` as a message names it, each declared type by the
@@ -186,7 +183,7 @@ pub fn copy_symbol(modules: &[Module], types: &Types, copy: DeclarationCopy) -> 
     }
     let text = |argument: &ConstArgument| match argument {
         ConstArgument::Value(CheckedConstant::Known(Constant {
-            value: Value::Float(bits),
+            value: constant::Value::Float(bits),
             ..
         })) => format!("{bits:#x}"),
         _ => types.argument_text(argument, qualified),
@@ -235,6 +232,7 @@ impl ImportId {
 }
 
 /// One resolved import of a module.
+#[derive(Clone)]
 pub struct Import {
     pub kind: ImportKind,
     pub module: ModuleId, // the imported module
@@ -275,9 +273,15 @@ impl Import {
 
 /// Every module reachable from an entry file.
 pub struct Program {
-    /// Each module after the modules it imports; outside cycles, the same
-    /// order every run.
+    /// Each module by its id, which a load that follows another keeps for
+    /// its path. A module the load before had and this one did not reach
+    /// keeps its id and that load's module, so its path keeps the id, but it
+    /// is not in `order`: walk `order`, never this list.
     pub modules: Vec<Module>,
+    /// Each module of this load after the modules it imports; outside
+    /// cycles, the same order every run. A program loaded afresh gives its
+    /// modules the ids of this order.
+    pub order: Vec<ModuleId>,
     /// What loading found: import cycles first, then each module's errors,
     /// in the program's order. One list for the whole program, because every
     /// load reads every module again; what a compile finds is kept per
@@ -300,10 +304,19 @@ pub struct Program {
 }
 
 impl Program {
+    /// Its files by module id, which find the file of a diagnostic's place.
+    pub fn source_map(&self) -> SourceMap {
+        SourceMap::new(
+            (self.modules.iter())
+                .map(|module| module.ast.file.clone())
+                .collect(),
+        )
+    }
+
     /// The module read from `file`.
     pub fn module_of(&self, file: &Path) -> Option<&Module> {
-        self.modules
-            .iter()
+        (self.order.iter())
+            .map(|id| &self.modules[id.index()])
             .find(|module| Path::new(&module.ast.file.path) == file)
     }
 }

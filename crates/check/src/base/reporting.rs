@@ -6,12 +6,15 @@ use std::cell::RefCell;
 use diagnostics::Code;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
-use model::DefId;
+use ids::DefId;
 use model::semantic_types::Naming;
 use model::semantic_types::TypeId;
+use source::Origin;
+use source::Owner;
 use source::Span;
 
 use crate::Checker;
+use crate::Finding;
 
 /// Why a call of `callee` with `given` arguments is wrong, when it takes
 /// `fixed` of them, or at least that many when `variadic`.
@@ -30,10 +33,10 @@ pub(crate) fn argument_count_message(
     )
 }
 
-impl Checker<'_> {
+impl Checker<'_, '_> {
     /// The type `ty` as a message names it (`Types::text`).
     pub(crate) fn type_text(&self, ty: TypeId) -> String {
-        model::program::type_text(self.modules, &self.types, ty)
+        model::program::type_text(self.modules, &self.tables.types, ty)
     }
 
     /// Both types as a message names them, with each one's module when two
@@ -49,8 +52,8 @@ impl Checker<'_> {
             name(naming)
         };
         let texts = (
-            self.types.text(first, plain),
-            self.types.text(second, plain),
+            self.tables.types.text(first, plain),
+            self.tables.types.text(second, plain),
         );
         let written = written.into_inner();
         let clash = |&one: &DefId| {
@@ -71,21 +74,23 @@ impl Checker<'_> {
             Naming::Parameter { .. } => name(naming).to_owned(),
         };
         (
-            self.types.text(first, with_module),
-            self.types.text(second, with_module),
+            self.tables.types.text(first, with_module),
+            self.tables.types.text(second, with_module),
         )
     }
 
     /// Adds `diagnostic` to what the module being checked reported.
-    pub(crate) fn report(&mut self, diagnostic: Diagnostic) {
-        let module = self.current_module().index();
-        self.module_checks[module].diagnostics.push(diagnostic);
+    pub fn report(&mut self, diagnostic: Diagnostic) {
+        let by = (self.tables.building()).expect("a finding belongs to the result being built");
+        let module = self.tables.result_module(by).index();
+        let finding = Finding { by, diagnostic };
+        self.tables.module_checks[module].findings.push(finding);
     }
 
     /// Reports the error `message` at `span` of the module, and gives the type
     /// of an error already reported, so nothing more is reported about it.
-    pub(crate) fn error(&mut self, code: Code, message: impl Into<String>, span: Span) -> TypeId {
-        let diagnostic = Diagnostic::new(code, message).label(&self.module().ast.file, span, "");
+    pub fn error(&mut self, code: Code, message: impl Into<String>, span: Span) -> TypeId {
+        let diagnostic = Diagnostic::new(code, message).label(self.current_declaration(), span, "");
         self.report(diagnostic);
         TypeId::INVALID
     }
@@ -99,13 +104,15 @@ impl Checker<'_> {
         message: String,
         meant: Option<String>,
     ) {
-        let file = &self.module().ast.file;
-        let mut diagnostic = Diagnostic::new(code, message).label(file, span, "");
+        let owner = self.current_declaration();
+        let mut diagnostic = Diagnostic::new(code, message).label(owner, span, "");
         if let Some(meant) = meant {
             let text = format!("did you mean `{meant}`?");
             let fix = Fix {
-                file: file.clone(),
-                span,
+                at: Origin {
+                    owner: Owner::Declaration(owner),
+                    span,
+                },
                 new_text: meant,
             };
             diagnostic = diagnostic.guess(text, vec![fix]);

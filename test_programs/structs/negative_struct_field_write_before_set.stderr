@@ -1,0 +1,25 @@
+[T0039]: cannot set a field of `q` before `q` is set
+  --> src/main.peep:7:5
+  |
+5 | fn main() {
+6 |     let mut q: Point;
+  |             - declared here without a value
+7 |     q.y = 1; //~ error[T0039]: cannot set a field of `q` before `q` is set
+  |     ^^^^^^^^ `q` is not set yet here
+  |
+  = help: set `q` on every path before this use, or give it a value where it is declared
+
+[T0039]: cannot set a field of `s` before `s` is set
+   --> src/main.peep:13:5
+   |
+ 8 |     //~ label: `q` is not set yet here
+ 9 |     let mut s: Point;
+   |             - declared here without a value
+...
+12 |     }
+13 |     s.x = 2; //~ error[T0039]: cannot set a field of `s` before `s` is set
+   |     ^^^^^^^^ `s` is not set on every path to here
+   |
+   = help: set `s` on every path before this use, or give it a value where it is declared
+
+Compilation failed with 2 error(s)

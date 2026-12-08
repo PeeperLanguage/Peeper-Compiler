@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 arena.workspace = true
+ids.workspace = true
 source.workspace = true
 diagnostics.workspace = true
 literal.workspace = true

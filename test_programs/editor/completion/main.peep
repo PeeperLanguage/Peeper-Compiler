@@ -1,0 +1,53 @@
+// Completion offers the names that may be written at a place: in a body
+// the nearest first, after `.` or `::` a value's, type's or module's, each
+// with its kind and its declaration; in a comment, a string or between
+// declarations, nothing.
+import "completion:utils";
+import "completion:utils" as tools;
+iface Shape {
+    fn area(&self) -> i32
+}
+struct Point { x: i32, y: i32 }
+fn Point::norm(&self) -> i32 {
+    return self.x;
+}
+fn Point::origin() -> Point {
+    return Point::{ x = 0, y = 0 };
+}
+  // between declarations
+//^ completion
+fn Keep<T>(kept: T) -> T {
+    return kept;
+    //      ^ completion
+}
+fn Sized(const N: u8) -> u8 {
+    const M = N + 1;
+    return M;
+    //     ^ completion
+}
+fn main(shape: &Shape, thing: &utils::Thing, spot: utils::Spot) {
+    let total = 1;
+    const TOP = 1;
+    {
+        let inner = 2;
+        const DEEP = 2;
+    }
+    let p = Point::origin();
+    let s = "text";
+    //        ^ completion
+    let after = total;
+    //           ^ completion
+    let a = p.norm() + shape.area() + Point::origin().y + utils::Add();
+    //        ^ completion
+    //                       ^ completion
+    //                                       ^ completion
+    //                                                           ^ completion
+    let b = s.len;
+    //        ^ completion
+    let c = spot.x + thing.go();
+    //           ^ completion
+    //                     ^ completion
+    // a note
+    //    ^ completion
+    let later = 3;
+}

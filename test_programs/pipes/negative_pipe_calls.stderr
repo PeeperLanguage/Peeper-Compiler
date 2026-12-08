@@ -1,0 +1,47 @@
+[T0006]: `one` takes 1 argument, but 2 were given
+  --> src/main.peep:6:5
+  |
+5 | fn main() {
+6 |     1 |> one(2); //~ error[T0006]: `one` takes 1 argument, but 2 were given
+  |     ^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+  --> src/main.peep:7:5
+  |
+6 |     1 |> one(2); //~ error[T0006]: `one` takes 1 argument, but 2 were given
+7 |     true |> one(); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+  |     ^^^^
+  |
+  = help: add `as i32` to convert, which can change the value
+  |
+7 |     true as i32 |> one(); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0004]: a pipe's target must be a call
+  --> src/main.peep:8:10
+  |
+7 |     true |> one(); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+8 |     1 |> one; //~ error[T0004]: a pipe's target must be a call
+  |          ^^^
+
+[T0004]: a pipe's target must be a call
+  --> src/main.peep:9:10
+  |
+8 |     1 |> one; //~ error[T0004]: a pipe's target must be a call
+9 |     1 |> one().size; //~ error[T0004]: a pipe's target must be a call
+  |          ^^^^^^^^^^
+
+[T0004]: a pipe's target must be a call
+   --> src/main.peep:11:10
+   |
+10 |     let value = 1;
+11 |     1 |> value.size; //~ error[T0004]: a pipe's target must be a call
+   |          ^^^^^^^^^^
+
+[T0002]: unknown name `missing`
+   --> src/main.peep:12:10
+   |
+11 |     1 |> value.size; //~ error[T0004]: a pipe's target must be a call
+12 |     1 |> missing(); //~ error[T0002]: unknown name `missing`
+   |          ^^^^^^^
+
+Compilation failed with 6 error(s)

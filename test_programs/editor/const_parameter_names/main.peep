@@ -1,0 +1,8 @@
+// A function with a `const` parameter is built only as its copies, and the
+// editor answers on its text all the same: the names in its body, in every
+// branch, called or not. A call shows the copy it made, then the function
+// as written. A variable of a type its `const T: type` gives shows its name.
+import "const_parameter_names:utils";
+fn main() {
+    let total = utils::Pick(0, 1) + utils::Pick(1, 1) + utils::Pick(2, 1);
+}

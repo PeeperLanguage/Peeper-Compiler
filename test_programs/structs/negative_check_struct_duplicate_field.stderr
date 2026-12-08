@@ -1,0 +1,11 @@
+[T0003]: `x` is already declared in this struct
+  --> src/main.peep:4:5
+  |
+1 | struct Point {
+2 |     x: i32, //~ label: first declared here
+  |     - first declared here
+3 |     y: i32,
+4 |     x: i64, //~ error[T0003]: `x` is already declared in this struct
+  |     ^ declared again here
+
+Compilation failed with 1 error(s)

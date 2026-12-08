@@ -2,11 +2,10 @@
 //! one importing the other, written in Peeper and run through the checker's
 //! public calls.
 
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::DefId;
-use model::ModuleId;
-use model::machine;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use ids::DefId;
+use ids::ModuleId;
 use model::program;
 use model::semantic_types;
 use model::thir;
@@ -144,14 +143,15 @@ fn body_reports(text: &str) -> Vec<Reported> {
                 module: main,
                 index: index as u32,
             };
+            let signature = checker.function_type(definition, function.name.span);
             checker.check_body(
                 DeclarationCopy {
                     definition,
                     arguments: ConstArguments::NONE,
                 },
+                signature,
                 function.name.span,
                 &mut thir::Body::default(),
-                true,
             );
         }
     });
@@ -181,11 +181,11 @@ fn temporaries_cannot_be_written_or_addressed() {
 }
 
 /// A type another module's signature names before the type is checked is
-/// brought in as a name only, and in whole once checked: `main`'s body,
+/// a name only, and whole once checked: `main`'s body,
 /// checked first, passes a struct to `utils::Show`, whose `&Shape` is not
 /// checked until the conversion asks for its methods.
 #[test]
-fn a_type_named_before_its_check_is_brought_in_whole() {
+fn a_type_named_before_its_check_is_whole_once_checked() {
     let utils = "fn Show(shape: &Shape) {}\niface Shape { fn Area(&self) -> i32 }";
     let main = "struct Square { side: i32 }
 fn Square::Area(&self) -> i32 { return self.side; }
@@ -202,13 +202,13 @@ import \"app:utils\";";
         module("app:utils", utils, Vec::new()),
         module("app:main", main, imports),
     ];
-    let mut checker = Checker::new(
-        &modules,
-        machine::Machine::named("x86_64-linux").unwrap(),
-        false,
-    );
+    let target = machine::Machine::named("x86_64-linux").unwrap();
+    let types = semantic_types::Types::new(target);
+    let mut tables = crate::Tables::new(&modules, types, false);
+    let mut no_runs = super::NoRuns;
+    let mut checker = Checker::new(&modules, &mut tables, &mut no_runs);
     let main = ModuleId::from_index(1);
-    checker.use_table(main);
+    checker.begin_module(main);
     let function = DeclarationCopy {
         definition: DefId {
             module: main,
@@ -217,10 +217,11 @@ import \"app:utils\";";
         arguments: ConstArguments::NONE,
     };
     let tree = &modules[1].ast;
-    let name = tree.decls[tree.declaration(2)].name().span;
-    assert!(checker.check_body(function, name, &mut thir::Body::default(), false));
-    let reported: Vec<&str> = (checker.module_checks.iter())
-        .flat_map(|module| &module.diagnostics)
+    let name = tree.decls[tree.declarations().nth(2).unwrap()].name().span;
+    let signature = checker.function_type(function.definition, name);
+    assert!(checker.check_body(function, signature, name, &mut thir::Body::default()));
+    let reported: Vec<&str> = (checker.tables.module_checks.iter())
+        .flat_map(|module| module.findings.iter().map(|finding| &finding.diagnostic))
         .map(|diagnostic| diagnostic.message.as_str())
         .collect();
     assert!(reported.is_empty(), "{reported:?}");

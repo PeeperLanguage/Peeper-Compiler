@@ -17,8 +17,8 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use llvm::link::file_error;
 use llvm::link::run_tool;
-use model::machine::Machine;
-use model::machine::Os;
+use machine::Machine;
+use machine::Os;
 
 use crate::SOURCES_LOCK;
 use crate::Source;

@@ -1,0 +1,63 @@
+[W0018]: this `let` hides the outer `mut total`
+  --> src/main.peep:9:13
+  |
+6 | fn Hidden(ready: bool) -> i32 {
+7 |     let mut total = 0; //~ label: the outer `total`, declared `mut` here
+  |             ----- the outer `total`, declared `mut` here
+8 |     if ready {
+9 |         let total = 5; //~ warning[W0018]: this `let` hides the outer `mut total`
+  |             ^^^^^ a new `total`, only inside this block
+  |
+  = help: to change the outer `total`, write `total = ...` without `let`
+
+[W0018]: this `let` hides the outer `mut count`
+   --> src/main.peep:20:17
+   |
+16 | fn HiddenDeeper(ready: bool) -> i32 {
+17 |     let mut count = 1;
+   |             ----- the outer `count`, declared `mut` here
+...
+19 |         {
+20 |             let count = 2; //~ warning[W0018]: this `let` hides the outer `mut count`
+   |                 ^^^^^ a new `count`, only inside this block
+   |
+   = help: to change the outer `count`, write `count = ...` without `let`
+
+[W0018]: this `let` hides the outer `mut total`
+   --> src/main.peep:31:13
+   |
+27 | fn NotReadAfter(ready: bool) {
+28 |     let mut total = 0;
+   |             ----- the outer `total`, declared `mut` here
+...
+30 |     if ready {
+31 |         let total = 5; //~ warning[W0018]: this `let` hides the outer `mut total`
+   |             ^^^^^ a new `total`, only inside this block
+   |
+   = help: to change the outer `total`, write `total = ...` without `let`
+
+[W0018]: this `let` hides the outer `mut limit`
+   --> src/main.peep:37:9
+   |
+35 | // The body is inside the parameters' scope.
+36 | fn BodyHidesMutableParameter(mut limit: i32) -> i32 {
+   |                                  ----- the outer `limit`, declared `mut` here
+37 |     let limit = limit + 1; //~ warning[W0018]: this `let` hides the outer `mut limit`
+   |         ^^^^^ a new `limit`, only inside this block
+   |
+   = help: to change the outer `limit`, write `limit = ...` without `let`
+
+[W0018]: this `let` hides the outer `mut total`
+   --> src/main.peep:45:13
+   |
+41 | fn ReadBeforeHiding(ready: bool) -> i32 {
+42 |     let mut total = 1;
+   |             ----- the outer `total`, declared `mut` here
+...
+44 |         let doubled = total * 2;
+45 |         let total = doubled; //~ warning[W0018]: this `let` hides the outer `mut total`
+   |             ^^^^^ a new `total`, only inside this block
+   |
+   = help: to change the outer `total`, write `total = ...` without `let`
+
+Compilation succeeded with 5 warning(s)

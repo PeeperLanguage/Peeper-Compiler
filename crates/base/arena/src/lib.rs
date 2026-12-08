@@ -4,6 +4,8 @@
 //! category cannot stand where another is expected. Later phases keep their
 //! results in vectors indexed by id.
 
+pub mod graphs;
+
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
 use std::ops::Index;

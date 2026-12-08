@@ -1,0 +1,50 @@
+[W0001]: unreachable code
+  --> src/main.peep:9:5
+  |
+8 |     return 1;
+9 |     let unused = 2; //~ warning[W0001]: unreachable code
+  |     ^^^^^^^^^^^^^^^ this never runs
+
+[W0001]: unreachable code
+   --> src/main.peep:21:5
+   |
+20 |     }
+21 |     Work(); //~ warning[W0001]: unreachable code
+   |     ^^^^^^ this never runs
+
+[W0001]: unreachable code
+   --> src/main.peep:28:9
+   |
+27 |         return;
+28 |         Work(); //~ warning[W0001]: unreachable code
+   |         ^^^^^^ this never runs
+
+[W0001]: unreachable code
+   --> src/main.peep:31:9
+   |
+30 |         return;
+31 |         let later = 1; //~ warning[W0001]: unreachable code
+   |         ^^^^^^^^^^^^^^ this never runs
+
+[W0001]: unreachable code
+   --> src/main.peep:38:8
+   |
+37 |     return;
+38 |     if ready { //~ warning[W0001]: unreachable code
+   |        ^^^^^ this never runs
+
+[W0001]: unreachable code
+   --> src/main.peep:46:9
+   |
+45 |     return;
+46 |     for i in 0..3 { //~ warning[W0001]: unreachable code
+   |         ^ this never runs
+
+[W0001]: unreachable code
+   --> src/main.peep:74:5
+   |
+73 |     panic "stop";
+74 |     Work(); //~ warning[W0001]: unreachable code
+   |     ^^^^^^ this never runs
+
+Compilation succeeded with 7 warning(s)

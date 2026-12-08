@@ -1,5 +1,9 @@
-//! Source files, byte spans of their text, and the stack guard of the walks
-//! that recurse as deep as that text nests.
+//! Source files, byte spans of their text, where a span is (`Origin`), and
+//! the stack guard of the walks that recurse as deep as that text nests.
+
+use std::sync::Arc;
+
+use ids::DefId;
 
 /// Runs `walk` on a new stack segment when less than the red zone is left.
 pub fn grow_stack<R>(walk: impl FnOnce() -> R) -> R {
@@ -135,6 +139,78 @@ impl SourceFile {
             end -= 1;
         }
         Span::new(start, end)
+    }
+}
+
+/// Where a span is: in the text its owner gives.
+#[derive(Clone, Debug)]
+pub struct Origin {
+    pub owner: Owner,
+    pub span: Span,
+}
+
+/// Whose text a span counts in.
+#[derive(Clone, Debug)]
+pub enum Owner {
+    /// A file, for what is found while it loads, before its module has an
+    /// id, and for the checker's own findings.
+    File(Arc<SourceFile>),
+    /// A declaration, for what is found in a body after checking: the span
+    /// is in its module's file.
+    Declaration(DefId),
+}
+
+/// A file is its path, not its loaded text: one kept from an earlier compile
+/// is the same file as this compile's.
+impl PartialEq for Owner {
+    fn eq(&self, other: &Owner) -> bool {
+        match (self, other) {
+            (Owner::File(a), Owner::File(b)) => a.path == b.path,
+            (Owner::Declaration(a), Owner::Declaration(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl From<&Arc<SourceFile>> for Owner {
+    fn from(file: &Arc<SourceFile>) -> Owner {
+        Owner::File(file.clone())
+    }
+}
+
+impl From<DefId> for Owner {
+    fn from(definition: DefId) -> Owner {
+        Owner::Declaration(definition)
+    }
+}
+
+/// The program's files by module id, which find the file an origin is in.
+pub struct SourceMap {
+    files: Vec<Arc<SourceFile>>,
+}
+
+impl SourceMap {
+    /// The map of `files`, the file of module `i` at place `i`.
+    pub fn new(files: Vec<Arc<SourceFile>>) -> SourceMap {
+        SourceMap { files }
+    }
+
+    /// The files, the file of module `i` at place `i`.
+    pub fn files(&self) -> &[Arc<SourceFile>] {
+        &self.files
+    }
+
+    /// The file `origin` is in, and its span there.
+    pub fn locate<'m>(&'m self, origin: &'m Origin) -> (&'m Arc<SourceFile>, Span) {
+        match &origin.owner {
+            Owner::File(file) => (file, origin.span),
+            Owner::Declaration(definition) => self.locate_in_declaration(*definition, origin.span),
+        }
+    }
+
+    /// The file `span` of the text of `definition` is in, and its span there.
+    pub fn locate_in_declaration(&self, definition: DefId, span: Span) -> (&Arc<SourceFile>, Span) {
+        (&self.files[definition.module.index()], span)
     }
 }
 

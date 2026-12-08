@@ -9,9 +9,10 @@ use std::num::NonZeroU32;
 use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
-use model::ConstArguments;
-use model::DeclarationCopy;
-use model::constant::Value;
+use ids::ConstArguments;
+use ids::DeclarationCopy;
+use mir::constant;
+use model::editor_facts::FactKind;
 use model::semantic_types::CheckedConstant;
 use model::semantic_types::ConstArgument;
 use model::semantic_types::Type;
@@ -20,7 +21,6 @@ use model::thir;
 use model::thir::Block;
 use model::thir::Body;
 use model::thir::ExprKind;
-use model::thir::FactKind;
 use model::thir::Local;
 use model::thir::Stmt;
 use model::thir::Symbol;
@@ -30,12 +30,15 @@ use tree::ast;
 use tree::ast::Ident;
 
 use crate::Checker;
+use crate::Checking;
+use crate::Frame;
 use crate::base::builder;
 
-impl Checker<'_> {
-    /// Puts in `body` the THIR of the body of the function `copy`,
-    /// asked for at `used_at`, recording its facts when `records_facts`
-    /// (`Frame`), with `has_errors` set when it has an error (`Body`);
+impl Checker<'_, '_> {
+    /// Puts in `body` the THIR of the function `copy`, given its checked
+    /// `signature` and use at `used_at`. Records its facts, as the body's
+    /// one check, when the compile keeps them (`Checker::record`), and sets
+    /// `has_errors` when the body has an error (`Body`);
     /// what `body` held is dropped, its memory kept. False, with `body`
     /// untouched, for a function without a body or whose signature had
     /// an error. A function a copy is made for, given nothing, is checked
@@ -45,20 +48,19 @@ impl Checker<'_> {
     pub fn check_body(
         &mut self,
         copy: DeclarationCopy,
+        signature: TypeId,
         used_at: Span,
         body: &mut Body,
-        records_facts: bool,
     ) -> bool {
         let DeclarationCopy {
             definition,
             arguments,
         } = copy;
-        let ty = self.copy_type(copy, used_at);
         let module = definition.module.index();
-        let reported = self.module_checks[module].diagnostics.len();
+        let reported = self.tables.module_checks[module].findings.len();
         let Type::Function {
             parameters, result, ..
-        } = &self.types[ty]
+        } = &self.tables.types[signature]
         else {
             return false; // the signature's error was reported
         };
@@ -67,7 +69,16 @@ impl Checker<'_> {
             ConstArguments::NONE => self.own_arguments(definition),
             copy => copy,
         };
-        let frame = self.frame(definition, arguments, used_at, records_facts);
+        self.tables.begin_result(Checking::Body(copy));
+        // The body works with its signature's types, what they hold too.
+        self.tables.read_copy(copy);
+        self.read_types(Some(signature));
+        let frame = Frame {
+            definition,
+            arguments,
+            used_at,
+            records_facts: true,
+        };
         let has_body = self.in_frame(frame, |checker| {
             let function = checker.function_declaration(definition);
             let Some(block) = function.body else {
@@ -84,7 +95,7 @@ impl Checker<'_> {
                 tree.blocks.span(block),
             );
             builder.declare_parameters(function.signature, arguments, &parameters, outermost);
-            if records_facts && copy.arguments == ConstArguments::NONE {
+            if copy.arguments == ConstArguments::NONE {
                 builder.record_body_parameters(definition);
             }
             // The `where` check has separate locals. Names after `in` in
@@ -106,6 +117,7 @@ impl Checker<'_> {
             builder.body.blocks[outermost].statements = statements;
             true
         });
+        self.tables.end_result();
         if !has_body {
             return false;
         }
@@ -114,23 +126,28 @@ impl Checker<'_> {
         // leaves here: an invalid expression, with nothing reported again.
         body.has_errors = parameters.contains(&TypeId::INVALID)
             || result == TypeId::INVALID
-            || self.module_checks[module].diagnostics[reported..]
+            || self.tables.module_checks[module].findings[reported..]
                 .iter()
-                .any(Diagnostic::is_error)
+                .any(|finding| finding.diagnostic.is_error())
             || (body.exprs.ids()).any(|id| matches!(body.exprs[id].kind, ExprKind::Invalid));
         true
     }
 }
 
-impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
+impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// Links signature facts to the parameters that actually bound in the
     /// body, in source order, and records accepted `const` value parameters
     /// that had no signature fact. Rejected parameters remain signature facts.
-    fn record_body_parameters(&mut self, definition: model::DefId) {
-        let Some(by_declaration) = &mut self.checker.facts else {
+    fn record_body_parameters(&mut self, definition: ids::DefId) {
+        let Some(by_result) = &mut self.checker.tables.facts else {
             return;
         };
-        if let Some(facts) = by_declaration.get_mut(&definition) {
+        // The signature's facts, which its own result found.
+        let signature = Checking::Declaration(ids::DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        });
+        if let Some(facts) = by_result.get_mut(&signature) {
             let variables = self
                 .names
                 .iter()
@@ -175,7 +192,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
     ) {
         let tree = &self.checker.module().ast;
         // Empty, so nothing is allocated, for a function without `const` parameters.
-        let given = self.checker.types.arguments(arguments).to_vec();
+        let given = self.checker.tables.types.arguments(arguments).to_vec();
         // The type parameters come first (`copy_parameters`).
         let mut given = given.into_iter().skip(signature.type_parameter_count());
         let mut types = types.iter();
@@ -194,7 +211,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
                         initialized: true,
                         scope,
                         visible_from: None,
-                        hidden: false,
+                        name: Some(name.text(&tree.file).into()),
                     },
                     name.span,
                 );
@@ -210,7 +227,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
                     constant
                 } else {
                     let frame =
-                        (self.checker.stack.last()).expect("a declaration is being checked");
+                        (self.checker.tables.stack.last()).expect("a declaration is being checked");
                     let (definition, used_at) = (frame.definition, frame.used_at);
                     let ty = self.checker.const_value_type(definition, place, used_at);
                     CheckedConstant::PerCopy(ty)
@@ -359,7 +376,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
             initialized: true,
             scope: self.block,
             visible_from: None,
-            hidden: true,
+            name: None,
         };
         self.body.add(variable, span)
     }
@@ -391,7 +408,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
         {
             let first = self.body.declared_at(self.names[position].local);
             let diagnostic = Diagnostic::redeclared(
-                &self.checker.module().ast.file,
+                self.checker.current_declaration(),
                 text,
                 place,
                 name.span,
@@ -500,7 +517,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
                 } => {
                     let condition = self.add_required(condition, TypeId::BOOL);
                     // A copy holds only the branch its constants choose.
-                    let chosen = if let ExprKind::Constant(Value::Bool(taken)) =
+                    let chosen = if let ExprKind::Constant(constant::Value::Bool(taken)) =
                         self.body.exprs[condition].kind
                         && self.checker.in_copy()
                     {
@@ -541,7 +558,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
                                 initialized: true,
                                 scope: self.block,
                                 visible_from: None,
-                                hidden: false,
+                                name: Some(name.text(&self.checker.module().ast.file).into()),
                             };
                             let variable = self.body.add(unknown, name.span);
                             self.declare(name, Local::Variable(variable), Some(span.end));
@@ -554,7 +571,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
                     if let Some(control) = control {
                         let checked = self.check_expr(control, None);
                         let control_span = tree.exprs.span(control);
-                        if let Type::Range { .. } = self.checker.types[checked.ty] {
+                        if let Type::Range { .. } = self.checker.tables.types[checked.ty] {
                             let range = self.body.add(checked, control_span);
                             break 'checked self.check_for_range(None, None, range, body?);
                         }
@@ -577,7 +594,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, 'p> {
                     body,
                 } => {
                     let iterable = self.add_expr(iterable, None);
-                    let types = &self.checker.types;
+                    let types = &self.checker.tables.types;
                     let ty = self.body.exprs[iterable].ty;
                     let walked = if let Type::Reference { target, .. } = types[ty] {
                         target

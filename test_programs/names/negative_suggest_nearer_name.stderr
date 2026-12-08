@@ -1,0 +1,23 @@
+[T0002]: unknown name `cout`
+  --> src/main.peep:7:13
+  |
+6 |     let count = 2;
+7 |     let a = cout; //~ error[T0002]: unknown name `cout`
+  |             ^^^^
+  |
+  = help: did you mean `count`?
+  |
+7 |     let a = count; //~ error[T0002]: unknown name `cout`
+
+[T0002]: unknown name `courtt`
+   --> src/main.peep:10:13
+   |
+ 9 |     // With no local that close, the module's name is suggested.
+10 |     let b = courtt; //~ error[T0002]: unknown name `courtt`
+   |             ^^^^^^
+   |
+   = help: did you mean `court`?
+   |
+10 |     let b = court; //~ error[T0002]: unknown name `courtt`
+
+Compilation failed with 2 error(s)

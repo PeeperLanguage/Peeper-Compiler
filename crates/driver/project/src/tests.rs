@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use model::program::Import;
 use model::program::Module;
+use source::Owner;
+use source::SourceFile;
 
 use super::*;
 use crate::packages::resolve;
@@ -48,9 +50,18 @@ fn write(test: &str, files: &[(&str, &str)]) -> Project {
 /// "module: CODE message" for every diagnostic, sorted.
 /// Each diagnostic as the path of the module its first label is in, its
 /// code and its message, sorted.
+/// The file of `label`, a finding of loading, which is made before modules
+/// have ids and so names its file.
+fn label_file(label: &diagnostics::Label) -> &SourceFile {
+    let Owner::File(file) = &label.at.owner else {
+        panic!("a finding of loading names its file");
+    };
+    file
+}
+
 fn messages(program: &Program) -> Vec<String> {
     let module = |d: &Diagnostic| {
-        let file = Path::new(&d.labels.first()?.file.path);
+        let file = Path::new(&label_file(d.labels.first()?).path);
         Some(program.module_of(file)?.path.as_str())
     };
     let mut out: Vec<String> = program
@@ -126,7 +137,9 @@ fn canonical_windows_paths() {
 /// `load` gives its files' paths.
 #[test]
 fn a_single_file_has_an_absolute_root() {
-    let project = find(Path::new("src/lib.rs"), Path::new("no-libraries")).unwrap();
+    let project = find(Path::new("src/lib.rs"), Path::new("no-libraries"))
+        .unwrap()
+        .unwrap();
     let here = std::env::current_dir().unwrap();
     assert_eq!(project.root, here.join("src"));
     assert_eq!(project.entry, Some(here.join("src/lib.rs")));
@@ -152,7 +165,7 @@ fn create_makes_a_project_find_reads() {
     assert_eq!(create("core"), Err(taken.to_string()));
     assert!(!root.join(manifest::FILE_NAME).exists());
     assert_eq!(create("hello"), Ok(true));
-    let found = find(&root, &root.join("libs")).unwrap();
+    let found = find(&root, &root.join("libs")).unwrap().unwrap();
     let main = root.join("src/main.peep");
     assert_eq!(
         (found.name.as_str(), &found.entry),
@@ -162,7 +175,10 @@ fn create_makes_a_project_find_reads() {
     // A second create keeps the project as it is.
     let error = create("other").unwrap_err();
     assert!(error.ends_with("peeper.toml: already exists"), "{error}");
-    assert_eq!(find(&root, &root.join("libs")).unwrap().name, "hello");
+    assert_eq!(
+        find(&root, &root.join("libs")).unwrap().unwrap().name,
+        "hello"
+    );
     // A main.peep already there is kept.
     std::fs::remove_file(root.join(manifest::FILE_NAME)).unwrap();
     std::fs::write(&main, "fn main() {}").unwrap();
@@ -187,7 +203,7 @@ fn a_library_loads_each_of_its_files() {
     // A link back up is not followed, or each file would load again.
     #[cfg(unix)]
     std::os::unix::fs::symlink(&root, root.join("src/back")).unwrap();
-    let project = find(&root, &root.join("libs")).unwrap();
+    let project = find(&root, &root.join("libs")).unwrap().unwrap();
     assert_eq!(project.entry, None);
     let program = load(&project, &HashMap::<PathBuf, String>::new(), Load::Fresh);
     assert_eq!(messages(&program), Vec::<String>::new());
@@ -205,7 +221,7 @@ fn a_library_without_files_is_an_error() {
         &[("peeper.toml", "name = \"tools\"\nbuild = \"lib\"\n")],
     )
     .root;
-    let project = find(&root, &root.join("libs")).unwrap();
+    let project = find(&root, &root.join("libs")).unwrap().unwrap();
     let none = HashMap::<PathBuf, String>::new();
     let missing = load(&project, &none, Load::Fresh);
     let got = messages(&missing);
@@ -248,19 +264,21 @@ fn a_bundled_library_is_named_by_its_manifest() {
     )
     .root;
     let libraries = root.join("libs");
-    let app = find(&root.join("app"), &libraries).unwrap();
+    let app = find(&root.join("app"), &libraries).unwrap().unwrap();
     let mut names: Vec<&str> = app.packages.keys().map(String::as_str).collect();
     names.sort_unstable();
     assert_eq!(names, ["app", "basics"]);
     assert_eq!(app.packages["basics"], libraries.join("folder/src"));
-    let work = find(&root.join("work"), &libraries).unwrap();
+    let work = find(&root.join("work"), &libraries).unwrap().unwrap();
     assert_eq!(work.packages["basics"], root.join("work/src"));
-    let Err(error) = find(&root.join("named"), &libraries) else {
+    let Ok(Err(problem)) = find(&root.join("named"), &libraries) else {
         panic!("a program took a bundled library's name");
     };
+    assert_eq!(problem.code, diagnostics::INVALID_PROJECT_FILE);
     assert!(
-        error.ends_with("project name `basics` is taken by a bundled library"),
-        "{error}"
+        (problem.message).ends_with("project name `basics` is taken by a bundled library"),
+        "{}",
+        problem.message
     );
 }
 
@@ -314,7 +332,9 @@ fn a_linked_bundled_library_is_found() {
     .root;
     std::fs::create_dir_all(root.join("libs")).unwrap();
     std::os::unix::fs::symlink(root.join("real/basics"), root.join("libs/basics")).unwrap();
-    let project = find(&root.join("app"), &root.join("libs")).unwrap();
+    let project = find(&root.join("app"), &root.join("libs"))
+        .unwrap()
+        .unwrap();
     assert!(
         project.packages.contains_key("basics"),
         "{:?}",
@@ -452,7 +472,7 @@ fn reports_imports_at_their_line() {
     let main = module_named(&program, "myapp:main");
     assert_eq!(program.diagnostics.len(), 1, "{:?}", messages(&program));
     let label = &program.diagnostics[0].labels[0];
-    assert_eq!(main.ast.file.position(label.span.start as usize), (2, 1));
+    assert_eq!(main.ast.file.position(label.at.span.start as usize), (2, 1));
 }
 
 /// Each place of the import cycles `program` found, as the importer's
@@ -462,7 +482,7 @@ fn cycle_steps(program: &Program) -> Vec<String> {
     let cycles = cycles.filter(|d| d.code == diagnostics::CYCLIC_IMPORT);
     let steps = |d: &Diagnostic| {
         let importer = |label: &diagnostics::Label| {
-            let file = Path::new(&label.file.path);
+            let file = Path::new(&label_file(label).path);
             let path = &program.module_of(file).unwrap().path;
             format!("{path}: {}", label.message)
         };
@@ -719,7 +739,7 @@ fn keeps_the_trees_of_unchanged_files() {
     let second = load(&project, &open, Load::Reuse(&first));
     let kept = |path| {
         let (old, new) = (module_named(&first, path), module_named(&second, path));
-        let same_entries = Arc::ptr_eq(&old.entries, &new.entries);
+        let same_entries = Arc::ptr_eq(&old.declarations, &new.declarations);
         assert_eq!(Arc::ptr_eq(&old.ast, &new.ast), same_entries, "{path}");
         same_entries
     };
@@ -849,7 +869,7 @@ fn every_test_program_loads_the_same_twice() {
     for program in test_programs::all() {
         let folder = projects.join(&program.name);
         program.write_project(&folder);
-        let project = find(&folder, &libraries).unwrap();
+        let project = find(&folder, &libraries).unwrap().unwrap();
         let first = load(&project, &none, Load::Fresh);
         let second = load(&project, &none, Load::Reuse(&first));
         let full = |program: &Program| {
@@ -861,7 +881,7 @@ fn every_test_program_loads_the_same_twice() {
         assert_eq!(order(&second), order(&first), "{}", program.name);
         let reported: HashSet<&str> = (first.diagnostics.iter())
             .flat_map(|d| &d.labels)
-            .map(|label| label.file.path.as_str())
+            .map(|label| label_file(label).path.as_str())
             .collect();
         for (old, new) in first.modules.iter().zip(&second.modules) {
             if old.ast.complete && !reported.contains(old.ast.file.path.as_str()) {
@@ -889,4 +909,37 @@ fn path_of_a_file() {
         resolve(&project.packages, "myapp:a.b.peep"),
         Ok(("myapp:a.b".to_string(), project.root.join("src/a.b.peep")))
     );
+}
+
+/// A declaration's key, its declared path and which of the declarations
+/// with that path it is, keeps one slot while loads follow each other: a
+/// declaration moved keeps its slot, a new one takes a new slot, and one
+/// removed and written again takes its own back, so the same text always
+/// gives the same slots.
+#[test]
+fn a_key_keeps_its_slot_while_loads_follow_each_other() {
+    let load = |text: &str, previous: Option<(&model::entries::Declarations, &SourceFile)>| {
+        let file = Arc::new(SourceFile::new("main.peep", text));
+        let (tree, _) = parser::parse(&file);
+        let entries = crate::entries::module_entries(&tree);
+        (
+            model::entries::Declarations::new(entries, &file, previous),
+            file,
+        )
+    };
+    let slots = |(declarations, file): &(model::entries::Declarations, Arc<SourceFile>)| {
+        let in_order = declarations.in_order();
+        in_order
+            .map(|(slot, entry)| (entry.declared_path(file), slot))
+            .collect::<Vec<_>>()
+    };
+    let first = load("fn Ten() {}\nfn Two() {}\nfn Two() {}\n", None);
+    let second = load("fn Ten() {}\n", Some((&first.0, &first.1)));
+    let third = load(
+        "fn Zero() {}\nfn Two() {}\nfn Two() {}\nfn Ten() {}\n",
+        Some((&second.0, &second.1)),
+    );
+    let expected = [("Zero", 3), ("Two", 1), ("Two", 2), ("Ten", 0)];
+    let expected = expected.map(|(path, slot)| (path.to_string(), slot));
+    assert_eq!(slots(&third), expected);
 }

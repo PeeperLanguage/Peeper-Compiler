@@ -8,7 +8,8 @@ use super::reported;
 use super::run;
 use check::ModuleChecks;
 use diagnostics::Diagnostic;
-use model::machine;
+use ids::ModuleId;
+use source::Owner;
 use source::Span;
 use tree::ast;
 
@@ -21,6 +22,20 @@ fn x86_64() -> &'static machine::Machine {
 /// `peeper check` loads it from `app:main`, with every file given as open
 /// editor text so nothing is read from disk. Loading must find no error.
 fn load(modules: &[(&str, &str)]) -> model::program::Program {
+    let program = load_after(modules, project::Load::Fresh);
+    let reported: Vec<&str> = program
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect();
+    assert!(program.checkable, "{reported:?}");
+    program
+}
+
+/// The program of `modules` as `load` makes it, loaded as `load` says: as
+/// an editor loads it, after the program before, it keeps that program's
+/// declaration slots. It may have errors.
+fn load_after(modules: &[(&str, &str)], load: project::Load) -> model::program::Program {
     let folder = |package: &str| match package {
         "core" => PathBuf::from("/peeper-build-test/libs/core/src"),
         _ => PathBuf::from("/peeper-build-test/src"),
@@ -45,14 +60,7 @@ fn load(modules: &[(&str, &str)]) -> model::program::Program {
         root: PathBuf::from("/peeper-build-test"),
         name: "app".to_string(),
     };
-    let program = project::load(&project, &open_files, project::Load::Fresh);
-    let reported: Vec<&str> = program
-        .diagnostics
-        .iter()
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect();
-    assert!(program.checkable, "{reported:?}");
-    program
+    project::load(&project, &open_files, load)
 }
 
 /// A prelude with what `print` calls, for a program that prints.
@@ -69,13 +77,15 @@ const PRINTING: (&str, &str) = (
 /// Checks the program of `modules` (see `load`) and gives each
 /// diagnostic as its code, message and the text of its first label.
 fn diagnostics(modules: &[(&str, &str)]) -> Vec<(&'static str, String, String)> {
-    let found = run(&load(modules), x86_64(), Results::default(), &mut |_| {});
-    found
-        .diagnostics()
+    let program = load(modules);
+    let found = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
+    let map = program.source_map();
+    reported(&program, &found)
+        .into_iter()
         .map(|diagnostic| {
             let label = &diagnostic.labels[0];
-            let text = label.file.slice(label.span).to_string();
-            (diagnostic.code.id, diagnostic.message.clone(), text)
+            let text = map.locate(&label.at).0.slice(label.at.span).to_string();
+            (diagnostic.code.id, diagnostic.message, text)
         })
         .collect()
 }
@@ -467,14 +477,12 @@ fn slice_ends_fit_the_target_usize() {
     let found = run(
         &program,
         machine::Machine::named("i686-linux").unwrap(),
-        Results::default(),
+        Results::reusable(),
+        false,
         &mut |_| {},
     );
-    let messages: Vec<&str> = (found.diagnostics())
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect();
     assert_eq!(
-        messages,
+        messages(&program, &found),
         ["slice `4294967296u64..` is outside every `&[]i32`"]
     );
 }
@@ -486,8 +494,9 @@ fn slice_ends_fit_the_target_usize() {
 fn the_entry_module_needs_a_main_to_start() {
     let entry_point = |text: &str| {
         let program = load(&[("app:main", text)]);
-        let (found, entry) = super::run_hosted(&program, x86_64(), &mut |_| {});
-        let codes: Vec<&str> = found.diagnostics().map(|d| d.code.id).collect();
+        let (found, entry) = super::run_hosted(&program, x86_64(), false, &mut |_| {});
+        let reported = reported(&program, &found).into_iter();
+        let codes: Vec<&str> = reported.map(|d| d.code.id).collect();
         (entry.map(|(_, exit_code)| exit_code), codes)
     };
     assert_eq!(entry_point("fn main() {}"), (Some(false), vec![]));
@@ -516,49 +525,76 @@ fn the_entry_module_needs_a_main_to_start() {
 fn hosted_entry_validation_is_separate_from_lowering_and_reuse() {
     let mut program = load(&[("app:main", "fn helper() {}")]);
     let mut lowered = 0;
-    let (first, entry) = super::run_hosted(&program, x86_64(), &mut |checked| {
-        lowered += usize::from(checked.mir.is_some());
-    });
+    // As `run_hosted` does, in a session that keeps its results.
+    let mut first = run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        false,
+        &mut |checked| {
+            lowered += usize::from(checked.mir.is_some());
+        },
+    );
+    let entry = super::hosted_entry(&program, &mut first);
     assert_eq!(lowered, 1);
     assert!(entry.is_none());
-    assert_eq!(
-        first.diagnostics().map(|d| d.code.id).collect::<Vec<_>>(),
-        ["M0006"]
-    );
+    let codes: Vec<&str> = (reported(&program, &first).into_iter())
+        .map(|d| d.code.id)
+        .collect();
+    assert_eq!(codes, ["M0006"]);
     program.entry = None;
-    let second = run(&program, x86_64(), first, &mut |_| {});
-    assert_eq!(second.reused().count(), 1);
-    assert!(messages(&second).is_empty());
-    let (library, entry) = super::run_hosted(&program, x86_64(), &mut |_| {});
+    let second = run(&program, x86_64(), first, false, &mut |_| {});
+    assert_eq!(reused_files(&second).len(), 1);
+    assert!(messages(&program, &second).is_empty());
+    let (library, entry) = super::run_hosted(&program, x86_64(), false, &mut |_| {});
     assert!(entry.is_none());
-    assert!(messages(&library).is_empty());
+    assert!(messages(&program, &library).is_empty());
 }
 
 #[test]
 fn hosted_compile_builds_main_after_its_module_moves() {
     let main = ("app:main", "fn main() -> i32 { return 7; }");
     let before = load(&[main]);
-    let previous = run(&before, x86_64(), Results::default(), &mut |_| {});
-    let program = load(&[("app:aaa", "fn Extra() {}"), main]);
-    assert_ne!(program.entry, before.entry);
-    let incremental = run(&program, x86_64(), previous, &mut |_| {});
-    assert!(
-        incremental
-            .reused()
-            .any(|file| file.path.ends_with("/main.peep"))
+    let previous = run(&before, x86_64(), Results::reusable(), false, &mut |_| {});
+    let program = load_after(
+        &[("app:aaa", "fn Extra() {}"), main],
+        project::Load::Reuse(&before),
     );
-    assert!(messages(&incremental).is_empty());
+    // `main`'s module keeps its id, though another comes before it now.
+    assert_eq!(program.entry, before.entry);
+    assert_ne!(program.order.first(), program.entry.as_ref());
+    let incremental = run(&program, x86_64(), previous, false, &mut |_| {});
+    assert!(
+        reused_files(&incremental)
+            .iter()
+            .any(|path| path.ends_with("/main.peep"))
+    );
+    assert!(messages(&program, &incremental).is_empty());
 
     let mut lowered_main = None;
-    let (hosted, entry) = super::run_hosted(&program, x86_64(), &mut |checked| {
+    let (hosted, entry) = super::run_hosted(&program, x86_64(), false, &mut |checked| {
         if Some(checked.module) == program.entry && checked.mir.is_some() {
             lowered_main = Some(checked.function.definition);
         }
     });
-    assert!(messages(&hosted).is_empty());
+    assert!(messages(&program, &hosted).is_empty());
     let (definition, exit_code) = entry.expect("the hosted build found main");
     assert_eq!(Some(definition), lowered_main);
     assert!(exit_code);
+}
+
+/// A program whose tree has a hole is checked, so an editor can ask about
+/// it, but only the syntax error is reported until the hole is filled.
+#[test]
+fn a_tree_with_a_hole_is_checked_but_reports_only_its_syntax_error() {
+    let text = "fn Half( {\n}\n\nfn main() {\n    let x: i32 = true;\n}\n";
+    let program = load(&[("app:main", text)]);
+    let results = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
+    let mut found = (results.order.iter()).flat_map(|&id| &results.checks(id).findings);
+    assert!(found.any(|finding| finding.diagnostic.code.id == "T0001"));
+    let reported = reported(&program, &results);
+    let codes: Vec<&str> = reported.iter().map(|d| d.code.id).collect();
+    assert!(codes.iter().all(|code| code.starts_with('P')), "{codes:?}");
 }
 
 /// A syntax error the parser read past is the loader's, not the checker's,
@@ -567,8 +603,13 @@ fn hosted_compile_builds_main_after_its_module_moves() {
 fn a_loading_error_leaves_no_entry_point() {
     let program = load(&[("app:main", "fn main() {\n    let x: i32 = 1\n}")]);
     assert!(program.diagnostics.iter().any(Diagnostic::is_error));
-    let (found, entry) = super::run_hosted(&program, x86_64(), &mut |_| {});
-    assert_eq!(found.diagnostics().count(), 0, "the checker found nothing");
+    let (found, entry) = super::run_hosted(&program, x86_64(), false, &mut |_| {});
+    let shown = reported(&program, &found);
+    assert_eq!(
+        shown.len(),
+        program.diagnostics.len(),
+        "the checker found nothing"
+    );
     assert!(entry.is_none());
 }
 
@@ -585,10 +626,17 @@ fn a_function_whose_path_checks_fail_gives_no_mir() {
         fn main() {}",
     )]);
     let mut lowered = Vec::new();
-    let results = run(&program, x86_64(), Results::default(), &mut |checked| {
-        lowered.push(checked.mir.is_some());
-    });
-    assert_eq!(messages(&results).len(), 1, "{:?}", messages(&results));
+    let results = run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        false,
+        &mut |checked| {
+            lowered.push(checked.mir.is_some());
+        },
+    );
+    let shown = messages(&program, &results);
+    assert_eq!(shown.len(), 1, "{shown:?}");
     lowered.sort();
     assert_eq!(lowered, [false, true]); // `broken` has none, `main` has one
 }
@@ -608,14 +656,15 @@ fn a_cycle_is_reported_once_with_its_path() {
             fn Point::E() -> i32 { return E; }
             fn main() { let x = A + B + E; }",
     )]);
-    let found = run(&program, x86_64(), Results::default(), &mut |_| {});
-    let errors: Vec<(String, Vec<(String, String)>)> = found
-        .diagnostics()
+    let found = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
+    let map = program.source_map();
+    let errors: Vec<(String, Vec<(String, String)>)> = reported(&program, &found)
+        .iter()
         .map(|diagnostic| {
             let labels = diagnostic.labels.iter();
             let label = |label: &diagnostics::Label| {
                 (
-                    label.file.slice(label.span).to_string(),
+                    map.locate(&label.at).0.slice(label.at.span).to_string(),
                     label.message.clone(),
                 )
             };
@@ -677,11 +726,18 @@ fn module_constants_cannot_be_assigned() {
         ),
     ];
     // Each constant is shown where it is declared, in its own module.
-    let found = run(&load(&modules), x86_64(), Results::default(), &mut |_| {});
-    let declared: Vec<(&str, &str)> = found
-        .diagnostics()
+    let program = load(&modules);
+    let found = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
+    let map = program.source_map();
+    let reported = reported(&program, &found);
+    let declared: Vec<(&str, &str)> = (reported.iter())
         .filter_map(|diagnostic| diagnostic.labels.get(1))
-        .map(|label| (label.file.slice(label.span), label.message.as_str()))
+        .map(|label| {
+            (
+                map.locate(&label.at).0.slice(label.at.span),
+                label.message.as_str(),
+            )
+        })
         .collect();
     assert_eq!(
         declared,
@@ -726,6 +782,11 @@ fn the_prelude_exports_only_upper_case_names() {
     assert_eq!(
         found,
         expected(&[
+            (
+                "S0004",
+                "`core:global` is imported automatically",
+                "import \"core:global\";"
+            ),
             ("T0002", "unknown name `hidden`", "hidden"),
             ("M0004", "`hidden` is not exported from `global`", "hidden"),
         ])
@@ -771,11 +832,20 @@ fn an_invalid_declaration_lowers_nothing_using_it() {
             fn main() {}",
     )]);
     let mut lowered = 0;
-    let found = run(&program, x86_64(), Results::default(), &mut |checked| {
-        lowered += usize::from(checked.mir.is_some());
-    });
+    let found = run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        false,
+        &mut |checked| {
+            lowered += usize::from(checked.mir.is_some());
+        },
+    );
     let extern_shape = "write `#[extern(\"name\")]` once, with the C function's name";
-    assert_eq!(messages(&found), ["unknown type `Missing`", extern_shape]);
+    assert_eq!(
+        messages(&program, &found),
+        ["unknown type `Missing`", extern_shape]
+    );
     assert_eq!(lowered, 1, "only `main` is lowered");
 }
 
@@ -783,12 +853,17 @@ fn an_invalid_declaration_lowers_nothing_using_it() {
 /// gives what it found and the paths of the modules whose bodies were
 /// checked, which every module of these tests has.
 fn recompile(modules: &[(&str, &str)], previous: Results) -> (Results, Vec<String>) {
-    let loaded = load(modules);
+    checked_modules(&load(modules), previous)
+}
+
+/// Compiles `loaded` after `previous`, as `recompile` does.
+fn checked_modules(loaded: &model::program::Program, previous: Results) -> (Results, Vec<String>) {
     let mut checked: Vec<String> = Vec::new();
     let results = run(
-        &loaded,
+        loaded,
         x86_64(),
         previous,
+        false,
         &mut |CheckedFunction { module, .. }| {
             let path = &loaded.modules[module.index()].path;
             if !checked.contains(path) {
@@ -799,18 +874,35 @@ fn recompile(modules: &[(&str, &str)], previous: Results) -> (Results, Vec<Strin
     (results, checked)
 }
 
-/// The message of each diagnostic of `results`, in order.
-fn messages(results: &Results) -> Vec<String> {
-    let message = |diagnostic: &diagnostics::Diagnostic| diagnostic.message.clone();
-    results.diagnostics().map(message).collect()
+/// The files holding a result `results` reused, each once, in module order.
+fn reused_files(results: &Results) -> Vec<String> {
+    let mut modules: Vec<ModuleId> = results
+        .reused()
+        .map(|definition| definition.module)
+        .collect();
+    modules.sort_by_key(|module| module.index());
+    modules.dedup();
+    (modules.iter())
+        .map(|&module| results.checks(module).file.path.clone())
+        .collect()
+}
+
+/// The message of each diagnostic a compile of `program` with `results`
+/// reports, in order.
+fn messages(program: &model::program::Program, results: &Results) -> Vec<String> {
+    let message = |diagnostic: Diagnostic| diagnostic.message;
+    reported(program, results)
+        .into_iter()
+        .map(message)
+        .collect()
 }
 
 /// The messages of a first compile of `program` for the machine named
 /// `target`.
 fn messages_on(program: &model::program::Program, target: &str) -> Vec<String> {
     let target = machine::Machine::named(target).unwrap();
-    let found = run(program, target, Results::default(), &mut |_| {});
-    messages(&found)
+    let found = run(program, target, Results::reusable(), false, &mut |_| {});
+    messages(program, &found)
 }
 
 const UTILS: (&str, &str) = (
@@ -826,27 +918,49 @@ const MAIN: (&str, &str) = (
         fn wrong() { let flag: bool = 1; }",
 );
 
+/// A checker error inside a declaration is owned by it, so it can follow
+/// the declaration when the file changes around it; its place is the same.
+#[test]
+fn an_error_in_a_declaration_is_owned_by_it() {
+    let text = "fn helper() {}\nfn main() { let flag: bool = 1; }";
+    let program = load(&[("app:main", text)]);
+    let results = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
+    let reported = reported(&program, &results);
+    let label = &reported.first().expect("one error").labels[0];
+    let Owner::Declaration(definition) = label.at.owner else {
+        panic!("owned by its file: {label:?}");
+    };
+    assert_eq!(
+        model::program::declared_path(&program.modules, definition),
+        "main"
+    );
+    let map = program.source_map();
+    let (file, span) = map.locate(&label.at);
+    assert_eq!(file.slice(span), "1");
+}
+
 #[test]
 fn an_unchanged_program_is_not_checked_again() {
-    let (first, checked) = recompile(&[UTILS, OTHER, MAIN], Results::default());
+    let (first, checked) = recompile(&[UTILS, OTHER, MAIN], Results::reusable());
     assert_eq!(checked, ["app:other", "app:utils", "app:main"]);
-    let found = messages(&first);
+    let program = load(&[UTILS, OTHER, MAIN]);
+    let found = messages(&program, &first);
     assert_eq!(found, ["mismatched types: expected `bool`, found `i32`"]);
     let (second, checked) = recompile(&[UTILS, OTHER, MAIN], first);
     assert!(checked.is_empty(), "{checked:?}");
-    assert_eq!(messages(&second), found);
+    assert_eq!(messages(&program, &second), found);
 }
 
 #[test]
 fn a_body_edit_checks_only_its_module() {
-    let (first, _) = recompile(&[UTILS, OTHER, MAIN], Results::default());
+    let (first, _) = recompile(&[UTILS, OTHER, MAIN], Results::reusable());
     let utils = (
         "app:utils",
         "fn Add(a: i32, b: i32) -> i32 { return b + a; }",
     );
     let (second, checked) = recompile(&[utils, OTHER, MAIN], first);
     assert_eq!(checked, ["app:utils"]);
-    let reused: Vec<&str> = second.reused().map(|file| file.path.as_str()).collect();
+    let reused: Vec<String> = reused_files(&second);
     assert_eq!(
         reused,
         [
@@ -856,9 +970,311 @@ fn a_body_edit_checks_only_its_module() {
     );
 }
 
+/// Compiles `modules` after `previous`, as `recompile` does, and gives the
+/// functions it checked again, by name.
+fn rechecked_functions(modules: &[(&str, &str)], previous: Results) -> (Results, Vec<String>) {
+    let program = load(modules);
+    let mut checked: Vec<String> = Vec::new();
+    let results = run(
+        &program,
+        x86_64(),
+        previous,
+        false,
+        &mut |CheckedFunction { function, .. }| {
+            checked.push(model::program::declared_path(
+                &program.modules,
+                function.definition,
+            ));
+        },
+    );
+    (results, checked)
+}
+
+/// The functions of the per-declaration tests: three independent bodies.
+fn three_functions(add: &str, between: &str, sub: &str) -> String {
+    format!(
+        "fn Add(a: i32, b: i32) -> i32 {{ {add} }}\n{between}fn Sub(a: i32, b: i32) -> i32 {{ {sub} }}\nfn Mul(a: i32, b: i32) -> i32 {{ return a * b; }}"
+    )
+}
+
+#[test]
+fn a_body_edit_checks_only_its_declaration() {
+    let first = three_functions("return a + b;", "", "return a - b;");
+    let (results, _) = rechecked_functions(&[("app:main", &first)], Results::reusable());
+    let edited = three_functions("return b + a;", "", "return a - b;");
+    let (_, checked) = rechecked_functions(&[("app:main", &edited)], results);
+    assert_eq!(checked, ["Add"]);
+}
+
+#[test]
+fn a_comment_between_declarations_checks_none() {
+    let first = three_functions("return a + b;", "", "return a - b;");
+    let (results, _) = rechecked_functions(&[("app:main", &first)], Results::reusable());
+    let edited = three_functions("return a + b;", "// a note\n", "return a - b;");
+    let (_, checked) = rechecked_functions(&[("app:main", &edited)], results);
+    assert!(checked.is_empty(), "{checked:?}");
+}
+
+#[test]
+fn a_comment_inside_a_body_checks_that_declaration() {
+    let first = three_functions("return a + b;", "", "return a - b;");
+    let (results, _) = rechecked_functions(&[("app:main", &first)], Results::reusable());
+    let edited = three_functions("return a + b;", "", "// a note\n return a - b;");
+    let (_, checked) = rechecked_functions(&[("app:main", &edited)], results);
+    assert_eq!(checked, ["Sub"]);
+}
+
+/// A reused declaration's error moves with it: a line added above shows it
+/// on its new line, where a fresh compile shows it.
+#[test]
+fn a_moved_declarations_error_is_shown_where_it_now_is() {
+    let first = three_functions("return a + b;", "", "let wrong: bool = 1; return a - b;");
+    let (results, _) = rechecked_functions(&[("app:main", &first)], Results::reusable());
+    let edited = format!("// a line above\n{first}");
+    let program = load(&[("app:main", &edited)]);
+    let (reused, checked) = rechecked_functions(&[("app:main", &edited)], results);
+    assert!(checked.is_empty(), "{checked:?}");
+    let fresh = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
+    let map = program.source_map();
+    let place = |results: &Results| -> Vec<(usize, usize)> {
+        (reported(&program, results).iter())
+            .map(|diagnostic| {
+                let (file, span) = map.locate(&diagnostic.labels[0].at);
+                file.position(span.start as usize)
+            })
+            .collect()
+    };
+    // `Sub` was on line 2; the line added above moves it to line 3.
+    assert_eq!(place(&reused)[0].0, 3);
+    assert_eq!(place(&reused), place(&fresh));
+}
+
+/// The modules of the copy tests: `left` and `right` both call `Wrap(300)`.
+fn wrapping(wrap_body: &str) -> [(&'static str, String); 3] {
+    [
+        (
+            "app:boxes",
+            format!(
+                "struct Box<T> {{ value: T }}\nfn Wrap<T>(value: T) -> Box<T> {{ {wrap_body} }}"
+            ),
+        ),
+        (
+            "app:left",
+            "import \"app:boxes\";\nfn Left() -> i32 { return boxes::Wrap(300).value; }"
+                .to_string(),
+        ),
+        (
+            "app:right",
+            "import \"app:boxes\";\nfn Right() -> i32 { return boxes::Wrap(300).value; }"
+                .to_string(),
+        ),
+    ]
+}
+
+/// Two modules call one copy: it is checked and built once, and its body is
+/// given to the other module too, which writes it without checking it.
+#[test]
+fn a_copy_used_by_two_modules_is_made_once() {
+    let modules = wrapping("return .{ value = value };");
+    let modules: Vec<(&str, &str)> = modules
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let program = load(&modules);
+    let (mut checked, mut handed) = (0, Vec::new());
+    run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        false,
+        &mut |function: CheckedFunction| {
+            if function.function.arguments == ids::ConstArguments::NONE {
+                return;
+            }
+            match function.thir {
+                Some(_) => checked += 1,
+                None => handed.push(function.module),
+            }
+        },
+    );
+    assert_eq!(checked, 1, "`Wrap<i32>` is checked once");
+    assert_eq!(
+        handed.len(),
+        1,
+        "and given to the second module that calls it"
+    );
+}
+
+/// Editing a generic's body checks its copy again, not the modules that
+/// call it, whose reads of the copy's type are the same, but for the first:
+/// settling makes no copy, so the first caller is checked again and makes
+/// it, which the second then reuses.
+#[test]
+fn a_generic_body_edit_checks_its_copies_not_their_users() {
+    let first = wrapping("return .{ value = value };");
+    let first: Vec<(&str, &str)> = first
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let (results, _) = rechecked_functions(&first, Results::reusable());
+    let edited = wrapping("let kept = value; return .{ value = kept };");
+    let edited: Vec<(&str, &str)> = edited
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let (_, checked) = rechecked_functions(&edited, results);
+    assert_eq!(
+        checked,
+        ["Left", "Wrap"],
+        "the first caller, then `Wrap<i32>`"
+    );
+}
+
+/// A run at compile time of a function whose body result is reused uses its
+/// kept MIR: checking the body again would trip `Session::build`'s check,
+/// and the value is what a fresh compile works out.
+#[test]
+fn a_run_of_a_reused_body_checks_nothing_again() {
+    let utils = ("app:utils", "fn Twice(n: i32) -> i32 { return n * 2; }");
+    let main = |given: i32| {
+        format!(
+            "import \"app:utils\";\nconst Width: i32 = utils::Twice({given});\nfn main() {{ let w: [6]u8 = [Width]u8{{}}; }}"
+        )
+    };
+    let first = main(3);
+    let (results, _) = rechecked_functions(&[utils, ("app:main", &first)], Results::reusable());
+    // `Width` is checked again and runs `Twice`, whose body is reused.
+    let edited = main(4);
+    let (reused, checked) = rechecked_functions(&[utils, ("app:main", &edited)], results);
+    assert!(!checked.contains(&"Twice".to_string()), "{checked:?}");
+    let (fresh, _) = rechecked_functions(&[utils, ("app:main", &edited)], Results::reusable());
+    let program = load(&[utils, ("app:main", &edited)]);
+    let shown = messages(&program, &reused);
+    assert_eq!(shown, messages(&program, &fresh));
+    assert!(!shown.is_empty(), "`[8]u8` is not `[6]u8`");
+}
+
+/// The modules of the slot tests: `user` reads `lib::Two` alone.
+const LIB: (&str, &str) = (
+    "app:lib",
+    "fn Ten() -> i32 { return 10; }\nfn Two() -> i32 { return 2; }",
+);
+const USER: (&str, &str) = (
+    "app:user",
+    "import \"app:lib\";\nfn Use() -> i32 { return lib::Two(); }",
+);
+const USES: (&str, &str) = (
+    "app:main",
+    "import \"app:user\";\nfn main() { let x = user::Use(); }",
+);
+
+/// A declaration keeps its slot when another is written above it, so a
+/// module that reads it is not checked again: only its own module is.
+#[test]
+fn a_declaration_moved_down_keeps_its_readers() {
+    let first = load(&[LIB, USER, USES]);
+    let (results, _) = checked_modules(&first, Results::reusable());
+    let lib = (
+        "app:lib",
+        "fn Zero() -> i32 { return 0; }\nfn Ten() -> i32 { return 10; }\nfn Two() -> i32 { return 2; }",
+    );
+    let second = load_after(&[lib, USER, USES], project::Load::Reuse(&first));
+    let (results, checked) = checked_modules(&second, results);
+    assert_eq!(checked, ["app:lib"]);
+    let shown = messages(&second, &results);
+    assert!(shown.is_empty(), "{shown:?}");
+}
+
+/// A declaration removed, across a load that is not checked, and written
+/// again takes its slot back: what was found before still holds, so the
+/// program, as it was, is not checked again.
+#[test]
+fn a_declaration_written_again_keeps_its_slot() {
+    let first = load(&[LIB, USER, USES]);
+    let (results, _) = checked_modules(&first, Results::reusable());
+    let lib = (
+        "app:lib",
+        "import \"app:missing\";\nfn Ten() -> i32 { return 10; }",
+    );
+    let unchecked = load_after(&[lib, USER, USES], project::Load::Reuse(&first));
+    assert!(!unchecked.checkable);
+    let third = load_after(&[LIB, USER, USES], project::Load::Reuse(&unchecked));
+    let (results, checked) = checked_modules(&third, results);
+    assert!(checked.is_empty(), "{checked:?}");
+    let shown = messages(&third, &results);
+    assert!(shown.is_empty(), "{shown:?}");
+}
+
+/// A name declared twice keeps its first declaration, so a module that
+/// reads it is not checked again when a second one is written: only the
+/// module that declares both is, and reports it.
+#[test]
+fn a_second_declaration_of_a_name_keeps_its_readers() {
+    let first = load(&[LIB, USER, USES]);
+    let (results, _) = checked_modules(&first, Results::reusable());
+    let lib = (
+        "app:lib",
+        "fn Ten() -> i32 { return 10; }\nfn Two() -> i32 { return 2; }\nfn Two() -> i32 { return 3; }",
+    );
+    let second = load_after(&[lib, USER, USES], project::Load::Reuse(&first));
+    let (results, checked) = checked_modules(&second, results);
+    assert_eq!(checked, ["app:lib"]);
+    let reused: Vec<String> = reused_files(&results);
+    assert!(
+        reused.iter().any(|path| path.ends_with("user.peep")),
+        "{reused:?}"
+    );
+    let (fresh, _) = checked_modules(&second, Results::reusable());
+    assert_eq!(messages(&second, &results), messages(&second, &fresh));
+}
+
+/// An alias given another type checks again a module that reads a
+/// signature naming it, though the signature's text is the same, as a
+/// fresh compile does.
+#[test]
+fn an_alias_edit_checks_readers_of_a_signature_naming_it() {
+    let lib = ("app:lib", "type M = i32;\nfn F() -> M { return 1; }");
+    let main = (
+        "app:main",
+        "import \"app:lib\";\nfn main() { let a: i32 = lib::F(); }",
+    );
+    let (first, _) = recompile(&[lib, main], Results::reusable());
+    assert_eq!(messages(&load(&[lib, main]), &first), Vec::<String>::new());
+    let edited = ("app:lib", "type M = i64;\nfn F() -> M { return 1; }");
+    let (second, checked) = recompile(&[edited, main], first);
+    assert_eq!(checked, ["app:lib", "app:main"]);
+    let (fresh, _) = recompile(&[edited, main], Results::reusable());
+    let program = load(&[edited, main]);
+    assert_eq!(messages(&program, &second), messages(&program, &fresh));
+}
+
+/// A compile for another target reuses nothing of one before: its type
+/// table lays types out for the target it was made for.
+#[test]
+fn a_compile_for_another_target_reuses_nothing() {
+    let main = (
+        "app:main",
+        "struct P { x: usize }\nfn main() { let p = P::{ x = 1 }; }",
+    );
+    let loaded = load(&[main]);
+    let (first, _) = checked_modules(&loaded, Results::reusable());
+    let i686 = machine::Machine::named("i686-linux").unwrap();
+    let mut checked = Vec::new();
+    run(
+        &loaded,
+        i686,
+        first,
+        false,
+        &mut |CheckedFunction { module, .. }| {
+            checked.push(loaded.modules[module.index()].path.clone());
+        },
+    );
+    assert_eq!(checked, ["app:main"]);
+}
+
 #[test]
 fn a_signature_edit_checks_its_importers() {
-    let (first, _) = recompile(&[UTILS, OTHER, MAIN], Results::default());
+    let (first, _) = recompile(&[UTILS, OTHER, MAIN], Results::reusable());
     let utils = (
         "app:utils",
         "fn Add(a: i64, b: i64) -> i64 { return a + b; }",
@@ -878,10 +1294,14 @@ fn a_function_moved_to_another_type_checks_its_importers() {
         "app:main",
         "import \"app:utils\";\nfn main() { utils::Point::Make(); }",
     );
-    let (first, _) = recompile(&[("app:utils", &point), main], Results::default());
+    let (first, _) = recompile(&[("app:utils", &point), main], Results::reusable());
     let (second, checked) = recompile(&[("app:utils", &line), main], first);
     assert_eq!(checked, ["app:utils", "app:main"]);
-    assert_eq!(messages(&second), ["unknown name `Make` in type `Point`"]);
+    let program = load(&[("app:utils", &line), main]);
+    assert_eq!(
+        messages(&program, &second),
+        ["unknown name `Make` in type `Point`"]
+    );
 }
 
 #[test]
@@ -896,11 +1316,12 @@ fn a_struct_field_edit_checks_its_importers() {
         "app:main",
         "import \"app:utils\";\nfn main(point: utils::Point) {}",
     );
-    let (first, _) = recompile(&[("app:utils", &start), main], Results::default());
+    let (first, _) = recompile(&[("app:utils", &start), main], Results::reusable());
     let (second, checked) = recompile(&[("app:utils", &retyped), main], first);
-    assert_eq!(checked, ["app:utils", "app:main"], "a field's type");
+    // `Add` reads nothing of `Point`, so it is reused.
+    assert_eq!(checked, ["app:main"], "a field's type");
     let (_, checked) = recompile(&[("app:utils", &renamed), main], second);
-    assert_eq!(checked, ["app:utils", "app:main"], "a field's name");
+    assert_eq!(checked, ["app:main"], "a field's name");
 }
 
 /// `main` names `utils` nowhere, but holds its struct through `other`'s, so
@@ -925,9 +1346,9 @@ fn a_struct_field_edit_reaches_importers_through_a_struct() {
         "import \"app:other\";
         fn main(held: other::Holder) {}",
     );
-    let (first, _) = recompile(&[("app:utils", &start), other, main], Results::default());
+    let (first, _) = recompile(&[("app:utils", &start), other, main], Results::reusable());
     let (second, checked) = recompile(&[("app:utils", &retyped), other, main], first);
-    assert_eq!(checked, ["app:utils", "app:other", "app:main"]);
+    assert_eq!(checked, ["app:main"]);
     let (_, checked) = recompile(&[("app:utils", &rebuilt), other, main], second);
     assert_eq!(checked, ["app:utils"]);
 }
@@ -951,14 +1372,16 @@ fn a_struct_field_edit_reaches_importers_through_a_pointer() {
     );
     let (first, _) = recompile(
         &[PRINTING, ("app:utils", &start), other, main],
-        Results::default(),
+        Results::reusable(),
     );
-    assert_eq!(messages(&first), [] as [&str; 0]);
+    let program = load(&[PRINTING, ("app:utils", &start), other, main]);
+    assert_eq!(messages(&program, &first), [] as [&str; 0]);
     let (second, checked) = recompile(&[PRINTING, ("app:utils", &retyped), other, main], first);
-    assert_eq!(checked, ["app:utils", "app:other", "app:main"]);
+    assert_eq!(checked, ["app:other", "app:main"]);
     let (third, checked) = recompile(&[PRINTING, ("app:utils", &renamed), other, main], second);
-    assert_eq!(checked, ["app:utils", "app:other", "app:main"]);
-    assert_eq!(messages(&third), ["`Item` has no field `x`"]);
+    assert_eq!(checked, ["app:other", "app:main"]);
+    let program = load(&[PRINTING, ("app:utils", &renamed), other, main]);
+    assert_eq!(messages(&program, &third), ["`Item` has no field `x`"]);
 }
 
 /// `main` reads the struct `maker::Make()` gives, which `point` declares and
@@ -997,19 +1420,25 @@ fn an_importer_is_checked_again_only_for_what_it_read() {
         (&made_static, vec!["app:point", "app:main"]),
     ];
     for (edited, expected) in edits {
-        let (first, _) = recompile(&[("app:point", &start), maker, main], Results::default());
+        let (first, _) = recompile(&[("app:point", &start), maker, main], Results::reusable());
         let program = [("app:point", edited.as_str()), maker, main];
         let (second, checked) = recompile(&program, first);
         assert_eq!(checked, expected, "{edited}");
-        let (fresh, _) = recompile(&program, Results::default());
-        assert_eq!(messages(&second), messages(&fresh), "{edited}");
+        let (fresh, _) = recompile(&program, Results::reusable());
+        assert_eq!(
+            messages(&load(&program), &second),
+            messages(&load(&program), &fresh),
+            "{edited}"
+        );
     }
 }
 
-/// A module keeps another module's declarations by their places (a `DefId`
-/// in its type table, an editor's facts), so it is checked again when a
-/// declaration it read moves, though nothing else of it changed; a body
-/// edit or a declaration added after it keeps the places.
+/// A module keeps another module's declarations by their slots (a `DefId`
+/// in its type table, an editor's facts). A program loaded afresh gives
+/// slots in source order, so a module is checked again when a declaration
+/// it read moves, though nothing else of it changed; a body edit or a
+/// declaration added after it keeps the slots. A load after the program
+/// before keeps them anyway (`a_declaration_moved_down_keeps_its_readers`).
 #[test]
 fn a_module_is_checked_again_when_a_declaration_it_read_moves() {
     let main = (
@@ -1034,7 +1463,7 @@ fn a_module_is_checked_again_when_a_declaration_it_read_moves() {
         (body, vec!["app:utils"]),
         (after, vec!["app:utils"]),
     ] {
-        let (first, _) = recompile(&[start, main], Results::default());
+        let (first, _) = recompile(&[start, main], Results::reusable());
         let (_, checked) = recompile(&[edited, main], first);
         assert_eq!(checked, expected, "{edited:?}");
     }
@@ -1044,12 +1473,6 @@ fn a_module_is_checked_again_when_a_declaration_it_read_moves() {
 /// "did you mean" reads, are what it read too: a name added checks it again.
 #[test]
 fn a_name_added_checks_the_modules_that_missed_it() {
-    let shown = |results: &Results| {
-        let shown = results
-            .diagnostics()
-            .map(diagnostics::Diagnostic::full_message);
-        shown.collect::<Vec<String>>()
-    };
     let main = (
         "app:main",
         "import \"app:utils\";\nfn main() { utils::Later(); utils::Zzzzzzzz(); }",
@@ -1059,16 +1482,21 @@ fn a_name_added_checks_the_modules_that_missed_it() {
         "app:utils",
         "fn Other() {}\nfn Later() {}\nfn Zzzzzzzy() {}",
     );
-    let (first, _) = recompile(&[start, main], Results::default());
+    let (first, _) = recompile(&[start, main], Results::reusable());
     let (second, checked) = recompile(&[added, main], first);
     assert_eq!(checked, ["app:utils", "app:main"]);
-    let (fresh, _) = recompile(&[added, main], Results::default());
+    let (fresh, _) = recompile(&[added, main], Results::reusable());
+    let program = load(&[added, main]);
+    let shown = |results: &Results| -> Vec<String> {
+        let reported = reported(&program, results);
+        reported.iter().map(Diagnostic::full_message).collect()
+    };
     assert_eq!(shown(&second), shown(&fresh));
 }
 
 #[test]
 fn errors_come_and_go_with_edits() {
-    let (first, _) = recompile(&[UTILS, OTHER, MAIN], Results::default());
+    let (first, _) = recompile(&[UTILS, OTHER, MAIN], Results::reusable());
     let broken = (
         "app:utils",
         "fn Add(a: i32, b: i32) -> i32 { let c: bool = a; return a + b; }",
@@ -1078,10 +1506,16 @@ fn errors_come_and_go_with_edits() {
     let (second, checked) = recompile(&[broken, OTHER, MAIN], first);
     assert_eq!(checked, ["app:utils", "app:main"]);
     let mismatch = |found: &str| format!("mismatched types: expected `bool`, found `{found}`");
-    assert_eq!(messages(&second), [mismatch("i32"), mismatch("i32")]);
+    assert_eq!(
+        messages(&load(&[broken, OTHER, MAIN]), &second),
+        [mismatch("i32"), mismatch("i32")]
+    );
     let (third, checked) = recompile(&[UTILS, OTHER, MAIN], second);
     assert_eq!(checked, ["app:utils", "app:main"]);
-    assert_eq!(messages(&third), [mismatch("i32")]);
+    assert_eq!(
+        messages(&load(&[UTILS, OTHER, MAIN]), &third),
+        [mismatch("i32")]
+    );
 }
 
 /// A constant's value from a call depends on the called body, which no
@@ -1095,12 +1529,16 @@ fn a_body_edit_checks_the_modules_whose_constants_ran_it() {
             fn main() { let half = 1 / DIVISOR; }",
     );
     let zero = ("app:utils", "fn Divisor() -> i32 { return 0; }");
-    let (first, _) = recompile(&[zero, main], Results::default());
-    assert_eq!(messages(&first), ["division by zero"]);
+    let (first, _) = recompile(&[zero, main], Results::reusable());
+    assert_eq!(messages(&load(&[zero, main]), &first), ["division by zero"]);
     let two = ("app:utils", "fn Divisor() -> i32 { return 2; }");
     let (second, checked) = recompile(&[two, main], first);
     assert_eq!(checked, ["app:utils", "app:main"]);
-    assert!(messages(&second).is_empty(), "{:?}", messages(&second));
+    assert!(
+        messages(&load(&[two, main]), &second).is_empty(),
+        "{:?}",
+        messages(&load(&[two, main]), &second)
+    );
 }
 
 /// The same through a function of another module that the call reaches.
@@ -1117,12 +1555,19 @@ fn a_body_edit_checks_constants_that_reach_it_through_others() {
             fn main() { let half = 1 / DIVISOR; }",
     );
     let zero = ("app:other", "fn Value() -> i32 { return 0; }");
-    let (first, _) = recompile(&[zero, utils, main], Results::default());
-    assert_eq!(messages(&first), ["division by zero"]);
+    let (first, _) = recompile(&[zero, utils, main], Results::reusable());
+    assert_eq!(
+        messages(&load(&[zero, utils, main]), &first),
+        ["division by zero"]
+    );
     let two = ("app:other", "fn Value() -> i32 { return 2; }");
     let (second, checked) = recompile(&[two, utils, main], first);
     assert_eq!(checked, ["app:other", "app:main"]);
-    assert!(messages(&second).is_empty(), "{:?}", messages(&second));
+    assert!(
+        messages(&load(&[two, utils, main]), &second).is_empty(),
+        "{:?}",
+        messages(&load(&[two, utils, main]), &second)
+    );
 }
 
 #[test]
@@ -1144,24 +1589,28 @@ fn an_edited_callee_changes_the_runtime_value_of_an_aggregate_constant() {
     let compile_and_run = |provider, previous| {
         let program = load(&[provider, main]);
         let mut mir = None;
-        let results = run(&program, x86_64(), previous, &mut |checked| {
+        let results = run(&program, x86_64(), previous, false, &mut |checked| {
             if model::program::declared_path(&program.modules, checked.function.definition)
                 == "main"
             {
                 mir = checked.mir.map(|body| (checked.function.definition, body));
             }
         });
-        assert!(messages(&results).is_empty(), "{:?}", messages(&results));
+        assert!(
+            messages(&program, &results).is_empty(),
+            "{:?}",
+            messages(&program, &results)
+        );
         let (definition, mir) = mir.expect("the changed constant invalidates main's MIR");
-        let outcome = eval::interpreter::program::run(definition, &mir, x86_64(), &|_, _| None);
+        let outcome = eval::interpreter::program::run(definition, &mir, x86_64(), &|_| None);
         (
             results,
             outcome.ending.expect("main returns its projected value"),
         )
     };
-    let (previous, old) = compile_and_run(before, Results::default());
+    let (previous, old) = compile_and_run(before, Results::reusable());
     let (_, incremental) = compile_and_run(after, previous);
-    let (_, fresh) = compile_and_run(after, Results::default());
+    let (_, fresh) = compile_and_run(after, Results::reusable());
     assert_eq!((old, incremental, fresh), (2, 7, 7));
 }
 
@@ -1187,12 +1636,21 @@ fn an_edited_const_callee_invalidates_the_table_that_built_the_generic_copy() {
         "app:provider",
         "fn Values(n: i32) -> [2]i32 { return [2]i32{n, 0}; }",
     );
-    let (previous, _) = recompile(&[before, generic, main], Results::default());
-    assert_eq!(messages(&previous), Vec::<String>::new());
+    let (previous, _) = recompile(&[before, generic, main], Results::reusable());
+    assert_eq!(
+        messages(&load(&[before, generic, main]), &previous),
+        Vec::<String>::new()
+    );
     let (incremental, _) = recompile(&[after, generic, main], previous);
-    let (fresh, _) = recompile(&[after, generic, main], Results::default());
-    assert_eq!(messages(&fresh), ["division by zero"]);
-    assert_eq!(messages(&incremental), messages(&fresh));
+    let (fresh, _) = recompile(&[after, generic, main], Results::reusable());
+    assert_eq!(
+        messages(&load(&[after, generic, main]), &fresh),
+        ["division by zero"]
+    );
+    assert_eq!(
+        messages(&load(&[after, generic, main]), &incremental),
+        messages(&load(&[after, generic, main]), &fresh)
+    );
 }
 
 /// A length is any number, so it must not read as the kind of the type after
@@ -1207,10 +1665,14 @@ fn an_array_length_does_not_read_as_a_type() {
     let range = ("app:utils", "fn Take(a: [2]range[i32]) { }");
     for length in 0..32 {
         let lengths = format!("fn Take(a: [2][{length}]i32) {{ }}");
-        let (first, _) = recompile(&[("app:utils", &lengths), main], Results::default());
+        let (first, _) = recompile(&[("app:utils", &lengths), main], Results::reusable());
         let (second, checked) = recompile(&[range, main], first);
         assert_eq!(checked, ["app:utils", "app:main"], "{length}");
-        assert!(messages(&second).is_empty(), "{:?}", messages(&second));
+        assert!(
+            messages(&load(&[range, main]), &second).is_empty(),
+            "{:?}",
+            messages(&load(&[range, main]), &second)
+        );
     }
 }
 
@@ -1225,8 +1687,8 @@ fn a_reused_module_reports_its_errors_once() {
         "app:main",
         "import \"app:utils\";\nfn main() { utils::Bad(1); }\nfn clean() {}",
     );
-    let (first, _) = recompile(&[utils, main], Results::default());
-    let found = messages(&first);
+    let (first, _) = recompile(&[utils, main], Results::reusable());
+    let found = messages(&load(&[utils, main]), &first);
     assert_eq!(found, ["unknown type `Missing`"]);
     let edited = (
         "app:main",
@@ -1234,7 +1696,7 @@ fn a_reused_module_reports_its_errors_once() {
     );
     let (second, checked) = recompile(&[utils, edited], first);
     assert_eq!(checked, ["app:main"]);
-    assert_eq!(messages(&second), found);
+    assert_eq!(messages(&load(&[utils, edited]), &second), found);
 }
 
 const STORE_CALLER: (&str, &str) = (
@@ -1250,12 +1712,19 @@ const STORE_CHANGED: &str = "`y` is changed while a reference to it is still in 
 #[test]
 fn a_store_added_to_a_body_checks_its_callers() {
     let keeps = ("app:utils", "fn Store(r: &mut &i32, v: &i32) {}");
-    let (first, _) = recompile(&[keeps, STORE_CALLER], Results::default());
-    assert!(messages(&first).is_empty(), "{:?}", messages(&first));
+    let (first, _) = recompile(&[keeps, STORE_CALLER], Results::reusable());
+    assert!(
+        messages(&load(&[keeps, STORE_CALLER]), &first).is_empty(),
+        "{:?}",
+        messages(&load(&[keeps, STORE_CALLER]), &first)
+    );
     let stores = ("app:utils", "fn Store(r: &mut &i32, v: &i32) { r.* = v; }");
     let (second, checked) = recompile(&[stores, STORE_CALLER], first);
     assert_eq!(checked, ["app:utils", "app:main"]);
-    assert_eq!(messages(&second), [STORE_CHANGED]);
+    assert_eq!(
+        messages(&load(&[stores, STORE_CALLER]), &second),
+        [STORE_CHANGED]
+    );
 }
 
 /// A reused module's bodies are not checked, so the loan summaries of its
@@ -1263,8 +1732,11 @@ fn a_store_added_to_a_body_checks_its_callers() {
 #[test]
 fn a_reused_module_keeps_its_loan_summaries() {
     let stores = ("app:utils", "fn Store(r: &mut &i32, v: &i32) { r.* = v; }");
-    let (first, _) = recompile(&[stores, STORE_CALLER], Results::default());
-    assert_eq!(messages(&first), [STORE_CHANGED]);
+    let (first, _) = recompile(&[stores, STORE_CALLER], Results::reusable());
+    assert_eq!(
+        messages(&load(&[stores, STORE_CALLER]), &first),
+        [STORE_CHANGED]
+    );
     let edited = (
         "app:main",
         "import \"app:utils\";
@@ -1272,7 +1744,7 @@ fn a_reused_module_keeps_its_loan_summaries() {
     );
     let (second, checked) = recompile(&[stores, edited], first);
     assert_eq!(checked, ["app:main"]);
-    assert_eq!(messages(&second), [STORE_CHANGED]);
+    assert_eq!(messages(&load(&[stores, edited]), &second), [STORE_CHANGED]);
 }
 
 /// An array's length must fit the target's `usize`, which its `len` is:
@@ -1330,20 +1802,23 @@ fn extern_integers_are_ones_c_has() {
 }
 
 /// A diagnostic may point into another module's file, here where the type
-/// a local is named after is declared; moving that declaration changes no
-/// interface, but the importer is checked again, so the label is where the
-/// type now is.
+/// a local is named after is declared. A comment that moves that
+/// declaration changes nothing either reads, so nothing is checked again,
+/// and the label moves with the type.
 #[test]
 fn a_label_in_another_file_follows_its_edit() {
     let main = ("app:main", "fn main() { let Point = 1; }");
     let prelude = ("core:global", "struct Point {}");
-    let (first, _) = recompile(&[prelude, main], Results::default());
+    let (first, _) = recompile(&[prelude, main], Results::reusable());
     let moved = ("core:global", "// moved down\nstruct Point {}");
-    let (second, checked) = recompile(&[moved, main], first);
-    assert_eq!(checked, ["app:main"]);
-    let labels: Vec<(String, u32)> = (second.diagnostics())
+    let program = load(&[moved, main]);
+    let (second, checked) = checked_modules(&program, first);
+    let map = program.source_map();
+    assert!(checked.is_empty(), "{checked:?}");
+    let reported = reported(&program, &second);
+    let labels: Vec<(String, u32)> = (reported.iter())
         .flat_map(|diagnostic| &diagnostic.labels)
-        .map(|label| (label.file.path.clone(), label.span.start))
+        .map(|label| (map.locate(&label.at).0.path.clone(), label.at.span.start))
         .collect();
     let declared = (
         "/peeper-build-test/libs/core/src/global.peep".to_owned(),
@@ -1356,7 +1831,7 @@ fn a_label_in_another_file_follows_its_edit() {
 fn a_prelude_edit_checks_what_it_changes() {
     let prelude = ("core:global", "const Stdout: i32 = 1;\nfn Helper() {}");
     let main = ("app:main", "fn main() { let out = Stdout; }");
-    let (first, _) = recompile(&[prelude, main], Results::default());
+    let (first, _) = recompile(&[prelude, main], Results::reusable());
     let body = (
         "core:global",
         "const Stdout: i32 = 1;\nfn Helper() { let a = 1; }",
@@ -1368,8 +1843,12 @@ fn a_prelude_edit_checks_what_it_changes() {
         "const Stdout: i32 = 2;\nfn Helper() { let a = 1; }",
     );
     let (third, checked) = recompile(&[value, main], second);
-    assert_eq!(checked, ["core:global", "app:main"]);
-    assert!(messages(&third).is_empty(), "{:?}", messages(&third));
+    assert_eq!(checked, ["app:main"]);
+    assert!(
+        messages(&load(&[value, main]), &third).is_empty(),
+        "{:?}",
+        messages(&load(&[value, main]), &third)
+    );
 }
 
 /// What each name stands for is part of a module's list of names: the
@@ -1378,19 +1857,21 @@ fn a_prelude_edit_checks_what_it_changes() {
 /// edit as by a fresh compile.
 #[test]
 fn a_name_that_changes_kind_changes_the_suggestions() {
-    let full = |results: &Results| -> Vec<String> {
-        results
-            .diagnostics()
-            .map(Diagnostic::full_message)
-            .collect()
-    };
     let function = ("core:global", "fn Pointy() {}");
     let main = ("app:main", "fn main() { let p: Pointx = 1; }");
-    let (first, _) = recompile(&[function, main], Results::default());
-    assert_eq!(messages(&first), ["unknown type `Pointx`"]);
+    let (first, _) = recompile(&[function, main], Results::reusable());
+    assert_eq!(
+        messages(&load(&[function, main]), &first),
+        ["unknown type `Pointx`"]
+    );
     let type_named = ("core:global", "struct Pointy {}");
     let (second, _) = recompile(&[type_named, main], first);
-    let (fresh, _) = recompile(&[type_named, main], Results::default());
+    let (fresh, _) = recompile(&[type_named, main], Results::reusable());
+    let program = load(&[type_named, main]);
+    let full = |results: &Results| -> Vec<String> {
+        let reported = reported(&program, results);
+        reported.iter().map(Diagnostic::full_message).collect()
+    };
     assert!(full(&fresh)[0].contains("`Pointy`"), "{:?}", full(&fresh));
     assert_eq!(full(&second), full(&fresh));
 }
@@ -1409,7 +1890,7 @@ fn a_kept_table_names_no_declaration_that_moved() {
     let user = |text: &'static str| ("app:user", text);
     let main = ("app:main", "import \"app:user\";\nfn main() {}");
     let using = "import \"app:maker\";\nfn Use() { let wrong: i32 = maker::Make(); }";
-    let (first, _) = recompile(&[point, maker, user(using), main], Results::default());
+    let (first, _) = recompile(&[point, maker, user(using), main], Results::reusable());
     let moved = (
         "app:point",
         "struct Other { y: bool }\nstruct Point { x: i32 }",
@@ -1418,20 +1899,23 @@ fn a_kept_table_names_no_declaration_that_moved() {
     let program = [moved, maker, user(edited), main];
     let (second, checked) = recompile(&program, first);
     assert_eq!(checked, ["app:maker", "app:user"]);
-    let (fresh, _) = recompile(&program, Results::default());
-    assert_eq!(messages(&second), messages(&fresh));
+    let (fresh, _) = recompile(&program, Results::reusable());
+    assert_eq!(
+        messages(&load(&program), &second),
+        messages(&load(&program), &fresh)
+    );
     assert!(
-        messages(&second)[0].contains("Point"),
+        messages(&load(&program), &second)[0].contains("Point"),
         "{:?}",
-        messages(&second)
+        messages(&load(&program), &second)
     );
 }
 
-/// A kept table names modules by their places in the program's order, so
-/// once an import puts a new module before them, no module keeps its table:
-/// `maker` is reused, and `main` finds `Point` in what it made.
+/// A module an import adds before others takes a new id, so the others
+/// keep theirs and their tables: `maker` is reused, and so is `main`'s
+/// function, which the new import line moves but does not change.
 #[test]
-fn a_kept_table_is_dropped_when_modules_move() {
+fn a_module_added_before_others_keeps_their_tables() {
     let point = ("app:point", "struct Point { x: i32 }");
     let maker = (
         "app:maker",
@@ -1441,46 +1925,124 @@ fn a_kept_table_is_dropped_when_modules_move() {
         "app:main",
         "import \"app:maker\";\nfn main() { let wrong: i32 = maker::Make(); }",
     );
-    let (first, _) = recompile(&[point, maker, main], Results::default());
+    let before = load(&[point, maker, main]);
+    let (first, _) = checked_modules(&before, Results::reusable());
     let added = ("app:added", "struct Other { y: bool }");
     let importing = (
         "app:main",
         "import \"app:added\";\nimport \"app:maker\";\nfn main() { let wrong: i32 = maker::Make(); }",
     );
     let program = [added, point, maker, importing];
-    let (second, checked) = recompile(&program, first);
-    assert_eq!(checked, ["app:main"]);
-    let (fresh, _) = recompile(&program, Results::default());
-    assert_eq!(messages(&second), messages(&fresh));
+    let after = load_after(&program, project::Load::Reuse(&before));
+    let (second, checked) = checked_modules(&after, first);
+    assert!(checked.is_empty(), "{checked:?}");
+    let reused: Vec<String> = reused_files(&second);
+    assert_eq!(
+        reused,
+        [
+            "/peeper-build-test/src/point.peep",
+            "/peeper-build-test/src/maker.peep",
+            "/peeper-build-test/src/main.peep"
+        ]
+    );
+    let (fresh, _) = recompile(&program, Results::reusable());
+    assert_eq!(messages(&after, &second), messages(&load(&program), &fresh));
     assert!(
-        messages(&second)[0].contains("Point"),
+        messages(&after, &second)[0].contains("Point"),
         "{:?}",
-        messages(&second)
+        messages(&after, &second)
     );
 }
 
-/// A reused module whose table is not kept has its declarations checked
-/// again as other modules ask for them; what that finds again is not
-/// reported a second time.
+/// A program loaded afresh, whose ids are not the ones a previous compile
+/// named modules by, reuses none of that compile's results: here `a` and `b`
+/// swap ids, and `main`, whose text is as it was, would read one as the other.
 #[test]
-fn a_reused_module_without_its_table_reports_nothing_again() {
+fn a_program_loaded_afresh_with_other_ids_reuses_nothing() {
+    let a = ("app:a", "struct A { x: i32 }");
+    let b = ("app:b", "struct B { y: bool }");
+    let main = (
+        "app:main",
+        "import \"app:a\";\nimport \"app:b\";\nfn main(first: a::A, second: b::B) {}",
+    );
+    let (first, _) = recompile(&[a, b, main], Results::reusable());
+    let a_imports_b = ("app:a", "import \"app:b\";\nstruct A { x: i32 }");
+    let program = [a_imports_b, b, main];
+    let (second, _) = recompile(&program, first);
+    assert_eq!(reused_files(&second).len(), 0);
+    let (fresh, _) = recompile(&program, Results::reusable());
+    assert_eq!(
+        messages(&load(&program), &second),
+        messages(&load(&program), &fresh)
+    );
+}
+
+/// A module the load no longer reaches keeps its id but is not checked, so
+/// nothing reports from it; imported again, it has that id.
+#[test]
+fn a_module_no_longer_imported_keeps_its_id() {
+    let side = ("app:side", "fn Side() { let wrong: bool = 1; }");
+    let with_side = ("app:main", "import \"app:side\";\nfn main() {}");
+    let first = load(&[side, with_side]);
+    let (results, _) = checked_modules(&first, Results::reusable());
+    assert_eq!(
+        messages(&first, &results),
+        ["mismatched types: expected `bool`, found `i32`"]
+    );
+    let alone = ("app:main", "fn main() {}");
+    let second = load_after(&[alone], project::Load::Reuse(&first));
+    assert_eq!((second.modules.len(), second.order.len()), (2, 1));
+    let (results, _) = checked_modules(&second, results);
+    assert!(
+        messages(&second, &results).is_empty(),
+        "{:?}",
+        messages(&second, &results)
+    );
+    let third = load_after(&[side, with_side], project::Load::Reuse(&second));
+    let id_of = |program: &model::program::Program| {
+        let found = program
+            .order
+            .iter()
+            .find(|id| program.modules[id.index()].path == "app:side");
+        found.copied()
+    };
+    assert_eq!(id_of(&third), id_of(&first));
+    let (results, _) = checked_modules(&third, results);
+    assert_eq!(
+        messages(&third, &results),
+        ["mismatched types: expected `bool`, found `i32`"]
+    );
+}
+
+/// A reused module keeps its checks when a module is added before it, and
+/// what it reported is not reported a second time.
+#[test]
+fn a_module_added_before_a_reused_one_reports_nothing_again() {
     let point = ("app:point", "struct Point { x: Missing }");
     let main = (
         "app:main",
         "import \"app:point\";\nfn main(point: point::Point) {}",
     );
-    let (first, _) = recompile(&[point, main], Results::default());
+    let before = load(&[point, main]);
+    let (first, _) = checked_modules(&before, Results::reusable());
     let added = ("app:added", "struct Other { y: bool }");
     let importing = (
         "app:main",
         "import \"app:added\";\nimport \"app:point\";\nfn main(point: point::Point) {}",
     );
     let program = [added, point, importing];
-    let (second, _) = recompile(&program, first);
-    let reused: Vec<&str> = second.reused().map(|file| file.path.as_str()).collect();
-    assert_eq!(reused, ["/peeper-build-test/src/point.peep"]);
-    let (fresh, _) = recompile(&program, Results::default());
-    assert_eq!(messages(&second), messages(&fresh));
+    let after = load_after(&program, project::Load::Reuse(&before));
+    let (second, _) = checked_modules(&after, first);
+    let reused: Vec<String> = reused_files(&second);
+    assert_eq!(
+        reused,
+        [
+            "/peeper-build-test/src/point.peep",
+            "/peeper-build-test/src/main.peep"
+        ]
+    );
+    let (fresh, _) = recompile(&program, Results::reusable());
+    assert_eq!(messages(&after, &second), messages(&load(&program), &fresh));
 }
 
 /// Whether every module sees a lowercase prelude function reads its
@@ -1489,7 +2051,7 @@ fn a_reused_module_without_its_table_reports_nothing_again() {
 fn a_prelude_function_made_builtin_checks_its_callers() {
     let plain = ("core:global", "fn size_of(const T: type) -> usize;");
     let main = ("app:main", "fn main() { let size = size_of(i32); }");
-    let (first, _) = recompile(&[plain, main], Results::default());
+    let (first, _) = recompile(&[plain, main], Results::reusable());
     let builtin = (
         "core:global",
         "#[builtin]\nfn size_of(const T: type) -> usize;",
@@ -1497,8 +2059,11 @@ fn a_prelude_function_made_builtin_checks_its_callers() {
     let (second, checked) = recompile(&[builtin, main], first);
     // A prelude without bodies puts out no function of its own.
     assert_eq!(checked, ["app:main"]);
-    let (fresh, _) = recompile(&[builtin, main], Results::default());
-    assert_eq!(messages(&second), messages(&fresh));
+    let (fresh, _) = recompile(&[builtin, main], Results::reusable());
+    assert_eq!(
+        messages(&load(&[builtin, main]), &second),
+        messages(&load(&[builtin, main]), &fresh)
+    );
 }
 
 /// What a copy's check finds goes to the module that called for it, with
@@ -1520,11 +2085,16 @@ fn copies_report_once_to_the_calling_module() {
             fn main() { let own: bool = 1; list::Twice(i32, 1); list::Twice(bool, true); list::Twice(i64, 2); }",
         ),
     ]);
-    let results = run(&program, x86_64(), Results::default(), &mut |_| {});
+    let results = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
+    let map = program.source_map();
     let found = |diagnostics: &mut dyn Iterator<Item = &Diagnostic>| {
         let labels = |diagnostic: &Diagnostic| {
             let label = |label: &diagnostics::Label| {
-                format!("{} {}", label.file.slice(label.span), label.message)
+                format!(
+                    "{} {}",
+                    map.locate(&label.at).0.slice(label.at.span),
+                    label.message
+                )
             };
             diagnostic.labels.iter().map(label).collect()
         };
@@ -1536,22 +2106,28 @@ fn copies_report_once_to_the_calling_module() {
         "mismatched types: expected `i32`, found `bool`".to_string(),
         vec!["true ".to_string()],
     );
-    let own = found(&mut results.modules[0].diagnostics.iter());
+    let own = found(
+        &mut results
+            .checks(ModuleId::from_index(0))
+            .findings
+            .iter()
+            .map(|finding| &finding.diagnostic),
+    );
     assert_eq!(own, std::slice::from_ref(&wrong_whatever_its_types));
     assert_eq!(
-        found(&mut results.diagnostics()),
+        found(&mut reported(&program, &results).iter()),
         [
             wrong_whatever_its_types,
-            (
-                "mismatched types: expected `bool`, found `i32`".to_string(),
-                vec!["1 ".to_string()],
-            ),
             (
                 "operator `+` cannot be applied to `bool`".to_string(),
                 vec![
                     "x + x ".to_string(),
                     "add(T, x) in `add<bool>`, the copy made here".to_string(),
                 ]
+            ),
+            (
+                "mismatched types: expected `bool`, found `i32`".to_string(),
+                vec!["1 ".to_string()],
             ),
         ]
     );
@@ -1580,14 +2156,17 @@ fn a_copy_error_stays_when_its_first_caller_stops_calling() {
     );
     let (first, _) = recompile(
         &[list, first_caller, second_caller, main],
-        Results::default(),
+        Results::reusable(),
     );
-    let found = messages(&first);
+    let found = messages(&load(&[list, first_caller, second_caller, main]), &first);
     assert_eq!(found, ["operator `+` cannot be applied to `bool`"]);
     let edited = ("app:a", "import \"app:list\";\nfn A() {}");
     let (second, checked) = recompile(&[list, edited, second_caller, main], first);
     assert_eq!(checked, ["app:a"]);
-    assert_eq!(messages(&second), found);
+    assert_eq!(
+        messages(&load(&[list, edited, second_caller, main]), &second),
+        found
+    );
 }
 
 /// A copy finds again what its function's own body reports, and leaves it
@@ -1602,23 +2181,22 @@ fn a_copy_repeats_no_error_of_a_reused_function() {
         "app:main",
         "import \"app:list\";\nfn main() { list::Add(i32, 1); }",
     );
-    let (first, _) = recompile(&[list, main], Results::default());
-    let found = messages(&first);
+    let (first, _) = recompile(&[list, main], Results::reusable());
+    let found = messages(&load(&[list, main]), &first);
     assert_eq!(found, ["mismatched types: expected `i32`, found `bool`"]);
     let edited = (
         "app:main",
         "import \"app:list\";\nfn main() { list::Add(i32, 2); }",
     );
     let (second, _) = recompile(&[list, edited], first);
-    let reused: Vec<&str> = second.reused().map(|file| file.path.as_str()).collect();
+    let reused: Vec<String> = reused_files(&second);
     assert_eq!(reused, ["/peeper-build-test/src/list.peep"]);
-    assert_eq!(messages(&second), found);
+    assert_eq!(messages(&load(&[list, edited]), &second), found);
 }
 
 /// A constraint false for what a call gives is the error of each such call,
-/// in the module the call is written in, marked at the call, with the
-/// constraint marked in its function's module; the function's own module
-/// reports nothing.
+/// marked at the call, with the constraint marked in its function's module;
+/// the function's own module reports nothing.
 #[test]
 fn a_false_constraint_is_reported_at_each_call() {
     let program = load(&[
@@ -1635,17 +2213,24 @@ fn a_false_constraint_is_reported_at_each_call() {
             fn main() { list::Largest(true, false); list::Largest(1, 2); list::Largest(false, true); }",
         ),
     ]);
-    let results = run(&program, x86_64(), Results::default(), &mut |_| {});
+    let results = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
+    let map = program.source_map();
     let found = |module: &ModuleChecks| -> Vec<(String, Vec<String>)> {
         let label = |label: &diagnostics::Label| {
-            let module = label.file.path.rsplit('/').next().unwrap_or_default();
+            let module = map
+                .locate(&label.at)
+                .0
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or_default();
             format!(
                 "{module}: {} {}",
-                label.file.slice(label.span),
+                map.locate(&label.at).0.slice(label.at.span),
                 label.message
             )
         };
-        let diagnostics = module.diagnostics.iter();
+        let diagnostics = module.findings.iter().map(|finding| &finding.diagnostic);
         diagnostics
             .map(|diagnostic| {
                 (
@@ -1655,7 +2240,17 @@ fn a_false_constraint_is_reported_at_each_call() {
             })
             .collect()
     };
-    assert_eq!(found(&results.modules[0]), []);
+    assert_eq!(found(results.checks(ModuleId::from_index(0))), []);
+    let shown: Vec<(String, Vec<String>)> = (reported(&program, &results).iter())
+        .map(|diagnostic| {
+            let labels = diagnostic.labels.iter().map(|label| {
+                let (file, span) = map.locate(&label.at);
+                let module = file.path.rsplit('/').next().unwrap_or_default();
+                format!("{module}: {} {}", file.slice(span), label.message)
+            });
+            (diagnostic.message.clone(), labels.collect())
+        })
+        .collect();
     let at = |call: &str| {
         (
             "`T: Number` is false for `Largest<bool>`".to_string(),
@@ -1665,10 +2260,7 @@ fn a_false_constraint_is_reported_at_each_call() {
             ],
         )
     };
-    assert_eq!(
-        found(&results.modules[1]),
-        [at("true, false"), at("false, true")]
-    );
+    assert_eq!(shown, [at("true, false"), at("false, true")]);
 }
 
 /// An importer's call builds a copy of a function with `const T: type`
@@ -1681,7 +2273,7 @@ fn a_type_parameter_body_edit_checks_its_importers() {
         "import \"app:utils\";\nfn main() { utils::Size(i32); }",
     );
     let before = utils("size_of(T)");
-    let (first, _) = recompile(&[("app:utils", &before), main], Results::default());
+    let (first, _) = recompile(&[("app:utils", &before), main], Results::reusable());
     let after = utils("align_of(T)");
     let (_, checked) = recompile(&[("app:utils", &after), main], first);
     assert_eq!(checked, ["app:main"]);
@@ -1702,7 +2294,8 @@ fn Unused(const T: type, given: T) -> i32 { return Half(i32) + missing + given; 
     let found = run(
         &program,
         x86_64(),
-        Results::default(),
+        Results::reusable(),
+        false,
         &mut |CheckedFunction { function, .. }| {
             built.push(model::program::declared_path(
                 &program.modules,
@@ -1710,10 +2303,7 @@ fn Unused(const T: type, given: T) -> i32 { return Half(i32) + missing + given; 
             ));
         },
     );
-    let messages: Vec<&str> = (found.diagnostics())
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect();
-    assert_eq!(messages, ["unknown name `missing`"]);
+    assert_eq!(messages(&program, &found), ["unknown name `missing`"]);
     assert_eq!(built, ["main"]);
 }
 
@@ -1874,9 +2464,9 @@ fn a_move_that_never_runs_is_not_named() {
         }
         fn main() {}",
     )]);
-    let found = run(&program, x86_64(), Results::default(), &mut |_| {});
-    let moved: Vec<&Diagnostic> = found
-        .diagnostics()
+    let found = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
+    let reported = reported(&program, &found);
+    let moved: Vec<&Diagnostic> = (reported.iter())
         .filter(|diagnostic| diagnostic.message == "`p` is used after it was moved")
         .collect();
     let [moved] = moved[..] else {
@@ -1914,9 +2504,9 @@ fn only_a_move_from_a_loop_pass_says_so() {
         }
         fn main() {}",
     )]);
-    let found = run(&program, x86_64(), Results::default(), &mut |_| {});
-    let loop_notes: Vec<(&str, bool)> = found
-        .diagnostics()
+    let found = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
+    let reported = reported(&program, &found);
+    let loop_notes: Vec<(&str, bool)> = (reported.iter())
         .map(|diagnostic| {
             let from_a_pass = diagnostic
                 .notes
@@ -1948,16 +2538,24 @@ fn a_fixed_body_checks_its_callers_again() {
         "import \"app:utils\";
         fn main() { let mut x = 1; let r = utils::Stub(&x); x = 2; let read = r.*; }",
     );
-    let (first, _) = recompile(&[broken, main], Results::default());
+    let (first, _) = recompile(&[broken, main], Results::reusable());
     let changed = "`x` is changed while a reference to it is still in use";
-    assert_eq!(messages(&first)[1], changed);
+    let mismatch = "mismatched types: expected `bool`, found `i32`";
+    assert_eq!(
+        messages(&load(&[broken, main]), &first),
+        [changed, mismatch]
+    );
     let fixed = (
         "app:utils",
         "fn Stub(a: &i32) -> &i32 in a { panic \"todo\"; }",
     );
     let (second, checked) = recompile(&[fixed, main], first);
     assert_eq!(checked, ["app:utils", "app:main"]);
-    assert!(messages(&second).is_empty(), "{:?}", messages(&second));
+    assert!(
+        messages(&load(&[fixed, main]), &second).is_empty(),
+        "{:?}",
+        messages(&load(&[fixed, main]), &second)
+    );
 }
 
 /// Each edit of a module another module of a test program may import,
@@ -1973,14 +2571,15 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
     let none = HashMap::<PathBuf, String>::new();
     let compile = |program: &model::program::Program, previous: Results| {
-        run(program, x86_64(), previous, &mut |_| {})
+        run(program, x86_64(), previous, false, &mut |_| {})
     };
     // Each diagnostic with every place it points at.
     let shown = |program: &model::program::Program, results: &Results| {
-        let shown = reported(program, results).map(|diagnostic| {
+        let map = program.source_map();
+        let shown = reported(program, results).into_iter().map(|diagnostic| {
             let labels = diagnostic.labels.iter();
             let places: Vec<String> = labels
-                .map(|label| format!("{}:{:?}", label.file.path, label.span))
+                .map(|label| format!("{}:{:?}", map.locate(&label.at).0.path, label.at.span))
                 .collect();
             let message = diagnostic.full_message();
             format!("{} {message} at {places:?}", diagnostic.code.id)
@@ -1994,7 +2593,7 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
         }
         let folder = projects.join(&program.name);
         program.write_project(&folder);
-        let project = project::find(&folder, &libraries).unwrap();
+        let project = project::find(&folder, &libraries).unwrap().unwrap();
         let first = project::load(&project, &none, project::Load::Fresh);
         for (file, _) in &program.sources {
             let path = project::canonical_path(&folder.join("src").join(file)).unwrap();
@@ -2034,8 +2633,8 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
             for edited_text in texts {
                 let open = HashMap::from([(path.clone(), edited_text)]);
                 let edited = project::load(&project, &open, project::Load::Reuse(&first));
-                let reused = compile(&edited, compile(&first, Results::default()));
-                let fresh = compile(&edited, Results::default());
+                let reused = compile(&edited, compile(&first, Results::reusable()));
+                let fresh = compile(&edited, Results::reusable());
                 let name = &program.name;
                 assert_eq!(
                     shown(&edited, &reused),
@@ -2064,36 +2663,50 @@ fn a_name_read_through_an_import_follows_the_import() {
         "import \"app:lib\";\nfn main() { lib::Thing::Run(); }",
     );
     let before = "import \"app:one\" as Thing;\nimport \"app:two\" as Other;\nfn Thing() {}";
-    let (first, _) = recompile(&[one, two, lib(before), main], Results::default());
-    assert!(messages(&first).is_empty(), "{:?}", messages(&first));
+    let (first, _) = recompile(&[one, two, lib(before), main], Results::reusable());
+    // Loading reports the name taken twice; the check finds nothing.
+    let taken = "`Thing` is already declared in this module";
+    assert_eq!(
+        messages(&load(&[one, two, lib(before), main]), &first),
+        [taken]
+    );
     // The same modules in the same order, so only the names changed.
     let after = "import \"app:one\" as Other;\nimport \"app:two\" as Thing;\nfn Thing() {}";
     let (second, _) = recompile(&[one, two, lib(after), main], first);
-    assert_eq!(messages(&second), ["unknown name `Run` in module `Thing`"]);
+    assert_eq!(
+        messages(&load(&[one, two, lib(after), main]), &second),
+        [taken, "unknown name `Run` in module `Thing`"]
+    );
 }
 
-/// A module reused at another place in the program's order declares its
-/// types again (`declare_types`); what that reports stays once, as a fresh
-/// compile reports it.
+/// A module reused after an import adds a module before it reports its
+/// type parameters' errors once, as a fresh compile reports them.
 #[test]
-fn a_moved_reused_module_reports_its_type_parameters_once() {
+fn a_reused_module_after_an_added_one_reports_its_type_parameters_once() {
     let lib = ("app:lib", "struct Pair<bool> { first: bool }");
     let extra = ("app:extra", "fn Extra() {}");
     let main = |text: &'static str| ("app:main", text);
     let before = "import \"app:lib\";\nfn main() {}";
-    let (first, _) = recompile(&[lib, main(before)], Results::default());
+    let loaded = load(&[lib, main(before)]);
+    let (first, _) = checked_modules(&loaded, Results::reusable());
     let taken = "`bool` is a type; a type parameter can't take its name";
-    assert_eq!(messages(&first), [taken]);
+    assert_eq!(messages(&loaded, &first), [taken]);
     let after = "import \"app:extra\";\nimport \"app:lib\";\nfn main() {}";
     let program = [extra, lib, main(after)];
-    let (second, _) = recompile(&program, first);
-    let reused: Vec<&str> = second.reused().map(|file| file.path.as_str()).collect();
+    let (second, _) = checked_modules(&load_after(&program, project::Load::Reuse(&loaded)), first);
+    let reused: Vec<String> = reused_files(&second);
     assert!(
         reused.iter().any(|path| path.ends_with("lib.peep")),
         "{reused:?}"
     );
-    let (fresh, _) = recompile(&program, Results::default());
-    assert_eq!(messages(&second), messages(&fresh));
+    let (fresh, _) = recompile(&program, Results::reusable());
+    assert_eq!(
+        messages(
+            &load_after(&program, project::Load::Reuse(&loaded)),
+            &second
+        ),
+        messages(&load(&program), &fresh)
+    );
 }
 
 #[test]
@@ -2120,35 +2733,199 @@ fn incremental_check_follows_remapped_packages() {
         root,
         name: "workspace".to_string(),
     };
-    let compile = |program, previous| run(program, x86_64(), previous, &mut |_| {});
+    let compile = |program, previous| run(program, x86_64(), previous, false, &mut |_| {});
     let before = project::load(&project, &open, project::Load::Fresh);
     assert!(before.checkable);
-    let first = compile(&before, Results::default());
-    assert!(messages(&first).is_empty(), "{:?}", messages(&first));
+    let first = compile(&before, Results::reusable());
+    let shown = messages(&before, &first);
+    assert!(shown.is_empty(), "{shown:?}");
 
     // `old:api` sorts before `workspace:main`, so it can still satisfy old reads.
     project.packages.insert("old".to_string(), first_dep);
     project.packages.insert("dep".to_string(), second_dep);
     let after = project::load(&project, &open, project::Load::Reuse(&before));
     assert!(after.checkable);
-    let old = after
-        .modules
-        .iter()
-        .position(|module| module.path == "old:api");
-    assert!(old.unwrap() < after.entry.unwrap().index());
+    let place = |id: ModuleId| after.order.iter().position(|&placed| placed == id);
+    let old = (after.order.iter()).find(|id| after.modules[id.index()].path == "old:api");
+    assert!(place(*old.unwrap()) < place(after.entry.unwrap()));
     let incremental = compile(&after, first);
-    let fresh = compile(&after, Results::default());
-    assert_eq!(messages(&fresh), ["unknown name `Run` in module `api`"]);
-    assert_eq!(messages(&incremental), messages(&fresh));
+    let fresh = compile(&after, Results::reusable());
+    let shown = messages(&after, &fresh);
+    assert_eq!(shown, ["unknown name `Run` in module `api`"]);
+    assert_eq!(messages(&after, &incremental), shown);
 }
 
 #[test]
 fn incremental_check_uses_a_new_prelude() {
     let main = ("app:main", "fn main() { Run(); }");
-    let (first, _) = recompile(&[main], Results::default());
-    assert_eq!(messages(&first), ["unknown name `Run`"]);
+    let (first, _) = recompile(&[main], Results::reusable());
+    assert_eq!(messages(&load(&[main]), &first), ["unknown name `Run`"]);
     let (second, _) = recompile(&[main, ("core:global", "fn Run() {}")], first);
-    assert!(messages(&second).is_empty(), "{:?}", messages(&second));
+    assert!(
+        messages(&load(&[main, ("core:global", "fn Run() {}")]), &second).is_empty(),
+        "{:?}",
+        messages(&load(&[main, ("core:global", "fn Run() {}")]), &second)
+    );
     let (third, _) = recompile(&[main], second);
-    assert_eq!(messages(&third), ["unknown name `Run`"]);
+    assert_eq!(messages(&load(&[main]), &third), ["unknown name `Run`"]);
+}
+
+/// The THIR text of each function of the one module `text`, in order, and
+/// what the compile reported. The bodies name no function.
+fn checked_bodies(text: &str) -> (Vec<String>, Vec<String>) {
+    let program = load(&[("app:main", text)]);
+    let main = program.entry.expect("`app:main` is the entry module");
+    let mut bodies = Vec::new();
+    let results = run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        false,
+        &mut |checked| {
+            if checked.module == main
+                && let Some(thir) = checked.thir
+            {
+                let unnamed = |_| -> &str { unreachable!("the bodies name no function") };
+                bodies.push(thir.text(checked.types, unnamed));
+            }
+        },
+    );
+    (bodies, messages(&program, &results))
+}
+
+/// A constant indexed by a constant reads the value the run gives, with
+/// no temporary.
+#[test]
+fn a_constant_index_reads_a_value_without_a_temporary() {
+    let (bodies, reported) =
+        checked_bodies("fn f() { const a = [2]i32{1, 2}; const last = a[1]; let kept = last; }");
+    assert!(reported.is_empty(), "{reported:?}");
+    assert_eq!(bodies, ["    let kept.0 = 2:i32\n"]);
+}
+
+/// A C string a compile-time run gives back is its text, read up to the
+/// zero byte that ends it, as C reads it.
+#[test]
+fn a_run_gives_back_a_c_string_without_its_end() {
+    let (bodies, reported) = checked_bodies(
+        "fn hello() -> &cstr { return c\"hello\"; }
+         fn g() {
+             const Greeting = hello();
+             let greeting = Greeting;
+         }",
+    );
+    assert!(reported.is_empty(), "{reported:?}");
+    assert_eq!(bodies[1], "    let greeting.0 = c\"hello\"\n");
+}
+
+/// A function that another module's constant runs is built once, by its
+/// own module, so what its body has wrong is reported once.
+#[test]
+fn a_function_another_module_runs_reports_once() {
+    let found = diagnostics(&[
+        (
+            "app:lib",
+            "fn F() -> usize { return 1; let unreached = 2; }",
+        ),
+        (
+            "app:main",
+            "import \"app:lib\";
+             const N: usize = lib::F();
+             fn main() {}",
+        ),
+    ]);
+    let unreachable = (found.iter()).filter(|(_, message, _)| message == "unreachable code");
+    assert_eq!(unreachable.count(), 1, "{found:?}");
+}
+
+/// The MIR text and the MIR of `main` of the one module `text`, which must
+/// compile without errors.
+fn main_mir(text: &str) -> (String, std::sync::Arc<mir::Body>) {
+    let program = load(&[("app:main", text)]);
+    let mut main = None;
+    let results = run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        false,
+        &mut |checked| {
+            let path = model::program::declared_path(&program.modules, checked.function.definition);
+            if path == "main" {
+                main = checked.mir;
+            }
+        },
+    );
+    assert!(
+        messages(&program, &results).is_empty(),
+        "{:?}",
+        messages(&program, &results)
+    );
+    let mir = main.expect("`main` lowers");
+    let name_of = |function: ids::DeclarationCopy| {
+        model::program::declared_path(&program.modules, function.definition)
+    };
+    (mir.text(name_of), mir)
+}
+
+#[test]
+fn a_const_call_result_field_does_not_move_from_an_enclosing_slot() {
+    let (text, _) = main_mir(include_str!(
+        "../../../../test_programs/constants/run_const_call_result_field.peep"
+    ));
+    assert!(text.contains("return 37"), "{text}");
+}
+
+#[test]
+fn a_constant_projection_reads_only_the_selected_value() {
+    let (text, mir) = main_mir(
+        "struct Point { x: i32, y: i32 }
+         const Points = [2]Point{.{ x = 1, y = 2 }, .{ x = 37, y = 4 }};
+         fn main() -> i32 { return Points[1].x; }",
+    );
+    assert_eq!(mir.slots.len(), 1, "{text}");
+    assert_eq!(mir.slots[mir.slots.ids().next().unwrap()].size, 4, "{text}");
+    assert!(text.contains("store i32 .0, 37\n"), "{text}");
+}
+
+/// A function of a reused module that an edited module's constant runs is
+/// checked again for the run, and finds what its module's kept results
+/// already hold: each compile after an edit reports as a fresh one does.
+#[test]
+fn a_reused_function_run_by_an_edited_module_reports_once() {
+    let lib = (
+        "app:lib",
+        "fn F() -> usize { return 1; let unreached = 2; }
+         fn G() -> u8 { let x: u8 = 300; return 1; }
+         fn Add<T>(value: T) -> T { return value + 1; }
+         fn H() -> usize { let b = Add(true); return 2; }
+         fn P() -> usize { const Q: usize = F(); return Q; }",
+    );
+    let runs = "import \"app:lib\";
+        const N: usize = lib::F();
+        const M: u8 = lib::G();
+        const K: usize = lib::H();
+        const R: usize = lib::P();";
+    let edits = [
+        format!("{runs}\nfn main() {{}}"),
+        format!("{runs}\nfn main() {{ let a = 1; }}"),
+        format!("{runs}\nfn main() {{ let b = 2; }}"),
+    ];
+    let mut previous = Results::reusable();
+    for (index, main) in edits.into_iter().enumerate() {
+        let main = ("app:main", main.as_str());
+        let (results, checked) = recompile(&[lib, main], previous);
+        let expected: &[&str] = if index == 0 {
+            &["app:lib", "app:main"]
+        } else {
+            &["app:main"]
+        };
+        assert_eq!(checked, expected);
+        let (fresh, _) = recompile(&[lib, main], Results::reusable());
+        assert_eq!(
+            messages(&load(&[lib, main]), &results),
+            messages(&load(&[lib, main]), &fresh),
+            "after edit {index}"
+        );
+        previous = results;
+    }
 }

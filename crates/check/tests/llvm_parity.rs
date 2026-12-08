@@ -8,7 +8,7 @@
 //! src/fold/tests.rs cover them. `MIN / -1` runs through the backend's guard.
 //!
 //! Each binary operator becomes the MIR operation lowering makes of it
-//! (`lower::arithmetic::binary_operation`), written with the instruction
+//! (`model::arithmetic::binary_operation`), written with the instruction
 //! the backend writes for that operation (`integer_instruction`,
 //! `comparison_instruction`, `signed_division`, `cast_instruction`,
 //! `saturating_cast`).
@@ -33,11 +33,10 @@ use llvm::body::integer_instruction;
 use llvm::body::saturating_cast;
 use llvm::body::signed_division;
 use llvm::link::TOOLCHAIN_FOLDER;
-use lower::arithmetic::BinaryOperation;
-use lower::arithmetic::binary_operation;
-use model::constant::Value;
-use model::mir::Class;
-use model::mir::IntegerOp;
+use mir::Class;
+use mir::IntegerOp;
+use mir::constant;
+use model::arithmetic;
 use model::semantic_types;
 use model::semantic_types::Float;
 use model::semantic_types::Integer;
@@ -85,8 +84,8 @@ const BINARY: &[BinaryOp] = &[
     BinaryOp::GreaterOrEqual,
 ];
 
-fn integer_value(integer: Integer, limbs: &[u64]) -> Value {
-    Value::Integer(Limbs::new(integer.bits, limbs))
+fn integer_value(integer: Integer, limbs: &[u64]) -> constant::Value {
+    constant::Value::Integer(Limbs::new(integer.bits, limbs))
 }
 
 /// xorshift64: the same cases on every run.
@@ -154,12 +153,12 @@ impl Random {
     }
 }
 
-fn limbs(value: &Value) -> Vec<u64> {
+fn limbs(value: &constant::Value) -> Vec<u64> {
     match value {
-        Value::Bool(value) => vec![u64::from(*value)],
-        Value::Integer(limbs) => limbs.as_slice().to_vec(),
-        Value::Float(bits) => vec![*bits],
-        Value::Bytes(_) | Value::Null | Value::Aggregate(_) => {
+        constant::Value::Bool(value) => vec![u64::from(*value)],
+        constant::Value::Integer(limbs) => limbs.as_slice().to_vec(),
+        constant::Value::Float(bits) => vec![*bits],
+        constant::Value::Bytes(_) | constant::Value::Null | constant::Value::Aggregate(_) => {
             unreachable!("this test only evaluates numeric operations")
         }
     }
@@ -184,8 +183,8 @@ struct Case {
 /// operator.
 enum Operation {
     Binary {
-        lowered: BinaryOperation,
-        right: Value,
+        lowered: arithmetic::BinaryOperation,
+        right: constant::Value,
     },
     Unary(UnaryOp),
 }
@@ -193,7 +192,7 @@ enum Operation {
 /// The lines that give `left op right`, of the LLVM type `llvm` and the
 /// class `class`, as `name`, as the backend writes the operation `lowered`.
 fn binary_lines(
-    lowered: BinaryOperation,
+    lowered: arithmetic::BinaryOperation,
     class: Class,
     llvm: &str,
     name: &str,
@@ -201,22 +200,22 @@ fn binary_lines(
     right: &str,
 ) -> String {
     match lowered {
-        BinaryOperation::Integer(
+        arithmetic::BinaryOperation::Integer(
             operation @ (IntegerOp::SignedDivide | IntegerOp::SignedRemainder),
         ) => signed_division(name, operation, &llvm, &left, &right, &""),
-        BinaryOperation::Integer(operation) => {
+        arithmetic::BinaryOperation::Integer(operation) => {
             format!(
                 "  {name} = {} {llvm} {left}, {right}\n",
                 integer_instruction(operation)
             )
         }
-        BinaryOperation::Float(operation) => {
+        arithmetic::BinaryOperation::Float(operation) => {
             format!(
                 "  {name} = {} {llvm} {left}, {right}\n",
                 float_instruction(operation)
             )
         }
-        BinaryOperation::Compare {
+        arithmetic::BinaryOperation::Compare {
             comparison,
             swapped,
         } => {
@@ -299,7 +298,7 @@ fn folding_matches_llvm() {
                     };
                     cases.push(Case {
                         operation: Operation::Binary {
-                            lowered: binary_operation(op, &ty),
+                            lowered: arithmetic::binary_operation(op, &ty),
                             right,
                         },
                         expected: limbs(&value),
@@ -317,7 +316,7 @@ fn folding_matches_llvm() {
                     let is_compare = matches!(
                         case.operation,
                         Operation::Binary {
-                            lowered: BinaryOperation::Compare { .. },
+                            lowered: arithmetic::BinaryOperation::Compare { .. },
                             ..
                         }
                     );
@@ -372,22 +371,36 @@ fn folding_matches_llvm() {
         for _ in 0..300 {
             let left = random.float(float);
             // Each binary operator's operation and right operand, then `-`.
-            let mut cases: Vec<(Option<(BinaryOperation, u64)>, Value)> = FLOAT_BINARY
-                .iter()
-                .map(|&op| {
-                    let right = random.float(float);
-                    let value = binary(op, &ty, &Value::Float(left), &ty, &Value::Float(right));
-                    (Some((binary_operation(op, &ty), right)), value.unwrap())
-                })
-                .collect();
-            cases.push((None, unary(UnaryOp::Negate, &ty, &Value::Float(left))));
+            let mut cases: Vec<(Option<(arithmetic::BinaryOperation, u64)>, constant::Value)> =
+                FLOAT_BINARY
+                    .iter()
+                    .map(|&op| {
+                        let right = random.float(float);
+                        let value = binary(
+                            op,
+                            &ty,
+                            &constant::Value::Float(left),
+                            &ty,
+                            &constant::Value::Float(right),
+                        );
+                        (
+                            Some((arithmetic::binary_operation(op, &ty), right)),
+                            value.unwrap(),
+                        )
+                    })
+                    .collect();
+            cases.push((
+                None,
+                unary(UnaryOp::Negate, &ty, &constant::Value::Float(left)),
+            ));
             for (case, value) in cases {
                 let k = expected.len();
                 // A double hex constant: exact for an f32 value too.
                 writeln!(module, "@l{k} = global {llvm} 0x{left:016X}").unwrap();
                 writeln!(module, "@out{k} = global [1 x i64] zeroinitializer").unwrap();
                 writeln!(body, "  %l{k} = load volatile {llvm}, ptr @l{k}").unwrap();
-                let is_compare = matches!(case, Some((BinaryOperation::Compare { .. }, _)));
+                let is_compare =
+                    matches!(case, Some((arithmetic::BinaryOperation::Compare { .. }, _)));
                 let (name, operand) = (format!("%v{k}"), format!("%l{k}"));
                 let lines = match case {
                     None => unary_line(UnaryOp::Negate, class, llvm, &name, &operand),
@@ -410,7 +423,9 @@ fn folding_matches_llvm() {
                 writeln!(body, "  store i64 %w{k}, ptr @out{k}").unwrap();
                 writeln!(body, "  call void @print(ptr @out{k}, i64 1)").unwrap();
                 expected.push(match value {
-                    Value::Float(bits) if f64::from_bits(bits).is_nan() => "nan".to_string(),
+                    constant::Value::Float(bits) if f64::from_bits(bits).is_nan() => {
+                        "nan".to_string()
+                    }
                     value => format!("{:016x}", limbs(&value)[0]),
                 });
             }
@@ -526,7 +541,7 @@ fn write_conversions(
         }
     }
     // The cast check gives each pair, which lowering and the folder use.
-    let mut table = semantic_types::Types::new(64);
+    let mut table = semantic_types::Types::new(machine::Machine::named("x86_64-linux").unwrap());
     let ids: Vec<semantic_types::TypeId> =
         types.iter().map(|ty| table.intern(ty.clone())).collect();
     let mut declared = std::collections::HashSet::new();
@@ -567,9 +582,9 @@ fn write_conversions(
             };
             for _ in 0..3 {
                 let value = match from {
-                    Type::Bool => Value::Bool(random.next() % 2 == 1),
+                    Type::Bool => constant::Value::Bool(random.next() % 2 == 1),
                     Type::Integer(integer) => integer_value(*integer, &random.value(*integer)),
-                    Type::Float(float) => Value::Float(match random.next() % 3 {
+                    Type::Float(float) => constant::Value::Float(match random.next() % 3 {
                         // A whole number or a fraction near the integers' ranges.
                         0 => {
                             let shift = random.next() % 140;
@@ -592,7 +607,7 @@ fn write_conversions(
                 let result = convert(cast(), from, to, &value);
                 let k = expected.len();
                 let source = match &value {
-                    Value::Float(bits) => format!("0x{bits:016X}"),
+                    constant::Value::Float(bits) => format!("0x{bits:016X}"),
                     value => literal(&limbs(value)),
                 };
                 writeln!(module, "@l{k} = global {from_llvm} {source}").unwrap();
@@ -628,7 +643,9 @@ fn write_conversions(
                 writeln!(body, "  store {wide} %w{k}, ptr @out{k}").unwrap();
                 writeln!(body, "  call void @print(ptr @out{k}, i64 {words})").unwrap();
                 expected.push(match result {
-                    Value::Float(bits) if f64::from_bits(bits).is_nan() => "nan".to_string(),
+                    constant::Value::Float(bits) if f64::from_bits(bits).is_nan() => {
+                        "nan".to_string()
+                    }
                     result => limbs(&result)[..words]
                         .iter()
                         .rev()

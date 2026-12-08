@@ -1,0 +1,7 @@
+[T0002]: unknown type `Missing`
+  --> src/main.peep:4:11
+  |
+4 | fn f() -> Missing {} //~ error[T0002]: unknown type `Missing`
+  |           ^^^^^^^
+
+Compilation failed with 1 error(s)

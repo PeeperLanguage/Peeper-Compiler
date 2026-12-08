@@ -1,0 +1,31 @@
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:4:19
+   |
+ 3 | fn ReadIfWide<T>(maybe: bool) -> bool { //~ label: `maybe` gets its value only when the program runs
+   |                  ----- `maybe` gets its value only when the program runs
+ 4 |     const Value = Wide(size_of(T)) && maybe; //~ error[T0004]: the value of a constant must be known at compile time
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+21 |     ReadIfWide::<u8>(true);
+22 |     ReadIfWide::<i32>(false); //~ label: in `ReadIfWide<i32>`, the copy made here
+   |     ------------------------ in `ReadIfWide<i32>`, the copy made here
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:10:19
+   |
+ 8 | // The left operand is required even when no copy is made.
+ 9 | fn UncalledLeft(const RUN: bool, left: bool) -> bool { //~ label: `left` gets its value only when the program runs
+   |                                  ---- `left` gets its value only when the program runs
+10 |     const Value = left || RUN; //~ error[T0004]: the value of a constant must be known at compile time
+   |                   ^^^^^^^^^^^
+
+[T0004]: the value of a constant must be known at compile time
+   --> src/main.peep:16:19
+   |
+14 | // A known left operand that continues makes the right operand required too.
+15 | fn UncalledRight(const RUN: bool, right: bool) -> bool { //~ label: `right` gets its value only when the program runs
+   |                                   ----- `right` gets its value only when the program runs
+16 |     const Value = (true && right) == RUN; //~ error[T0004]: the value of a constant must be known at compile time
+   |                   ^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 3 error(s)

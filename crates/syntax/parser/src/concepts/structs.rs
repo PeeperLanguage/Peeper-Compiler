@@ -85,7 +85,7 @@ fn literal(p: &mut Parser, ty: Option<Id<ast::Type>>, start: u32) -> Id<ast::Exp
             diagnostics::EXPECTED_TOKEN,
             "expected `=` after struct literal field name",
         )
-        .label(&p.tree.file, colons[0].span, "");
+        .label(&p.tree.file, colons[0].at.span, "");
         p.repair(d.help("set a field with `=`", colons));
     }
     p.add(start, ast::Expr::StructLiteral { ty, fields })
@@ -105,7 +105,7 @@ mod tests {
     fn fixed(text: &str, d: &Diagnostic) -> String {
         let mut text = text.to_string();
         for fix in d.notes[0].fixes().iter().rev() {
-            text.replace_range(fix.span.range(), &fix.new_text);
+            text.replace_range(fix.at.span.range(), &fix.new_text);
         }
         text
     }

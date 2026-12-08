@@ -217,7 +217,7 @@ mod tests {
         assert_eq!(errors[0].message, "expected `,` between items, found `;`");
         let mut fixed = text.to_string();
         for fix in errors[0].notes[0].fixes().iter().rev() {
-            fixed.replace_range(fix.span.range(), &fix.new_text);
+            fixed.replace_range(fix.at.span.range(), &fix.new_text);
         }
         assert_eq!(fixed, "fn f() { let v = [2]i32{1, 2}; }");
         assert_eq!(

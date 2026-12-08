@@ -16,7 +16,7 @@ use tree::operators::BinaryOp;
 
 use crate::base::builder;
 
-impl builder::ThirBuilder<'_, '_> {
+impl builder::ThirBuilder<'_, '_, '_> {
     /// The value of `return value;`, checked against the function's result.
     pub(super) fn check_return_value(
         &mut self,
@@ -46,6 +46,7 @@ impl builder::ThirBuilder<'_, '_> {
                     && let ExprKind::Variable(variable) = self.body.exprs[start].kind
                 {
                     let file = &self.checker.module().ast.file;
+                    let owner = self.checker.current_declaration();
                     let declared = self.body.variables.span(variable);
                     let name = file.slice(declared);
                     let message = format!(
@@ -53,8 +54,8 @@ impl builder::ThirBuilder<'_, '_> {
                     );
                     self.checker.report(
                         Diagnostic::new(diagnostics::LOCAL_ADDRESS_RETURNED, message)
-                            .label(file, self.body.exprs.span(value), "")
-                            .label(file, declared, "declared here"),
+                            .label(owner, self.body.exprs.span(value), "")
+                            .label(owner, declared, "declared here"),
                     );
                 }
                 Some(value)
@@ -159,7 +160,7 @@ impl builder::ThirBuilder<'_, '_> {
         let span = tree.exprs.span(target);
         let symbol = match tree.exprs[target] {
             ast::Expr::Name => self.resolve(span)?,
-            ast::Expr::Path(path) => self.checker.resolve_path(path)?.0,
+            ast::Expr::Path(path) => self.checker.resolve_value_path(path)?.0,
             // `*p = x;`: reported as a type, with the `p.*` help.
             ast::Expr::Type(_) => {
                 self.add_expr(target, None);
@@ -174,13 +175,13 @@ impl builder::ThirBuilder<'_, '_> {
         let name = tree.file.slice(span);
         let (declared_in, declared) = match symbol {
             Symbol::Local(Local::Variable(variable)) => return Some(variable),
-            Symbol::Local(Local::Constant(constant)) => {
-                (&tree.file, self.body.constants.span(constant))
-            }
+            Symbol::Local(Local::Constant(constant)) => (
+                self.checker.current_declaration(),
+                self.body.constants.span(constant),
+            ),
             Symbol::Constant(definition) => {
-                let (declared, file) =
-                    model::program::declared_name(self.checker.modules, definition);
-                (file, declared.span)
+                let (declared, _) = model::program::declared_name(self.checker.modules, definition);
+                (definition, declared.span)
             }
             _ => {
                 let message = format!("cannot assign to `{name}`, which is not a variable");
@@ -194,7 +195,7 @@ impl builder::ThirBuilder<'_, '_> {
                 diagnostics::CONSTANT_REASSIGNMENT,
                 format!("cannot assign to constant `{name}`"),
             )
-            .label(&tree.file, span, "")
+            .label(self.checker.current_declaration(), span, "")
             .label(declared_in, declared, "declared as a constant here"),
         );
         None

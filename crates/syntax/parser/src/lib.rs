@@ -35,6 +35,8 @@ use arena::List;
 use arena::Node;
 use diagnostics::Diagnostic;
 use diagnostics::fix::Fix;
+use source::Origin;
+use source::Owner;
 use source::SourceFile;
 use source::Span;
 use token::Token;
@@ -239,8 +241,10 @@ impl Parser {
 
     pub(crate) fn fix(&self, span: Span, new_text: &str) -> Fix {
         Fix {
-            file: self.tree.file.clone(),
-            span,
+            at: Origin {
+                owner: Owner::File(self.tree.file.clone()),
+                span,
+            },
             new_text: new_text.to_string(),
         }
     }
@@ -261,7 +265,7 @@ impl Parser {
         if !self.recovering {
             let next = self.tok().span.start;
             let after_lexical_error = self.errors[..self.lex_errors].iter().any(|e| {
-                let span = e.labels[0].span;
+                let span = e.labels[0].at.span;
                 self.last_end <= span.start && span.end <= next
             });
             if !after_lexical_error {
@@ -356,7 +360,7 @@ impl Parser {
             return;
         }
         let mut d = self.missing(kind);
-        if self.line(open.span.start) < self.line(d.labels[0].span.start) {
+        if self.line(open.span.start) < self.line(d.labels[0].at.span.start) {
             d = d.label(
                 &self.tree.file,
                 open.span,
@@ -458,7 +462,7 @@ impl Parser {
             };
             let d = Diagnostic::new(diagnostics::EXPECTED_TOKEN, "expected `,`").label(
                 &self.tree.file,
-                missing[0].span,
+                missing[0].at.span,
                 "",
             );
             self.repair(d.help(help, missing));
@@ -468,7 +472,7 @@ impl Parser {
                 diagnostics::EXPECTED_TOKEN,
                 "expected `,` between items, found `;`",
             )
-            .label(&self.tree.file, semicolons[0].span, "");
+            .label(&self.tree.file, semicolons[0].at.span, "");
             self.repair(d.help("separate items with `,`", semicolons));
         }
         self.finish_list(mark)

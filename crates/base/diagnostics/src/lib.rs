@@ -1,9 +1,8 @@
 //! Compiler diagnostics. Each step returns the diagnostics it finds together
 //! with its result; nothing collects them in a shared place.
 
-use std::sync::Arc;
-
-use source::SourceFile;
+use source::Origin;
+use source::Owner;
 use source::Span;
 
 use crate::fix::Fix;
@@ -69,6 +68,7 @@ pub const INVALID_IMPORT_PATH: Code = error("M0003");
 pub const NOT_EXPORTED: Code = error("M0004");
 pub const ALIAS_IN_USE: Code = error("M0005");
 pub const INVALID_ENTRY_POINT: Code = error("M0006");
+pub const INVALID_PROJECT_FILE: Code = error("M0007");
 pub const TYPE_MISMATCH: Code = error("T0001");
 pub const UNDEFINED_NAME: Code = error("T0002");
 pub const ALREADY_DECLARED: Code = error("T0003");
@@ -105,11 +105,10 @@ pub struct Diagnostic {
     pub notes: Vec<Note>,
 }
 
-/// A span of a file marked with a short message.
+/// A place in the source marked with a short message.
 #[derive(Clone, Debug)]
 pub struct Label {
-    pub file: Arc<SourceFile>,
-    pub span: Span,
+    pub at: Origin,
     pub message: String,
 }
 
@@ -161,26 +160,28 @@ impl Diagnostic {
     }
 
     /// `name` declared again at `again` in the same `place` (a module, a
-    /// type or a block) of `file`, where it was first declared at `first`.
+    /// type or a block), in the text of `owner`, where it was first declared
+    /// at `first`.
     pub fn redeclared(
-        file: &Arc<SourceFile>,
+        owner: impl Into<Owner>,
         name: &str,
         place: &str,
         again: Span,
         first: Span,
     ) -> Diagnostic {
+        let owner = owner.into();
         Diagnostic::new(
             ALREADY_DECLARED,
             format!("`{name}` is already declared in this {place}"),
         )
-        .label(file, again, "declared again here")
-        .label(file, first, "first declared here")
+        .label(owner.clone(), again, "declared again here")
+        .label(owner, first, "first declared here")
     }
 
-    /// `name`, a type's name, given at `span` of `file` to `what` ("a
-    /// value"), which would hide the type where the name is seen.
+    /// `name`, a type's name, given at `span` in the text of `owner` to
+    /// `what` ("a value"), which would hide the type where the name is seen.
     pub fn type_name_taken(
-        file: &Arc<SourceFile>,
+        owner: impl Into<Owner>,
         name: &str,
         what: &str,
         span: Span,
@@ -189,7 +190,7 @@ impl Diagnostic {
             ALREADY_DECLARED,
             format!("`{name}` is a type; {what} can't take its name"),
         )
-        .label(file, span, "declared here")
+        .label(owner, span, "declared here")
     }
 
     /// The message, then the primary place's text and each note on a line of
@@ -214,14 +215,12 @@ impl Diagnostic {
 
     /// Whether it reports what `other` does: the same code and message at
     /// the same primary place. A function's copies each find again what
-    /// its text has wrong whatever its types are. A place is a file's path,
-    /// not its loaded text: one kept from an earlier compile points into
-    /// the file as that compile loaded it.
+    /// its text has wrong whatever its types are.
     pub fn reports_same(&self, other: &Diagnostic) -> bool {
-        fn place(diagnostic: &Diagnostic) -> Option<(&str, Span)> {
+        let place = |diagnostic: &Diagnostic| {
             let label = diagnostic.labels.first()?;
-            Some((label.file.path.as_str(), label.span))
-        }
+            Some((label.at.owner.clone(), label.at.span))
+        };
         self.code == other.code && self.message == other.message && place(self) == place(other)
     }
 
@@ -230,17 +229,20 @@ impl Diagnostic {
         self.code.severity == Severity::Error
     }
 
-    /// Adds a place; the first place added is the primary one, each other
+    /// Adds the place `span` in the text of `owner`, a file or a
+    /// declaration; the first place added is the primary one, each other
     /// one a hint.
     pub fn label(
         mut self,
-        file: &Arc<SourceFile>,
+        owner: impl Into<Owner>,
         span: Span,
         message: impl Into<String>,
     ) -> Diagnostic {
         self.labels.push(Label {
-            file: file.clone(),
-            span,
+            at: Origin {
+                owner: owner.into(),
+                span,
+            },
             message: message.into(),
         });
         self

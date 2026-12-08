@@ -1,0 +1,19 @@
+[T0035]: cannot move a field out of its struct
+  --> src/main.peep:9:17
+  |
+8 |     let line = Line::{ start = Point::{ x = 1, y = 2 }, end = Point::{ x = 3, y = 4 } };
+9 |     let start = line.start; //~ error[T0035]: cannot move a field out of its struct
+  |                 ^^^^^^^^^^ this value's type moves
+  |
+  = help: move the whole struct, or read only parts that copy
+
+[T0035]: cannot move a field out of its struct
+   --> src/main.peep:13:15
+   |
+12 |     let shape = Shape::{ outline = line };
+13 |     let end = shape.outline.end; //~ error[T0035]: cannot move a field out of its struct
+   |               ^^^^^^^^^^^^^^^^^ this value's type moves
+   |
+   = help: move the whole struct, or read only parts that copy
+
+Compilation failed with 2 error(s)

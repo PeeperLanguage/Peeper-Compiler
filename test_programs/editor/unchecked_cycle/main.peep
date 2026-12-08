@@ -1,0 +1,6 @@
+// A program that cannot be checked, here for an import cycle, shows a
+// constant as written.
+import "unchecked_cycle:geo";
+const A = geo::B;
+//    ^ hover
+fn main() {}

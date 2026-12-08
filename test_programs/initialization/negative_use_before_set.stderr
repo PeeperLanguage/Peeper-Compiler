@@ -1,0 +1,49 @@
+[T0039]: `a` is used before it is set
+  --> src/main.peep:5:12
+  |
+3 | fn NeverSet() -> i32 {
+4 |     let a: i32; //~ label: declared here without a value
+  |         - declared here without a value
+5 |     return a; //~ error[T0039]: `a` is used before it is set
+  |            ^ `a` is not set yet here
+  |
+  = help: set `a` on every path before this use, or give it a value where it is declared
+
+[T0039]: `b` is used before it is set
+   --> src/main.peep:14:12
+   |
+ 9 | fn SetOnOnePath(flag: bool) -> i32 {
+10 |     let b: i32;
+   |         - declared here without a value
+...
+13 |     }
+14 |     return b; //~ error[T0039]: `b` is used before it is set
+   |            ^ `b` is not set on every path to here
+   |
+   = help: set `b` on every path before this use, or give it a value where it is declared
+
+[T0039]: `d` is used before it is set
+   --> src/main.peep:37:12
+   |
+30 |     }
+31 |     let d: i32;
+   |         - declared here without a value
+...
+36 |     }
+37 |     return d; //~ error[T0039]: `d` is used before it is set
+   |            ^ `d` is not set on every path to here
+   |
+   = help: set `d` on every path before this use, or give it a value where it is declared
+
+[T0039]: `e` is used before it is set
+   --> src/main.peep:46:11
+   |
+44 | fn ReportedOnce() -> i32 {
+45 |     let e: i32;
+   |         - declared here without a value
+46 |     Touch(e); //~ error[T0039]: `e` is used before it is set
+   |           ^ `e` is not set yet here
+   |
+   = help: set `e` on every path before this use, or give it a value where it is declared
+
+Compilation failed with 4 error(s)

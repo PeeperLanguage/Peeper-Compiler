@@ -1,0 +1,7 @@
+// A program that cannot be checked, here for a missing module, shows a
+// constant as written.
+import "unchecked_missing_import:nothere"; //~ error[M0001]: module not found: src/nothere.peep
+const A = Point::{ x = 1 }.x;
+//    ^ hover
+struct Point { x: i32 }
+fn main() {}

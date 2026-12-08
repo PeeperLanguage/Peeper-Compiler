@@ -1,0 +1,43 @@
+[T0037]: `holder` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:15:17
+   |
+13 |     let mut holder = Holder::{ tokens = [2]i32{1, 2} };
+14 |     let token = slot(&mut holder);
+   |                      ----------- reference made here
+15 |     let other = holder.tokens[1]; //~ error[T0037]: `holder` is read while a `&mut` reference to it is still in use
+   |                 ^^^^^^^^^^^^^^^^ read here
+16 |     token.* = other;
+   |     ---------------- reference used later here
+
+[T0035]: cannot move an element out of its array
+   --> src/main.peep:21:17
+   |
+20 |     let names = [1]Name{Name::{ text = c"a" }};
+21 |     let taken = names[0]; //~ error[T0035]: cannot move an element out of its array
+   |                 ^^^^^^^^ this value's type moves
+   |
+   = help: move the whole array, or read only parts that copy
+
+[T0037]: `values` is changed while a `&mut` reference to it is still in use
+   --> src/main.peep:28:5
+   |
+26 |     let mut values = [2]i32{1, 2};
+27 |     let first = &mut values[at];
+   |                 --------------- reference made here
+28 |     values[1] = 3; //~ error[T0037]: `values` is changed while a `&mut` reference to it is still in use
+   |     ^^^^^^^^^^^^^^ changed here
+29 |     first.* = 4;
+   |     ------------ reference used later here
+
+[T0039]: cannot set an element of `values` before `values` is set
+   --> src/main.peep:34:5
+   |
+32 | fn unset() {
+33 |     let mut values: [2]i32;
+   |             ------ declared here without a value
+34 |     values[0] = 1; //~ error[T0039]: cannot set an element of `values` before `values` is set
+   |     ^^^^^^^^^^^^^^ `values` is not set yet here
+   |
+   = help: set `values` on every path before this use, or give it a value where it is declared
+
+Compilation failed with 4 error(s)

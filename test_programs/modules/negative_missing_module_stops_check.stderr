@@ -1,0 +1,8 @@
+[M0001]: module not found: src/gone.peep
+  --> src/main.peep:3:1
+  |
+2 | // unknown at every use, and `answr` is not reported either.
+3 | import "negative_missing_module_stops_check:gone"; //~ error[M0001]: module not found: src/gone.peep
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Compilation failed with 1 error(s)

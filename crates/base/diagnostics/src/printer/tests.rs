@@ -1,5 +1,8 @@
 use super::*;
 
+use source::Origin;
+use source::Owner;
+
 use crate::Code;
 
 fn span(file: &SourceFile, text: &str) -> Span {
@@ -9,7 +12,7 @@ fn span(file: &SourceFile, text: &str) -> Span {
 
 fn render(diagnostics: &[Diagnostic]) -> String {
     let mut out = Vec::new();
-    print(&mut out, diagnostics, None).unwrap();
+    print(&mut out, diagnostics, &SourceMap::new(Vec::new()), None).unwrap();
     String::from_utf8(out).unwrap()
 }
 
@@ -75,8 +78,10 @@ fn fix_and_help_labels() {
     let file = Arc::new(SourceFile::new("a.peep", "cout\n"));
     let at = span(&file, "cout");
     let fix = Fix {
-        file: file.clone(),
-        span: at,
+        at: Origin {
+            owner: Owner::File(file.clone()),
+            span: at,
+        },
         new_text: "count".into(),
     };
     let d = Diagnostic::new(code("T0002", Severity::Error), "unknown name `cout`")
@@ -97,8 +102,10 @@ fn fix_with_preview() {
     ));
     let comma = span(&file, ",");
     let fix = Fix {
-        file: file.clone(),
-        span: comma,
+        at: Origin {
+            owner: Owner::File(file.clone()),
+            span: comma,
+        },
         new_text: String::new(),
     };
     let d = Diagnostic::new(
@@ -127,15 +134,23 @@ fn inserted_text_is_marked() {
     let file = Arc::new(SourceFile::new("a.peep", "let a = 1\n"));
     let at = Span::at(9);
     let fix = Fix {
-        file: file.clone(),
-        span: at,
+        at: Origin {
+            owner: Owner::File(file.clone()),
+            span: at,
+        },
         new_text: ";".into(),
     };
     let d = Diagnostic::new(code("P0002", Severity::Error), "expected `;`")
         .label(&file, at, "")
         .help("add missing `;`", vec![fix]);
     let mut out = Vec::new();
-    print(&mut out, &[d], Some(&no_tokens)).unwrap();
+    print(
+        &mut out,
+        &[d],
+        &SourceMap::new(Vec::new()),
+        Some(&no_tokens),
+    )
+    .unwrap();
     let out = String::from_utf8(out).unwrap();
     assert!(
         out.contains("let a = 1\x1b[38;5;22;48;5;114m;\x1b[0m\n"),
@@ -296,8 +311,10 @@ Compilation failed with 1 error(s)
 fn never_fails_on_bad_spans() {
     let file = Arc::new(SourceFile::new("a.peep", "x\n"));
     let fix = Fix {
-        file: file.clone(),
-        span: Span::new(1, 99),
+        at: Origin {
+            owner: Owner::File(file.clone()),
+            span: Span::new(1, 99),
+        },
         new_text: "y".into(),
     };
     let d = Diagnostic::new(code("L0001", Severity::Error), "outside")
@@ -326,7 +343,13 @@ fn color() {
     let d =
         Diagnostic::new(code("W0001", Severity::Warning), "w").label(&file, span(&file, "x"), "");
     let mut out = Vec::new();
-    print(&mut out, &[d], Some(&no_tokens)).unwrap();
+    print(
+        &mut out,
+        &[d],
+        &SourceMap::new(Vec::new()),
+        Some(&no_tokens),
+    )
+    .unwrap();
     let out = String::from_utf8(out).unwrap();
     assert!(out.contains("\x1b[1;33m[W0001]\x1b[0m"), "{out:?}");
 }
@@ -364,7 +387,7 @@ fn source_lines_are_highlighted_in_color() {
             .collect::<Vec<_>>()
     };
     let mut out = Vec::new();
-    print(&mut out, &[d], Some(&tokens)).unwrap();
+    print(&mut out, &[d], &SourceMap::new(Vec::new()), Some(&tokens)).unwrap();
     let out = String::from_utf8(out).unwrap();
     let line = "    \x1b[35mlet\x1b[0m s = \x1b[38;5;120m\"x\"\x1b[0m + \x1b[38;5;215m1\x1b[0m; \x1b[90m// note\x1b[0m\n";
     assert!(out.contains(line), "{out:?}");
