@@ -27,6 +27,7 @@ use lsp_types::Location;
 use lsp_types::MarkupContent;
 use lsp_types::MarkupKind;
 use lsp_types::Position;
+use lsp_types::ReferenceParams;
 use lsp_types::RenameParams;
 use lsp_types::SemanticTokensParams;
 use lsp_types::TextDocumentPositionParams;
@@ -61,15 +62,22 @@ impl Server {
     /// are unknown.
     pub(crate) fn answer_request(&self, request: Request) -> Response {
         let Request { id, method, params } = request;
-        let place: TextDocumentPositionParams = match method.as_str() {
+        let (place, include_declaration): (TextDocumentPositionParams, bool) = match method.as_str()
+        {
             "textDocument/codeAction" => return self.answer_code_actions(id, params),
+            "textDocument/references" => match serde_json::from_value::<ReferenceParams>(params) {
+                Ok(params) => (
+                    params.text_document_position,
+                    params.context.include_declaration,
+                ),
+                Err(error) => return invalid_params(id, &error),
+            },
             // These requests' parameters hold the place, and more to ignore.
             "textDocument/definition"
             | "textDocument/hover"
             | "textDocument/completion"
-            | "textDocument/references"
             | "textDocument/documentHighlight" => match serde_json::from_value(params) {
-                Ok(place) => place,
+                Ok(place) => (place, true),
                 Err(error) => return invalid_params(id, &error),
             },
             "textDocument/rename" => return self.answer_rename(id, params),
@@ -84,28 +92,6 @@ impl Server {
         let Some(file) = file_path(&place.text_document.uri) else {
             return Response::new_ok(id, None::<()>);
         };
-        // A change no check has seen yet: each program holding the file is
-        // loaded again with the open files, keeping what it can of the
-        // previous load. Otherwise use the latest loaded programs.
-        let loaded: Vec<model::program::Program>;
-        let programs: Vec<&model::program::Program> = if self.pending.is_empty() {
-            (self.modules_of(&file))
-                .filter_map(|(checked, _)| checked.program.as_ref())
-                .collect()
-        } else {
-            loaded = (self.projects_holding(&file).into_iter())
-                .filter_map(|(key, project)| {
-                    let project = project.ok()?; // no project to load
-                    let load = self
-                        .checked
-                        .get(&key)
-                        .and_then(|checked| checked.program.as_ref())
-                        .map_or(project::Load::Fresh, project::Load::Reuse);
-                    Some(project::load(&project, &self.texts, load))
-                })
-                .collect();
-            loaded.iter().collect()
-        };
         // LSP counts lines and columns from 0.
         let (line, column) = (
             place.position.line as usize + 1,
@@ -114,15 +100,18 @@ impl Server {
         if method == "textDocument/references" || method == "textDocument/documentHighlight" {
             let mut places = Vec::new();
             for (checked, _) in self.modules_of(&file) {
-                if let Some(program) = &checked.program {
-                    places.extend(editor::references(
-                        program,
-                        &checked.results,
-                        &file,
-                        line,
-                        column,
-                    ));
+                let Some(program) = self.checked_program(checked) else {
+                    continue;
+                };
+                let mut found = editor::references(program, &checked.results, &file, line, column);
+                if !include_declaration
+                    && !found.is_empty()
+                    && let Some((declared, at)) =
+                        editor::definition(&[program], &file, line, column, self.target)
+                {
+                    found.retain(|(written, span)| written.path != declared.path || *span != at);
                 }
+                places.extend(found);
             }
             places.dedup_by(|a, b| a.0.path == b.0.path && a.1 == b.1);
             if method == "textDocument/references" {
@@ -146,6 +135,28 @@ impl Server {
                 .collect();
             return Response::new_ok(id, highlights);
         }
+        // A change no check has seen yet: each program holding the file is
+        // loaded again with the open files, keeping what it can of the
+        // previous load. Otherwise use the latest loaded programs.
+        let loaded: Vec<model::program::Program>;
+        let programs: Vec<&model::program::Program> = if self.pending.is_empty() {
+            (self.modules_of(&file))
+                .filter_map(|(checked, _)| checked.program.as_ref())
+                .collect()
+        } else {
+            loaded = (self.projects_holding(&file).into_iter())
+                .filter_map(|(key, project)| {
+                    let project = project.ok()?; // no project to load
+                    let load = self
+                        .checked
+                        .get(&key)
+                        .and_then(|checked| checked.program.as_ref())
+                        .map_or(project::Load::Fresh, project::Load::Reuse);
+                    Some(project::load(&project, &self.texts, load))
+                })
+                .collect();
+            loaded.iter().collect()
+        };
         if method == "textDocument/definition" {
             let location = editor::definition(&programs, &file, line, column, self.target)
                 .and_then(|(file, declared)| {
@@ -201,6 +212,18 @@ impl Server {
             self.is_editor_text(&module.ast.file)
                 .then_some((checked, module))
         })
+    }
+
+    /// A graph with current kept facts. A failed load retains results only
+    /// for reuse. A pending edit anywhere in this project can add uses that
+    /// are absent from the current results.
+    fn checked_program<'a>(&self, checked: &'a Checked) -> Option<&'a model::program::Program> {
+        let program = checked.program.as_ref()?;
+        let has_pending_edit = self
+            .pending
+            .iter()
+            .any(|file| file.starts_with(&program.root) || program.module_of(file).is_some());
+        (program.checkable && !has_pending_edit).then_some(program)
     }
 
     /// Answers a code action request with the kinds it asks for: the quick
@@ -265,8 +288,10 @@ impl Server {
         let Some(file) = file_path(&params.text_document.uri) else {
             return Response::new_ok(id, None::<()>);
         };
-        if let Some((checked, module)) = self.modules_of(&file).next() {
-            let program = (checked.program.as_ref()).expect("a module is of a loaded program");
+        for (checked, module) in self.modules_of(&file) {
+            let Some(program) = self.checked_program(checked) else {
+                continue;
+            };
             let classes = editor::name_classes(program, &checked.results, &file);
             return Response::new_ok(id, semantic_tokens(&module.ast.file, classes));
         }
@@ -364,8 +389,11 @@ impl Server {
             let Some(checked) = self.checked.get(&key) else {
                 continue;
             };
-            let Some(program) = &checked.program else {
-                continue;
+            let Some(program) = self.checked_program(checked) else {
+                return refused(
+                    "the project changed since the last check; rename once it is checked"
+                        .to_string(),
+                );
             };
             let places = match editor::rename(
                 program,
@@ -377,16 +405,6 @@ impl Server {
                 Ok(places) => places,
                 Err(message) => return refused(message),
             };
-            // The name at the cursor is one of the places.
-            if let Some((written, _)) = places
-                .iter()
-                .find(|(written, _)| !self.is_editor_text(written))
-            {
-                return refused(format!(
-                    "`{}` changed since the last check; rename once it is checked",
-                    written.path
-                ));
-            }
             let fixes: Vec<Fix> = (places.into_iter())
                 .map(|(written, span)| Fix {
                     at: Origin {
