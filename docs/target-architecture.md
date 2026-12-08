@@ -301,16 +301,19 @@ stops for review.
 6. **Diagnostics by origin, and a `mir` crate** ([diagnostics-by-origin.md](diagnostics-by-origin.md)). Deletes the source files in
    `flow` and slicing names out of the source. `flow`, `eval` and `llvm` depend
    on `mir` alone.
-7. **Reuse per declaration** ([reuse-per-declaration.md](reuse-per-declaration.md)). Deletes module-level reuse. Positions counted
-   from the declaration make comment edits free. A generic copy becomes a
+7. **Reuse per declaration** ([reuse-per-declaration.md](reuse-per-declaration.md); done). Deletes module-level reuse. A reused
+   result's places move with its declaration, so a comment between
+   declarations checks nothing again. A generic copy becomes a
    result of its own, with its reads and errors, made once and shared, which
    deletes the per-module copies. A body's results are kept with it, so a
    reused function is not checked again for a run, which deletes the rule
    that a reused module's findings are kept whole
    (`Checker::report_from_body`).
-8. **Editor facts kept, and the reference index.** Deletes the fresh checker
-   per request. Adds rename, find references, semantic highlighting and
-   document highlights, each with fixture marks.
+8. **Editor facts kept** ([editor-facts-kept.md](editor-facts-kept.md)). A
+   reusable session keeps each result's facts. Adds find references,
+   document highlight, rename and semantic highlighting, each with fixture
+   marks; hover, definition and completion keep their own check of the
+   declaration at the cursor, which is cheap.
 9. **One handler for the language server and the playground.** Deletes the
    playground's JSON protocol.
 

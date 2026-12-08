@@ -1,0 +1,138 @@
+# Design page: editor facts kept, and references
+
+Status: **approved 2026-12-08; 3.3 revised the same day: a hover is cheap
+(4.4 ms), so the requests at the cursor keep their own check.** Step 8 of
+[target-architecture.md](target-architecture.md).
+
+## 1. The problem
+
+Each editor request checks again what the last compile already checked,
+and throws away what it found, so nothing can answer a question about the
+whole program.
+
+- **A fresh checker per request.** `editor::hover`, `definition` and
+  `completion` (`editor/src/lib.rs:43`, `:70`, `:128`) each call
+  `Found::check` (`:198`), which makes a new type table, a new session and
+  a new checker, checks the declaration at the cursor, and what it asks
+  for on the way, and keeps its facts for that one answer.
+- **Facts name the request's own table.** A fact holds `TypeId`s
+  (`FactKind::Literal`, `PathType`, `Copy`, `Parameter`,
+  `model/src/editor_facts.rs`) of the table `Found::check` made, and a
+  local's (`Symbol::Local`) points into the THIR body it checked.
+- **No question about the whole program.** Finding every use of a name,
+  renaming it, or coloring each name by what it stands for needs the facts
+  of every declaration; there is none to read, so there is no find
+  references, rename, document highlight or semantic highlighting.
+
+## 2. What stays true
+
+- Every hover, definition and completion answer in the fixtures
+  (`^ hover`, `^ definition`, `^ completion`) and the language server's
+  tests.
+- A compile no other follows records no facts (`Tables::new`'s
+  `for_editor`), as it records no reads.
+
+## 3. The design
+
+### 3.1 Facts are kept with their results
+
+A reusable session (`compile::Results::reusable`) records facts, and each
+result keeps the facts its check recorded, as it keeps its findings
+(step 7): a function's body result keeps its signature's and its body's, a
+type's, constant's or signature's result its own. A reused result's facts
+come back with it, their places moved with their declaration (`Owner`,
+step 7, 3.1). Facts name `TypeId`s of the compile's table, which the
+results keep.
+
+### 3.2 A body's locals kept, not its THIR
+
+A local's facts point at the local, and hover and definition read its
+type, whether it is `mut`, and where it is declared; a `const` its value.
+A body result keeps a small table of its locals with exactly that
+(`Symbol::Local` indexes it), not the THIR body, which holds every
+expression.
+
+### 3.3 What reads the kept facts
+
+**Hover, definition and completion keep their own check** of the
+declaration at the cursor (`Found::check`). It is cheap: a hover inside the
+last function of a benchmark-sized program (10 modules of 2,000 functions)
+takes 4.4 ms in a release build. It reads the program as loaded for the
+request, newer than the last compile, which runs once typing pauses
+(`DEBOUNCE`); and completion needs the checked body at the cursor (the
+expression before a `.`, the locals in scope) and the checker's names.
+
+**References, document highlight, rename and semantic tokens read the kept
+facts:** they need every declaration's, which a check of one does not
+give, and a check of all would be a compile per request. The playground,
+which keeps no results until step 9, compiles the program as a reusable
+session for the request and reads the same way.
+
+### 3.4 References, without a stored index
+
+The uses of a declaration, a member (`owner`, `place`) or a local are the
+kept facts that name it, plus its declared name. They are found by
+scanning the program's kept facts; an index kept between compiles would
+store what the facts already hold (`RULES.md`, 5.1). An index is added
+only if the scan measures too slow on the benchmark program.
+
+- **Find references:** every use, in every module.
+- **Document highlight:** the uses in the file asked about.
+- **Rename:** every use and the declaration, as one workspace edit. It is
+  refused when the new name is not a name, or when at a use it would stand
+  for something else already there (a name of that module, a local in
+  scope there).
+- **Semantic tokens:** each name fact, by what it stands for: a type, a
+  function, a variable, a parameter, a member, a module.
+
+## 4. What this deletes
+
+Nothing: it adds the whole-program features. The requests at the cursor
+keep their check (3.3).
+
+## 5. Hard cases
+
+- **A request before the compile after an edit.** The kept facts are of
+  the text the last compile saw; the language server compiles after each
+  change (`DEBOUNCE`), and answers from the last compile until then, as
+  it publishes its diagnostics. Completion, on the text as typed, keeps
+  its own check.
+- **A name used through an import alias, and a method through a type.**
+  The fact names the declaration, so the use counts wherever it is
+  written; rename edits the name, never the alias.
+- **A generic's copy.** Copies record no facts (`Checker::record`); the
+  generic's own check records its text's, once.
+- **A name with no declaration** (a built-in type) has no references and
+  cannot be renamed.
+
+## 6. Measures
+
+| | Before | Target |
+| --- | --- | --- |
+| Time of a hover on the benchmark program | 4.4 ms | unchanged |
+| Memory of the kept facts, benchmark program, language server | measured first | stated |
+| Find references, rename, document highlight, semantic tokens | none | each, with fixture marks |
+
+## 7. How it is checked
+
+- Every fixture's `^` questions answered as now.
+- New marks: `^ references` (each use, by line), `^ highlight`,
+  `^ rename <name>` (the edited lines, or why it is refused), and a
+  semantic token snapshot per fixture.
+- The language server's run over every fixture.
+
+## 8. Order
+
+1. **Facts and locals kept with their results;** references and document
+   highlight read them.
+2. **Rename.**
+3. **Semantic tokens.**
+
+Each part keeps every test passing and stops for review.
+
+## 9. Decided
+
+1. Completion keeps a check of its own (3.3), on the text as typed; the
+   other requests read kept facts.
+2. Rename is refused when the new name would stand for something else
+   where it is used (3.4).
