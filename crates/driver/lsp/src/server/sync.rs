@@ -10,6 +10,8 @@ use std::time::Instant;
 use diagnostics::fix;
 use lsp_server::Message;
 use lsp_server::Notification;
+use lsp_server::Request;
+use lsp_server::RequestId;
 use lsp_types::CodeAction;
 use lsp_types::CodeActionKind;
 use lsp_types::DidChangeTextDocumentParams;
@@ -93,7 +95,9 @@ impl Server<'_> {
         Ok(())
     }
 
-    /// Checks the program of each pending file, once per program.
+    /// Checks the program of each pending file, once per program, then
+    /// tells the editor to ask for semantic tokens again, which waited for
+    /// this compile (`answer_semantic_tokens`).
     pub(crate) fn check_pending(&mut self) -> Result<(), BoxError> {
         self.deadline = None;
         let mut programs = HashMap::new();
@@ -104,6 +108,12 @@ impl Server<'_> {
         }
         for (key, (project, file)) in programs {
             self.check(key, project, &file, false)?;
+        }
+        if self.refreshes_tokens {
+            self.sent_requests += 1;
+            let method = "workspace/semanticTokens/refresh".to_string();
+            let refresh = Request::new(RequestId::from(self.sent_requests), method, ());
+            self.connection.sender.send(Message::Request(refresh))?;
         }
         Ok(())
     }

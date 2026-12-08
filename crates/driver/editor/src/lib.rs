@@ -25,6 +25,7 @@ use ids::DefId;
 use ids::ModuleId;
 use machine::Machine;
 use model::editor_facts;
+use model::entries::EntryKind;
 use model::program::ImportId;
 use model::program::Module;
 use model::program::Program;
@@ -185,11 +186,14 @@ pub fn rename<'p>(
     let member_of = match target {
         Named::Member { owner, .. } => Some(owner),
         Named::Declaration(definition) => {
-            let functions = &modules[definition.module.index()].names.functions;
-            let mut owners = functions.iter();
-            let owner = owners
-                .find(|(_, by_name)| by_name.values().any(|&index| index == definition.index));
-            owner.map(|(&index, _)| DefId {
+            let declared = &modules[definition.module.index()];
+            let owner = match &model::program::entry(modules, definition).kind {
+                EntryKind::Function(function) => function.owner,
+                _ => None,
+            };
+            let owner = owner.map(|owner| owner.text(&declared.ast.file));
+            let index = owner.and_then(|owner| declared.names.declarations.get(owner));
+            index.map(|&index| DefId {
                 module: definition.module,
                 index,
             })
@@ -232,6 +236,114 @@ pub fn rename<'p>(
         }
     }
     Ok(places)
+}
+
+/// What a name stands for, as an editor colors it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameClass {
+    Module,
+    /// A built-in type or a type alias.
+    Type,
+    Struct,
+    Interface,
+    Enum,
+    TypeParameter,
+    Function,
+    /// A type's function, or an interface's method.
+    Method,
+    Field,
+    Parameter,
+    Variable,
+    /// A `const`, at module scope or in a body.
+    Constant,
+}
+
+/// Each name written in `file`, with what it stands for, from the facts
+/// `results`, a reusable compile of `program`, kept: ordered by place, none
+/// overlapping another. Empty when no module of `program` is `file`.
+pub fn name_classes(
+    program: &Program,
+    results: &compile::Results,
+    file: &Path,
+) -> Vec<(Span, NameClass)> {
+    let modules = program.modules.as_slice();
+    let holds_file = |id: &&ModuleId| Path::new(&modules[id.index()].ast.file.path) == file;
+    let Some(&module) = program.order.iter().find(holds_file) else {
+        return Vec::new();
+    };
+    let facts: Vec<(check::Checking, &editor_facts::Fact)> = (results.facts())
+        .filter(|&(by, _)| by.definition().module == module)
+        .collect();
+    // A function's parameters are the locals its signature's facts name.
+    let parameters: Vec<(DefId, thir::Local)> = (facts.iter())
+        .filter_map(|&(by, fact)| match (by, fact.kind) {
+            (
+                check::Checking::Declaration(_),
+                editor_facts::FactKind::Name(thir::Symbol::Local(local)),
+            ) => Some((by.definition(), local)),
+            _ => None,
+        })
+        .collect();
+    let declared_class = |definition: DefId| match &model::program::entry(modules, definition).kind
+    {
+        EntryKind::Function(function) if function.owner.is_some() => NameClass::Method,
+        EntryKind::Function(_) => NameClass::Function,
+        EntryKind::Constant => NameClass::Constant,
+        EntryKind::Struct { .. } => NameClass::Struct,
+        EntryKind::Interface { .. } => NameClass::Interface,
+        EntryKind::Enum => NameClass::Enum,
+        EntryKind::Alias => NameClass::Type,
+    };
+    let used = (facts.iter()).filter_map(|&(by, fact)| {
+        let class = match fact.kind {
+            editor_facts::FactKind::Name(thir::Symbol::Module(_)) => NameClass::Module,
+            editor_facts::FactKind::Name(
+                thir::Symbol::Function(definition)
+                | thir::Symbol::Constant(definition)
+                | thir::Symbol::Type(definition),
+            ) => declared_class(definition),
+            editor_facts::FactKind::Copy { function, .. } => declared_class(function.definition),
+            editor_facts::FactKind::Name(thir::Symbol::Builtin(_)) => NameClass::Type,
+            editor_facts::FactKind::Name(thir::Symbol::TypeArgument { .. }) => {
+                NameClass::TypeParameter
+            }
+            editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Constant(_))) => {
+                NameClass::Constant
+            }
+            editor_facts::FactKind::Name(thir::Symbol::Local(local)) => {
+                if parameters.contains(&(by.definition(), local)) {
+                    NameClass::Parameter
+                } else {
+                    NameClass::Variable
+                }
+            }
+            editor_facts::FactKind::Member { owner, .. } => {
+                match model::program::entry(modules, owner).kind {
+                    EntryKind::Interface { .. } => NameClass::Method,
+                    _ => NameClass::Field,
+                }
+            }
+            editor_facts::FactKind::Parameter { .. } => NameClass::Parameter,
+            editor_facts::FactKind::Literal(_) | editor_facts::FactKind::PathType(_) => {
+                return None;
+            }
+        };
+        Some((fact.span, class))
+    });
+    // A declaration's own name is not a fact: its check names what it declares.
+    let declared = (modules[module.index()].declarations.in_order()).map(|(index, entry)| {
+        let class = declared_class(DefId { module, index });
+        (entry.name.span, class)
+    });
+    let mut classes: Vec<(Span, NameClass)> = used.chain(declared).collect();
+    classes.sort_by_key(|&(span, _)| (span.start, span.end));
+    let mut end = 0;
+    classes.retain(|&(span, _)| {
+        let apart = span.start >= end;
+        end = end.max(span.end);
+        apart
+    });
+    classes
 }
 
 /// What the name at the 1-based `line` and UTF-16 `column` of `file` stands
@@ -446,7 +558,7 @@ impl<'p> Found<'p> {
                         let signature = checker.function_type(definition, name);
                         // Without a checked body, no local its names stand
                         // for is declared (`other_facts`).
-                        if checker.check_body(function, signature, name, &mut body, true) {
+                        if checker.check_body(function, signature, name, &mut body) {
                             checker.function_facts(function)
                         } else {
                             checker.other_facts(module)

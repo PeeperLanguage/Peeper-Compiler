@@ -87,8 +87,13 @@ only if the scan measures too slow on the benchmark program.
   changes whether a declaration another module uses is exported (its
   first letter's case); or when a place is outside the project, as a
   bundled library is (the rule `peeper fix` keeps for its fixes).
-- **Semantic tokens:** each name fact, by what it stands for: a type, a
-  function, a variable, a parameter, a member, a module.
+- **Semantic tokens:** each name fact and each declaration's own name, by
+  what it stands for (`editor::name_classes`): a module, a type (struct,
+  interface, enum, alias or built-in), a type parameter, a function or
+  method, a field, a parameter, a variable or a constant. A parameter is
+  a local its function's signature's facts name. Null while the file has
+  a change no compile has seen; the server asks the editor to ask again
+  after each compile (`workspace/semanticTokens/refresh`).
 
 ## 4. What this deletes
 
@@ -106,7 +111,8 @@ keep their check (3.3).
   The fact names the declaration, so the use counts wherever it is
   written; rename edits the name, never the alias.
 - **A generic's copy.** Copies record no facts (`Checker::record`); the
-  generic's own check records its text's, once.
+  generic's own check, its body's too (`check_body`, which every caller
+  now records through), records its text's, once.
 - **A name with no declaration** (a built-in type) has no references and
   cannot be renamed.
 
@@ -122,8 +128,8 @@ keep their check (3.3).
 
 - Every fixture's `^` questions answered as now.
 - New marks: `^ references` (each use, by line), `^ highlight`,
-  `^ rename <name>` (the edited lines, or why it is refused), and a
-  semantic token snapshot per fixture.
+  `^ rename <name>` (the edited lines, or why it is refused), and
+  `^ tokens` (the semantic tokens of the line above).
 - The language server's run over every fixture.
 
 ## 8. Order
@@ -183,4 +189,20 @@ facts only for what it checks again.
   or answers the refusal as a failed request.
 - Fixture mark `^ rename <new name>` (`editor/rename`): a local, a
   function across modules and a field renamed; each refusal once.
+
+### Part 3 (semantic tokens)
+
+- `editor::name_classes` classes each name of a file, protocol-free; the
+  language server encodes them (`convert::semantic_tokens`, a constant a
+  `variable` with `readonly`) and refreshes the editor's after each
+  compile when it can.
+- Fixed on the way: a generic's own body check recorded no facts
+  (`compile` passed `false`), so references, rename and tokens missed
+  names in generic bodies; `check_body` lost its `records_facts`
+  parameter, since its check is always the body's one. And a rename
+  right after an edit used the old text's places: it is now refused until
+  the compile has seen each file it edits (`is_editor_text`, the rule
+  `modules_of` keeps).
+- Fixture marks `^ tokens` (`editor/name_colors`), and
+  `kept_fact_answers_wait_for_the_compile`.
 

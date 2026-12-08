@@ -152,7 +152,6 @@ fn body_reports(text: &str) -> Vec<Reported> {
                 signature,
                 function.name.span,
                 &mut thir::Body::default(),
-                true,
             );
         }
     });
@@ -220,7 +219,7 @@ import \"app:utils\";";
     let tree = &modules[1].ast;
     let name = tree.decls[tree.declarations().nth(2).unwrap()].name().span;
     let signature = checker.function_type(function.definition, name);
-    assert!(checker.check_body(function, signature, name, &mut thir::Body::default(), false));
+    assert!(checker.check_body(function, signature, name, &mut thir::Body::default()));
     let reported: Vec<&str> = (checker.tables.module_checks.iter())
         .flat_map(|module| module.findings.iter().map(|finding| &finding.diagnostic))
         .map(|diagnostic| diagnostic.message.as_str())

@@ -35,8 +35,9 @@ use crate::base::builder;
 
 impl Checker<'_, '_> {
     /// Puts in `body` the THIR of the function `copy`, given its checked
-    /// `signature` and use at `used_at`. Records facts when `records_facts`
-    /// (`Frame`) and sets `has_errors` when the body has an error (`Body`);
+    /// `signature` and use at `used_at`. Records its facts, as the body's
+    /// one check, when the compile keeps them (`Checker::record`), and sets
+    /// `has_errors` when the body has an error (`Body`);
     /// what `body` held is dropped, its memory kept. False, with `body`
     /// untouched, for a function without a body or whose signature had
     /// an error. A function a copy is made for, given nothing, is checked
@@ -49,7 +50,6 @@ impl Checker<'_, '_> {
         signature: TypeId,
         used_at: Span,
         body: &mut Body,
-        records_facts: bool,
     ) -> bool {
         let DeclarationCopy {
             definition,
@@ -72,7 +72,7 @@ impl Checker<'_, '_> {
         // The body works with its signature's types, what they hold too.
         self.tables.read_copy(copy);
         self.read_types(Some(signature));
-        let frame = self.frame(definition, arguments, used_at, records_facts);
+        let frame = self.frame(definition, arguments, used_at, true);
         let has_body = self.in_frame(frame, |checker| {
             let function = checker.function_declaration(definition);
             let Some(block) = function.body else {
@@ -89,7 +89,7 @@ impl Checker<'_, '_> {
                 tree.blocks.span(block),
             );
             builder.declare_parameters(function.signature, arguments, &parameters, outermost);
-            if records_facts && copy.arguments == ConstArguments::NONE {
+            if copy.arguments == ConstArguments::NONE {
                 builder.record_body_parameters(definition);
             }
             // The `where` check has separate locals. Names after `in` in

@@ -97,6 +97,8 @@ pub enum Asked {
     Highlight,
     /// `^ rename <new name>`
     Rename(Box<str>),
+    /// The semantic tokens of the line, wherever the `^` is.
+    Tokens,
 }
 
 impl Asked {
@@ -109,6 +111,7 @@ impl Asked {
             Asked::References => "references",
             Asked::Highlight => "highlight",
             Asked::Rename(_) => "rename",
+            Asked::Tokens => "tokens",
         }
     }
 }
@@ -291,6 +294,7 @@ fn read_marks(file: &str, text: &str, marks: &mut Vec<Mark>, questions: &mut Vec
                     Asked::Completion,
                     Asked::References,
                     Asked::Highlight,
+                    Asked::Tokens,
                 ]
                 .into_iter()
                 .find(|asked| asked.word() == word)

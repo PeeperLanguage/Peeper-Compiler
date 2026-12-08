@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::fmt::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,6 +37,7 @@ use tree::ast;
 
 use crate::DEBOUNCE;
 use crate::OpenFile;
+use crate::convert::TOKEN_TYPES;
 use crate::convert::lsp_diagnostics;
 use crate::convert::position;
 use crate::host;
@@ -159,7 +161,7 @@ fn help_fixes_become_quick_fixes() {
         "context": { "diagnostics": [published] },
     });
     let (connection, _client) = Connection::memory();
-    let server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
     let Response { result, error, .. } =
         server.answer_code_actions(RequestId::from(1), params.clone());
     assert!(error.is_none(), "{error:?}");
@@ -179,7 +181,7 @@ fn help_fixes_become_quick_fixes() {
     );
     // An editor that takes no versioned edits gets none for text not
     // checked, as this file is not; else it gets them in `changes`.
-    let unchecked = Server::new(&connection, Path::new("no-libraries"), false, false);
+    let unchecked = Server::new(&connection, Path::new("no-libraries"), false, false, false);
     let refused = unchecked.answer_code_actions(RequestId::from(2), params);
     assert_eq!(refused.result, Some(json!([])));
     let unversioned =
@@ -290,7 +292,7 @@ fn fixes_all_sure_problems() {
     std::fs::write(&file, text).unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 3, "text": text });
     let open = json!({ "textDocument": document });
     let open = Notification::new("textDocument/didOpen".to_string(), open);
@@ -335,7 +337,7 @@ fn a_save_checks_at_once() {
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
     let change = json!({
         "textDocument": { "uri": uri, "version": 2 },
         "contentChanges": [{ "text": "fn main() { a $ b; }\n" }],
@@ -391,7 +393,7 @@ fn a_save_verifies_closed_dependencies() {
     settled(&stable, "const Stable: i32 = 10;\n");
     let uri = Url::from_file_path(&main).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
     let notify = |server: &mut Server, method: &str, params: serde_json::Value| {
         server
             .apply_notification(Notification::new(method.to_string(), params))
@@ -454,7 +456,7 @@ fn hover_reads_text_not_checked_yet() {
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
     let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": "fn main() {}\n" } });
     let open = Notification::new("textDocument/didOpen".to_string(), open);
     server.apply_notification(open).unwrap();
@@ -477,6 +479,79 @@ fn hover_reads_text_not_checked_yet() {
     let shown = hover["contents"]["value"].as_str().unwrap();
     assert!(shown.starts_with("```peeper\ncount: i64\n```"), "{shown}");
     assert_eq!(ask("textDocument/definition")["range"]["start"]["line"], 1);
+    _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Answers from kept facts wait for the compile of a change: semantic
+/// tokens are null, so the editor keeps its colors, and a rename, whose
+/// places would be the old text's, is refused. The compile then asks the
+/// editor to ask for tokens again, once, and they hold the new text's
+/// names.
+#[test]
+fn kept_fact_answers_wait_for_the_compile() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-tokens-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("main.peep");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let uri = Url::from_file_path(&file).unwrap();
+    let (connection, client) = Connection::memory();
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, true);
+    let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": "fn main() {}\n" } });
+    let open = Notification::new("textDocument/didOpen".to_string(), open);
+    server.apply_notification(open).unwrap();
+    let tokens = |server: &Server| {
+        let params = json!({ "textDocument": { "uri": uri } });
+        let method = "textDocument/semanticTokens/full".to_string();
+        let request = Request::new(RequestId::from(1), method, params);
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        result.unwrap()
+    };
+    let rename = |server: &Server| {
+        let params = json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": 0, "character": 4 },
+            "newName": "start",
+        });
+        let request = Request::new(
+            RequestId::from(1),
+            "textDocument/rename".to_string(),
+            params,
+        );
+        server.answer_request(request).error
+    };
+    let token_count = |tokens: serde_json::Value| tokens["data"].as_array().unwrap().len() / 5;
+    assert_eq!(token_count(tokens(&server)), 1, "`main`");
+    assert!(rename(&server).is_none(), "the compiled text renames");
+    let change = json!({
+        "textDocument": { "uri": uri, "version": 2 },
+        "contentChanges": [{ "text": "fn main() {\n    let count: i64 = 2;\n}\n" }],
+    });
+    let change = Notification::new("textDocument/didChange".to_string(), change);
+    server.apply_notification(change).unwrap();
+    assert_eq!(
+        tokens(&server),
+        json!(null),
+        "the change is not compiled yet"
+    );
+    let refused = rename(&server).expect("a rename of old places is refused");
+    assert!(
+        refused.message.contains("changed since the last check"),
+        "{}",
+        refused.message
+    );
+    let refreshes = |client: &Connection| {
+        let sent = client.receiver.try_iter();
+        let refreshes = sent.filter(|message| {
+            matches!(message, Message::Request(request) if request.method == "workspace/semanticTokens/refresh")
+        });
+        refreshes.count()
+    };
+    assert_eq!(refreshes(&client), 0);
+    server.check_pending().unwrap();
+    assert_eq!(refreshes(&client), 1);
+    assert_eq!(token_count(tokens(&server)), 3, "`main`, `count` and `i64`");
     _ = std::fs::remove_dir_all(&folder);
 }
 
@@ -516,7 +591,7 @@ const NAME: &str = \"Ada\";
     std::fs::write(&main_file, main).unwrap();
     std::fs::write(&utils_file, utils).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
     let notify = |server: &mut Server, method: &str, params: serde_json::Value| {
         server
             .apply_notification(Notification::new(method.to_string(), params))
@@ -657,7 +732,7 @@ fn main() {
     std::fs::write(&main_file, main).unwrap();
     std::fs::write(&utils_file, utils).unwrap();
     let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
     let notify = |server: &mut Server, method: &str, file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -739,7 +814,7 @@ fn checks_an_open_file_nothing_imports() {
     std::fs::write(&unused, text).unwrap();
     let uri = Url::from_file_path(&unused).unwrap();
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
     let open = Notification::new(
         "textDocument/didOpen".to_string(),
@@ -780,7 +855,7 @@ fn checks_a_library_by_its_folder() {
     let wrong = folder.join("src/wrong.peep");
     std::fs::write(&wrong, "fn Wrong() -> i32 { return true; }\n").unwrap();
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false);
+    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
     let text = std::fs::read_to_string(&used).unwrap();
     let uri = Url::from_file_path(&used).unwrap();
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -848,7 +923,7 @@ fn answers_only_from_the_current_text() {
     };
     let (first, second) = (project("first"), project("second"));
     let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, &libraries, true, false);
+    let mut server = Server::new(&connection, &libraries, true, false, false);
     let notify = |server: &mut Server, method: &str, file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -1106,7 +1181,7 @@ fn opened<'s>(
     connection: &'s Connection,
     libraries: &'s Path,
 ) -> Server<'s> {
-    let mut server = Server::new(connection, libraries, true, false);
+    let mut server = Server::new(connection, libraries, true, false, false);
     for (file, text) in &program.sources {
         let uri = Url::from_file_path(folder.join("src").join(file)).unwrap();
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -1205,6 +1280,7 @@ fn editor_answer(server: &Server, folder: &Path, question: &Question) -> String 
         Asked::References => "textDocument/references",
         Asked::Highlight => "textDocument/documentHighlight",
         Asked::Rename(_) => "textDocument/rename",
+        Asked::Tokens => "textDocument/semanticTokens/full",
     };
     let uri = Url::from_file_path(folder.join("src").join(&question.file)).unwrap();
     let mut place = json!({
@@ -1267,6 +1343,35 @@ fn editor_answer(server: &Server, folder: &Path, question: &Question) -> String 
                     }
                 })
                 .collect()
+        }
+        // Each token of the line: its column, length and type.
+        Asked::Tokens => {
+            let tokens: lsp_types::SemanticTokens = serde_json::from_value(result).unwrap();
+            let mut place = (0, 0);
+            let mut on_line = String::new();
+            for token in tokens.data {
+                place = match token.delta_line {
+                    0 => (place.0, place.1 + token.delta_start),
+                    down => (place.0 + down, token.delta_start),
+                };
+                if place.0 + 1 != question.line as u32 {
+                    continue;
+                }
+                let token_type = &TOKEN_TYPES[token.token_type as usize];
+                let readonly = if token.token_modifiers_bitset == 1 {
+                    " readonly"
+                } else {
+                    ""
+                };
+                let (column, length) = (place.1 + 1, token.length);
+                writeln!(
+                    on_line,
+                    "{column}+{length} {}{readonly}",
+                    token_type.as_str()
+                )
+                .unwrap();
+            }
+            on_line
         }
         Asked::Rename(_) if result.is_string() => format!("{}\n", result.as_str().unwrap()),
         // Each edited place, by file, then line and column.

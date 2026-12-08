@@ -70,7 +70,7 @@ fn lower_main(text: &str, target: &str, debug_info: bool) -> (String, mir::Body,
     };
     let ty = checker.copy_type(main, name);
     let mut body = thir::Body::default();
-    assert!(checker.check_body(main, ty, name, &mut body, true));
+    assert!(checker.check_body(main, ty, name, &mut body));
     let reported: Vec<String> = (tables.module_checks.iter())
         .flat_map(|module| &module.findings)
         .map(|finding| finding.diagnostic.message.clone())

@@ -24,6 +24,11 @@ pub(crate) struct Server<'s> {
     /// Whether the editor takes versioned edits (`workspace_edit`).
     versioned_edits: bool,
     snippet_support: bool,
+    /// Whether the editor asks for semantic tokens again when told to,
+    /// which the server tells it after each compile (`check_pending`).
+    refreshes_tokens: bool,
+    /// How many requests the server sent, each with its own id.
+    sent_requests: i32,
     pub(crate) checked: HashMap<PathBuf, Checked>, // by its project's folder, or a lone file (`project_of`)
     /// Files changed and not checked yet; their programs are checked once
     /// `deadline` passes.
@@ -37,6 +42,7 @@ impl<'s> Server<'s> {
         libraries: &'s Path,
         versioned_edits: bool,
         snippet_support: bool,
+        refreshes_tokens: bool,
     ) -> Server<'s> {
         Server {
             connection,
@@ -44,6 +50,8 @@ impl<'s> Server<'s> {
             open_files: HashMap::new(),
             versioned_edits,
             snippet_support,
+            refreshes_tokens,
+            sent_requests: 0,
             checked: HashMap::new(),
             pending: HashSet::new(),
             deadline: None,

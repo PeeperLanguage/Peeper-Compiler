@@ -24,6 +24,10 @@ use lsp_types::CodeActionProviderCapability;
 use lsp_types::CompletionOptions;
 use lsp_types::HoverProviderCapability;
 use lsp_types::OneOf;
+use lsp_types::SemanticTokensFullOptions;
+use lsp_types::SemanticTokensLegend;
+use lsp_types::SemanticTokensOptions;
+use lsp_types::SemanticTokensServerCapabilities;
 use lsp_types::ServerCapabilities;
 use lsp_types::TextDocumentSyncCapability;
 use lsp_types::TextDocumentSyncKind;
@@ -64,6 +68,16 @@ fn serve_connection(connection: Connection, libraries: &Path) -> Result<(), BoxE
         references_provider: Some(OneOf::Left(true)),
         document_highlight_provider: Some(OneOf::Left(true)),
         rename_provider: Some(OneOf::Left(true)),
+        semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(
+            SemanticTokensOptions {
+                legend: SemanticTokensLegend {
+                    token_types: convert::TOKEN_TYPES.to_vec(),
+                    token_modifiers: vec![convert::READONLY],
+                },
+                full: Some(SemanticTokensFullOptions::Bool(true)),
+                ..SemanticTokensOptions::default()
+            },
+        )),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
         completion_provider: Some(CompletionOptions {
             trigger_characters: Some(vec![".".to_string(), ":".to_string()]),
@@ -84,7 +98,15 @@ fn serve_connection(connection: Connection, libraries: &Path) -> Result<(), BoxE
     let snippets =
         editor.pointer("/capabilities/textDocument/completion/completionItem/snippetSupport");
     let snippet_support = snippets == Some(&serde_json::Value::Bool(true));
-    let mut server = Server::new(&connection, libraries, versioned_edits, snippet_support);
+    let refresh = editor.pointer("/capabilities/workspace/semanticTokens/refreshSupport");
+    let refreshes_tokens = refresh == Some(&serde_json::Value::Bool(true));
+    let mut server = Server::new(
+        &connection,
+        libraries,
+        versioned_edits,
+        snippet_support,
+        refreshes_tokens,
+    );
     loop {
         let message = match server.deadline {
             None => match connection.receiver.recv() {
@@ -117,7 +139,7 @@ fn serve_connection(connection: Connection, libraries: &Path) -> Result<(), BoxE
                     eprintln!("peeper lsp: {error}");
                 }
             }
-            Message::Response(_) => {} // the server sends no requests
+            Message::Response(_) => {} // to a refresh, which answers nothing
         }
     }
 }

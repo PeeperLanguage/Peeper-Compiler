@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use diagnostics::Severity;
 use diagnostics::fix::Fix;
+use editor::NameClass;
 use lsp_types::CodeAction;
 use lsp_types::CodeActionKind;
 use lsp_types::DiagnosticRelatedInformation;
@@ -17,6 +18,10 @@ use lsp_types::OneOf;
 use lsp_types::OptionalVersionedTextDocumentIdentifier;
 use lsp_types::Position;
 use lsp_types::Range;
+use lsp_types::SemanticToken;
+use lsp_types::SemanticTokenModifier;
+use lsp_types::SemanticTokenType;
+use lsp_types::SemanticTokens;
 use lsp_types::TextDocumentEdit;
 use lsp_types::TextEdit;
 use lsp_types::Url;
@@ -207,4 +212,75 @@ pub(crate) fn range(file: &SourceFile, span: Span) -> Range {
 pub(crate) fn position(file: &SourceFile, offset: usize) -> Position {
     let (line, column) = file.utf16_position(offset);
     Position::new(line as u32 - 1, column as u32 - 1)
+}
+
+/// The token types the server names, in the order of the legend it gives
+/// the editor; a token names one by its place here.
+pub(crate) const TOKEN_TYPES: [SemanticTokenType; 11] = [
+    SemanticTokenType::NAMESPACE,
+    SemanticTokenType::TYPE,
+    SemanticTokenType::STRUCT,
+    SemanticTokenType::INTERFACE,
+    SemanticTokenType::ENUM,
+    SemanticTokenType::TYPE_PARAMETER,
+    SemanticTokenType::FUNCTION,
+    SemanticTokenType::METHOD,
+    SemanticTokenType::PROPERTY,
+    SemanticTokenType::PARAMETER,
+    SemanticTokenType::VARIABLE,
+];
+
+/// The one token modifier, `readonly`, the first bit of a token's modifiers.
+pub(crate) const READONLY: SemanticTokenModifier = SemanticTokenModifier::READONLY;
+
+/// `classes`, the names of `file` (`editor::name_classes`), as semantic
+/// tokens: each by its line and column from the one before, its length, its
+/// type's place in `TOKEN_TYPES` and its modifiers. A name over more than
+/// one line has no token, as LSP has none for it.
+pub(crate) fn semantic_tokens(
+    file: &SourceFile,
+    classes: Vec<(Span, NameClass)>,
+) -> SemanticTokens {
+    let mut data = Vec::with_capacity(classes.len());
+    let mut previous = Position::default();
+    for (span, class) in classes {
+        let Range { start, end } = range(file, span);
+        if start.line != end.line {
+            continue;
+        }
+        let (token_type, modifiers) = match class {
+            NameClass::Module => (SemanticTokenType::NAMESPACE, 0),
+            NameClass::Type => (SemanticTokenType::TYPE, 0),
+            NameClass::Struct => (SemanticTokenType::STRUCT, 0),
+            NameClass::Interface => (SemanticTokenType::INTERFACE, 0),
+            NameClass::Enum => (SemanticTokenType::ENUM, 0),
+            NameClass::TypeParameter => (SemanticTokenType::TYPE_PARAMETER, 0),
+            NameClass::Function => (SemanticTokenType::FUNCTION, 0),
+            NameClass::Method => (SemanticTokenType::METHOD, 0),
+            NameClass::Field => (SemanticTokenType::PROPERTY, 0),
+            NameClass::Parameter => (SemanticTokenType::PARAMETER, 0),
+            NameClass::Variable => (SemanticTokenType::VARIABLE, 0),
+            NameClass::Constant => (SemanticTokenType::VARIABLE, 1), // readonly
+        };
+        let token_type = (TOKEN_TYPES.iter())
+            .position(|named| *named == token_type)
+            .expect("each class's token type is in the legend") as u32;
+        let delta_line = start.line - previous.line;
+        data.push(SemanticToken {
+            delta_line,
+            delta_start: if delta_line == 0 {
+                start.character - previous.character
+            } else {
+                start.character
+            },
+            length: end.character - start.character,
+            token_type,
+            token_modifiers_bitset: modifiers,
+        });
+        previous = start;
+    }
+    SemanticTokens {
+        result_id: None,
+        data,
+    }
 }

@@ -25,14 +25,17 @@ use lsp_types::MarkupContent;
 use lsp_types::MarkupKind;
 use lsp_types::Position;
 use lsp_types::RenameParams;
+use lsp_types::SemanticTokensParams;
 use lsp_types::TextDocumentPositionParams;
 use lsp_types::TextEdit;
 use lsp_types::Url;
 use source::Origin;
 use source::Owner;
+use source::SourceFile;
 
 use crate::checked::Checked;
 use crate::convert::range;
+use crate::convert::semantic_tokens;
 use crate::convert::workspace_edit;
 use crate::host;
 use crate::server::Server;
@@ -47,7 +50,8 @@ impl Server<'_> {
     /// is written, from the kept facts of the last compile
     /// (`editor::references`), in every file or in the one asked about.
     /// Rename edits each of those places, or fails saying why it is refused
-    /// (`editor::rename`). Other requests are unknown.
+    /// (`editor::rename`). Semantic tokens color each name by what it stands
+    /// for (`editor::name_classes`). Other requests are unknown.
     pub(crate) fn answer_request(&self, request: Request) -> Response {
         let Request { id, method, params } = request;
         let place: TextDocumentPositionParams = match method.as_str() {
@@ -62,6 +66,7 @@ impl Server<'_> {
                 Err(error) => return invalid_params(id, &error),
             },
             "textDocument/rename" => return self.answer_rename(id, params),
+            "textDocument/semanticTokens/full" => return self.answer_semantic_tokens(id, params),
             _ => {
                 let code = ErrorCode::MethodNotFound as i32;
                 return Response::new_err(id, code, format!("unknown request `{method}`"));
@@ -159,21 +164,27 @@ impl Server<'_> {
         Response::new_ok(id, hover)
     }
 
+    /// Whether `written`, a file as a program read it, is the text the
+    /// editor has for it, or the editor has it closed: else its places
+    /// are not the editor's.
+    fn is_editor_text(&self, written: &SourceFile) -> bool {
+        let open = self.open_files.get(Path::new(&written.path));
+        open.is_none_or(|open| open.text == written.text)
+    }
+
     /// The module read from `file` in each project's latest load, in project
     /// key order, with its check state. Before a pending edit is loaded, an
-    /// old module with different text is left out: its places are not the
-    /// editor's.
+    /// old module with different text is left out (`is_editor_text`).
     pub(crate) fn modules_of<'a>(
         &'a self,
         file: &Path,
     ) -> impl Iterator<Item = (&'a Checked, &'a model::program::Module)> {
-        let open = self.open_files.get(file);
         let mut programs: Vec<(&PathBuf, &Checked)> = self.checked.iter().collect();
         programs.sort_unstable_by_key(|&(entry, _)| entry);
         programs.into_iter().filter_map(move |(_, checked)| {
             let module = checked.program.as_ref()?.module_of(file)?;
-            let current = open.is_none_or(|open| open.text == module.ast.file.text);
-            current.then_some((checked, module))
+            self.is_editor_text(&module.ast.file)
+                .then_some((checked, module))
         })
     }
 
@@ -225,6 +236,28 @@ impl Server<'_> {
 /// Keeps the editor's order in `sort_text` and replaces the whole word when
 /// inserting a snippet or when default insertion would leave a suffix.
 impl Server<'_> {
+    /// Answers semantic tokens with what each name of the file stands for,
+    /// from the last compile of a program holding it; null while the file
+    /// has a change no compile has seen (`modules_of`), whose places the
+    /// facts would miss.
+    /// The editor keeps its colors until then, and asks again when told to
+    /// after the compile (`check_pending`).
+    fn answer_semantic_tokens(&self, id: RequestId, params: serde_json::Value) -> Response {
+        let params: SemanticTokensParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return invalid_params(id, &error),
+        };
+        let Some(file) = file_path(&params.text_document.uri) else {
+            return Response::new_ok(id, None::<()>);
+        };
+        if let Some((checked, module)) = self.modules_of(&file).next() {
+            let program = (checked.program.as_ref()).expect("a module is of a loaded program");
+            let classes = editor::name_classes(program, &checked.results, &file);
+            return Response::new_ok(id, semantic_tokens(&module.ast.file, classes));
+        }
+        Response::new_ok(id, None::<()>)
+    }
+
     /// Answers a rename with an edit of each place the name is written in
     /// the program of a project holding the file (`editor::rename`), from
     /// its last compile, or an error saying why it is refused.
@@ -263,6 +296,16 @@ impl Server<'_> {
                 Ok(places) => places,
                 Err(message) => return refused(message),
             };
+            // The name at the cursor is one of the places.
+            if let Some((written, _)) = places
+                .iter()
+                .find(|(written, _)| !self.is_editor_text(written))
+            {
+                return refused(format!(
+                    "`{}` changed since the last check; rename once it is checked",
+                    written.path
+                ));
+            }
             let fixes: Vec<Fix> = (places.into_iter())
                 .map(|(written, span)| Fix {
                     at: Origin {

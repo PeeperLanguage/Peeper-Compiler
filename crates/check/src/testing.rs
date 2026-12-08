@@ -181,7 +181,7 @@ pub(crate) fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
                 };
                 let mut body = thir::Body::default();
                 let signature = checker.function_type(definition, span);
-                assert!(checker.check_body(copy, signature, span, &mut body, true));
+                assert!(checker.check_body(copy, signature, span, &mut body));
                 body.text(&checker.tables.types, name)
             })
             .collect()

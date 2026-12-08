@@ -274,7 +274,7 @@ mod tests {
                     };
                     let mut body = Body::default();
                     let signature = checker.function_type(definition, span);
-                    assert!(checker.check_body(copy, signature, span, &mut body, false));
+                    assert!(checker.check_body(copy, signature, span, &mut body));
                     assert!(!body.has_errors);
                     let cache = &checker.tables.current_work_mut().interface_conformance;
                     assert_eq!(cache.len(), 2);

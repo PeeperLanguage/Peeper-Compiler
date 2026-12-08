@@ -562,7 +562,7 @@ fn compile_declaration<'p>(
             let mut checker = Checker::new(modules, tables, session);
             let signature = checker.function_type(definition, name);
             if !settled {
-                checker.check_body(function, signature, name, thir, false);
+                checker.check_body(function, signature, name, thir);
             }
         }
         ast::Decl::Function(_) => session.hand_on(tables, function, thir, use_output),

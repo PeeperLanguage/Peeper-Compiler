@@ -35,7 +35,6 @@ fn bodies(text: &str) -> (Vec<String>, Vec<Reported>) {
                 signature,
                 function.name.span,
                 &mut body,
-                true,
             );
             if checked && !body.has_errors {
                 bodies.push(body);
@@ -378,7 +377,6 @@ fn notes(text: &str) -> Vec<(String, Option<String>)> {
             signature,
             function.name.span,
             &mut Body::default(),
-            true,
         );
         let note = |diagnostic: &diagnostics::Diagnostic| {
             let first = diagnostic.notes.first();
