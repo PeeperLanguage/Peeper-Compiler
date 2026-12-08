@@ -1,0 +1,28 @@
+== main.peep:6:9 rename sum
+src/main.peep:6:9
+src/main.peep:12:17
+== main.peep:6:9 rename other
+refused: `other` is a name already where this one is written
+== main.peep:6:9 rename 2x
+refused: `2x` is not a name
+== main.peep:6:25 rename Double
+src/main.peep:6:25
+src/shapes.peep:1:4
+== main.peep:6:25 rename twice
+refused: another module uses `Twice`, and `twice` would change whether it is exported
+== main.peep:13:17 rename Input
+refused: `Stdin` is written in `<libraries>/core/src/global.peep`, outside this project
+== main.peep:17:4 rename main
+refused: `main` is a name already where this one is written
+== shapes.peep:5:15 rename y
+src/shapes.peep:5:15
+src/shapes.peep:13:17
+== shapes.peep:5:15 rename Get
+refused: `Get` is a name already where this one is written
+== shapes.peep:9:10 rename Value
+src/shapes.peep:9:10
+src/shapes.peep:17:17
+== shapes.peep:9:10 rename x
+refused: `x` is a name already where this one is written
+== shapes.peep:9:10 rename Raw
+refused: `Raw` is a name already where this one is written

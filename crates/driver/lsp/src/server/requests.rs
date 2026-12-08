@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::path::PathBuf;
 
+use diagnostics::fix::Fix;
 use lsp_server::ErrorCode;
 use lsp_server::Request;
 use lsp_server::RequestId;
@@ -23,12 +24,16 @@ use lsp_types::Location;
 use lsp_types::MarkupContent;
 use lsp_types::MarkupKind;
 use lsp_types::Position;
+use lsp_types::RenameParams;
 use lsp_types::TextDocumentPositionParams;
 use lsp_types::TextEdit;
 use lsp_types::Url;
+use source::Origin;
+use source::Owner;
 
 use crate::checked::Checked;
 use crate::convert::range;
+use crate::convert::workspace_edit;
 use crate::host;
 use crate::server::Server;
 use crate::server::file_path;
@@ -41,7 +46,8 @@ impl Server<'_> {
     /// References and document highlight answer every place the name there
     /// is written, from the kept facts of the last compile
     /// (`editor::references`), in every file or in the one asked about.
-    /// Other requests are unknown.
+    /// Rename edits each of those places, or fails saying why it is refused
+    /// (`editor::rename`). Other requests are unknown.
     pub(crate) fn answer_request(&self, request: Request) -> Response {
         let Request { id, method, params } = request;
         let place: TextDocumentPositionParams = match method.as_str() {
@@ -55,6 +61,7 @@ impl Server<'_> {
                 Ok(place) => place,
                 Err(error) => return invalid_params(id, &error),
             },
+            "textDocument/rename" => return self.answer_rename(id, params),
             _ => {
                 let code = ErrorCode::MethodNotFound as i32;
                 return Response::new_err(id, code, format!("unknown request `{method}`"));
@@ -217,6 +224,62 @@ impl Server<'_> {
 
 /// Keeps the editor's order in `sort_text` and replaces the whole word when
 /// inserting a snippet or when default insertion would leave a suffix.
+impl Server<'_> {
+    /// Answers a rename with an edit of each place the name is written in
+    /// the program of a project holding the file (`editor::rename`), from
+    /// its last compile, or an error saying why it is refused.
+    fn answer_rename(&self, id: RequestId, params: serde_json::Value) -> Response {
+        let params: RenameParams = match serde_json::from_value(params) {
+            Ok(params) => params,
+            Err(error) => return invalid_params(id, &error),
+        };
+        let place = params.text_document_position;
+        let Some(file) = file_path(&place.text_document.uri) else {
+            return Response::new_ok(id, None::<()>);
+        };
+        // LSP counts lines and columns from 0.
+        let at = (
+            file.as_path(),
+            place.position.line as usize + 1,
+            place.position.character as usize + 1,
+        );
+        let refused = |message: String| {
+            Response::new_err(id.clone(), ErrorCode::RequestFailed as i32, message)
+        };
+        for (key, project) in self.projects_holding(&file) {
+            let Some(checked) = self.checked.get(&key) else {
+                continue;
+            };
+            let Some(program) = &checked.program else {
+                continue;
+            };
+            let places = match editor::rename(
+                program,
+                &checked.results,
+                &project.root,
+                at,
+                &params.new_name,
+            ) {
+                Ok(places) => places,
+                Err(message) => return refused(message),
+            };
+            let fixes: Vec<Fix> = (places.into_iter())
+                .map(|(written, span)| Fix {
+                    at: Origin {
+                        owner: Owner::File(written.clone()),
+                        span,
+                    },
+                    new_text: params.new_name.clone(),
+                })
+                .collect();
+            let map = program.source_map();
+            let edit = workspace_edit(&fixes, &map, &self.open_files, self.versioned_edits);
+            return Response::new_ok(id, edit);
+        }
+        refused("no program holds this file".to_string())
+    }
+}
+
 fn completion_items(result: editor::Completions<'_>, cursor: Position) -> Vec<CompletionItem> {
     let range = range(result.file, result.word);
     result

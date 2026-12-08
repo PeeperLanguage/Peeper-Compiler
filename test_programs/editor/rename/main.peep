@@ -1,0 +1,20 @@
+// Rename: each place a name is written, across modules, or why it is
+// refused.
+import "rename:shapes";
+
+fn main() {
+    let total = shapes::Twice(2);
+    //  ^ rename sum
+    //  ^ rename other
+    //  ^ rename 2x
+    //                  ^ rename Double
+    //                  ^ rename twice
+    let other = total + 1;
+    let input = Stdin;
+    //          ^ rename Input
+}
+
+fn Helper(a: i32) -> i32 {
+// ^ rename main
+    return a;
+}

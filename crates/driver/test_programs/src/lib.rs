@@ -88,24 +88,27 @@ pub struct Question {
 }
 
 /// The editor request a `^` line makes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Asked {
     Hover,
     Definition,
     Completion,
     References,
     Highlight,
+    /// `^ rename <new name>`
+    Rename(Box<str>),
 }
 
 impl Asked {
     /// The word a `^` line writes for it.
-    pub fn word(self) -> &'static str {
+    pub fn word(&self) -> &'static str {
         match self {
             Asked::Hover => "hover",
             Asked::Definition => "definition",
             Asked::Completion => "completion",
             Asked::References => "references",
             Asked::Highlight => "highlight",
+            Asked::Rename(_) => "rename",
         }
     }
 }
@@ -279,16 +282,20 @@ fn read_marks(file: &str, text: &str, marks: &mut Vec<Mark>, questions: &mut Vec
             let (code_line, code_text) =
                 code.unwrap_or_else(|| panic!("{file}:{number}: a `^` question before any code"));
             let word = after_caret.trim();
-            let asked = [
-                Asked::Hover,
-                Asked::Definition,
-                Asked::Completion,
-                Asked::References,
-                Asked::Highlight,
-            ]
-            .into_iter()
-            .find(|asked| asked.word() == word)
-            .unwrap_or_else(|| panic!("{file}:{number}: unknown question `^ {word}`"));
+            let renamed = word.strip_prefix("rename ").map(str::trim);
+            let asked = renamed.map(|new_name| Asked::Rename(new_name.into()));
+            let asked = asked.unwrap_or_else(|| {
+                [
+                    Asked::Hover,
+                    Asked::Definition,
+                    Asked::Completion,
+                    Asked::References,
+                    Asked::Highlight,
+                ]
+                .into_iter()
+                .find(|asked| asked.word() == word)
+                .unwrap_or_else(|| panic!("{file}:{number}: unknown question `^ {word}`"))
+            });
             // The first `^` of a question line is its caret: `//` comes first.
             let caret = line[..line.find('^').expect("a question line holds a `^`")]
                 .chars()

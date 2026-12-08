@@ -121,11 +121,132 @@ pub fn references<'p>(
     line: usize,
     column: usize,
 ) -> Vec<(&'p Arc<SourceFile>, Span)> {
+    let target = named_at(program, results, file, line, column);
+    target.map_or_else(Vec::new, |target| places_of(program, results, target))
+}
+
+/// The places `references` gives, to be written as `new_name`, or why the
+/// rename is refused: `new_name` is not a name; it is written as a name
+/// already where the rename reaches (the function of a local, else the
+/// declaration's module and each function that uses it), so it could
+/// stand for something else; it changes whether a declaration another
+/// module uses is exported; or a place is outside `root`, the project's
+/// folder, as a bundled library is, which the editor does not change.
+pub fn rename<'p>(
+    program: &'p Program,
+    results: &compile::Results,
+    root: &Path,
+    (file, line, column): (&Path, usize, usize),
+    new_name: &str,
+) -> Result<Vec<(&'p Arc<SourceFile>, Span)>, String> {
+    let written = Arc::new(SourceFile::new("", new_name));
+    let (tokens, errors) = lexer::scan(&written);
+    let one_name = (tokens.iter())
+        .filter(|token| token.kind != TokenKind::Eof)
+        .count()
+        == 1
+        && tokens[0].kind == TokenKind::Ident
+        && tokens[0].span.end as usize == new_name.len()
+        && errors.is_empty();
+    if !one_name {
+        return Err(format!("`{new_name}` is not a name"));
+    }
+    let Some(target) = named_at(program, results, file, line, column) else {
+        return Err("no name here to rename".to_string());
+    };
+    let places = places_of(program, results, target);
+    if let Some((outside, span)) = places
+        .iter()
+        .find(|(file, _)| !Path::new(&file.path).starts_with(root))
+    {
+        return Err(format!(
+            "`{}` is written in `{}`, outside this project",
+            outside.slice(*span),
+            outside.path
+        ));
+    }
+    let modules = program.modules.as_slice();
+    let text_of = |module: ModuleId, span: Span| modules[module.index()].ast.file.slice(span);
+    // The functions the rename reaches, and the names written in them.
+    let reached: Vec<DefId> = match target {
+        Named::Local { function, .. } => vec![function],
+        Named::Declaration(_) | Named::Member { .. } => {
+            let uses = (results.facts()).filter(|&(by, fact)| named(by, fact) == Some(target));
+            let mut users: Vec<DefId> = uses.map(|(by, _)| by.definition()).collect();
+            users.sort_by_key(|definition| (definition.module.index(), definition.index));
+            users.dedup();
+            users
+        }
+    };
+    let written_there = (results.facts())
+        .filter(|&(by, fact)| reached.contains(&by.definition()) && named(by, fact).is_some())
+        .any(|(by, fact)| text_of(by.definition().module, fact.span) == new_name);
+    // A member's names, a type's function's too, are its type's members.
+    let member_of = match target {
+        Named::Member { owner, .. } => Some(owner),
+        Named::Declaration(definition) => {
+            let functions = &modules[definition.module.index()].names.functions;
+            let mut owners = functions.iter();
+            let owner = owners
+                .find(|(_, by_name)| by_name.values().any(|&index| index == definition.index));
+            owner.map(|(&index, _)| DefId {
+                module: definition.module,
+                index,
+            })
+        }
+        Named::Local { .. } => None,
+    };
+    let declared_there = match (member_of, target) {
+        (Some(owner), _) => {
+            let mut fields = model::program::field_names(modules, owner);
+            let methods = modules[owner.module.index()]
+                .names
+                .functions
+                .get(&owner.index);
+            fields.any(|field| field == new_name)
+                || methods.is_some_and(|methods| methods.contains_key(new_name))
+        }
+        (None, Named::Declaration(definition)) => {
+            let names = &modules[definition.module.index()].names;
+            names.declarations.contains_key(new_name)
+        }
+        (None, Named::Member { .. } | Named::Local { .. }) => false,
+    };
+    if written_there || declared_there {
+        return Err(format!(
+            "`{new_name}` is a name already where this one is written"
+        ));
+    }
+    if let Named::Declaration(definition) = target {
+        let old = modules[definition.module.index()]
+            .declarations
+            .entry(definition.index);
+        let old = text_of(definition.module, old.name.span);
+        let elsewhere = places
+            .iter()
+            .any(|(file, _)| file.path != modules[definition.module.index()].ast.file.path);
+        if model::program::is_exported(old) != model::program::is_exported(new_name) && elsewhere {
+            return Err(format!(
+                "another module uses `{old}`, and `{new_name}` would change whether it is exported"
+            ));
+        }
+    }
+    Ok(places)
+}
+
+/// What the name at the 1-based `line` and UTF-16 `column` of `file` stands
+/// for, from the facts `results` kept, else the declaration whose name is
+/// there; `None` for no name, or a built-in one.
+fn named_at(
+    program: &Program,
+    results: &compile::Results,
+    file: &Path,
+    line: usize,
+    column: usize,
+) -> Option<Named> {
     let modules = program.modules.as_slice();
     let holds_file = |id: &&ModuleId| Path::new(&modules[id.index()].ast.file.path) == file;
-    let Some(&module) = program.order.iter().find(holds_file) else {
-        return Vec::new();
-    };
+    let &module = program.order.iter().find(holds_file)?;
     let loaded = &modules[module.index()];
     let offset = loaded.ast.file.utf16_offset(line, column) as u32;
     // A cursor right after a word is on it.
@@ -134,15 +255,21 @@ pub fn references<'p>(
     let at_fact = (results.facts())
         .filter(|&(by, fact)| in_module(by) && holds(fact.span))
         .find_map(|(by, fact)| named(by, fact));
-    let declared = || {
-        let entries = loaded.declarations.in_order();
-        let mut entries = entries.filter(|(_, entry)| holds(entry.name.span));
-        let (index, _) = entries.next()?;
+    at_fact.or_else(|| {
+        let mut entries = loaded.declarations.in_order();
+        let (index, _) = entries.find(|(_, entry)| holds(entry.name.span))?;
         Some(Named::Declaration(DefId { module, index }))
-    };
-    let Some(target) = at_fact.or_else(declared) else {
-        return Vec::new();
-    };
+    })
+}
+
+/// Every place `target` is written, by `results`' kept facts and a
+/// declaration's own name, ordered by file and place.
+fn places_of<'p>(
+    program: &'p Program,
+    results: &compile::Results,
+    target: Named,
+) -> Vec<(&'p Arc<SourceFile>, Span)> {
+    let modules = program.modules.as_slice();
     let file_of = |module: ModuleId| &modules[module.index()].ast.file;
     let used = (results.facts())
         .filter(|&(by, fact)| named(by, fact) == Some(target))

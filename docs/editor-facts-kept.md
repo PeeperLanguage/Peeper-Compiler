@@ -80,9 +80,13 @@ only if the scan measures too slow on the benchmark program.
 - **Find references:** every use, in every module.
 - **Document highlight:** the uses in the file asked about.
 - **Rename:** every use and the declaration, as one workspace edit. It is
-  refused when the new name is not a name, or when at a use it would stand
-  for something else already there (a name of that module, a local in
-  scope there).
+  refused when the new name is not one identifier (the lexer decides);
+  when it is written as a name already where the rename reaches (a
+  local's function; a declaration's module and each function using it; a
+  member's or a type's function's: its type's fields and functions), so it could stand for something else; when it
+  changes whether a declaration another module uses is exported (its
+  first letter's case); or when a place is outside the project, as a
+  bundled library is (the rule `peeper fix` keeps for its fixes).
 - **Semantic tokens:** each name fact, by what it stands for: a type, a
   function, a variable, a parameter, a member, a module.
 
@@ -136,7 +140,8 @@ Each part keeps every test passing and stops for review.
 1. Completion keeps a check of its own (3.3), on the text as typed; the
    other requests read kept facts.
 2. Rename is refused when the new name would stand for something else
-   where it is used (3.4).
+   where it is used, would change whether a declaration another module
+   uses is exported, or would edit a file outside the project (3.4).
 
 ## 10. What was built
 
@@ -168,4 +173,14 @@ memory):
 Facts cost the language server's full compile 82 ms and 17 MB (about 40
 bytes a fact); a compile after an edit reuses most results and records
 facts only for what it checks again.
+
+### Part 2 (rename)
+
+- `editor::rename` checks the new name with the lexer, finds the places
+  `references` gives (the two share `named_at` and `places_of`), and
+  refuses by the four rules of 3.4; the language server turns the places
+  into one workspace edit (`convert::workspace_edit`, as code actions do)
+  or answers the refusal as a failed request.
+- Fixture mark `^ rename <new name>` (`editor/rename`): a local, a
+  function across modules and a field renamed; each refusal once.
 

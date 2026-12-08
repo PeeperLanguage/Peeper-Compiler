@@ -1198,23 +1198,32 @@ fn test_programs_in_the_editor() {
 /// The server's answer to `question` about the program in `folder`, as an
 /// `.editor` file writes it: where it was asked, then the answer.
 fn editor_answer(server: &Server, folder: &Path, question: &Question) -> String {
-    let method = match question.asked {
+    let method = match &question.asked {
         Asked::Hover => "textDocument/hover",
         Asked::Definition => "textDocument/definition",
         Asked::Completion => "textDocument/completion",
         Asked::References => "textDocument/references",
         Asked::Highlight => "textDocument/documentHighlight",
+        Asked::Rename(_) => "textDocument/rename",
     };
     let uri = Url::from_file_path(folder.join("src").join(&question.file)).unwrap();
-    let place = json!({
+    let mut place = json!({
         "textDocument": { "uri": uri },
         "position": { "line": question.line - 1, "character": question.column },
     });
+    if let Asked::Rename(new_name) = &question.asked {
+        place["newName"] = json!(new_name);
+    }
     let request = Request::new(RequestId::from(1), method.to_string(), place);
     let Response { result, error, .. } = server.answer_request(request);
-    assert!(error.is_none(), "{method}: {error:?}");
-    let result = result.unwrap_or_default();
-    let answer = match question.asked {
+    let result = match (error, &question.asked) {
+        (Some(refused), Asked::Rename(_)) => json!(format!("refused: {}", refused.message)),
+        (error, _) => {
+            assert!(error.is_none(), "{method}: {error:?}");
+            result.unwrap_or_default()
+        }
+    };
+    let answer = match &question.asked {
         _ if result.is_null() => "nothing\n".to_string(),
         Asked::Hover => {
             let text = result["contents"]["value"]
@@ -1259,8 +1268,36 @@ fn editor_answer(server: &Server, folder: &Path, question: &Question) -> String 
                 })
                 .collect()
         }
+        Asked::Rename(_) if result.is_string() => format!("{}\n", result.as_str().unwrap()),
+        // Each edited place, by file, then line and column.
+        Asked::Rename(_) => {
+            let edit: lsp_types::WorkspaceEdit = serde_json::from_value(result).unwrap();
+            let Some(lsp_types::DocumentChanges::Edits(documents)) = edit.document_changes else {
+                panic!("a rename is edits of documents");
+            };
+            let mut places: Vec<(String, u32, u32)> = (documents.into_iter())
+                .flat_map(|document| {
+                    let uri = document.text_document.uri;
+                    let path = project::path_text(&uri.to_file_path().unwrap());
+                    (document.edits.into_iter()).map(move |edit| {
+                        let lsp_types::OneOf::Left(edit) = edit else {
+                            panic!("a rename edit is plain");
+                        };
+                        let start = edit.range.start;
+                        (path.clone(), start.line + 1, start.character + 1)
+                    })
+                })
+                .collect();
+            places.sort();
+            (places.into_iter())
+                .map(|(path, line, column)| format!("{path}:{line}:{column}\n"))
+                .collect()
+        }
     };
-    let asked = question.asked.word();
+    let asked = match &question.asked {
+        Asked::Rename(new_name) => format!("rename {new_name}"),
+        asked => asked.word().to_string(),
+    };
     let column = question.column + 1;
     format!(
         "== {}:{}:{column} {asked}\n{answer}",
