@@ -37,6 +37,7 @@ use serde_json::json;
 use source::Origin;
 use source::Owner;
 use source::SourceFile;
+use source::SourceMap;
 
 use crate::checked::Checked;
 use crate::convert::range;
@@ -288,21 +289,28 @@ impl Server {
             Err(error) => return invalid_params(id, &error),
         };
         let not_run = |message: String| json!({ "diagnostics": message, "run": null });
+        let printed = |found: &[diagnostics::Diagnostic], map: &SourceMap| {
+            let mut printed = Vec::new();
+            printer::print(&mut printed, found, map, Some(&lexer::highlights))
+                .expect("writing to memory cannot fail");
+            String::from_utf8_lossy(&printed).into_owned()
+        };
         let manifest_file = Path::new(manifest::FILE_NAME);
-        let Some(text) = files.get(manifest_file) else {
-            let message = format!("no {} in this project", manifest::FILE_NAME);
-            return Response::new_ok(id, not_run(message));
+        let read = match files.get(manifest_file) {
+            Some(text) => manifest::parse(text, manifest_file),
+            None => Err(format!("no {} in this project", manifest::FILE_NAME)),
         };
         // Paths stay as the files name them, so messages name them so too.
-        let project = manifest::parse(text, manifest_file)
-            .and_then(|read| project::project_in(PathBuf::new(), read, self.packages.clone()));
-        let project = match project {
+        let project = match project::project_in(PathBuf::new(), read, self.packages.clone()) {
             Ok(project) if project.entry.is_none() => {
                 let message = manifest::library_has_no_main(&project.name);
                 return Response::new_ok(id, not_run(message));
             }
             Ok(project) => project,
-            Err(message) => return Response::new_ok(id, not_run(message)),
+            Err(problem) => {
+                let none = SourceMap::new(Vec::new()); // it is about no place in a file
+                return Response::new_ok(id, not_run(printed(&[problem], &none)));
+            }
         };
         let libraries = (self.texts.iter())
             .filter(|(_, held)| held.version.is_none())
@@ -324,15 +332,7 @@ impl Server {
             json!({ "output": output, "exit_code": ran.exit_code })
         });
         let found = compile::reported(&program, &results);
-        let mut printed = Vec::new();
-        printer::print(
-            &mut printed,
-            &found,
-            &program.source_map(),
-            Some(&lexer::highlights),
-        )
-        .expect("writing to memory cannot fail");
-        let diagnostics = String::from_utf8_lossy(&printed);
+        let diagnostics = printed(&found, &program.source_map());
         Response::new_ok(id, json!({ "diagnostics": diagnostics, "run": ran }))
     }
 

@@ -100,19 +100,20 @@ pub fn path_text(path: &Path) -> String {
 /// The project at `path`: a folder holding peeper.toml, whose program starts
 /// at src/main.peep and whose library is each file of src, or a single file,
 /// checked on its own with no imports.
-/// `libraries` holds the bundled libraries, one folder each. The error is a
-/// full message naming the file it is about.
-pub fn find(path: &Path, libraries: &Path) -> Result<Project, String> {
+/// `libraries` holds the bundled libraries, one folder each. The outer error
+/// is a full message about `path` or `libraries`, which could not be read;
+/// the inner one is why the project file gives no project (`project_in`).
+pub fn find(path: &Path, libraries: &Path) -> Result<Result<Project, Diagnostic>, String> {
     let path = canonical_path(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let is_dir = std::fs::metadata(&path)
         .map_err(|error| format!("{}: {error}", path.display()))?
         .is_dir();
     let packages = bundled_libraries(libraries)?;
     if !is_dir {
-        return Ok(lone_file(path, packages));
+        return Ok(Ok(lone_file(path, packages)));
     }
-    let manifest = manifest::read(&path)?;
-    project_in(path, manifest, packages)
+    let manifest = manifest::read(&path);
+    Ok(project_in(path, manifest, packages))
 }
 
 /// The project of `file` alone, in no project's folder, beside the bundled
@@ -132,23 +133,26 @@ pub fn lone_file(file: PathBuf, packages: HashMap<String, PathBuf>) -> Project {
     }
 }
 
-/// The project in the folder `root`, which `manifest` describes, beside the
-/// bundled libraries `packages`. A library of a bundled library's name is
-/// that library being worked on, so it takes its place. The error is a full
-/// message naming the file it is about.
+/// The project in the folder `root`, which `manifest`, what reading its
+/// project file gave, describes, beside the bundled libraries `packages`. A
+/// library of a bundled library's name is that library being worked on, so
+/// it takes its place. When the project file gives no project, the error is
+/// its one diagnostic, whose message names the file.
 pub fn project_in(
     root: PathBuf,
-    manifest: manifest::Manifest,
+    manifest: Result<manifest::Manifest, String>,
     mut packages: HashMap<String, PathBuf>,
-) -> Result<Project, String> {
+) -> Result<Project, Diagnostic> {
+    let invalid = |message| Diagnostic::new(diagnostics::INVALID_PROJECT_FILE, message);
+    let manifest = manifest.map_err(invalid)?;
     let library = manifest.build == manifest::Build::Library;
     if !library && packages.contains_key(&manifest.name) {
         let file = root.join(manifest::FILE_NAME);
-        return Err(format!(
+        return Err(invalid(format!(
             "{}: project name `{}` is taken by a bundled library",
             file.display(),
             manifest.name
-        ));
+        )));
     }
     let source = root.join(SOURCE_FOLDER);
     let entry = (!library).then(|| entry(&source));

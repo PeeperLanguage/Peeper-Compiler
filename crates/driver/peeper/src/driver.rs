@@ -67,7 +67,11 @@ impl<W: Write> Command<W> {
             &self.path,
             &self.installation.join(project::LIBRARIES_FOLDER),
         ) {
-            Ok(project) => project,
+            Ok(Ok(project)) => project,
+            Ok(Err(problem)) => {
+                self.print(&[problem], &SourceMap::new(Vec::new())); // about no place in a file
+                return 1;
+            }
             Err(error) => {
                 _ = writeln!(self.out, "{error}");
                 return 1;
@@ -476,7 +480,8 @@ mod tests {
             ("core", "project name `core` is taken by a bundled library"),
         ] {
             let (code, out) = checked(&root.join(folder), &root);
-            assert!(code == 1 && out.contains(want), "{folder}: {code} {out}");
+            let said = out.strip_prefix("[M0007]: ").unwrap_or_default();
+            assert!(code == 1 && said.contains(want), "{folder}: {code} {out}");
         }
     }
 

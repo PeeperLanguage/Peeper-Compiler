@@ -123,7 +123,7 @@ impl Server {
     pub(super) fn projects_holding(
         &self,
         file: &Path,
-    ) -> Vec<(PathBuf, Result<project::Project, String>)> {
+    ) -> Vec<(PathBuf, Result<project::Project, diagnostics::Diagnostic>)> {
         let holding = (self.checked.iter())
             .filter(|(_, checked)| {
                 checked
@@ -132,7 +132,7 @@ impl Server {
                     .is_some_and(|program| program.module_of(file).is_some())
             })
             .map(|(key, _)| key.as_path());
-        let mut projects: Vec<(PathBuf, Result<project::Project, String>)> = std::iter::once(file)
+        let mut projects: Vec<_> = std::iter::once(file)
             .chain(holding)
             .filter_map(|file| self.project_of(file))
             .collect();
@@ -146,9 +146,12 @@ impl Server {
     /// disk, or else the file alone, while it is open or on disk. An open
     /// peeper.toml is read as typed, as an open source file is. The key
     /// stays when `build` changes, and `file` may be a key. The project is
-    /// why not, a full message, when its project file gives none. `None`
-    /// when the file is gone.
-    fn project_of(&self, file: &Path) -> Option<(PathBuf, Result<project::Project, String>)> {
+    /// its project file's diagnostic when that file gives none
+    /// (`project::project_in`). `None` when the file is gone.
+    fn project_of(
+        &self,
+        file: &Path,
+    ) -> Option<(PathBuf, Result<project::Project, diagnostics::Diagnostic>)> {
         let manifest_of = |folder: &Path| folder.join(project::manifest::FILE_NAME);
         let held = |path: &Path| self.texts.get(path);
         let folder = (file.ancestors()).find(|folder| {
@@ -167,9 +170,7 @@ impl Server {
             Some(open) => project::manifest::parse(&open.text, &manifest),
             None => project::manifest::read(folder),
         };
-        let project = read.and_then(|read| {
-            project::project_in(folder.to_path_buf(), read, self.packages.clone())
-        });
+        let project = project::project_in(folder.to_path_buf(), read, self.packages.clone());
         Some((folder.to_path_buf(), project))
     }
 
@@ -181,16 +182,14 @@ impl Server {
     fn check(
         &mut self,
         key: PathBuf,
-        project: Result<project::Project, String>,
+        project: Result<project::Project, diagnostics::Diagnostic>,
         file: &Path,
         verify_disk: bool,
     ) {
         let mut checked = self.checked.remove(&key).unwrap_or_default();
         let project = match project {
             Ok(project) => project,
-            Err(message) => {
-                let problem =
-                    diagnostics::Diagnostic::new(diagnostics::INVALID_PROJECT_FILE, message);
+            Err(problem) => {
                 let manifest = key.join(project::manifest::FILE_NAME);
                 let none = SourceMap::new(Vec::new()); // it is about no place in a file
                 let (published, fix_all) =

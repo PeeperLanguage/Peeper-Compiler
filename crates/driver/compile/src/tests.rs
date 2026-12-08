@@ -2475,7 +2475,7 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
         }
         let folder = projects.join(&program.name);
         program.write_project(&folder);
-        let project = project::find(&folder, &libraries).unwrap();
+        let project = project::find(&folder, &libraries).unwrap().unwrap();
         let first = project::load(&project, &none, project::Load::Fresh);
         for (file, _) in &program.sources {
             let path = project::canonical_path(&folder.join("src").join(file)).unwrap();

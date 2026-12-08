@@ -84,7 +84,7 @@ fn location(file: &str, line: u32, start: u32, end: u32) -> Value {
 /// What `files` load to, beside the bundled libraries as a page has them.
 fn loaded(files: HashMap<String, String>) -> model::program::Program {
     let (packages, mut texts) = bundled();
-    let manifest = manifest::parse(&files[MANIFEST], Path::new(MANIFEST)).expect("a manifest");
+    let manifest = manifest::parse(&files[MANIFEST], Path::new(MANIFEST));
     let project = project::project_in(PathBuf::new(), manifest, packages).expect("a project");
     texts.extend(
         files
@@ -220,18 +220,23 @@ fn a_manifest_that_gives_no_project_does_not_run() {
             "peeper.toml: project name `core` is taken",
         ),
     ];
+    let gives = |project: HashMap<String, String>, wanted: &str| {
+        let ran = run(project);
+        let message = plain(&ran["diagnostics"]);
+        let said = message
+            .strip_prefix("[M0007]: ")
+            .expect("the project file's code");
+        assert!(said.starts_with(wanted), "{message}");
+        assert_eq!(ran["run"], Value::Null);
+    };
     for (text, wanted) in cases {
         let mut project = files(&[("main.peep", "fn main() {}\n")]);
         project.insert(MANIFEST.to_string(), text.to_string());
-        let ran = run(project);
-        let message = ran["diagnostics"].as_str().expect("diagnostics are text");
-        assert!(message.starts_with(wanted), "{text}: {message}");
-        assert_eq!(ran["run"], Value::Null);
+        gives(project, wanted);
     }
     let mut project = files(&[("main.peep", "fn main() {}\n")]);
     project.remove(MANIFEST);
-    let ran = run(project);
-    assert_eq!(ran["diagnostics"], "no peeper.toml in this project");
+    gives(project, "no peeper.toml in this project");
 }
 
 /// Hover and go to definition on the page's server: a call's copy shows

@@ -137,7 +137,9 @@ fn canonical_windows_paths() {
 /// `load` gives its files' paths.
 #[test]
 fn a_single_file_has_an_absolute_root() {
-    let project = find(Path::new("src/lib.rs"), Path::new("no-libraries")).unwrap();
+    let project = find(Path::new("src/lib.rs"), Path::new("no-libraries"))
+        .unwrap()
+        .unwrap();
     let here = std::env::current_dir().unwrap();
     assert_eq!(project.root, here.join("src"));
     assert_eq!(project.entry, Some(here.join("src/lib.rs")));
@@ -163,7 +165,7 @@ fn create_makes_a_project_find_reads() {
     assert_eq!(create("core"), Err(taken.to_string()));
     assert!(!root.join(manifest::FILE_NAME).exists());
     assert_eq!(create("hello"), Ok(true));
-    let found = find(&root, &root.join("libs")).unwrap();
+    let found = find(&root, &root.join("libs")).unwrap().unwrap();
     let main = root.join("src/main.peep");
     assert_eq!(
         (found.name.as_str(), &found.entry),
@@ -173,7 +175,10 @@ fn create_makes_a_project_find_reads() {
     // A second create keeps the project as it is.
     let error = create("other").unwrap_err();
     assert!(error.ends_with("peeper.toml: already exists"), "{error}");
-    assert_eq!(find(&root, &root.join("libs")).unwrap().name, "hello");
+    assert_eq!(
+        find(&root, &root.join("libs")).unwrap().unwrap().name,
+        "hello"
+    );
     // A main.peep already there is kept.
     std::fs::remove_file(root.join(manifest::FILE_NAME)).unwrap();
     std::fs::write(&main, "fn main() {}").unwrap();
@@ -198,7 +203,7 @@ fn a_library_loads_each_of_its_files() {
     // A link back up is not followed, or each file would load again.
     #[cfg(unix)]
     std::os::unix::fs::symlink(&root, root.join("src/back")).unwrap();
-    let project = find(&root, &root.join("libs")).unwrap();
+    let project = find(&root, &root.join("libs")).unwrap().unwrap();
     assert_eq!(project.entry, None);
     let program = load(&project, &HashMap::<PathBuf, String>::new(), Load::Fresh);
     assert_eq!(messages(&program), Vec::<String>::new());
@@ -216,7 +221,7 @@ fn a_library_without_files_is_an_error() {
         &[("peeper.toml", "name = \"tools\"\nbuild = \"lib\"\n")],
     )
     .root;
-    let project = find(&root, &root.join("libs")).unwrap();
+    let project = find(&root, &root.join("libs")).unwrap().unwrap();
     let none = HashMap::<PathBuf, String>::new();
     let missing = load(&project, &none, Load::Fresh);
     let got = messages(&missing);
@@ -259,19 +264,21 @@ fn a_bundled_library_is_named_by_its_manifest() {
     )
     .root;
     let libraries = root.join("libs");
-    let app = find(&root.join("app"), &libraries).unwrap();
+    let app = find(&root.join("app"), &libraries).unwrap().unwrap();
     let mut names: Vec<&str> = app.packages.keys().map(String::as_str).collect();
     names.sort_unstable();
     assert_eq!(names, ["app", "basics"]);
     assert_eq!(app.packages["basics"], libraries.join("folder/src"));
-    let work = find(&root.join("work"), &libraries).unwrap();
+    let work = find(&root.join("work"), &libraries).unwrap().unwrap();
     assert_eq!(work.packages["basics"], root.join("work/src"));
-    let Err(error) = find(&root.join("named"), &libraries) else {
+    let Ok(Err(problem)) = find(&root.join("named"), &libraries) else {
         panic!("a program took a bundled library's name");
     };
+    assert_eq!(problem.code, diagnostics::INVALID_PROJECT_FILE);
     assert!(
-        error.ends_with("project name `basics` is taken by a bundled library"),
-        "{error}"
+        (problem.message).ends_with("project name `basics` is taken by a bundled library"),
+        "{}",
+        problem.message
     );
 }
 
@@ -325,7 +332,9 @@ fn a_linked_bundled_library_is_found() {
     .root;
     std::fs::create_dir_all(root.join("libs")).unwrap();
     std::os::unix::fs::symlink(root.join("real/basics"), root.join("libs/basics")).unwrap();
-    let project = find(&root.join("app"), &root.join("libs")).unwrap();
+    let project = find(&root.join("app"), &root.join("libs"))
+        .unwrap()
+        .unwrap();
     assert!(
         project.packages.contains_key("basics"),
         "{:?}",
@@ -860,7 +869,7 @@ fn every_test_program_loads_the_same_twice() {
     for program in test_programs::all() {
         let folder = projects.join(&program.name);
         program.write_project(&folder);
-        let project = find(&folder, &libraries).unwrap();
+        let project = find(&folder, &libraries).unwrap().unwrap();
         let first = load(&project, &none, Load::Fresh);
         let second = load(&project, &none, Load::Reuse(&first));
         let full = |program: &Program| {
