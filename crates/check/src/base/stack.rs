@@ -27,23 +27,6 @@ impl Frame {
 }
 
 impl<'p> Checker<'_, 'p> {
-    /// A frame for checking `definition` given `arguments`, asked for at
-    /// `used_at`.
-    pub(crate) fn frame(
-        &self,
-        definition: DefId,
-        arguments: ConstArguments,
-        used_at: Span,
-        records_facts: bool,
-    ) -> Frame {
-        Frame {
-            definition,
-            arguments,
-            used_at,
-            records_facts,
-        }
-    }
-
     /// What `check` finds with `frame` on top of the stack.
     pub(crate) fn in_frame<T>(&mut self, frame: Frame, check: impl FnOnce(&mut Self) -> T) -> T {
         self.tables.stack.push(frame);

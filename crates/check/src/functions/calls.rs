@@ -8,7 +8,6 @@ use arena::List;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
-use mir::constant;
 use model::Callee;
 use model::editor_facts;
 use model::semantic_types;
@@ -263,15 +262,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             && model::program::entry(self.checker.modules, function.definition).is_builtin()
         {
             // Its answer is known now, wherever the call is.
-            let Some(value) = self.checker.builtin_value(function, span) else {
-                return thir::Expr::INVALID; // reported
-            };
-            let ty = match value {
-                constant::Value::Bool(_) => semantic_types::TypeId::BOOL,
-                _ => self.checker.tables.types.usize,
-            };
-            let kind = thir::ExprKind::Constant(value);
-            return thir::Expr { ty, kind };
+            return (self.checker.builtin_answer(function, span)).unwrap_or(thir::Expr::INVALID);
         }
 
         if !runs_now && self.in_constant {

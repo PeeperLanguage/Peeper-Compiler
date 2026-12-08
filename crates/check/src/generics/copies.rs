@@ -103,8 +103,15 @@ impl Checker<'_, '_> {
         }
         // No copy is made: what the check finds is the user's, at the use.
         let user = self.current_declaration();
-        let mark = self.findings_mark();
-        let frame = self.frame(copy.definition, copy.arguments, used_at, false);
+        let by = (self.tables.building()).expect("a check is in a result");
+        let module = self.tables.result_module(by).index();
+        let mark = self.tables.module_checks[module].findings.len();
+        let frame = Frame {
+            definition: copy.definition,
+            arguments: copy.arguments,
+            used_at,
+            records_facts: false,
+        };
         let ty = source::grow_stack(|| {
             self.in_frame(frame, |checker| {
                 checker.check_function(copy.definition, false)
@@ -217,7 +224,12 @@ impl Checker<'_, '_> {
         for ty in given {
             self.read_types(Some(ty));
         }
-        let frame = self.frame(copy.definition, copy.arguments, used_at, true);
+        let frame = Frame {
+            definition: copy.definition,
+            arguments: copy.arguments,
+            used_at,
+            records_facts: true,
+        };
         // A type's copies are checked inside each other's fields.
         let ty =
             source::grow_stack(|| self.in_frame(frame, |checker| check(checker, copy.definition)));

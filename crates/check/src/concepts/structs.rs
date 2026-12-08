@@ -24,6 +24,7 @@ use tree::ast;
 use tree::ast::Ident;
 
 use crate::Checker;
+use crate::Frame;
 
 /// The type a struct type written at `span` names: none yet, as only a
 /// declared struct is checked.
@@ -302,7 +303,12 @@ pub(crate) fn field_types_given<'c>(
     if checker.tables.open_struct_fields.contains_key(&given) {
         return &checker.tables.open_struct_fields[&given];
     }
-    let frame = checker.frame(definition, arguments, span, false);
+    let frame = Frame {
+        definition,
+        arguments,
+        used_at: span,
+        records_facts: false,
+    };
     let fields = checker.in_frame(frame, |checker| {
         let tree = &checker.module().ast;
         let &ast::Decl::Type(written) = checker.declaration(definition) else {

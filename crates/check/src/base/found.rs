@@ -15,6 +15,7 @@ use source::Span;
 
 use crate::Checker;
 use crate::Checking;
+use crate::Frame;
 use crate::State;
 
 /// What the check of each top-level declaration of a module found, by its
@@ -170,7 +171,12 @@ impl Checker<'_, '_> {
         };
         self.tables.begin_result(Checking::Declaration(own));
         let arguments = self.own_arguments(definition);
-        let frame = self.frame(definition, arguments, used_at, true);
+        let frame = Frame {
+            definition,
+            arguments,
+            used_at,
+            records_facts: true,
+        };
         // A type parameter's name where it is declared means what its uses
         // do (`resolve_global`).
         let parameters = model::program::entry(self.modules, definition)

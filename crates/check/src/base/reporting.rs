@@ -87,14 +87,6 @@ impl Checker<'_, '_> {
         self.tables.module_checks[module].findings.push(finding);
     }
 
-    /// A mark of what the result being built has found so far.
-    pub(crate) fn findings_mark(&self) -> usize {
-        let by = (self.tables.building()).expect("a check is in a result");
-        self.tables.module_checks[self.tables.result_module(by).index()]
-            .findings
-            .len()
-    }
-
     /// Reports the error `message` at `span` of the module, and gives the type
     /// of an error already reported, so nothing more is reported about it.
     pub fn error(&mut self, code: Code, message: impl Into<String>, span: Span) -> TypeId {

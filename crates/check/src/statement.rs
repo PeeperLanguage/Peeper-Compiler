@@ -31,6 +31,7 @@ use tree::ast::Ident;
 
 use crate::Checker;
 use crate::Checking;
+use crate::Frame;
 use crate::base::builder;
 
 impl Checker<'_, '_> {
@@ -72,7 +73,12 @@ impl Checker<'_, '_> {
         // The body works with its signature's types, what they hold too.
         self.tables.read_copy(copy);
         self.read_types(Some(signature));
-        let frame = self.frame(definition, arguments, used_at, true);
+        let frame = Frame {
+            definition,
+            arguments,
+            used_at,
+            records_facts: true,
+        };
         let has_body = self.in_frame(frame, |checker| {
             let function = checker.function_declaration(definition);
             let Some(block) = function.body else {

@@ -26,6 +26,7 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
+use crate::Frame;
 use crate::base::builder;
 use crate::base::scope;
 
@@ -185,7 +186,12 @@ impl Checker<'_, '_> {
         used_at: Span,
     ) -> TypeId {
         let arguments = self.own_arguments(definition);
-        let frame = self.frame(definition, arguments, used_at, false);
+        let frame = Frame {
+            definition,
+            arguments,
+            used_at,
+            records_facts: false,
+        };
         self.in_frame(frame, |checker| {
             let tree = &checker.module().ast;
             let signature = checker.function_declaration(definition).signature;
@@ -213,16 +219,10 @@ impl Checker<'_, '_> {
 
     /// The type of a value whose type is written `ty`: a named type is the
     /// type its declaration declares, so a value's type is complete (an
-    /// alias names a complete type already).
+    /// alias names a complete type already). An interface method's `self`
+    /// taken whole is the interface being checked, so it stays a name.
     pub(crate) fn resolve_value_type(&mut self, ty: Id<ast::Type>) -> TypeId {
         let resolved = self.resolve_type(ty);
-        self.value_type(resolved, ty)
-    }
-
-    /// `resolve_value_type` of `resolved`, the type written `ty`. An
-    /// interface method's `self` taken whole is the interface being checked,
-    /// so it stays a name.
-    fn value_type(&mut self, resolved: TypeId, ty: Id<ast::Type>) -> TypeId {
         let tree = &self.module().ast;
         if let ast::Type::Owner = tree.types[ty]
             && self.is_interface(resolved)
