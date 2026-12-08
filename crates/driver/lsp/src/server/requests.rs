@@ -1,10 +1,13 @@
 //! Answering the editor's requests: hover, go to definition, completion
 //! and code actions.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 
 use diagnostics::fix::Fix;
+use diagnostics::printer;
+use eval::interpreter::program::Stream;
 use lsp_server::ErrorCode;
 use lsp_server::Request;
 use lsp_server::RequestId;
@@ -29,6 +32,8 @@ use lsp_types::SemanticTokensParams;
 use lsp_types::TextDocumentPositionParams;
 use lsp_types::TextEdit;
 use lsp_types::Url;
+use project::manifest;
+use serde_json::json;
 use source::Origin;
 use source::Owner;
 use source::SourceFile;
@@ -51,8 +56,9 @@ impl Server {
     /// (`editor::references`), in every file or in the one asked about.
     /// Rename edits each of those places, or fails saying why it is refused
     /// (`editor::rename`). Semantic tokens color each name by what it stands
-    /// for (`editor::name_classes`). Shutdown answers at once. Other
-    /// requests are unknown.
+    /// for (`editor::name_classes`). `peeper/run` runs the project its
+    /// params hold (`answer_run`). Shutdown answers at once. Other requests
+    /// are unknown.
     pub(crate) fn answer_request(&self, request: Request) -> Response {
         let Request { id, method, params } = request;
         let place: TextDocumentPositionParams = match method.as_str() {
@@ -68,6 +74,7 @@ impl Server {
             },
             "textDocument/rename" => return self.answer_rename(id, params),
             "textDocument/semanticTokens/full" => return self.answer_semantic_tokens(id, params),
+            "peeper/run" => return self.answer_run(id, params),
             "shutdown" => return Response::new_ok(id, ()), // nothing to save
             _ => {
                 let code = ErrorCode::MethodNotFound as i32;
@@ -258,6 +265,64 @@ impl Server {
             return Response::new_ok(id, semantic_tokens(&module.ast.file, classes));
         }
         Response::new_ok(id, None::<()>)
+    }
+
+    /// Answers `peeper/run`: compiles the project its `files` make up, each
+    /// file's path in the project to its text, peeper.toml and
+    /// src/main.peep at the least, and runs it with no backend
+    /// (`compile::interpret`). The files are read in place of a disk, and
+    /// nothing the editor has open is, so a run needs no other message.
+    /// Gives its `diagnostics` as a terminal shows them, in its colors, and
+    /// `run`, null unless they let it start, with its `output` in the order
+    /// it wrote it (a panic's text last), each piece a `text` and its
+    /// `stream`, and its `exit_code`.
+    fn answer_run(&self, id: RequestId, mut params: serde_json::Value) -> Response {
+        let files: HashMap<PathBuf, String> = match serde_json::from_value(params["files"].take()) {
+            Ok(files) => files,
+            Err(error) => return invalid_params(id, &error),
+        };
+        let not_run = |message: String| json!({ "diagnostics": message, "run": null });
+        let manifest_file = Path::new(manifest::FILE_NAME);
+        let Some(text) = files.get(manifest_file) else {
+            let message = format!("no {} in this project", manifest::FILE_NAME);
+            return Response::new_ok(id, not_run(message));
+        };
+        // Paths stay as the files name them, so messages name them so too.
+        let project = manifest::parse(text, manifest_file)
+            .and_then(|read| project::project_in(PathBuf::new(), read, self.packages.clone()));
+        let project = match project {
+            Ok(project) if project.entry.is_none() => {
+                let message = manifest::library_has_no_main(&project.name);
+                return Response::new_ok(id, not_run(message));
+            }
+            Ok(project) => project,
+            Err(message) => return Response::new_ok(id, not_run(message)),
+        };
+        let program = project::load(&project, &files, project::Load::Fresh);
+        let (results, ran) = compile::interpret(&program, host());
+        let ran = ran.map(|ran| {
+            let output: Vec<serde_json::Value> = (ran.output.iter())
+                .map(|written| {
+                    let stream = match written.stream {
+                        Stream::Stdout => "stdout",
+                        Stream::Stderr => "stderr",
+                    };
+                    json!({ "stream": stream, "text": String::from_utf8_lossy(&written.text) })
+                })
+                .collect();
+            json!({ "output": output, "exit_code": ran.exit_code })
+        });
+        let found = compile::reported(&program, &results);
+        let mut printed = Vec::new();
+        printer::print(
+            &mut printed,
+            &found,
+            &program.source_map(),
+            Some(&lexer::highlights),
+        )
+        .expect("writing to memory cannot fail");
+        let diagnostics = String::from_utf8_lossy(&printed);
+        Response::new_ok(id, json!({ "diagnostics": diagnostics, "run": ran }))
     }
 
     /// Answers a rename with an edit of each place the name is written in

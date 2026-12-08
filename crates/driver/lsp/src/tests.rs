@@ -920,6 +920,71 @@ fn reads_an_open_manifest_as_typed() {
     _ = std::fs::remove_dir_all(&folder);
 }
 
+/// `peeper/run` runs the project its files make up, with no file open:
+/// a failed build prints as the terminal does and does not start, a
+/// warning stays apart from what the program prints, the output keeps the
+/// order it was written in, and a library says it has no `main`.
+#[test]
+fn runs_the_files_it_is_given() {
+    let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
+    let server = started(&libraries, json!({}));
+    let run = |manifest: &str, main: &str| {
+        let files = json!({ "peeper.toml": manifest, "src/main.peep": main });
+        let method = "peeper/run".to_string();
+        let request = Request::new(RequestId::from(1), method, json!({ "files": files }));
+        let Response { result, error, .. } = server.answer_request(request);
+        assert!(error.is_none(), "{error:?}");
+        result.unwrap()
+    };
+    // The text, with the codes that color it taken out.
+    let plain = |colored: &serde_json::Value| {
+        let colored = colored.as_str().expect("diagnostics are text");
+        let mut parts = colored.split('\u{1b}');
+        let first = parts.next().unwrap_or_default().to_string();
+        parts.fold(first, |text, part| {
+            text + part.split_once('m').map_or(part, |(_, rest)| rest)
+        })
+    };
+    let program = "name = \"playground\"\n";
+
+    let failed = run(
+        program,
+        "fn main() {\n    let total: i32 = true;\n    println(total);\n}\n",
+    );
+    let expected = "[T0001]: mismatched types: expected `i32`, found `bool`\n  \
+        --> src/main.peep:2:22\n  | \n1 | fn main() {\n2 |     let total: i32 = true;\n  \
+        |                      ^^^^\n  | \n  \
+        = help: add `as i32` to convert, which can change the value\n  | \n\
+        2 |     let total: i32 = true as i32;\n\nCompilation failed with 1 error(s)\n";
+    assert_eq!(plain(&failed["diagnostics"]), expected);
+    assert_eq!(failed["run"], json!(null));
+
+    let warned = run(
+        program,
+        "fn main() {\n    println(1);\n    return;\n    println(2);\n}\n",
+    );
+    assert!(plain(&warned["diagnostics"]).contains("Compilation succeeded with 1 warning(s)"));
+    assert_eq!(
+        warned["run"],
+        json!({ "output": [{ "stream": "stdout", "text": "1\n" }], "exit_code": 0 })
+    );
+
+    let streams = "import \"core:global\";\nfn main() {\n    \
+        global::Write(global::Stderr, c\"a\", 1);\n    println(1);\n    println(2);\n    \
+        global::Write(global::Stderr, c\"b\", 1);\n}\n";
+    let expected = json!([
+        { "stream": "stderr", "text": "a" },
+        { "stream": "stdout", "text": "1\n2\n" },
+        { "stream": "stderr", "text": "b" },
+    ]);
+    assert_eq!(run(program, streams)["run"]["output"], expected);
+
+    let library = run("name = \"playground\"\nbuild = \"lib\"\n", "fn main() {}\n");
+    let message =
+        "`playground` is a library (`build = \"lib\"`), so it has no `main` to build or run";
+    assert_eq!(library, json!({ "diagnostics": message, "run": null }));
+}
+
 /// A request answers only from a check of the text the editor has now:
 /// not while an edit waits for its check, nor after an edit that could not
 /// be loaded. An edit of a bundled library's module checks every program

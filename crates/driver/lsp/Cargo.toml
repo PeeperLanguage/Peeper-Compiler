@@ -16,12 +16,13 @@ diagnostics.workspace = true
 project.workspace = true
 compile.workspace = true
 editor.workspace = true
+eval.workspace = true
+lexer.workspace = true
 lsp-server.workspace = true
 lsp-types.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-lexer.workspace = true
 test_programs.workspace = true
 token.workspace = true
 

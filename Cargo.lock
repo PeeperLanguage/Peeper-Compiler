@@ -502,6 +502,7 @@ dependencies = [
  "compile",
  "diagnostics",
  "editor",
+ "eval",
  "lexer",
  "lsp-server",
  "lsp-types",
