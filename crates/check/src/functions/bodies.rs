@@ -35,7 +35,6 @@ impl Checker<'_, '_> {
         let found = &self.tables.module_checks[module].findings[reported..];
         let failed =
             (found.iter()).any(|finding| finding.by == by && finding.diagnostic.is_error());
-        self.drop_reported_again(by, reported);
         checked.then_some(failed)
     }
 
@@ -46,24 +45,11 @@ impl Checker<'_, '_> {
         let failed = found.iter().any(Diagnostic::is_error);
         let by = Checking::Body(copy);
         let module = self.tables.result_module(by).index();
-        let reported = self.tables.module_checks[module].findings.len();
         let found = found
             .into_iter()
             .map(|diagnostic| Finding { by, diagnostic });
         self.tables.module_checks[module].findings.extend(found);
-        self.drop_reported_again(by, reported);
         failed
-    }
-
-    /// Drops what the body `by` found past the first `reported` findings of
-    /// its module when its result was reused: it is checked again only for
-    /// a run, and finds what the kept findings hold.
-    fn drop_reported_again(&mut self, by: Checking, reported: usize) {
-        let module = self.tables.result_module(by).index();
-        let checks = &mut self.tables.module_checks[module];
-        if (checks.results.get(&by)).is_some_and(|kept| kept.reused) {
-            checks.findings.truncate(reported);
-        }
     }
 
     /// Records that a run at compile time of the result being built needed

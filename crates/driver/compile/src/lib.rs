@@ -20,7 +20,6 @@ use diagnostics::Diagnostic;
 use eval::interpreter::Failure;
 use eval::interpreter::program::Stream;
 use eval::interpreter::program::Written;
-use flow::loans::LoanSummary;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
@@ -148,8 +147,8 @@ impl Results {
 /// What a compile found of one module.
 struct ModuleResults {
     checks: ModuleChecks,
-    /// What each of its functions lends a caller (`Session`).
-    loan_summaries: FxHashMap<DeclarationCopy, Option<LoanSummary>>,
+    /// The bodies it built and what each lends, kept only when `reusable`.
+    builds: session::Builds,
 }
 
 /// A function with a body, or a copy of one with `const T: type`
@@ -351,15 +350,14 @@ pub fn run(
         reached[id.index()] = true;
     }
     let (checks, types) = tables.into_checks_and_types();
-    let found = (checks.into_iter().zip(session.into_loan_summaries())).zip(reached);
+    // A compile no other follows keeps no bodies.
+    let builds = session
+        .into_builds()
+        .map(|builds| if reusable { builds } else { Default::default() });
+    let found = (checks.into_iter().zip(builds)).zip(reached);
     Results {
         modules: found
-            .map(|((checks, loan_summaries), reached)| {
-                reached.then_some(ModuleResults {
-                    checks,
-                    loan_summaries,
-                })
-            })
+            .map(|((checks, builds), reached)| reached.then_some(ModuleResults { checks, builds }))
             .collect(),
         order: program.order.clone(),
         types: Some(types),
@@ -516,8 +514,7 @@ fn settle_kept<'p>(
             }
             Checker::new(modules, tables, session).reuse_result(&cached.checks, result);
             if let Checking::Body(function) = result {
-                let summary = cached.loan_summaries.get(&function).cloned();
-                session.reuse_loan_summary(tables, function, summary);
+                session.reuse_body(tables, function, &cached.builds);
             }
         }
     }

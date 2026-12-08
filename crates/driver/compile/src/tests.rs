@@ -1098,6 +1098,28 @@ fn a_generic_body_edit_checks_its_copies_not_their_users() {
     );
 }
 
+/// A run at compile time of a function whose body result is reused uses its
+/// kept MIR: checking the body again would trip `Session::build`'s check,
+/// and the value is what a fresh compile works out.
+#[test]
+fn a_run_of_a_reused_body_checks_nothing_again() {
+    let utils = ("app:utils", "fn Twice(n: i32) -> i32 { return n * 2; }");
+    let main = |given: i32| {
+        format!(
+            "import \"app:utils\";\nconst Width: i32 = utils::Twice({given});\nfn main() {{ let w: [6]u8 = [Width]u8{{}}; }}"
+        )
+    };
+    let first = main(3);
+    let (results, _) = rechecked_functions(&[utils, ("app:main", &first)], Results::reusable());
+    // `Width` is checked again and runs `Twice`, whose body is reused.
+    let edited = main(4);
+    let (reused, checked) = rechecked_functions(&[utils, ("app:main", &edited)], results);
+    assert!(!checked.contains(&"Twice".to_string()), "{checked:?}");
+    let (fresh, _) = rechecked_functions(&[utils, ("app:main", &edited)], Results::reusable());
+    assert_eq!(messages(&reused), messages(&fresh));
+    assert!(!messages(&reused).is_empty(), "`[8]u8` is not `[6]u8`");
+}
+
 /// The modules of the slot tests: `user` reads `lib::Two` alone.
 const LIB: (&str, &str) = (
     "app:lib",

@@ -504,3 +504,21 @@ Built as planned, with these differences:
   current result: a cycle is filed under the result its first frame is
   checked in, so a cycle through a copy is labeled at the copy's use.
 
+### Part 4 (bodies kept with their results)
+
+A reusable session's results keep each module's built bodies with their
+loan summaries (`session::Builds`); settling a reused body takes both back
+(`Session::reuse_body`), so a run at compile time of a reused function
+reads its kept MIR. `Checker::drop_reported_again` goes: in its place,
+`Session::build` asserts that no body is built twice in a compile, which
+`a_run_of_a_reused_body_checks_nothing_again` would trip without the kept
+MIR. A compile no other follows keeps no bodies, as before. The language
+server makes no debug types (3.5), so the MIR it keeps names none.
+
+| | Before | After |
+| --- | --- | --- |
+| Bodies checked again for a run of a reused function | one per run | none |
+| Rules about what a check reports twice | 1 (`drop_reported_again`) | 0 |
+
+Not measured: the language server's memory with the kept MIR.
+

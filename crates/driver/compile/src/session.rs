@@ -48,9 +48,11 @@ pub struct Session<'p> {
 }
 
 /// What the compile of one module built: the bodies of its functions and of
-/// the copies its bodies use.
+/// the copies it made. A session that keeps its results keeps them for the
+/// next compile, which takes back each body whose result it reuses
+/// (`reuse_body`), so a run of it at compile time checks nothing again.
 #[derive(Default)]
-struct Builds {
+pub(crate) struct Builds {
     bodies: FxHashMap<DeclarationCopy, Built>,
     /// What each lends a caller; `None` when no summary will come (no body,
     /// or an error first). Kept between compiles with the module's checks.
@@ -83,26 +85,24 @@ impl<'p> Session<'p> {
         self.modules
     }
 
-    /// Takes `summary`, what an earlier compile found the function
-    /// `function` lends, for the body this one reuses; `None` when it found
-    /// none yet.
-    pub(crate) fn reuse_loan_summary(
-        &mut self,
-        tables: &Tables,
-        function: DeclarationCopy,
-        summary: Option<Option<LoanSummary>>,
-    ) {
-        if let Some(summary) = summary {
-            let builds = &mut self.builds[builder(tables, function).index()];
-            builds.loan_summaries.insert(function, summary);
+    /// Takes back what `kept`, an earlier compile's, built of `function`,
+    /// whose body result this compile reuses: its MIR, which a run at compile
+    /// time reads, and what it lends. A body it reuses is not handed on: the
+    /// session that keeps results writes no machine code.
+    pub(crate) fn reuse_body(&mut self, tables: &Tables, function: DeclarationCopy, kept: &Builds) {
+        let builds = &mut self.builds[builder(tables, function).index()];
+        if let Some(summary) = kept.loan_summaries.get(&function) {
+            builds.loan_summaries.insert(function, summary.clone());
+        }
+        if let Some(built) = kept.bodies.get(&function) {
+            let mir = built.mir.clone();
+            builds.bodies.insert(function, Built { mir, thir: None });
         }
     }
 
-    /// The loan summaries found of each module, by module id.
-    pub(crate) fn into_loan_summaries(
-        self,
-    ) -> impl Iterator<Item = FxHashMap<DeclarationCopy, Option<LoanSummary>>> {
-        self.builds.into_iter().map(|builds| builds.loan_summaries)
+    /// What the compile built of each module, by module id.
+    pub(crate) fn into_builds(self) -> impl Iterator<Item = Builds> {
+        self.builds.into_iter()
     }
 
     /// Gives the function `function`, in the compile of the module being
@@ -209,6 +209,12 @@ impl<'p> Session<'p> {
         thir: &mut thir::Body,
     ) -> Option<Option<Arc<mir::Body>>> {
         let modules = self.modules;
+        // A reused body comes back with its MIR (`reuse_body`): checking it
+        // again would report what its kept findings hold a second time.
+        assert!(
+            !tables.is_settled(Checking::Body(function)),
+            "a body is built once a compile"
+        );
         let mut checker = Checker::new(modules, tables, self);
         let signature = checker.copy_type(function, used_at);
         let checked = checker.check_function_body(function, signature, used_at, thir);
