@@ -266,7 +266,9 @@ pub enum NameClass {
 
 /// Each name written in `file`, with what it stands for, from the facts
 /// `results`, a reusable compile of `program`, kept: ordered by place, none
-/// overlapping another. Empty when no module of `program` is `file`.
+/// overlapping another. A word the lexer reads as a keyword or a built-in
+/// name, such as `self`, is the grammar's to color, and has none. Empty
+/// when no module of `program` is `file`.
 pub fn name_classes(
     program: &Program,
     results: &compile::Results,
@@ -300,7 +302,15 @@ pub fn name_classes(
         EntryKind::Enum => NameClass::Enum,
         EntryKind::Alias => NameClass::Type,
     };
+    let written = &modules[module.index()].ast.file;
+    let is_word = |span: Span| {
+        let text = written.slice(span);
+        (token::KEYWORDS.iter().chain(token::NAMES)).any(|word| word.text() == text)
+    };
     let used = (facts.iter()).filter_map(|&(by, fact)| {
+        if is_word(fact.span) {
+            return None;
+        }
         let class = match fact.kind {
             editor_facts::FactKind::Name(thir::Symbol::Module(_)) => NameClass::Module,
             editor_facts::FactKind::Name(

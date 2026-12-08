@@ -8,15 +8,12 @@
 == main.peep:10:4 tokens
 4+4 struct
 10+3 method
-15+4 parameter
 24+3 type
 == main.peep:12:5 tokens
-12+4 parameter
 17+1 property
 == main.peep:16:4 tokens
 7+5 interface
 18+4 method
-24+4 parameter
 33+3 type
 == main.peep:19:4 tokens
 4+7 function
