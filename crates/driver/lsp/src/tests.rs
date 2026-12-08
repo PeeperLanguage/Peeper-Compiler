@@ -782,7 +782,9 @@ fn main() {
     notify(&mut server, "textDocument/didChange", &utils_file, &edited);
     assert_eq!(answers(&server, &edited), before);
     // What a body with no type for its `T` reports is not shown.
-    assert_eq!(server.checked[&folder].results.diagnostics().count(), 0);
+    let checked = &server.checked[&folder];
+    let program = checked.program.as_ref().expect("the folder was loaded");
+    assert!(compile::reported(program, &checked.results).is_empty());
 }
 
 /// A file the project's entry does not import is checked while it is open.

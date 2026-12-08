@@ -1,5 +1,4 @@
 use super::*;
-use diagnostics::Diagnostic;
 use eval::interpreter::program::Stream;
 use lsp_server::Notification;
 use lsp_server::Request;
@@ -378,7 +377,8 @@ fn interpreted(text: &str) -> compile::Interpreted {
     let target = Machine::named(TARGET).expect("the target is a machine");
     let (results, interpreted) = compile::interpret(&program, target);
     interpreted.unwrap_or_else(|| {
-        let errors: Vec<_> = results.diagnostics().map(|found| &found.message).collect();
+        let reported = compile::reported(&program, &results);
+        let errors: Vec<_> = reported.iter().map(|found| &found.message).collect();
         panic!("the program has errors: {errors:?}")
     })
 }
@@ -398,10 +398,12 @@ fn test_programs_run_here_as_expected() {
         let name = &program.name;
         let target = program.target.as_deref().unwrap_or(TARGET);
         let target = Machine::named(target).expect("the target is a machine");
-        let (results, interpreted) = compile::interpret(&loaded(page_files(&program)), target);
+        let loaded = loaded(page_files(&program));
+        let (results, interpreted) = compile::interpret(&loaded, target);
         let Some(interpreted) = interpreted else {
             if !program.has_errors() {
-                let errors: Vec<_> = results.diagnostics().map(|d| d.message.clone()).collect();
+                let reported = compile::reported(&loaded, &results);
+                let errors: Vec<_> = reported.iter().map(|d| d.message.clone()).collect();
                 failures.push(format!("{name}: did not start: {errors:?}"));
             }
             continue;
@@ -435,14 +437,10 @@ fn a_program_with_a_syntax_hole_does_not_start() {
     let target = Machine::named(TARGET).expect("the target is a machine");
     let (results, interpreted) = compile::interpret(&program, target);
     assert!(interpreted.is_none());
-    let codes = |found: &mut dyn Iterator<Item = &Diagnostic>| -> Vec<&'static str> {
-        found.map(|diagnostic| diagnostic.code.id).collect()
-    };
-    // Checked, so an editor can ask about it, but only the syntax error is
-    // reported until the hole is filled.
-    assert!(program.checkable);
-    assert!(codes(&mut results.diagnostics()).contains(&"T0001"));
-    let reported = codes(&mut compile::reported(&program, &results).iter());
+    // Only the syntax error is reported until the hole is filled.
+    let reported: Vec<&str> = (compile::reported(&program, &results).iter())
+        .map(|diagnostic| diagnostic.code.id)
+        .collect();
     assert!(
         reported.iter().all(|code| code.starts_with('P')),
         "{reported:?}"

@@ -71,25 +71,7 @@ impl Results {
         }
     }
 
-    /// Every diagnostic, module by module in the program's order, but one
-    /// that a module before reports: a copy of another module's function
-    /// finds again what that function's own body reports there. The entry
-    /// point's error, if any, comes last.
-    pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
-        let checked = self.order.iter().enumerate().flat_map(move |(place, id)| {
-            let reported = move |diagnostic: &Diagnostic| {
-                let earlier = self.order[..place].iter();
-                let mut earlier = earlier.flat_map(|&id| &self.checks(id).findings);
-                earlier.any(|earlier| earlier.diagnostic.reports_same(diagnostic))
-            };
-            let module = self.checks(*id);
-            let found = module.findings.iter().map(|finding| &finding.diagnostic);
-            found.filter(move |diagnostic| !reported(diagnostic))
-        });
-        checked.chain(&self.entry_error)
-    }
-
-    /// Every diagnostic (`diagnostics`), a copy's labeled at its first use
+    /// Every diagnostic, a copy's labeled at its first use
     /// in program order, whichever module made it: so the order the checks
     /// ran in cannot change it (docs/reuse-per-declaration.md, 3.3). One
     /// that marks the use already, as a cycle through the copy does, says
@@ -266,7 +248,13 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Dia
     });
     // A repeat says what one before it says and only adds places: a copy's
     // check finds again what its generic's own does, with the copy's use
-    // added, and sorts after it.
+    // added, and sorts after it. Every diagnostic sorted between the two
+    // has their first label, so only those are looked at.
+    fn first_place<'d>(map: &'d SourceMap, diagnostic: &'d Diagnostic) -> Option<(&'d str, Span)> {
+        let label = diagnostic.labels.first()?;
+        let (file, span) = map.locate(&label.at);
+        Some((file.path.as_str(), span))
+    }
     let mut shown: Vec<Diagnostic> = program.diagnostics.clone();
     let loaded = shown.len();
     for diagnostic in checked {
@@ -278,7 +266,10 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Dia
                     a.at.owner == b.at.owner && a.at.span == b.at.span && a.message == b.message
                 })
         };
-        if !shown[loaded..].iter().any(repeats) {
+        let place = first_place(&map, &diagnostic);
+        let mut same_place = (shown[loaded..].iter().rev())
+            .take_while(|earlier| first_place(&map, earlier) == place);
+        if !same_place.any(repeats) {
             shown.push(diagnostic);
         }
     }

@@ -50,7 +50,7 @@ fn compile_growth_kb(text: String) -> u64 {
         false,
         &mut |_| {},
     );
-    assert_eq!(results.diagnostics().count(), 0);
+    assert!(compile::reported(&program, &results).is_empty());
     status_kb("VmHWM:") - before
 }
 
