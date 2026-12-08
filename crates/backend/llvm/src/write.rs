@@ -35,7 +35,6 @@ struct Batch {
 /// Where a compile puts each function it checked, to be written in its
 /// module's LLVM text.
 pub struct FunctionQueue {
-    mode: BuildMode,
     /// The module whose functions are coming, `None` before the first, and
     /// those so far, with the symbols they need (`Batch`).
     module: Option<ModuleId>,
@@ -54,10 +53,10 @@ impl FunctionQueue {
     /// `module`, the module whose compile built it: its own, or one that
     /// calls a copy of another module's function. `symbol_of` names a
     /// copy for the linker; `debug_name` gives, for a debugger, the name
-    /// this one is shown by and where its name is declared; `debug_types`
-    /// are those of `module`'s type table so far. A program's functions
-    /// come module by module, so a function of another module sends the
-    /// one before to a worker.
+    /// this one is shown by and where its name is declared; `debug_types`,
+    /// in a debug build alone, are those of `module`'s type table so far. A
+    /// program's functions come module by module, so a function of another
+    /// module sends the one before to a worker.
     pub fn add(
         &mut self,
         module: ModuleId,
@@ -65,7 +64,7 @@ impl FunctionQueue {
         body: Arc<mir::Body>,
         symbol_of: impl Fn(DeclarationCopy) -> String,
         debug_name: impl FnOnce() -> (String, Span),
-        debug_types: &DebugTypes,
+        debug_types: Option<&DebugTypes>,
     ) {
         if self.module != Some(module) {
             self.send();
@@ -81,12 +80,12 @@ impl FunctionQueue {
         };
         name(copy);
         body.named_functions().for_each(name);
-        let (shown_name, declared_at) = match self.mode {
-            BuildMode::Debug => {
+        let (shown_name, declared_at) = match debug_types {
+            Some(debug_types) => {
                 self.debug_types.copy_new(debug_types);
                 debug_name()
             }
-            BuildMode::Release => (String::new(), Span::default()),
+            None => (String::new(), Span::default()),
         };
         self.functions.push(Defined {
             copy,
@@ -154,7 +153,6 @@ pub fn write_modules<'p, T>(
             })
             .collect(); // every worker starts before any is waited for
         let mut queue = FunctionQueue {
-            mode,
             module: None,
             functions: Vec::new(),
             symbols: FxHashMap::default(),

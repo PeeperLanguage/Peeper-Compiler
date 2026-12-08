@@ -166,7 +166,9 @@ pub struct CheckedFunction<'c> {
     /// Its path-checked MIR, `None` when checking it found an error.
     pub mir: Option<Arc<mir::Body>>,
     pub types: &'c Types, // the compile's types so far, which the bodies name
-    pub debug_types: &'c DebugTypes, // the compile's so far, which `mir` names
+    /// The compile's debug types so far, which `mir` names; only in a debug
+    /// build.
+    pub debug_types: Option<&'c DebugTypes>,
 }
 
 /// What a program did when `interpret` ran it.
@@ -185,7 +187,7 @@ pub fn interpret(
     target: &'static Machine,
 ) -> (Results, Option<Interpreted>) {
     let mut bodies = HashMap::new();
-    let (results, entry) = run_hosted(program, target, &mut |checked| {
+    let (results, entry) = run_hosted(program, target, false, &mut |checked| {
         if let Some(body) = checked.mir {
             bodies.insert(checked.function, body);
         }
@@ -277,9 +279,10 @@ pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Dia
     shown
 }
 
-/// Checks every declaration of `program`, lowers each function to MIR and
-/// gives what it found. A module of `previous` (a compile of the same program
-/// for the same `target`, or `Results::default()`) whose text is unchanged
+/// Checks every declaration of `program`, lowers each function to MIR, with
+/// debug types for a debugger when `debug_info`, and gives what it found. A
+/// module of `previous` (a compile of the same program for the same
+/// `target`, or `Results::default()`) whose text is unchanged
 /// and whose reads find what they found keeps its diagnostics, and its
 /// bodies are not checked again. Each function with a body goes to
 /// `use_output` in declaration order, module by module, once it is built;
@@ -295,6 +298,7 @@ pub fn run(
     program: &model::program::Program,
     target: &'static Machine,
     previous: Results,
+    debug_info: bool,
     use_output: &mut dyn FnMut(CheckedFunction),
 ) -> Results {
     if !program.checkable {
@@ -328,7 +332,7 @@ pub fn run(
     if reusable {
         tables.record_reads();
     }
-    let mut session = Session::new(modules);
+    let mut session = Session::new(modules, debug_info);
     // One THIR body for every function, so its memory is reused.
     let mut thir = thir::Body::default();
     for &id in &program.order {
@@ -371,9 +375,10 @@ pub fn run(
 pub fn run_hosted(
     program: &model::program::Program,
     target: &'static Machine,
+    debug_info: bool,
     use_output: &mut dyn FnMut(CheckedFunction),
 ) -> (Results, Option<(DefId, bool)>) {
-    let mut results = run(program, target, Results::default(), use_output);
+    let mut results = run(program, target, Results::default(), debug_info, use_output);
     let entry = hosted_entry(program, &mut results);
     (results, entry)
 }

@@ -131,7 +131,8 @@ pub struct Body {
     /// A block of the source, for a debugger: block `i` of the source is
     /// debug scope `i`.
     pub debug_scopes: Arena<DebugScope>,
-    /// What a debugger shows the result as; `None` when there is none.
+    /// What a debugger shows the result as; `None` when there is none, and
+    /// outside a debug build.
     pub result_debug_type: Option<DebugTypeId>,
     /// Read-only data the body names (`Operand::Global`).
     pub globals: Vec<Global>,
@@ -147,8 +148,8 @@ pub struct Slot {
     pub align: u64,
     /// The pointers in it that may hold a loan.
     pub holders: Box<[Holder]>,
-    /// What a debugger shows it as; `None` for a hidden one, and in a
-    /// constant, which only runs while compiling.
+    /// What a debugger shows it as; `None` for a hidden one, in a constant,
+    /// which only runs while compiling, and outside a debug build.
     pub debug_type: Option<DebugTypeId>,
     pub debug_scope: Id<DebugScope>, // the block it is declared in
     pub mutable: bool,

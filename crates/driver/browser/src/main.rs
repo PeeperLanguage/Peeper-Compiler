@@ -142,7 +142,13 @@ fn check(files: HashMap<String, String>) -> Value {
         }
     };
     let target = Machine::named(TARGET).expect("the target is a machine");
-    let results = compile::run(&program, target, compile::Results::default(), &mut |_| {});
+    let results = compile::run(
+        &program,
+        target,
+        compile::Results::default(),
+        false,
+        &mut |_| {},
+    );
     diagnostics_json(&program, &results)
 }
 

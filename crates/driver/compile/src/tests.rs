@@ -78,7 +78,7 @@ const PRINTING: (&str, &str) = (
 /// diagnostic as its code, message and the text of its first label.
 fn diagnostics(modules: &[(&str, &str)]) -> Vec<(&'static str, String, String)> {
     let program = load(modules);
-    let found = run(&program, x86_64(), Results::reusable(), &mut |_| {});
+    let found = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
     let map = program.source_map();
     found
         .diagnostics()
@@ -478,6 +478,7 @@ fn slice_ends_fit_the_target_usize() {
         &program,
         machine::Machine::named("i686-linux").unwrap(),
         Results::reusable(),
+        false,
         &mut |_| {},
     );
     let messages: Vec<&str> = (found.diagnostics())
@@ -496,7 +497,7 @@ fn slice_ends_fit_the_target_usize() {
 fn the_entry_module_needs_a_main_to_start() {
     let entry_point = |text: &str| {
         let program = load(&[("app:main", text)]);
-        let (found, entry) = super::run_hosted(&program, x86_64(), &mut |_| {});
+        let (found, entry) = super::run_hosted(&program, x86_64(), false, &mut |_| {});
         let codes: Vec<&str> = found.diagnostics().map(|d| d.code.id).collect();
         (entry.map(|(_, exit_code)| exit_code), codes)
     };
@@ -527,9 +528,15 @@ fn hosted_entry_validation_is_separate_from_lowering_and_reuse() {
     let mut program = load(&[("app:main", "fn helper() {}")]);
     let mut lowered = 0;
     // As `run_hosted` does, in a session that keeps its results.
-    let mut first = run(&program, x86_64(), Results::reusable(), &mut |checked| {
-        lowered += usize::from(checked.mir.is_some());
-    });
+    let mut first = run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        false,
+        &mut |checked| {
+            lowered += usize::from(checked.mir.is_some());
+        },
+    );
     let entry = super::hosted_entry(&program, &mut first);
     assert_eq!(lowered, 1);
     assert!(entry.is_none());
@@ -538,10 +545,10 @@ fn hosted_entry_validation_is_separate_from_lowering_and_reuse() {
         ["M0006"]
     );
     program.entry = None;
-    let second = run(&program, x86_64(), first, &mut |_| {});
+    let second = run(&program, x86_64(), first, false, &mut |_| {});
     assert_eq!(reused_files(&second).len(), 1);
     assert!(messages(&second).is_empty());
-    let (library, entry) = super::run_hosted(&program, x86_64(), &mut |_| {});
+    let (library, entry) = super::run_hosted(&program, x86_64(), false, &mut |_| {});
     assert!(entry.is_none());
     assert!(messages(&library).is_empty());
 }
@@ -550,7 +557,7 @@ fn hosted_entry_validation_is_separate_from_lowering_and_reuse() {
 fn hosted_compile_builds_main_after_its_module_moves() {
     let main = ("app:main", "fn main() -> i32 { return 7; }");
     let before = load(&[main]);
-    let previous = run(&before, x86_64(), Results::reusable(), &mut |_| {});
+    let previous = run(&before, x86_64(), Results::reusable(), false, &mut |_| {});
     let program = load_after(
         &[("app:aaa", "fn Extra() {}"), main],
         project::Load::Reuse(&before),
@@ -558,7 +565,7 @@ fn hosted_compile_builds_main_after_its_module_moves() {
     // `main`'s module keeps its id, though another comes before it now.
     assert_eq!(program.entry, before.entry);
     assert_ne!(program.order.first(), program.entry.as_ref());
-    let incremental = run(&program, x86_64(), previous, &mut |_| {});
+    let incremental = run(&program, x86_64(), previous, false, &mut |_| {});
     assert!(
         reused_files(&incremental)
             .iter()
@@ -567,7 +574,7 @@ fn hosted_compile_builds_main_after_its_module_moves() {
     assert!(messages(&incremental).is_empty());
 
     let mut lowered_main = None;
-    let (hosted, entry) = super::run_hosted(&program, x86_64(), &mut |checked| {
+    let (hosted, entry) = super::run_hosted(&program, x86_64(), false, &mut |checked| {
         if Some(checked.module) == program.entry && checked.mir.is_some() {
             lowered_main = Some(checked.function.definition);
         }
@@ -584,7 +591,7 @@ fn hosted_compile_builds_main_after_its_module_moves() {
 fn a_loading_error_leaves_no_entry_point() {
     let program = load(&[("app:main", "fn main() {\n    let x: i32 = 1\n}")]);
     assert!(program.diagnostics.iter().any(Diagnostic::is_error));
-    let (found, entry) = super::run_hosted(&program, x86_64(), &mut |_| {});
+    let (found, entry) = super::run_hosted(&program, x86_64(), false, &mut |_| {});
     assert_eq!(found.diagnostics().count(), 0, "the checker found nothing");
     assert!(entry.is_none());
 }
@@ -602,9 +609,15 @@ fn a_function_whose_path_checks_fail_gives_no_mir() {
         fn main() {}",
     )]);
     let mut lowered = Vec::new();
-    let results = run(&program, x86_64(), Results::reusable(), &mut |checked| {
-        lowered.push(checked.mir.is_some());
-    });
+    let results = run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        false,
+        &mut |checked| {
+            lowered.push(checked.mir.is_some());
+        },
+    );
     assert_eq!(messages(&results).len(), 1, "{:?}", messages(&results));
     lowered.sort();
     assert_eq!(lowered, [false, true]); // `broken` has none, `main` has one
@@ -625,7 +638,7 @@ fn a_cycle_is_reported_once_with_its_path() {
             fn Point::E() -> i32 { return E; }
             fn main() { let x = A + B + E; }",
     )]);
-    let found = run(&program, x86_64(), Results::reusable(), &mut |_| {});
+    let found = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
     let map = program.source_map();
     let errors: Vec<(String, Vec<(String, String)>)> = found
         .diagnostics()
@@ -696,7 +709,7 @@ fn module_constants_cannot_be_assigned() {
     ];
     // Each constant is shown where it is declared, in its own module.
     let program = load(&modules);
-    let found = run(&program, x86_64(), Results::reusable(), &mut |_| {});
+    let found = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
     let map = program.source_map();
     let declared: Vec<(&str, &str)> = found
         .diagnostics()
@@ -796,9 +809,15 @@ fn an_invalid_declaration_lowers_nothing_using_it() {
             fn main() {}",
     )]);
     let mut lowered = 0;
-    let found = run(&program, x86_64(), Results::reusable(), &mut |checked| {
-        lowered += usize::from(checked.mir.is_some());
-    });
+    let found = run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        false,
+        &mut |checked| {
+            lowered += usize::from(checked.mir.is_some());
+        },
+    );
     let extern_shape = "write `#[extern(\"name\")]` once, with the C function's name";
     assert_eq!(messages(&found), ["unknown type `Missing`", extern_shape]);
     assert_eq!(lowered, 1, "only `main` is lowered");
@@ -818,6 +837,7 @@ fn checked_modules(loaded: &model::program::Program, previous: Results) -> (Resu
         loaded,
         x86_64(),
         previous,
+        false,
         &mut |CheckedFunction { module, .. }| {
             let path = &loaded.modules[module.index()].path;
             if !checked.contains(path) {
@@ -851,7 +871,7 @@ fn messages(results: &Results) -> Vec<String> {
 /// `target`.
 fn messages_on(program: &model::program::Program, target: &str) -> Vec<String> {
     let target = machine::Machine::named(target).unwrap();
-    let found = run(program, target, Results::reusable(), &mut |_| {});
+    let found = run(program, target, Results::reusable(), false, &mut |_| {});
     messages(&found)
 }
 
@@ -874,7 +894,7 @@ const MAIN: (&str, &str) = (
 fn an_error_in_a_declaration_is_owned_by_it() {
     let text = "fn helper() {}\nfn main() { let flag: bool = 1; }";
     let program = load(&[("app:main", text)]);
-    let results = run(&program, x86_64(), Results::reusable(), &mut |_| {});
+    let results = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
     let label = &results.diagnostics().next().expect("one error").labels[0];
     let Owner::Declaration(definition) = label.at.owner else {
         panic!("owned by its file: {label:?}");
@@ -927,6 +947,7 @@ fn rechecked_functions(modules: &[(&str, &str)], previous: Results) -> (Results,
         &program,
         x86_64(),
         previous,
+        false,
         &mut |CheckedFunction { function, .. }| {
             checked.push(model::program::declared_path(
                 &program.modules,
@@ -981,7 +1002,7 @@ fn a_moved_declarations_error_is_shown_where_it_now_is() {
     let program = load(&[("app:main", &edited)]);
     let (reused, checked) = rechecked_functions(&[("app:main", &edited)], results);
     assert!(checked.is_empty(), "{checked:?}");
-    let fresh = run(&program, x86_64(), Results::reusable(), &mut |_| {});
+    let fresh = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
     let map = program.source_map();
     let place = |results: &Results| -> Vec<(usize, usize)> {
         (reported(&program, results).iter())
@@ -1033,6 +1054,7 @@ fn a_copy_used_by_two_modules_is_made_once() {
         &program,
         x86_64(),
         Results::reusable(),
+        false,
         &mut |function: CheckedFunction| {
             if function.function.arguments == ids::ConstArguments::NONE {
                 return;
@@ -1069,7 +1091,11 @@ fn a_generic_body_edit_checks_its_copies_not_their_users() {
         .map(|(path, text)| (*path, text.as_str()))
         .collect();
     let (_, checked) = rechecked_functions(&edited, results);
-    assert_eq!(checked, ["Left", "Wrap"], "the first caller, then `Wrap<i32>`");
+    assert_eq!(
+        checked,
+        ["Left", "Wrap"],
+        "the first caller, then `Wrap<i32>`"
+    );
 }
 
 /// The modules of the slot tests: `user` reads `lib::Two` alone.
@@ -1179,6 +1205,7 @@ fn a_compile_for_another_target_reuses_nothing() {
         &loaded,
         i686,
         first,
+        false,
         &mut |CheckedFunction { module, .. }| {
             checked.push(loaded.modules[module.index()].path.clone());
         },
@@ -1477,7 +1504,7 @@ fn an_edited_callee_changes_the_runtime_value_of_an_aggregate_constant() {
     let compile_and_run = |provider, previous| {
         let program = load(&[provider, main]);
         let mut mir = None;
-        let results = run(&program, x86_64(), previous, &mut |checked| {
+        let results = run(&program, x86_64(), previous, false, &mut |checked| {
             if model::program::declared_path(&program.modules, checked.function.definition)
                 == "main"
             {
@@ -1926,7 +1953,7 @@ fn copies_report_once_to_the_calling_module() {
             fn main() { let own: bool = 1; list::Twice(i32, 1); list::Twice(bool, true); list::Twice(i64, 2); }",
         ),
     ]);
-    let results = run(&program, x86_64(), Results::reusable(), &mut |_| {});
+    let results = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
     let map = program.source_map();
     let found = |diagnostics: &mut dyn Iterator<Item = &Diagnostic>| {
         let labels = |diagnostic: &Diagnostic| {
@@ -2051,7 +2078,7 @@ fn a_false_constraint_is_reported_at_each_call() {
             fn main() { list::Largest(true, false); list::Largest(1, 2); list::Largest(false, true); }",
         ),
     ]);
-    let results = run(&program, x86_64(), Results::reusable(), &mut |_| {});
+    let results = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
     let map = program.source_map();
     let found = |module: &ModuleChecks| -> Vec<(String, Vec<String>)> {
         let label = |label: &diagnostics::Label| {
@@ -2133,6 +2160,7 @@ fn Unused(const T: type, given: T) -> i32 { return Half(i32) + missing + given; 
         &program,
         x86_64(),
         Results::reusable(),
+        false,
         &mut |CheckedFunction { function, .. }| {
             built.push(model::program::declared_path(
                 &program.modules,
@@ -2304,7 +2332,7 @@ fn a_move_that_never_runs_is_not_named() {
         }
         fn main() {}",
     )]);
-    let found = run(&program, x86_64(), Results::reusable(), &mut |_| {});
+    let found = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
     let moved: Vec<&Diagnostic> = found
         .diagnostics()
         .filter(|diagnostic| diagnostic.message == "`p` is used after it was moved")
@@ -2344,7 +2372,7 @@ fn only_a_move_from_a_loop_pass_says_so() {
         }
         fn main() {}",
     )]);
-    let found = run(&program, x86_64(), Results::reusable(), &mut |_| {});
+    let found = run(&program, x86_64(), Results::reusable(), false, &mut |_| {});
     let loop_notes: Vec<(&str, bool)> = found
         .diagnostics()
         .map(|diagnostic| {
@@ -2403,7 +2431,7 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
     let none = HashMap::<PathBuf, String>::new();
     let compile = |program: &model::program::Program, previous: Results| {
-        run(program, x86_64(), previous, &mut |_| {})
+        run(program, x86_64(), previous, false, &mut |_| {})
     };
     // Each diagnostic with every place it points at.
     let shown = |program: &model::program::Program, results: &Results| {
@@ -2551,7 +2579,7 @@ fn incremental_check_follows_remapped_packages() {
         root,
         name: "workspace".to_string(),
     };
-    let compile = |program, previous| run(program, x86_64(), previous, &mut |_| {});
+    let compile = |program, previous| run(program, x86_64(), previous, false, &mut |_| {});
     let before = project::load(&project, &open, project::Load::Fresh);
     assert!(before.checkable);
     let first = compile(&before, Results::reusable());
@@ -2588,14 +2616,20 @@ fn checked_bodies(text: &str) -> (Vec<String>, Vec<String>) {
     let program = load(&[("app:main", text)]);
     let main = program.entry.expect("`app:main` is the entry module");
     let mut bodies = Vec::new();
-    let results = run(&program, x86_64(), Results::reusable(), &mut |checked| {
-        if checked.module == main
-            && let Some(thir) = checked.thir
-        {
-            let unnamed = |_| -> &str { unreachable!("the bodies name no function") };
-            bodies.push(thir.text(checked.types, unnamed));
-        }
-    });
+    let results = run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        false,
+        &mut |checked| {
+            if checked.module == main
+                && let Some(thir) = checked.thir
+            {
+                let unnamed = |_| -> &str { unreachable!("the bodies name no function") };
+                bodies.push(thir.text(checked.types, unnamed));
+            }
+        },
+    );
     (bodies, messages(&results))
 }
 
@@ -2649,12 +2683,18 @@ fn a_function_another_module_runs_reports_once() {
 fn main_mir(text: &str) -> (String, std::sync::Arc<mir::Body>) {
     let program = load(&[("app:main", text)]);
     let mut main = None;
-    let results = run(&program, x86_64(), Results::reusable(), &mut |checked| {
-        let path = model::program::declared_path(&program.modules, checked.function.definition);
-        if path == "main" {
-            main = checked.mir;
-        }
-    });
+    let results = run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        false,
+        &mut |checked| {
+            let path = model::program::declared_path(&program.modules, checked.function.definition);
+            if path == "main" {
+                main = checked.mir;
+            }
+        },
+    );
     assert!(messages(&results).is_empty(), "{:?}", messages(&results));
     let mir = main.expect("`main` lowers");
     let name_of = |function: ids::DeclarationCopy| {

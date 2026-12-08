@@ -23,6 +23,8 @@ pub fn write_program<'p>(
     require_main: bool,
     mut each_function: impl FnMut(DeclarationCopy, &thir::Body, &mir::Body, &Types),
 ) -> (Vec<llvm::Module<'p>>, compile::Results) {
+    // Only a debug build's machine code holds what a debugger reads.
+    let debug_info = mode == llvm::BuildMode::Debug;
     let (mut modules, (results, entry)) = llvm::write::write_modules(
         &program.root,
         &program.source_map(),
@@ -61,10 +63,16 @@ pub fn write_program<'p>(
                 );
             };
             if require_main {
-                compile::run_hosted(program, target, &mut write)
+                compile::run_hosted(program, target, debug_info, &mut write)
             } else {
                 (
-                    compile::run(program, target, compile::Results::default(), &mut write),
+                    compile::run(
+                        program,
+                        target,
+                        compile::Results::default(),
+                        debug_info,
+                        &mut write,
+                    ),
                     None,
                 )
             }

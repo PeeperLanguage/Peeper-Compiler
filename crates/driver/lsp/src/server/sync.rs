@@ -172,7 +172,7 @@ impl Server<'_> {
             // that fits it but not a `-target i686-linux` build is reported
             // only by that build; check for a project's target when a project
             // can name one.
-            checked.results = compile::run(&program, host(), previous, &mut |_| {});
+            checked.results = compile::run(&program, host(), previous, false, &mut |_| {});
         }
         let reported = compile::reported(&program, &checked.results);
         let all = reported.iter().collect();

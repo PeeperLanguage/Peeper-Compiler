@@ -39,7 +39,8 @@ pub struct Session<'p> {
     /// Bodies whose loan check waits for a body they call, until the end of
     /// the module being checked (`finish_loan_checks`).
     waiting_loan_checks: Vec<(DeclarationCopy, mir::Body)>,
-    debug_types: TableDebugTypes,
+    /// The compile's debug types, in a debug build alone.
+    debug_types: Option<TableDebugTypes>,
     /// Each copy given to the output of a module other than the one that
     /// built it, which calls it: a module's machine code holds each copy it
     /// calls, and holds it once.
@@ -65,13 +66,14 @@ struct Built {
 }
 
 impl<'p> Session<'p> {
-    /// Nothing built yet of `modules`.
-    pub fn new(modules: &'p [program::Module]) -> Session<'p> {
+    /// Nothing built yet of `modules`; with `debug_info`, each function
+    /// built also gets what a debugger shows of its variables.
+    pub fn new(modules: &'p [program::Module], debug_info: bool) -> Session<'p> {
         Session {
             modules,
             builds: (0..modules.len()).map(|_| Builds::default()).collect(),
             waiting_loan_checks: Vec::new(),
-            debug_types: TableDebugTypes::default(),
+            debug_types: debug_info.then(TableDebugTypes::default),
             handed: FxHashSet::default(),
         }
     }
@@ -149,7 +151,10 @@ impl<'p> Session<'p> {
             thir: Some(thir),
             mir,
             types: &tables.types,
-            debug_types: &self.debug_types.table,
+            debug_types: self
+                .debug_types
+                .as_ref()
+                .map(|debug_types| &debug_types.table),
         });
         self.hand_on_copies(tables, module, calls.unwrap_or_default(), use_output);
     }
@@ -184,7 +189,10 @@ impl<'p> Session<'p> {
                 thir: None,
                 mir: Some(mir),
                 types: &tables.types,
-                debug_types: &self.debug_types.table,
+                debug_types: self
+                    .debug_types
+                    .as_ref()
+                    .map(|debug_types| &debug_types.table),
             });
         }
     }
@@ -215,7 +223,7 @@ impl<'p> Session<'p> {
             signature,
             types,
             modules,
-            &mut self.debug_types,
+            self.debug_types.as_mut(),
         );
         let mut found = Vec::new();
         match &mir {
@@ -331,7 +339,6 @@ impl<'p> check::Demands<'p> for Session<'p> {
             }
         };
         let types = &tables.types;
-        let debug_types = &mut self.debug_types;
         let lowered = lower::lower_constant(
             body,
             definition,
@@ -340,7 +347,6 @@ impl<'p> check::Demands<'p> for Session<'p> {
             temporaries,
             types,
             modules,
-            debug_types,
         );
         let Some(mir) = lowered else {
             return Ok(None);

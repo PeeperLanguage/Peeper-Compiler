@@ -24,12 +24,12 @@ use tree::ast;
 /// The MIR text of the function `main` of the one-module program `text`,
 /// which must check without errors, for a 64-bit target.
 fn lowered(text: &str) -> String {
-    lower_main(text, "x86_64-linux").0
+    lower_main(text, "x86_64-linux", true).0
 }
 
 /// `text`'s `main` lowered for the machine named `target`: its dump, its
 /// MIR and the debug types lowering made.
-fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
+fn lower_main(text: &str, target: &str, debug_info: bool) -> (String, mir::Body, DebugTypes) {
     let file = Arc::new(SourceFile::new("main.peep", text));
     let (ast, parse) = parser::parse(&file);
     assert!(parse.is_empty(), "{parse:?}");
@@ -83,7 +83,7 @@ fn lower_main(text: &str, target: &str) -> (String, mir::Body, DebugTypes) {
         ty,
         &tables.types,
         &modules,
-        &mut debug_types,
+        debug_info.then_some(&mut debug_types),
     )
     .expect("the body lowers");
     let name_of =
@@ -195,7 +195,6 @@ fn a_constant_entry_places_captures_before_its_temporaries() {
         &temporaries,
         &types,
         &[],
-        &mut super::TableDebugTypes::default(),
     )
     .expect("the expression lowers without its enclosing body");
     assert!(mir.signature.parameters.is_empty());
@@ -297,7 +296,7 @@ fn main() { let x = mix(1, 2, 3, true); }";
     let call = "in C (signext, 2 x i64, memory 32 align 8 byval, zeroext) -> 2 x i64\n";
     assert!(text.contains(call), "{text}");
     // i386 passes a wide integer as a copy's address, in 4-byte words.
-    let i386 = lower_main(program, "i686-linux").0;
+    let i386 = lower_main(program, "i686-linux", true).0;
     let call =
         "in C (signext, memory 16 align 4, memory 28 align 4, zeroext) -> memory 16 align 4\n";
     assert!(i386.contains(call), "{i386}");
@@ -648,13 +647,36 @@ fn main() {
     assert_eq!(text.matches("moved").count(), 2, "{text}");
 }
 
+/// Only a debug build makes debug types: without the compile's table, no
+/// variable and no result gets one, and the scopes are still recorded.
+#[test]
+fn debug_types_are_made_only_for_a_debug_build() {
+    let source =
+        "struct Point { x: i32 }\nfn main(a: i32) -> i32 { let p = Point::{ x = a }; return p.x; }";
+    let (_, mir, _) = lower_main(source, "x86_64-linux", false);
+    assert!(
+        mir.slots
+            .ids()
+            .all(|slot| mir.slots[slot].debug_type.is_none())
+    );
+    assert!(mir.result_debug_type.is_none());
+    assert!(!mir.debug_scopes.is_empty());
+    let (_, mir, _) = lower_main(source, "x86_64-linux", true);
+    assert!(
+        mir.slots
+            .ids()
+            .any(|slot| mir.slots[slot].debug_type.is_some())
+    );
+    assert!(mir.result_debug_type.is_some());
+}
+
 /// Debug types follow pointers, slices and structs `DEEPEST_DEBUG_TYPE` deep, then
 /// stop: clang runs out of stack on deeper ones.
 #[test]
 fn debug_types_stop_at_the_deepest_depth() {
     let deepest = super::DEEPEST_DEBUG_TYPE as usize;
     let source = format!("fn main(a: {}i32) {{ }}", "*".repeat(deepest + 10));
-    let (_, mir, debug_types) = lower_main(&source, "x86_64-linux");
+    let (_, mir, debug_types) = lower_main(&source, "x86_64-linux", true);
     let mut next = (mir.slots.ids()).find_map(|slot| mir.slots[slot].debug_type);
     let mut pointers = 0;
     while let Some(id) = next {
@@ -670,7 +692,7 @@ fn debug_types_stop_at_the_deepest_depth() {
         .collect();
     let last = deepest + 9;
     let source = format!("struct S0 {{ n: i32 }}\n{chain}fn main(a: S{last}) {{ }}");
-    let (_, mir, debug_types) = lower_main(&source, "x86_64-linux");
+    let (_, mir, debug_types) = lower_main(&source, "x86_64-linux", true);
     let mut next = (mir.slots.ids()).find_map(|slot| mir.slots[slot].debug_type);
     let mut structs = 0;
     while let Some(id) = next {
@@ -683,7 +705,7 @@ fn debug_types_stop_at_the_deepest_depth() {
 
     // A slice's element is behind its first member, a pointer.
     let source = format!("fn main(a: {}i32) {{ }}", "&[]".repeat(deepest + 10));
-    let (_, mir, debug_types) = lower_main(&source, "x86_64-linux");
+    let (_, mir, debug_types) = lower_main(&source, "x86_64-linux", true);
     let mut next = (mir.slots.ids()).find_map(|slot| mir.slots[slot].debug_type);
     let mut slices = 0;
     while let Some(id) = next {
@@ -751,6 +773,7 @@ fn slice_bounds_are_target_sized() {
             let to: &[]i32 = &a[..narrow];
         }",
         "i686-linux",
+        true,
     )
     .0;
     for lines in [
@@ -773,6 +796,7 @@ fn slice_spreads_are_target_sized() {
     let text = lower_main(
         "fn main(view: &[]i64) -> [2]i64 { return [2]i64{view...}; }",
         "i686-linux",
+        true,
     )
     .0;
     for lines in [

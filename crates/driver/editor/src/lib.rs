@@ -205,7 +205,7 @@ impl<'p> Found<'p> {
         let tree = &modules[module.index()].ast;
         let types = semantic_types::Types::new(target);
         let mut tables = Tables::new(modules, types, true);
-        let mut session = Session::new(modules);
+        let mut session = Session::new(modules, false);
         let mut checker = Checker::new(modules, &mut tables, &mut session);
         checker.begin_module(module);
         if program.checkable {

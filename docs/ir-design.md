@@ -816,7 +816,8 @@ rewrites the expected files.
 `crates/backend/llvm` writes one module's LLVM text from its functions'
 MIR of core concepts (the `mir` crate), one walk per function (`peeper
 -dump ll` shows it). It reads no language type while writing a body: only
-classes, sizes, how each value is passed and the debug types lowering made.
+classes, sizes, how each value is passed and, in a debug build, the debug
+types lowering made.
 
 - Each slot is an `alloca [size x i8]` with its alignment in an `entry`
   block, then a branch to `bb0`; a slot a debugger shows has

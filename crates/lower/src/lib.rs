@@ -46,16 +46,17 @@ enum SlotOrder<'a> {
 }
 
 /// Lowers the body of the function of the type `function`, written in
-/// `declaration`, for the target of `types`;
-/// `None` for a body with errors. `modules` names types for a debugger
-/// (`debug_types`, shared by the bodies of `types`).
+/// `declaration`, for the target of `types`; `None` for a body with errors.
+/// Its variables and result get debug types only given `debug_types`, the
+/// compile's, which a debug build alone makes. `modules` names types and C
+/// functions.
 pub fn lower_function(
     body: &thir::Body,
     declaration: DefId,
     function: semantic_types::TypeId,
     types: &semantic_types::Types,
     modules: &[program::Module],
-    debug_types: &mut TableDebugTypes,
+    debug_types: Option<&mut TableDebugTypes>,
 ) -> Option<mir::Body> {
     if body.has_errors {
         return None;
@@ -75,7 +76,8 @@ pub fn lower_function(
         debug_types,
     );
     lowering.mir.signature = lowering.signature(function);
-    lowering.mir.result_debug_type = (types.real(result) != semantic_types::TypeId::VOID)
+    lowering.mir.result_debug_type = (lowering.debug_types.is_some()
+        && types.real(result) != semantic_types::TypeId::VOID)
         .then(|| lowering.debug_type(result, 0));
     lowering.add_scopes_and_slots()?;
     lowering.block = lowering.new_block(span);
@@ -104,8 +106,8 @@ pub fn lower_function(
 /// `declaration`,
 /// with no complete body around it: its `captures` and `temporaries`
 /// (`SlotOrder::Constant`) are all its slots. `None` when its type is
-/// invalid. `modules` and `debug_types` as for `lower_function`.
-#[expect(clippy::too_many_arguments, reason = "each is one fact of the run")]
+/// invalid. `modules` as for `lower_function`; it runs only while
+/// compiling, so it gets no debug types.
 pub fn lower_constant(
     body: &thir::Body,
     declaration: DefId,
@@ -114,7 +116,6 @@ pub fn lower_constant(
     temporaries: &[Id<thir::Variable>],
     types: &semantic_types::Types,
     modules: &[program::Module],
-    debug_types: &mut TableDebugTypes,
 ) -> Option<mir::Body> {
     let result = body.exprs[expression].ty;
     if result == semantic_types::TypeId::INVALID {
@@ -125,15 +126,7 @@ pub fn lower_constant(
         captures,
         temporaries,
     };
-    let mut lowering = Lowering::new(
-        body,
-        declaration,
-        slot_order,
-        result,
-        types,
-        modules,
-        debug_types,
-    );
+    let mut lowering = Lowering::new(body, declaration, slot_order, result, types, modules, None);
     lowering.mir.signature.result = lowering.result_passing(result);
     lowering
         .mir
@@ -156,7 +149,8 @@ struct Lowering<'t> {
     thir: &'t thir::Body,
     types: &'t semantic_types::Types,
     modules: &'t [program::Module],
-    debug_types: &'t mut TableDebugTypes,
+    /// The compile's, in a debug build alone.
+    debug_types: Option<&'t mut TableDebugTypes>,
     mir: mir::Body,
     block: Id<mir::Block>,            // the block being filled
     instructions: Vec<NonZeroU32>,    // that block's instructions so far
@@ -232,7 +226,7 @@ impl<'t> Lowering<'t> {
         result: semantic_types::TypeId,
         types: &'t semantic_types::Types,
         modules: &'t [program::Module],
-        debug_types: &'t mut TableDebugTypes,
+        debug_types: Option<&'t mut TableDebugTypes>,
     ) -> Lowering<'t> {
         Lowering {
             thir,
@@ -291,7 +285,7 @@ impl<'t> Lowering<'t> {
         for id in body.variables.ids() {
             let variable = &body.variables[id];
             let mut slot = self.variable_slot(variable)?;
-            if variable.name.is_some() {
+            if self.debug_types.is_some() && variable.name.is_some() {
                 slot.debug_type = Some(self.debug_type(self.types.real(variable.ty), 0));
             }
             slot.debug_scope = Id::from_index(variable.scope.index());
@@ -757,9 +751,14 @@ impl<'t> Lowering<'t> {
     /// The debug type of the language type `ty`, made once per program;
     /// `depth` pointers, slices and structs in from the type a variable or
     /// result has.
+    /// The compile's debug types, which only a debug build asks for.
+    fn debug_table(&mut self) -> &mut TableDebugTypes {
+        (self.debug_types.as_deref_mut()).expect("debug types are made in a debug build")
+    }
+
     fn debug_type(&mut self, ty: semantic_types::TypeId, depth: u32) -> mir::DebugTypeId {
         let ty = self.types.real(ty);
-        if let Some(&id) = self.debug_types.of_type.get(&ty) {
+        if let Some(&id) = self.debug_table().of_type.get(&ty) {
             return id;
         }
         let pointer_bits = self.types.target.pointer_bits;
@@ -785,10 +784,7 @@ impl<'t> Lowering<'t> {
                 basic("f64", 64, "DW_ATE_float")
             }
             semantic_types::Type::CString => {
-                let char = self
-                    .debug_types
-                    .table
-                    .push(basic("char", 8, "DW_ATE_signed_char"));
+                let char = (self.debug_table().table).push(basic("char", 8, "DW_ATE_signed_char"));
                 mir::DebugType::Pointer {
                     name: "cstr".into(),
                     to: Some(char),
@@ -830,9 +826,9 @@ impl<'t> Lowering<'t> {
                     name: "".into(),
                     to: base,
                 };
-                let pointer = self.debug_types.table.push(pointer);
+                let pointer = self.debug_table().table.push(pointer);
                 let usize = basic("usize", pointer_bits, "DW_ATE_unsigned");
-                let usize = self.debug_types.table.push(usize);
+                let usize = self.debug_table().table.push(usize);
                 self.debug_two_words(ty, [("ptr", pointer), ("len", usize)])
             }
             // Its address and its methods' table, neither of a known type.
@@ -842,7 +838,7 @@ impl<'t> Lowering<'t> {
                     name: "".into(),
                     to: None,
                 };
-                let pointer = self.debug_types.table.push(pointer);
+                let pointer = self.debug_table().table.push(pointer);
                 self.debug_two_words(ty, [("ptr", pointer), ("table", pointer)])
             }
             // One node with a range per level, as C's debug info has.
@@ -897,8 +893,8 @@ impl<'t> Lowering<'t> {
             }
             semantic_types::Type::Alias { .. } => unreachable!("indexing looks through aliases"),
         };
-        let id = self.debug_types.table.push(debug_type);
-        self.debug_types.of_type.insert(ty, id);
+        let id = self.debug_table().table.push(debug_type);
+        self.debug_table().of_type.insert(ty, id);
         id
     }
 
@@ -934,8 +930,8 @@ impl<'t> Lowering<'t> {
         fields: &[(String, semantic_types::TypeId)],
         depth: u32,
     ) -> mir::DebugTypeId {
-        let composite = self.debug_types.table.reserve();
-        self.debug_types.of_type.insert(ty, composite);
+        let composite = self.debug_table().table.reserve();
+        self.debug_table().of_type.insert(ty, composite);
         let (size, _) = layout::layout(self.types, ty);
         let mut members = Vec::with_capacity(fields.len());
         if depth < DEEPEST_DEBUG_TYPE {
@@ -955,7 +951,7 @@ impl<'t> Lowering<'t> {
             size,
             members: members.into(),
         };
-        self.debug_types.table.define(composite, debug_type);
+        self.debug_table().table.define(composite, debug_type);
         composite
     }
 

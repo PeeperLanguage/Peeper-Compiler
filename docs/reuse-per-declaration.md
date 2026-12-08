@@ -295,6 +295,80 @@ kept by type with the fingerprint of the type they describe, so an edited
 struct, which keeps its `TypeId`, gets new ones (the reason MIR was not kept
 in step 5).
 
+#### Plan for part 4
+
+**Today.** A compile keeps no MIR: the session's bodies
+(`Session::builds`, `compile/src/session.rs`) live for one compile, and the
+results keep only each function's loan summary (`ModuleResults`,
+`compile/src/lib.rs:149`). A run at compile time asks the session for each
+callee's MIR (`Session::evaluate`, `:311`); one whose body result was reused
+has none, so it is checked, lowered and flow-checked again (`build`), and
+what that finds again is dropped (`Checker::drop_reported_again`,
+`check/src/functions/bodies.rs:61`).
+
+**After.**
+
+- **A body result keeps its MIR** (the session's `Arc<mir::Body>`), next
+  to its loan summary, both in `ModuleResults`. Settling a reused body puts
+  its MIR in the session's bodies, so a run finds it and nothing is
+  checked twice. `drop_reported_again` goes. Only a session that keeps
+  results keeps MIR (`Results::reusable`); a CLI compile keeps none.
+- **Kept MIR names no debug type** (3.5): the language server makes none,
+  so nothing goes stale when a struct is edited in place.
+- A reused body is still not handed to the output: the editor writes no
+  machine code, and a CLI compile reuses nothing.
+
+**Measures.** Bodies checked again for a run of a reused function: one per
+run, to none. Rules about what a check reports twice: 1
+(`drop_reported_again`) to 0. Tests: a constant whose run calls a function
+of a reused module checks no body again.
+
+**One piece**, after 3.5.
+
+### 3.5 Debug types only for a debugger
+
+**Today.** Every compile lowers each function's debug types, the
+editor's, the playground's, `peeper check`'s and a release build's too,
+though only the LLVM writer reads them, and only in a debug build. Kept
+MIR (part 4) would name ids in a debug-type table that does not outlive
+its compile.
+
+**After.** MIR keeps its debug fields. A debug build alone gives lowering
+the compile's debug-type table (`compile::run`'s `debug_info`); without
+one, `Slot::debug_type` and `Body::result_debug_type` are `None`, which
+already means "a debugger does not show it", as in a constant. Scopes are
+recorded everywhere: copying the current scope's id costs nothing to
+speak of, and a scope that is always true asks no reader to know where it
+was filled. The language server makes no debug types, so the MIR it keeps
+names none.
+
+**Measured** (`scripts/bench-instructions.py`, instructions of one compile
+of the benchmark; every fixture's LLVM text unchanged in each):
+
+| | Debug build | Release build | MIR instruction |
+| --- | --- | --- | --- |
+| Before | 4,381M | 3,067M | 104 bytes |
+| **Debug types only in a debug build** (built) | 4,375M (-0.1%) | 3,059M (-0.25%) | 104 bytes |
+| Debug info out of MIR, per body, scopes as change points | 4,477M (+2.2%) | 3,059M | 96 bytes |
+| Debug info out of MIR, one store per compile, a scope per instruction | 4,405M (+0.5%) | 3,054M | 96 bytes |
+
+**Rejected:**
+
+- *Debug info out of MIR.* Five lists and an `Arc` per body cost 65M
+  of the 96M; one store per compile, copied into each batch of the LLVM
+  writer, left +0.5% in the default build, for 8 bytes an instruction.
+  A scope stored with its instruction also moves with it through any
+  later MIR pass, and any backend reads it with no plumbing.
+- *Scopes worked out from spans.* At a block's closing brace lowering
+  puts a variable's end in the inner scope on one path and the outer on
+  another; any span rule changes debug locations (6% of instructions with
+  the brace inside the block, 24% without).
+- *Debug types per body* (as Hopper builds them in its backend, from
+  language types MIR here does not name): +14.6% in a debug build of a
+  struct-heavy variant, before merging.
+- *Debug markers among the instructions* (Zig's and Swift's IR): each
+  `flow` pass and the interpreter would skip a kind only the writer reads.
+
 ## 4. What this deletes
 
 - `Checker::reuse`, `ModuleChecks` and the per-module summary.
