@@ -88,7 +88,19 @@ impl Server {
         };
         // Other pending files of its programs are still checked once more.
         self.pending.remove(&file);
-        for (key, project) in self.projects_holding(&file) {
+        let projects = self.projects_holding(&file);
+        if projects.is_empty()
+            && let Some(gone) = self.checked.remove(&file)
+        {
+            self.publish(
+                Vec::new(),
+                &SourceMap::new(Vec::new()),
+                &gone.published,
+                &file,
+                &file,
+            );
+        }
+        for (key, project) in projects {
             self.check(key, project, &file, verify_disk);
         }
         Ok(())
@@ -178,7 +190,7 @@ impl Server {
     /// publishes the diagnostics of its files, and an empty list for each file
     /// that had some last time and has none now. The check is kept by `key`
     /// (`project_of`). When the project file gives no project, that is its
-    /// one diagnostic, and the last load stays for answers until it does.
+    /// one diagnostic, and there is no current load for editor requests.
     fn check(
         &mut self,
         key: PathBuf,
@@ -190,13 +202,14 @@ impl Server {
         let project = match project {
             Ok(project) => project,
             Err(problem) => {
+                let mut empty = crate::checked::Checked::default();
                 let manifest = key.join(project::manifest::FILE_NAME);
                 let none = SourceMap::new(Vec::new()); // it is about no place in a file
                 let (published, fix_all) =
                     self.publish(vec![&problem], &none, &checked.published, &manifest, &key);
-                checked.published = published;
-                checked.fix_all = fix_all;
-                self.checked.insert(key, checked);
+                empty.published = published;
+                empty.fix_all = fix_all;
+                self.checked.insert(key, empty);
                 return;
             }
         };

@@ -1514,8 +1514,10 @@ fn editor_answer(server: &Server, folder: &Path, question: &Question) -> String 
         "textDocument": { "uri": uri },
         "position": { "line": question.line - 1, "character": question.column },
     });
-    if let Asked::Rename(new_name) = &question.asked {
-        place["newName"] = json!(new_name);
+    match &question.asked {
+        Asked::Rename(new_name) => place["newName"] = json!(new_name),
+        Asked::References => place["context"] = json!({ "includeDeclaration": true }),
+        _ => {}
     }
     let request = Request::new(RequestId::from(1), method.to_string(), place);
     let Response { result, error, .. } = server.answer_request(request);
@@ -1835,4 +1837,162 @@ fn after() { let done = Keep::<i32>(1); }
         thread.join().unwrap();
     }
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn kept_facts_require_current_project_text() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-snapshot-{}", std::process::id()));
+    let src = folder.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        folder.join("peeper.toml"),
+        "name = \"app\"\nbuild = \"program\"\n",
+    )
+    .unwrap();
+    let main = src.join("main.peep");
+    let util = src.join("util.peep");
+    let main_uri = Url::from_file_path(&main).unwrap();
+    let util_uri = Url::from_file_path(&util).unwrap();
+    let unused = "import \"app:util\";\nfn main() {}\n";
+    let used = "import \"app:util\";\nfn main() { let v = util::Value; }\n";
+    let original = "const Value: i32 = 1;\n";
+    let broken = "import \"app:absent\";\nconst Value: i32 = 1;\n";
+    std::fs::write(&main, unused).unwrap();
+    std::fs::write(&util, original).unwrap();
+    let mut server = started(Path::new("no-libraries"), json!({}));
+    for (uri, text) in [(&main_uri, unused), (&util_uri, original)] {
+        let params = json!({
+            "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": text }
+        });
+        server.receive(Notification::new("textDocument/didOpen".to_string(), params).into());
+    }
+    let change = |server: &mut Server, uri: &Url, version: i32, text: &str| {
+        let params = json!({
+            "textDocument": { "uri": uri, "version": version },
+            "contentChanges": [{ "text": text }],
+        });
+        server.receive(Notification::new("textDocument/didChange".to_string(), params).into());
+    };
+    let rename = |server: &Server, text: &str| {
+        let mut params = place(&util_uri, text, "Value", 0);
+        params["newName"] = json!("NewValue");
+        server.answer_request(Request::new(
+            RequestId::from(1),
+            "textDocument/rename".to_string(),
+            params,
+        ))
+    };
+    let references = |server: &Server, text: &str| {
+        let mut params = place(&util_uri, text, "Value", 0);
+        params["context"] = json!({ "includeDeclaration": true });
+        let response = server.answer_request(Request::new(
+            RequestId::from(1),
+            "textDocument/references".to_string(),
+            params,
+        ));
+        assert!(response.error.is_none());
+        response.result.unwrap()
+    };
+
+    change(&mut server, &main_uri, 2, used);
+    let pending = rename(&server, original);
+    server.check_pending();
+    let renamed = rename(&server, original);
+    assert!(renamed.error.is_none(), "{:?}", renamed.error);
+    let renamed = renamed.result.unwrap();
+    assert_eq!(renamed["changes"].as_object().unwrap().len(), 2);
+    assert_eq!(references(&server, original).as_array().unwrap().len(), 2);
+
+    change(&mut server, &main_uri, 3, &format!("\n{used}"));
+    change(&mut server, &util_uri, 2, broken);
+    server.check_pending();
+    let broken_refs = references(&server, broken);
+    let broken_rename = rename(&server, broken);
+    change(&mut server, &util_uri, 3, original);
+    server.check_pending();
+    let recovered = references(&server, original);
+    assert_eq!(recovered.as_array().unwrap().len(), 2);
+    let usage = recovered
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|location| location["uri"] == json!(main_uri))
+        .unwrap();
+    assert_eq!(usage["range"]["start"]["line"], 2);
+
+    _ = std::fs::remove_dir_all(&folder);
+    assert!(broken_refs.as_array().unwrap().is_empty(), "{broken_refs}");
+    assert!(broken_rename.error.is_some(), "{broken_rename:?}");
+    assert!(pending.error.is_some(), "{pending:?}");
+}
+
+#[test]
+fn closing_unsaved_standalone_clears_its_diagnostics() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-close-{}", std::process::id()));
+    let file = folder.join("unsaved.peep");
+    let uri = Url::from_file_path(&file).unwrap();
+    let mut server = started(Path::new("no-libraries"), json!({}));
+    let open = json!({
+        "textDocument": {
+            "uri": uri, "languageId": "peeper", "version": 1,
+            "text": "fn main() { let x = Missing; }\n",
+        }
+    });
+    let diagnostics = |messages: Vec<Message>| {
+        messages
+            .into_iter()
+            .filter_map(|message| match message {
+                Message::Notification(note) if note.method == "textDocument/publishDiagnostics" => {
+                    Some(serde_json::from_value::<PublishDiagnosticsParams>(note.params).unwrap())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let opened = diagnostics(
+        server.receive(Notification::new("textDocument/didOpen".to_string(), open).into()),
+    );
+    assert_eq!(opened.len(), 1);
+    assert!(!opened[0].diagnostics.is_empty());
+    let close = json!({ "textDocument": { "uri": uri } });
+    let closed = diagnostics(
+        server.receive(Notification::new("textDocument/didClose".to_string(), close).into()),
+    );
+    assert_eq!(closed.len(), 1);
+    assert_eq!(closed[0].uri, uri);
+    assert!(closed[0].diagnostics.is_empty());
+    assert!(server.checked.is_empty());
+}
+
+#[test]
+fn references_respect_include_declaration() {
+    let uri = Url::from_file_path(MAIN_FILE).unwrap();
+    let text = "const Value: i32 = 1;\nfn main() { let local = Value; let other = local; }\n";
+    let mut server = started(Path::new("no-libraries"), json!({}));
+    let open = json!({
+        "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": text }
+    });
+    server.receive(Notification::new("textDocument/didOpen".to_string(), open).into());
+    for name in ["Value", "local"] {
+        for (include_declaration, expected) in [(false, 1), (true, 2)] {
+            let mut params = place(&uri, text, name, 1);
+            params["context"] = json!({ "includeDeclaration": include_declaration });
+            let response = server.answer_request(Request::new(
+                RequestId::from(1),
+                "textDocument/references".to_string(),
+                params,
+            ));
+            assert!(response.error.is_none());
+            let places = response.result.unwrap();
+            assert_eq!(
+                places.as_array().unwrap().len(),
+                expected,
+                "{name}: {places}"
+            );
+            assert_eq!(
+                places[expected - 1]["range"]["start"],
+                place(&uri, text, name, 1)["position"]
+            );
+        }
+    }
 }
