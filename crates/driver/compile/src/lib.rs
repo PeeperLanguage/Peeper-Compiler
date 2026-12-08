@@ -26,6 +26,7 @@ use ids::DefId;
 use ids::ModuleId;
 use machine::Machine;
 use mir::DebugTypes;
+use model::editor_facts::Fact;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
 use model::semantic_types::Types;
@@ -127,6 +128,12 @@ impl Results {
             diagnostic
         });
         labeled.chain(self.entry_error.clone()).collect()
+    }
+
+    /// What an editor is told about the program's text, each fact with the
+    /// result that found it; none unless these results are reusable.
+    pub fn facts(&self) -> impl Iterator<Item = (Checking, &Fact)> {
+        (self.modules.iter().flatten()).flat_map(|module| module.checks.facts())
     }
 
     /// The declarations with a result this compile reused instead of
@@ -327,7 +334,8 @@ pub fn run(
         }
         _ => (Types::new(target), Vec::new()),
     };
-    let mut tables = Tables::new(modules, types, false);
+    // A session that keeps results keeps what an editor is told too.
+    let mut tables = Tables::new(modules, types, reusable);
     if reusable {
         tables.record_reads();
     }

@@ -93,6 +93,8 @@ pub enum Asked {
     Hover,
     Definition,
     Completion,
+    References,
+    Highlight,
 }
 
 impl Asked {
@@ -102,6 +104,8 @@ impl Asked {
             Asked::Hover => "hover",
             Asked::Definition => "definition",
             Asked::Completion => "completion",
+            Asked::References => "references",
+            Asked::Highlight => "highlight",
         }
     }
 }
@@ -275,10 +279,16 @@ fn read_marks(file: &str, text: &str, marks: &mut Vec<Mark>, questions: &mut Vec
             let (code_line, code_text) =
                 code.unwrap_or_else(|| panic!("{file}:{number}: a `^` question before any code"));
             let word = after_caret.trim();
-            let asked = [Asked::Hover, Asked::Definition, Asked::Completion]
-                .into_iter()
-                .find(|asked| asked.word() == word)
-                .unwrap_or_else(|| panic!("{file}:{number}: unknown question `^ {word}`"));
+            let asked = [
+                Asked::Hover,
+                Asked::Definition,
+                Asked::Completion,
+                Asked::References,
+                Asked::Highlight,
+            ]
+            .into_iter()
+            .find(|asked| asked.word() == word)
+            .unwrap_or_else(|| panic!("{file}:{number}: unknown question `^ {word}`"));
             // The first `^` of a question line is its caret: `//` comes first.
             let caret = line[..line.find('^').expect("a question line holds a `^`")]
                 .chars()

@@ -243,3 +243,38 @@ fn main() { Box ::Ta; Box::<u8> /* owner */ ::Ta; Missing /* owner */ ::Ta; }";
         );
     }
 }
+
+/// A reused result's facts move with its declaration: after lines are
+/// added above it, references from a compile that reuses its results are
+/// where a fresh compile finds them.
+#[test]
+fn references_follow_a_reused_declaration() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    let text = "fn Twice(n: i32) -> i32 { return n * 2; }
+fn main() { let a = Twice(1); let b = Twice(a); }";
+    let first = load(text, &[]);
+    let kept = compile::run(
+        &first,
+        target,
+        compile::Results::reusable(),
+        false,
+        &mut |_| {},
+    );
+    let moved = format!("// a note\n// another\n{text}");
+    let program = load(&moved, &[]);
+    let reused = compile::run(&program, target, kept, false, &mut |_| {});
+    let fresh = compile::run(
+        &program,
+        target,
+        compile::Results::reusable(),
+        false,
+        &mut |_| {},
+    );
+    assert!(reused.reused().next().is_some(), "the edit reuses results");
+    let places = |results: &compile::Results| {
+        let found = super::references(&program, results, Path::new(MAIN), 3, 4);
+        found.into_iter().map(|(_, span)| span).collect::<Vec<_>>()
+    };
+    assert_eq!(places(&reused).len(), 3, "the declaration and two calls");
+    assert_eq!(places(&reused), places(&fresh));
+}

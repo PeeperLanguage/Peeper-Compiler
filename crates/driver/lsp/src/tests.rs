@@ -1202,6 +1202,8 @@ fn editor_answer(server: &Server, folder: &Path, question: &Question) -> String 
         Asked::Hover => "textDocument/hover",
         Asked::Definition => "textDocument/definition",
         Asked::Completion => "textDocument/completion",
+        Asked::References => "textDocument/references",
+        Asked::Highlight => "textDocument/documentHighlight",
     };
     let uri = Url::from_file_path(folder.join("src").join(&question.file)).unwrap();
     let place = json!({
@@ -1236,6 +1238,24 @@ fn editor_answer(server: &Server, folder: &Path, question: &Question) -> String 
                     let detail = item.detail.unwrap_or_default();
                     let line = format!("{} {kind:?} {detail}", item.label);
                     format!("{}\n", line.trim_end())
+                })
+                .collect()
+        }
+        // Each place: the file for references, then its line and column.
+        Asked::References | Asked::Highlight => {
+            let places = result.as_array().expect("places are a list");
+            (places.iter())
+                .map(|place| {
+                    let start = &place["range"]["start"];
+                    let line = start["line"].as_u64().unwrap() + 1;
+                    let column = start["character"].as_u64().unwrap() + 1;
+                    match place["uri"].as_str() {
+                        Some(uri) => {
+                            let path = Url::parse(uri).unwrap().to_file_path().unwrap();
+                            format!("{}:{line}:{column}\n", project::path_text(&path))
+                        }
+                        None => format!("{line}:{column}\n"),
+                    }
                 })
                 .collect()
         }

@@ -44,13 +44,14 @@ come back with it, their places moved with their declaration (`Owner`,
 step 7, 3.1). Facts name `TypeId`s of the compile's table, which the
 results keep.
 
-### 3.2 A body's locals kept, not its THIR
+### 3.2 No table of locals
 
-A local's facts point at the local, and hover and definition read its
-type, whether it is `mut`, and where it is declared; a `const` its value.
-A body result keeps a small table of its locals with exactly that
-(`Symbol::Local` indexes it), not the THIR body, which holds every
-expression.
+A local's declaration is a fact of its own (`declare` records it, as each
+use), so a local's references are the facts of its function that name it;
+a table of locals beside them would store what they hold. Hover and
+definition, which read a local's type, keep their own check (3.3). A
+local is its function's: a parameter's fact is the signature's result's,
+and names the body's local.
 
 ### 3.3 What reads the kept facts
 
@@ -123,8 +124,8 @@ keep their check (3.3).
 
 ## 8. Order
 
-1. **Facts and locals kept with their results;** references and document
-   highlight read them.
+1. **Facts kept with their results;** references and document highlight
+   read them.
 2. **Rename.**
 3. **Semantic tokens.**
 
@@ -136,3 +137,24 @@ Each part keeps every test passing and stops for review.
    other requests read kept facts.
 2. Rename is refused when the new name would stand for something else
    where it is used (3.4).
+
+## 10. What was built
+
+### Part 1 (facts kept; references and document highlight)
+
+- `Checker::record` files each fact under the result being built
+  (`Tables::building`), as findings are; a reusable compile records them,
+  its one check of each body too, and each kept result holds its facts,
+  moved with its declaration when reused (`Checker::reuse_result`).
+- `editor::references` finds what the name at the cursor stands for (a
+  declaration, a member, or a local of one function) and every kept fact
+  naming it, a declaration's own name too; the language server answers
+  `textDocument/references` and `textDocument/documentHighlight` from it.
+- Fixture marks `^ references` and `^ highlight`
+  (`editor/names_across_modules`); `references_follow_a_reused_declaration`
+  checks that after an edit above a function, a reusing compile's
+  references are where a fresh compile's are.
+
+Not measured: the language server's memory and first-compile time with
+facts recorded.
+

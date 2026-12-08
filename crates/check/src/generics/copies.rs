@@ -456,10 +456,10 @@ impl Checker<'_, '_> {
         if frame.arguments != ConstArguments::NONE {
             return;
         }
-        let definition = frame.definition;
         let names_it = |kind| matches!(kind, editor_facts::FactKind::Name(thir::Symbol::Function(named)) if named == copy.definition);
+        let by = self.tables.building();
         let facts = self.tables.facts.as_mut();
-        let Some(facts) = facts.and_then(|facts| facts.get_mut(&definition)) else {
+        let Some(facts) = facts.zip(by).and_then(|(facts, by)| facts.get_mut(&by)) else {
             return; // none are recorded
         };
         let mut facts = facts.iter_mut().rev();

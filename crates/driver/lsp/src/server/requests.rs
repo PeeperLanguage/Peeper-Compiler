@@ -15,6 +15,7 @@ use lsp_types::CodeActionParams;
 use lsp_types::CompletionItem;
 use lsp_types::CompletionItemKind;
 use lsp_types::CompletionTextEdit;
+use lsp_types::DocumentHighlight;
 use lsp_types::Hover;
 use lsp_types::HoverContents;
 use lsp_types::InsertTextFormat;
@@ -37,18 +38,23 @@ impl Server<'_> {
     /// declared, hover with what it is, or what the keyword there does
     /// (`editor::hover`), and completion with the names that may be written
     /// there (`editor::completion`); each answers null when none is there.
+    /// References and document highlight answer every place the name there
+    /// is written, from the kept facts of the last compile
+    /// (`editor::references`), in every file or in the one asked about.
     /// Other requests are unknown.
     pub(crate) fn answer_request(&self, request: Request) -> Response {
         let Request { id, method, params } = request;
         let place: TextDocumentPositionParams = match method.as_str() {
             "textDocument/codeAction" => return self.answer_code_actions(id, params),
             // These requests' parameters hold the place, and more to ignore.
-            "textDocument/definition" | "textDocument/hover" | "textDocument/completion" => {
-                match serde_json::from_value(params) {
-                    Ok(place) => place,
-                    Err(error) => return invalid_params(id, &error),
-                }
-            }
+            "textDocument/definition"
+            | "textDocument/hover"
+            | "textDocument/completion"
+            | "textDocument/references"
+            | "textDocument/documentHighlight" => match serde_json::from_value(params) {
+                Ok(place) => place,
+                Err(error) => return invalid_params(id, &error),
+            },
             _ => {
                 let code = ErrorCode::MethodNotFound as i32;
                 return Response::new_err(id, code, format!("unknown request `{method}`"));
@@ -83,6 +89,41 @@ impl Server<'_> {
             place.position.line as usize + 1,
             place.position.character as usize + 1,
         );
+        if method == "textDocument/references" || method == "textDocument/documentHighlight" {
+            let mut places = Vec::new();
+            for (checked, _) in self.modules_of(&file) {
+                if let Some(program) = &checked.program {
+                    places.extend(editor::references(
+                        program,
+                        &checked.results,
+                        &file,
+                        line,
+                        column,
+                    ));
+                }
+            }
+            places.dedup_by(|a, b| a.0.path == b.0.path && a.1 == b.1);
+            if method == "textDocument/references" {
+                let locations: Vec<Location> = (places.into_iter())
+                    .filter_map(|(written, span)| {
+                        let uri = Url::from_file_path(&written.path).ok()?;
+                        Some(Location {
+                            uri,
+                            range: range(written, span),
+                        })
+                    })
+                    .collect();
+                return Response::new_ok(id, locations);
+            }
+            let highlights: Vec<DocumentHighlight> = (places.into_iter())
+                .filter(|(written, _)| Path::new(&written.path) == file)
+                .map(|(written, span)| DocumentHighlight {
+                    range: range(written, span),
+                    kind: None,
+                })
+                .collect();
+            return Response::new_ok(id, highlights);
+        }
         if method == "textDocument/definition" {
             let location = editor::definition(&programs, &file, line, column, host()).and_then(
                 |(file, declared)| {

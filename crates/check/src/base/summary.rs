@@ -15,6 +15,7 @@ use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
 use ids::ModuleId;
+use model::editor_facts::Fact;
 use model::entries;
 use model::program::Module;
 use model::semantic_types::Type;
@@ -62,6 +63,13 @@ impl ModuleChecks {
                 .map(String::as_str)
                 .ne(resolved_imports(modules, module))
                 && (Arc::ptr_eq(&self.file, &new.ast.file) || self.file.text == new.ast.file.text))
+    }
+
+    /// What an editor is told about the module's text, each fact with the
+    /// result that found it; none unless the compile kept results.
+    pub fn facts(&self) -> impl Iterator<Item = (Checking, &Fact)> {
+        let results = self.results.iter();
+        results.flat_map(|(&by, kept)| kept.facts.iter().map(move |fact| (by, fact)))
     }
 
     /// The declarations with a result this compile reused instead of
@@ -235,10 +243,14 @@ impl Checker<'_, '_> {
                     (read, fingerprint)
                 })
                 .collect();
+            let facts = (self.tables.facts.as_mut())
+                .and_then(|facts| facts.remove(&result))
+                .unwrap_or_default();
             let kept = Kept {
                 text,
                 places,
                 reads,
+                facts,
                 reused: false,
             };
             (self.tables.module_checks[module.index()].results).insert(result, kept);
@@ -350,10 +362,24 @@ impl Checker<'_, '_> {
         let places = (kept.places.iter())
             .map(|&(definition, _)| (definition, self.declaration_start(definition)))
             .collect();
+        let facts = (kept.facts.iter())
+            .map(|&fact| {
+                let mut at = Origin {
+                    owner: Owner::Declaration(result.definition()),
+                    span: fact.span,
+                };
+                move_origin(&mut at, &shifts);
+                Fact {
+                    span: at.span,
+                    ..fact
+                }
+            })
+            .collect();
         let kept = Kept {
             text: kept.text,
             places,
             reads: kept.reads.clone(),
+            facts,
             reused: true,
         };
         let module = self.tables.result_module(result).index();
@@ -389,6 +415,7 @@ impl Checker<'_, '_> {
         });
         let mut owners: Vec<DefId> = (found.flat_map(|finding| places_of(&finding.diagnostic)))
             .chain(used_at)
+            .chain([result.definition()]) // its facts are in its own text
             .collect();
         owners.sort_by_key(|definition| (definition.module.index(), definition.index));
         owners.dedup();

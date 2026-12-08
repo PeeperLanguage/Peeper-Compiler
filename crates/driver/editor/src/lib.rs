@@ -79,6 +79,89 @@ pub fn definition<'p>(
     checks[index].definition_of(fact)
 }
 
+/// What a name stands for, as references count its uses: a declaration, a
+/// member of a struct or interface, or a local of one function, whose
+/// signature's facts and body's facts name the same locals.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Named {
+    Declaration(DefId),
+    Member { owner: DefId, place: u32 },
+    Local { function: DefId, local: thir::Local },
+}
+
+/// What the fact `fact`, found by `by`, names, if a name.
+fn named(by: check::Checking, fact: &editor_facts::Fact) -> Option<Named> {
+    match fact.kind {
+        editor_facts::FactKind::Name(
+            thir::Symbol::Function(definition)
+            | thir::Symbol::Type(definition)
+            | thir::Symbol::Constant(definition),
+        ) => Some(Named::Declaration(definition)),
+        editor_facts::FactKind::Copy { function, .. } => {
+            Some(Named::Declaration(function.definition))
+        }
+        editor_facts::FactKind::Member { owner, place } => Some(Named::Member { owner, place }),
+        editor_facts::FactKind::Name(thir::Symbol::Local(local)) => Some(Named::Local {
+            function: by.definition(),
+            local,
+        }),
+        _ => None,
+    }
+}
+
+/// Every place the name at the 1-based `line` and UTF-16 `column` of `file`
+/// is written, its declaration included, in `program` as `results`, a
+/// reusable compile of it, found it: the facts they kept that name the
+/// same declaration, member or local. Ordered by file and place; none when
+/// no name is there, or a built-in one.
+pub fn references<'p>(
+    program: &'p Program,
+    results: &compile::Results,
+    file: &Path,
+    line: usize,
+    column: usize,
+) -> Vec<(&'p Arc<SourceFile>, Span)> {
+    let modules = program.modules.as_slice();
+    let holds_file = |id: &&ModuleId| Path::new(&modules[id.index()].ast.file.path) == file;
+    let Some(&module) = program.order.iter().find(holds_file) else {
+        return Vec::new();
+    };
+    let loaded = &modules[module.index()];
+    let offset = loaded.ast.file.utf16_offset(line, column) as u32;
+    // A cursor right after a word is on it.
+    let holds = |span: Span| span.start <= offset && offset <= span.end;
+    let in_module = |by: check::Checking| by.definition().module == module;
+    let at_fact = (results.facts())
+        .filter(|&(by, fact)| in_module(by) && holds(fact.span))
+        .find_map(|(by, fact)| named(by, fact));
+    let declared = || {
+        let entries = loaded.declarations.in_order();
+        let mut entries = entries.filter(|(_, entry)| holds(entry.name.span));
+        let (index, _) = entries.next()?;
+        Some(Named::Declaration(DefId { module, index }))
+    };
+    let Some(target) = at_fact.or_else(declared) else {
+        return Vec::new();
+    };
+    let file_of = |module: ModuleId| &modules[module.index()].ast.file;
+    let used = (results.facts())
+        .filter(|&(by, fact)| named(by, fact) == Some(target))
+        .map(|(by, fact)| (by.definition().module, fact.span));
+    // A declaration's own name is not a fact: its check names what it declares.
+    let name = match target {
+        Named::Declaration(definition) => (modules[definition.module.index()].declarations)
+            .get(definition.index)
+            .map(|entry| (definition.module, entry.name.span)),
+        Named::Member { .. } | Named::Local { .. } => None,
+    };
+    let mut places: Vec<(ModuleId, Span)> = used.chain(name).collect();
+    places.sort_by_key(|&(module, span)| (file_of(module).path.clone(), span.start, span.end));
+    places.dedup();
+    (places.into_iter())
+        .map(|(module, span)| (file_of(module), span))
+        .collect()
+}
+
 /// Suggestions at one source position and the text they replace.
 pub struct Completions<'p> {
     pub file: &'p SourceFile,

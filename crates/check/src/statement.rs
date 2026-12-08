@@ -133,10 +133,15 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// body, in source order, and records accepted `const` value parameters
     /// that had no signature fact. Rejected parameters remain signature facts.
     fn record_body_parameters(&mut self, definition: ids::DefId) {
-        let Some(by_declaration) = &mut self.checker.tables.facts else {
+        let Some(by_result) = &mut self.checker.tables.facts else {
             return;
         };
-        if let Some(facts) = by_declaration.get_mut(&definition) {
+        // The signature's facts, which its own result found.
+        let signature = Checking::Declaration(ids::DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        });
+        if let Some(facts) = by_result.get_mut(&signature) {
             let variables = self
                 .names
                 .iter()

@@ -31,7 +31,9 @@ impl Checker<'_, '_> {
         let by = Checking::Body(copy);
         let module = self.tables.result_module(by).index();
         let reported = self.tables.module_checks[module].findings.len();
-        let checked = self.check_body(copy, signature, used_at, thir, false);
+        // The one check of the body in a compile: its facts too, when kept.
+        let records_facts = self.tables.facts.is_some();
+        let checked = self.check_body(copy, signature, used_at, thir, records_facts);
         let found = &self.tables.module_checks[module].findings[reported..];
         let failed =
             (found.iter()).any(|finding| finding.by == by && finding.diagnostic.is_error());

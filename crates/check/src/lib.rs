@@ -71,7 +71,7 @@ pub struct Tables {
     roots_too_deep: FxHashSet<DeclarationCopy>,
     /// What each declaration's check found about its text, by
     /// declaration; `None` unless the tables are an editor's (`new`).
-    facts: Option<FxHashMap<DefId, Vec<Fact>>>,
+    facts: Option<FxHashMap<Checking, Vec<Fact>>>,
     /// Outermost first. A declaration asked for again while on it depends
     /// on itself.
     stack: Vec<Frame>,
@@ -208,11 +208,15 @@ pub struct Finding {
 struct Kept {
     /// A hash of its declaration's text.
     text: u64,
-    /// Each declaration its findings have a place in, and where that one
-    /// began when they were found: a compile that reuses it moves each place
-    /// as its declaration moved since (`Checker::reuse_result`).
+    /// Its own declaration, and each declaration its findings have a place
+    /// in, with where each began when they were found: a compile that
+    /// reuses it moves each place as its declaration moved since
+    /// (`Checker::reuse_result`).
     places: Vec<(DefId, u32)>,
     reads: FxHashMap<Read, u64>,
+    /// What an editor is told about its text (`editor_facts`), when facts
+    /// are recorded: find references and the like read them.
+    facts: Vec<Fact>,
     /// Taken from a compile before, not checked in this one.
     reused: bool,
 }

@@ -11,10 +11,12 @@ fn main(count: i64) {
     total = 2;
 //  ^ hover
 //  ^ definition
+//  ^ highlight
     let sum = utils::Add(1, 2);
     //        ^ hover
     //               ^ hover
     //               ^ definition
+    //               ^ references
     let wide = utils::Limit;
     //                ^ hover
     let wrong: bool = total; //~ error[T0001]: mismatched types: expected `bool`, found `i64`
