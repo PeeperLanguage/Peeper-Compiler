@@ -1,6 +1,7 @@
 # Design page: one handler for the language server and the playground
 
-Status: **approved 2026-12-08, with the three picks of section 9.** Step 9 of
+Status: **done 2026-12-09**, approved 2026-12-08 with the three picks of
+section 9. Step 9 of
 [target-architecture.md](target-architecture.md).
 
 ## 1. The problem
@@ -140,13 +141,17 @@ Code's API layer, far larger than the mapping.
 
 ## 6. Measures
 
-| | Now | Target |
-| --- | --- | --- |
-| Protocols between the compiler and editors | 2 | 1 |
-| Encoders of diagnostics, completions, places and tokens | 2 each | 1 each |
-| Lines of `browser/src/main.rs` | 438 | the wasm binding and run only |
-| Compiles per keystroke and cursor move, 463-line program, playground | about 3 fresh (80 ms) | 1 reused check; requests that read facts compile nothing |
-| Features the language server and the playground differ in | 2 (quick fixes, run) | 0 |
+| | Before | Target | Done |
+| --- | --- | --- | --- |
+| Protocols between the compiler and editors | 2 | 1 | 1 |
+| Encoders of diagnostics, completions, places and tokens | 2 each | 1 each | 1 each |
+| Lines of `browser/src/main.rs` | 438 | the wasm binding and run only | 106 (`lib.rs`) |
+| Compiles per keystroke and cursor move, 463-line program, playground | about 3 fresh (80 ms) | 1 reused check; requests that read facts compile nothing | 1 check after the wait (7.3 ms, was 23.5); hover 1.0 ms (was 5.5), references 0.5 ms (was 24.4), tokens 5.7 ms (was 34.3) |
+| Features the language server and the playground differ in | 2 (quick fixes, run) | 0 | 0 |
+
+The wasm file grew from 2.35 MB to 3.06 MB (783 KB to 974 KB
+gzipped). The website's client took 145 more lines than the old one, for
+quick fixes, restarting after a crash and the LSP shapes it reads.
 
 ## 7. How it is checked
 

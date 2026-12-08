@@ -314,7 +314,7 @@ stops for review.
    document highlight, rename and semantic highlighting, each with fixture
    marks; hover, definition and completion keep their own check of the
    declaration at the cursor, which is cheap.
-9. **One handler for the language server and the playground** ([one-handler.md](one-handler.md)). Deletes the
+9. **One handler for the language server and the playground** ([one-handler.md](one-handler.md); done). Deletes the
    playground's JSON protocol.
 
 ## 6. Evidence from other compilers
