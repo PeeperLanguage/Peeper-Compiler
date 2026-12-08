@@ -85,8 +85,10 @@ only if the scan measures too slow on the benchmark program.
   local's function; a declaration's module and each function using it; a
   member's or a type's function's: its type's fields and functions), so it could stand for something else; when it
   changes whether a declaration another module uses is exported (its
-  first letter's case); or when a place is outside the project, as a
-  bundled library is (the rule `peeper fix` keeps for its fixes).
+  first letter's case); or when a place is in a module of another
+  package than the project's, as a bundled library's are (a lone file is
+  in no package, and is the project's). The package, not a folder,
+  decides, so the playground, whose files are on no disk, keeps the rule.
 - **Semantic tokens:** each name fact and each declaration's own name, by
   what it stands for (`editor::name_classes`): a module, a type (struct,
   interface, enum, alias or built-in), a type parameter, a function or
@@ -205,4 +207,13 @@ facts only for what it checks again.
   `modules_of` keeps).
 - Fixture marks `^ tokens` (`editor/name_colors`), and
   `kept_fact_answers_wait_for_the_compile`.
+
+### The playground
+
+The browser checker (`crates/driver/browser`) answers `place.ask` of
+`references` and `rename` (with `new_name`), and `tokens` of a file, each
+from a compile that keeps its facts, as the language server reads them;
+the website's playground editor asks for references, highlight and
+rename. A request there takes about 9 ms in the wasm build on the home
+page's example. Its colors from tokens wait for a choice of colors.
 

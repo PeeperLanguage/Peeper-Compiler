@@ -570,7 +570,13 @@ fn a_place_answers_hover_and_definition() {
         memory::Replace(i32, &mut x, 2);\n}\n";
     let other = "fn Value() -> i32 {\n    return 1;\n}\n";
     let pages = files(&[("main.peep", main), ("other.peep", other)]);
-    let at = |line, column| at_place(pages.clone(), "src/main.peep", line, column, false);
+    let at = |line, column| {
+        at_place(
+            pages.clone(),
+            ("src/main.peep", line, column),
+            Ask::HoverAndDefinition,
+        )
+    };
     let place = |file: &str, line: usize, start: usize, end: usize| {
         let start = json!({ "line": line, "column": start });
         let end = json!({ "line": line, "column": end });
@@ -600,4 +606,40 @@ fn a_place_answers_hover_and_definition() {
     }
     // Nothing on the empty last line.
     assert_eq!(at(11, 1), json!({ "hover": null, "definition": null }));
+}
+
+/// References, rename and tokens read the facts of a compile that keeps
+/// them: a name's places in both page files; a rename of them, and one of
+/// a bundled library's constant refused, as the page does not have it;
+/// and each name of a line with what it stands for.
+#[test]
+fn a_place_answers_references_rename_and_tokens() {
+    let main = "import \"playground:other\";\n\
+        fn main() {\n    let input = Stdin;\n    let one = other::Value() + other::Value();\n}\n";
+    let other = "fn Value() -> i32 {\n    return 1;\n}\n";
+    let pages = files(&[("main.peep", main), ("other.peep", other)]);
+    let at = |line, column, ask| at_place(pages.clone(), ("src/main.peep", line, column), ask);
+    let place = |file: &str, line: usize, start: usize, end: usize| {
+        let start = json!({ "line": line, "column": start });
+        let end = json!({ "line": line, "column": end });
+        json!({ "file": file, "start": start, "end": end })
+    };
+    let value = [
+        place("src/main.peep", 4, 22, 27),
+        place("src/main.peep", 4, 39, 44),
+        place("src/other.peep", 1, 4, 9),
+    ];
+    assert_eq!(at(4, 22, Ask::References)["references"], json!(value));
+    assert_eq!(at(4, 22, Ask::Rename("Count"))["rename"], json!(value));
+    let refused = at(3, 17, Ask::Rename("Input"));
+    let refused = refused["refused"]
+        .as_str()
+        .expect("a library's name is not renamed");
+    assert!(refused.contains("outside this project"), "{refused}");
+    let tokens = tokens(pages.clone(), "src/main.peep");
+    let on_line_3: Vec<(&str, bool)> = (tokens["tokens"].as_array().unwrap().iter())
+        .filter(|token| token["start"]["line"] == 3)
+        .map(|token| (token["type"].as_str().unwrap(), token["readonly"] == true))
+        .collect();
+    assert_eq!(on_line_3, [("variable", false), ("variable", true)]);
 }

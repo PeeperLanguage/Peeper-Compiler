@@ -289,7 +289,7 @@ impl Server<'_> {
             let places = match editor::rename(
                 program,
                 &checked.results,
-                &project.root,
+                &project.name,
                 at,
                 &params.new_name,
             ) {

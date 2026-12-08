@@ -1,7 +1,8 @@
 // Runs the built checker as a page would, with Node's WASI. It proves what the
 // native tests cannot: that wasm loads two files with no threads, finds the core
 // library inside the wasm file, survives a runaway recursion in a constant,
-// runs a program, and answers hover, definition and completion.
+// runs a program, and answers hover, definition, completion, references,
+// rename and semantic tokens.
 // node crates/driver/browser/smoke.mjs <browser.wasm>
 import assert from "node:assert/strict";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -107,7 +108,7 @@ assert.deepEqual(at.definition, {
     end: { line: 1, column: 12 },
 });
 const complete = async (line, column) => (await send({
-    place: { file: "src/main.peep", line: 6, column, completion: true },
+    place: { file: "src/main.peep", line: 6, column, ask: "completion" },
     files: project({
         "main.peep": `import "playground:other";
 struct Point { x: i32 }
@@ -140,12 +141,12 @@ assert.deepEqual(existingCall.end, { line: 6, column: start + 5 });
 assert.equal(existingCall.items.find(({ name }) => name === "shift").snippet, null);
 assert.equal(await complete("    // p.", 10), null);
 assert.deepEqual(await send({
-    files: {}, place: { file: "src/main.peep", line: 1, column: 1, completion: true },
+    files: {}, place: { file: "src/main.peep", line: 1, column: 1, ask: "completion" },
 }), { completion: null });
 
 const generic = async (typed, name) => {
     const result = await send({
-        place: { file: "src/main.peep", line: 9, column: 5 + typed.length, completion: true },
+        place: { file: "src/main.peep", line: 9, column: 5 + typed.length, ask: "completion" },
         files: project({ "main.peep": `struct Box<T> { value: T }
 type Small = Box<u8>;
 fn Keep<T>(x: T) -> T { return x; }
@@ -183,5 +184,20 @@ assert.equal((await generic("Ta", "Tail")).snippet, "Tail::<${1:T}>()$0");
 assert.equal((await generic("Co", "Const")).snippet, "Const(${1:x})$0");
 assert.equal((await generic("let b = Small::New(7); b.In", "Inferred")).snippet, "Inferred(${1:x})$0");
 assert.equal((await generic("let b = Small::New(7); b.Ex", "Explicit")).snippet, null);
+
+// References, rename and tokens read the facts a compile kept.
+const counted = {
+    "peeper.toml": 'name = "playground"\n',
+    "src/main.peep": "fn main() {\n    let count = 1;\n    let more = count + count;\n}\n",
+};
+const askAt = (ask, extra) => send({
+    files: counted,
+    place: { file: "src/main.peep", line: 2, column: 9, ask, ...extra },
+});
+assert.equal((await askAt("references")).references.length, 3);
+assert.equal((await askAt("rename", { new_name: "total" })).rename.length, 3);
+assert.match((await askAt("rename", { new_name: "more" })).refused, /a name already/);
+const colored = (await send({ files: counted, tokens: "src/main.peep" })).tokens;
+assert.deepEqual(colored.map((token) => token.type), ["function", "variable", "variable", "variable", "variable"]);
 
 console.log("the wasm checker found every error, ran the programs and answered editor queries");

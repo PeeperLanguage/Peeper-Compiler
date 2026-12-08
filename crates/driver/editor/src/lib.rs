@@ -131,12 +131,14 @@ pub fn references<'p>(
 /// already where the rename reaches (the function of a local, else the
 /// declaration's module and each function that uses it), so it could
 /// stand for something else; it changes whether a declaration another
-/// module uses is exported; or a place is outside `root`, the project's
-/// folder, as a bundled library is, which the editor does not change.
+/// module uses is exported; or a place is in a module of a package other
+/// than `package`, the project's, as a bundled library's are, which the
+/// editor does not change. A lone file is in no package, and is the
+/// project's.
 pub fn rename<'p>(
     program: &'p Program,
     results: &compile::Results,
-    root: &Path,
+    package: &str,
     (file, line, column): (&Path, usize, usize),
     new_name: &str,
 ) -> Result<Vec<(&'p Arc<SourceFile>, Span)>, String> {
@@ -156,10 +158,14 @@ pub fn rename<'p>(
         return Err("no name here to rename".to_string());
     };
     let places = places_of(program, results, target);
-    if let Some((outside, span)) = places
-        .iter()
-        .find(|(file, _)| !Path::new(&file.path).starts_with(root))
-    {
+    // A file in no package, a lone file's, is the project's own.
+    let in_other_package = |file: &SourceFile| {
+        let module = program.module_of(Path::new(&file.path));
+        let path = module.map(|module| module.path.as_str());
+        path.and_then(|path| path.split_once(':'))
+            .is_some_and(|(of, _)| of != package)
+    };
+    if let Some((outside, span)) = places.iter().find(|(file, _)| in_other_package(file)) {
         return Err(format!(
             "`{}` is written in `{}`, outside this project",
             outside.slice(*span),

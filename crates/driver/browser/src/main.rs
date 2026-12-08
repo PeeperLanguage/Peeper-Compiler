@@ -1,9 +1,11 @@
 //! The checker a web page runs, built for `wasm32-wasip1`: reads a request from
 //! stdin as a JSON object, with `files`, an object from file path to text, and
 //! `run`, true to run the program as well, or `place`, a place in one file to
-//! answer hover and go to definition at, or completion if `place.completion`
-//! is true. It writes the program's diagnostics to stdout as a JSON list, for
-//! a run an object (`run`), and for a place an object (`at_place`). The files are a
+//! answer hover and go to definition at, or what `place.ask` names there
+//! (`Ask`), or `tokens`, a file to color each name of. It writes the
+//! program's diagnostics to stdout as a JSON list, for a run an object
+//! (`run`), for a place an object (`at_place`), and for tokens an object
+//! (`tokens`). The files are a
 //! project, as on a disk: peeper.toml and src/main.peep at the least, and a file
 //! imports another by the name in peeper.toml, as "name:path", so a message names
 //! a file as the page does. Nothing is read from a disk. The compiler can
@@ -57,6 +59,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(file) = request["tokens"].as_str() {
+        println!("{}", tokens(files, file));
+        return ExitCode::SUCCESS;
+    }
     let Some(place) = request.get("place") else {
         let answer = if request["run"] == true {
             run(files)
@@ -66,7 +72,18 @@ fn main() -> ExitCode {
         println!("{answer}");
         return ExitCode::SUCCESS;
     };
-    let completion = place["completion"] == true;
+    let ask = match (place["ask"].as_str(), place["new_name"].as_str()) {
+        (None, _) => Ask::HoverAndDefinition,
+        (Some("completion"), _) => Ask::Completion,
+        (Some("references"), _) => Ask::References,
+        (Some("rename"), Some(new_name)) => Ask::Rename(new_name),
+        _ => {
+            eprintln!(
+                "the request's `place.ask` is not `completion`, `references`, or `rename` with a `new_name`"
+            );
+            return ExitCode::FAILURE;
+        }
+    };
     let position =
         (place["file"].as_str()).zip(place["line"].as_u64().zip(place["column"].as_u64()));
     let Some((file, (line, column))) = position else {
@@ -75,7 +92,7 @@ fn main() -> ExitCode {
     };
     println!(
         "{}",
-        at_place(files, file, line as usize, column as usize, completion)
+        at_place(files, (file, line as usize, column as usize), ask)
     );
     ExitCode::SUCCESS
 }
@@ -192,51 +209,150 @@ fn run(files: HashMap<String, String>) -> Value {
     json!({ "diagnostics": String::from_utf8_lossy(&printed), "run": ran })
 }
 
-/// What hover shows at the 1-based `line` and UTF-16 `column` of `file`, one
-/// of `files`, in the program they make up (`editor::hover`), as Markdown,
-/// and where the name there is declared (`editor::definition`): its `file`
-/// with its `start` and `end`. Each is null when nothing is there, and a
-/// declaration in a bundled library, which the page does not have, is too.
-/// A completion request instead gives names, snippets and their edit range.
+/// What a `place` request asks there.
+enum Ask<'r> {
+    /// What hover shows, and where the name there is declared.
+    HoverAndDefinition,
+    Completion,
+    /// Every place the name there is written, which highlight takes too.
+    References,
+    /// The places to write the name there as the new name given.
+    Rename(&'r str),
+}
+
+/// The answer to `ask` at the 1-based `line` and UTF-16 `column` of `file`,
+/// one of `files`, in the program they make up. Hover is Markdown
+/// (`editor::hover`), and definition where the name there is declared
+/// (`editor::definition`), each null when nothing is there; a declaration
+/// in a bundled library, which the page does not have, is too. Completion
+/// gives names, snippets and their edit range. References give each place
+/// the name is written in the page's files, from a compile that keeps its
+/// facts (`editor::references`), and rename the places to edit, or why it
+/// is `refused` (`editor::rename`). A place is a `file` with its `start`
+/// and `end`.
 fn at_place(
     files: HashMap<String, String>,
-    file: &str,
-    line: usize,
-    column: usize,
-    completion: bool,
+    (file, line, column): (&str, usize, usize),
+    ask: Ask,
 ) -> Value {
     let Ok(project) = project_of(&files) else {
         // `check` reports why.
-        return if completion {
-            json!({ "completion": null })
-        } else {
-            json!({ "hover": null, "definition": null })
+        return match ask {
+            Ask::HoverAndDefinition => json!({ "hover": null, "definition": null }),
+            Ask::Completion => json!({ "completion": null }),
+            Ask::References => json!({ "references": [] }),
+            Ask::Rename(_) => json!({ "refused": "the files are not a project" }),
         };
     };
-    let page_files: Vec<_> = if completion {
-        Vec::new()
-    } else {
-        files.keys().cloned().collect()
-    };
+    let page_files: Vec<String> = files.keys().cloned().collect();
     let program = load(&project, files);
     let target = Machine::named(TARGET).expect("the target is a machine");
     let (programs, file) = ([&program], Path::new(file));
-    if completion {
-        let found =
-            editor::completion(&programs, file, line, column, target, true).map(completion_json);
-        return json!({ "completion": found });
+    let kept = || {
+        compile::run(
+            &program,
+            target,
+            compile::Results::reusable(),
+            false,
+            &mut |_| {},
+        )
+    };
+    match ask {
+        Ask::HoverAndDefinition => {
+            let hover = editor::hover(&programs, file, line, column, target);
+            let definition = editor::definition(&programs, file, line, column, target)
+                .filter(|(file, _)| page_files.contains(&file.path))
+                .map(|(file, declared)| place_json(file, declared));
+            json!({ "hover": hover, "definition": definition })
+        }
+        Ask::Completion => {
+            let found = editor::completion(&programs, file, line, column, target, true)
+                .map(completion_json);
+            json!({ "completion": found })
+        }
+        Ask::References => {
+            let results = kept();
+            let places = editor::references(&program, &results, file, line, column);
+            let places = (places.into_iter())
+                .filter(|(file, _)| page_files.contains(&file.path))
+                .map(|(file, span)| place_json(file, span));
+            json!({ "references": places.collect::<Vec<_>>() })
+        }
+        Ask::Rename(new_name) => {
+            let results = kept();
+            match editor::rename(
+                &program,
+                &results,
+                &project.name,
+                (file, line, column),
+                new_name,
+            ) {
+                Ok(places) => {
+                    let places = places
+                        .into_iter()
+                        .map(|(file, span)| place_json(file, span));
+                    json!({ "rename": places.collect::<Vec<_>>() })
+                }
+                Err(refused) => json!({ "refused": refused }),
+            }
+        }
     }
-    let hover = editor::hover(&programs, file, line, column, target);
-    let definition = editor::definition(&programs, file, line, column, target)
-        .filter(|(file, _)| page_files.contains(&file.path))
-        .map(|(file, declared)| {
-            json!({
-                "file": file.path,
-                "start": position(file, declared.start),
-                "end": position(file, declared.end),
-            })
-        });
-    json!({ "hover": hover, "definition": definition })
+}
+
+/// Each name written in `file`, one of `files`, from its `start` to its
+/// `end`, with its `type`, a token type of the language server protocol,
+/// and whether it is `readonly`, a constant (`editor::name_classes`), from
+/// a compile that keeps its facts. None when the files make no project.
+fn tokens(files: HashMap<String, String>, file: &str) -> Value {
+    let Ok(project) = project_of(&files) else {
+        return json!({ "tokens": [] }); // `check` reports why
+    };
+    let program = load(&project, files);
+    let target = Machine::named(TARGET).expect("the target is a machine");
+    let results = compile::run(
+        &program,
+        target,
+        compile::Results::reusable(),
+        false,
+        &mut |_| {},
+    );
+    let Some(module) = program.module_of(Path::new(file)) else {
+        return json!({ "tokens": [] });
+    };
+    let written = &module.ast.file;
+    let classes = editor::name_classes(&program, &results, Path::new(file));
+    let tokens = classes.into_iter().map(|(span, class)| {
+        let (token_type, readonly) = match class {
+            editor::NameClass::Module => ("namespace", false),
+            editor::NameClass::Type => ("type", false),
+            editor::NameClass::Struct => ("struct", false),
+            editor::NameClass::Interface => ("interface", false),
+            editor::NameClass::Enum => ("enum", false),
+            editor::NameClass::TypeParameter => ("typeParameter", false),
+            editor::NameClass::Function => ("function", false),
+            editor::NameClass::Method => ("method", false),
+            editor::NameClass::Field => ("property", false),
+            editor::NameClass::Parameter => ("parameter", false),
+            editor::NameClass::Variable => ("variable", false),
+            editor::NameClass::Constant => ("variable", true),
+        };
+        json!({
+            "start": position(written, span.start),
+            "end": position(written, span.end),
+            "type": token_type,
+            "readonly": readonly,
+        })
+    });
+    json!({ "tokens": tokens.collect::<Vec<_>>() })
+}
+
+/// The place `span` of `file`: its `file`, `start` and `end`.
+fn place_json(file: &SourceFile, span: source::Span) -> Value {
+    json!({
+        "file": file.path,
+        "start": position(file, span.start),
+        "end": position(file, span.end),
+    })
 }
 
 /// Monaco's kind names and one UTF-16 replacement range for the whole list.
