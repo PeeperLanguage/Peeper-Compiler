@@ -155,6 +155,17 @@ Each part keeps every test passing and stops for review.
   checks that after an edit above a function, a reusing compile's
   references are where a fresh compile's are.
 
-Not measured: the language server's memory and first-compile time with
-facts recorded.
+Measured on the benchmark program (10 modules of 2,000 functions; a
+release build of the compile, wall time, median of three, and peak
+memory):
+
+| Compile | Time | Memory |
+| --- | --- | --- |
+| As the command line compiles: nothing kept | 528 ms | 190 MB |
+| As the language server compiles, facts off: reads kept | 606 ms | 221 MB |
+| As the language server compiles: reads and 440,007 facts kept | 688 ms | 238 MB |
+
+Facts cost the language server's full compile 82 ms and 17 MB (about 40
+bytes a fact); a compile after an edit reuses most results and records
+facts only for what it checks again.
 
