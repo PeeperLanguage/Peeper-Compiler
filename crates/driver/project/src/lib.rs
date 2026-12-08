@@ -109,21 +109,27 @@ pub fn find(path: &Path, libraries: &Path) -> Result<Project, String> {
         .is_dir();
     let packages = bundled_libraries(libraries)?;
     if !is_dir {
-        let root = path.parent().unwrap_or(Path::new("")).to_path_buf();
-        let name = path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        return Ok(Project {
-            packages,
-            entry: Some(path),
-            root,
-            name,
-        });
+        return Ok(lone_file(path, packages));
     }
     let manifest = manifest::read(&path)?;
     project_in(path, manifest, packages)
+}
+
+/// The project of `file` alone, in no project's folder, beside the bundled
+/// libraries `packages`: it is checked on its own and cannot import.
+pub fn lone_file(file: PathBuf, packages: HashMap<String, PathBuf>) -> Project {
+    let root = file.parent().unwrap_or(Path::new("")).to_path_buf();
+    let name = file
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    Project {
+        packages,
+        entry: Some(file),
+        root,
+        name,
+    }
 }
 
 /// The project in the folder `root`, which `manifest` describes, beside the
@@ -198,7 +204,7 @@ pub fn create(dir: &Path, name: &str, libraries: &Path) -> Result<bool, String> 
 /// Maps the name of each library in `libraries` to its src folder: each
 /// folder in it is a library (`library_packages`). No libraries folder
 /// means no bundled libraries.
-fn bundled_libraries(libraries: &Path) -> Result<HashMap<String, PathBuf>, String> {
+pub fn bundled_libraries(libraries: &Path) -> Result<HashMap<String, PathBuf>, String> {
     let libraries =
         canonical_path(libraries).map_err(|error| format!("{}: {error}", libraries.display()))?;
     let entries = match std::fs::read_dir(&libraries) {

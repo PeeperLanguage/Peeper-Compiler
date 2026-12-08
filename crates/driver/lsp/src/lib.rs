@@ -18,19 +18,6 @@ use std::time::Instant;
 
 use lsp_server::Connection;
 use lsp_server::Message;
-use lsp_types::CodeActionKind;
-use lsp_types::CodeActionOptions;
-use lsp_types::CodeActionProviderCapability;
-use lsp_types::CompletionOptions;
-use lsp_types::HoverProviderCapability;
-use lsp_types::OneOf;
-use lsp_types::SemanticTokensFullOptions;
-use lsp_types::SemanticTokensLegend;
-use lsp_types::SemanticTokensOptions;
-use lsp_types::SemanticTokensServerCapabilities;
-use lsp_types::ServerCapabilities;
-use lsp_types::TextDocumentSyncCapability;
-use lsp_types::TextDocumentSyncKind;
 use machine::Machine;
 
 use crate::server::Server;
@@ -58,88 +45,38 @@ fn host() -> &'static Machine {
     Machine::host().expect("`serve` found the host")
 }
 
-/// Serves `connection` until the client shuts the server down. It takes the
-/// connection so it drops on return, which lets the IO threads end before
-/// `serve` joins them.
+/// Serves `connection` until the client says `exit`: sends what the
+/// server gives back for each message, and checks the pending files once
+/// the server's deadline passes. It takes the connection so it drops on
+/// return, which lets the IO threads end before `serve` joins them.
 fn serve_connection(connection: Connection, libraries: &Path) -> Result<(), BoxError> {
-    let capabilities = ServerCapabilities {
-        text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
-        definition_provider: Some(OneOf::Left(true)),
-        references_provider: Some(OneOf::Left(true)),
-        document_highlight_provider: Some(OneOf::Left(true)),
-        rename_provider: Some(OneOf::Left(true)),
-        semantic_tokens_provider: Some(SemanticTokensServerCapabilities::SemanticTokensOptions(
-            SemanticTokensOptions {
-                legend: SemanticTokensLegend {
-                    token_types: convert::TOKEN_TYPES.to_vec(),
-                    token_modifiers: vec![convert::READONLY],
-                },
-                full: Some(SemanticTokensFullOptions::Bool(true)),
-                ..SemanticTokensOptions::default()
-            },
-        )),
-        hover_provider: Some(HoverProviderCapability::Simple(true)),
-        completion_provider: Some(CompletionOptions {
-            trigger_characters: Some(vec![".".to_string(), ":".to_string()]),
-            ..CompletionOptions::default()
-        }),
-        code_action_provider: Some(CodeActionProviderCapability::Options(CodeActionOptions {
-            code_action_kinds: Some(vec![
-                CodeActionKind::QUICKFIX,
-                CodeActionKind::SOURCE_FIX_ALL,
-            ]),
-            ..CodeActionOptions::default()
-        })),
-        ..ServerCapabilities::default()
-    };
-    let editor = connection.initialize(serde_json::to_value(capabilities)?)?;
-    let document_changes = editor.pointer("/capabilities/workspace/workspaceEdit/documentChanges");
-    let versioned_edits = document_changes == Some(&serde_json::Value::Bool(true));
-    let snippets =
-        editor.pointer("/capabilities/textDocument/completion/completionItem/snippetSupport");
-    let snippet_support = snippets == Some(&serde_json::Value::Bool(true));
-    let refresh = editor.pointer("/capabilities/workspace/semanticTokens/refreshSupport");
-    let refreshes_tokens = refresh == Some(&serde_json::Value::Bool(true));
-    let mut server = Server::new(
-        &connection,
-        libraries,
-        versioned_edits,
-        snippet_support,
-        refreshes_tokens,
-    );
+    let mut server = Server::new(project::bundled_libraries(libraries)?);
     loop {
-        let message = match server.deadline {
-            None => match connection.receiver.recv() {
-                Ok(message) => message,
-                Err(_) => return Ok(()), // the client is gone
-            },
-            Some(deadline) => {
-                let wait = deadline.saturating_duration_since(Instant::now());
-                match connection.receiver.recv_timeout(wait) {
-                    Ok(message) => message,
-                    Err(error) if error.is_timeout() => {
-                        server.check_pending()?;
-                        continue;
+        let wait =
+            (server.deadline).map(|deadline| deadline.saturating_duration_since(Instant::now()));
+        let message = match wait {
+            None => connection.receiver.recv().ok(),
+            Some(wait) => match connection.receiver.recv_timeout(wait) {
+                Ok(message) => Some(message),
+                Err(error) if error.is_timeout() => {
+                    for message in server.check_pending() {
+                        connection.sender.send(message)?;
                     }
-                    Err(_) => return Ok(()),
+                    continue;
                 }
-            }
+                Err(_) => None,
+            },
         };
-        match message {
-            Message::Request(request) => {
-                if connection.handle_shutdown(&request)? {
-                    return Ok(());
-                }
-                let response = server.answer_request(request);
-                connection.sender.send(Message::Response(response))?;
-            }
-            Message::Notification(notification) => {
-                // A bad message is the client's mistake; serving goes on.
-                if let Err(error) = server.apply_notification(notification) {
-                    eprintln!("peeper lsp: {error}");
-                }
-            }
-            Message::Response(_) => {} // to a refresh, which answers nothing
+        let Some(message) = message else {
+            return Ok(()); // the client is gone
+        };
+        if let Message::Notification(notification) = &message
+            && notification.method == "exit"
+        {
+            return Ok(());
+        }
+        for message in server.receive(message) {
+            connection.sender.send(message)?;
         }
     }
 }

@@ -30,7 +30,7 @@ use crate::convert::workspace_edit;
 use crate::host;
 use crate::server::Server;
 use crate::server::file_path;
-impl Server<'_> {
+impl Server {
     /// Keeps the open files' text current and checks the program of the file
     /// the notification is about: at once for an opened, saved or closed file
     /// (a closed file's text is the disk's again), after `DEBOUNCE` for a
@@ -90,7 +90,7 @@ impl Server<'_> {
         // Other pending files of its programs are still checked once more.
         self.pending.remove(&file);
         for (key, project) in self.projects_holding(&file) {
-            self.check(key, project, &file, verify_disk)?;
+            self.check(key, project, &file, verify_disk);
         }
         Ok(())
     }
@@ -98,7 +98,7 @@ impl Server<'_> {
     /// Checks the program of each pending file, once per program, then
     /// tells the editor to ask for semantic tokens again, which waited for
     /// this compile (`answer_semantic_tokens`).
-    pub(crate) fn check_pending(&mut self) -> Result<(), BoxError> {
+    pub(crate) fn check_pending(&mut self) -> Vec<Message> {
         self.deadline = None;
         let mut programs = HashMap::new();
         for file in std::mem::take(&mut self.pending) {
@@ -107,15 +107,15 @@ impl Server<'_> {
             }
         }
         for (key, (project, file)) in programs {
-            self.check(key, project, &file, false)?;
+            self.check(key, project, &file, false);
         }
         if self.refreshes_tokens {
             self.sent_requests += 1;
             let method = "workspace/semanticTokens/refresh".to_string();
             let refresh = Request::new(RequestId::from(self.sent_requests), method, ());
-            self.connection.sender.send(Message::Request(refresh))?;
+            self.outgoing.push(Message::Request(refresh));
         }
-        Ok(())
+        std::mem::take(&mut self.outgoing)
     }
 
     /// The projects to check after `file` changed: its own (`project_of`)
@@ -140,16 +140,36 @@ impl Server<'_> {
     }
 
     /// The project `file` belongs to, with the key its last check is kept
-    /// by: the nearest folder above `file` holding peeper.toml, or else the
-    /// file alone. The key stays when `build` changes, and `file` may be a
-    /// key. `None`, after logging why, when it cannot be read.
+    /// by: the nearest folder above `file` holding peeper.toml, open or on
+    /// disk, or else the file alone, while it is open or on disk. An open
+    /// peeper.toml is read as typed, as an open source file is. The key
+    /// stays when `build` changes, and `file` may be a key. `None` when the
+    /// file is gone, or, after logging why, when the project cannot be
+    /// read.
     fn project_of(&self, file: &Path) -> Option<(PathBuf, project::Project)> {
-        let folder = file
-            .ancestors()
-            .find(|folder| folder.join(project::manifest::FILE_NAME).is_file());
-        let key = folder.unwrap_or(file);
-        match project::find(key, self.libraries) {
-            Ok(project) => Some((key.to_path_buf(), project)),
+        let manifest_of = |folder: &Path| folder.join(project::manifest::FILE_NAME);
+        let held = |path: &Path| self.open_files.get(path);
+        let folder = (file.ancestors()).find(|folder| {
+            let manifest = manifest_of(folder);
+            held(&manifest).is_some() || manifest.is_file()
+        });
+        let Some(folder) = folder else {
+            if held(file).is_none() && !file.is_file() {
+                return None; // a closed file that is gone: there is nothing to check
+            }
+            let project = project::lone_file(file.to_path_buf(), self.packages.clone());
+            return Some((file.to_path_buf(), project));
+        };
+        let manifest = manifest_of(folder);
+        let read = match held(&manifest) {
+            Some(open) => project::manifest::parse(&open.text, &manifest),
+            None => project::manifest::read(folder),
+        };
+        let project = read.and_then(|read| {
+            project::project_in(folder.to_path_buf(), read, self.packages.clone())
+        });
+        match project {
+            Ok(project) => Some((folder.to_path_buf(), project)),
             Err(message) => {
                 eprintln!("peeper lsp: {message}"); // the editor's server log
                 None
@@ -161,13 +181,7 @@ impl Server<'_> {
     /// publishes the diagnostics of its files, and an empty list for each file
     /// that had some last time and has none now. The check is kept by `key`
     /// (`project_of`).
-    fn check(
-        &mut self,
-        key: PathBuf,
-        project: project::Project,
-        file: &Path,
-        verify_disk: bool,
-    ) -> Result<(), BoxError> {
+    fn check(&mut self, key: PathBuf, project: project::Project, file: &Path, verify_disk: bool) {
         let mut checked = self.checked.remove(&key).unwrap_or_default();
         let load = match (&checked.program, verify_disk) {
             (None, _) => project::Load::Fresh,
@@ -187,13 +201,11 @@ impl Server<'_> {
         let reported = compile::reported(&program, &checked.results);
         let all = reported.iter().collect();
         let map = program.source_map();
-        let (published, fix_all) =
-            self.publish(all, &map, &checked.published, file, &project.root)?;
+        let (published, fix_all) = self.publish(all, &map, &checked.published, file, &project.root);
         checked.published = published;
         checked.fix_all = fix_all;
         checked.program = Some(program);
         self.checked.insert(key, checked);
-        Ok(())
     }
 
     /// Publishes `diagnostics` by file, and an empty list for each file of
@@ -205,13 +217,13 @@ impl Server<'_> {
     /// `source.fixAll` request, chosen as `peeper fix` chooses them for the
     /// project at `root`.
     pub(crate) fn publish(
-        &self,
+        &mut self,
         diagnostics: Vec<&diagnostics::Diagnostic>,
         map: &SourceMap,
         published: &HashSet<PathBuf>,
         changed: &Path,
         root: &Path,
-    ) -> Result<(HashSet<PathBuf>, HashMap<PathBuf, CodeAction>), BoxError> {
+    ) -> (HashSet<PathBuf>, HashMap<PathBuf, CodeAction>) {
         let mut by_file: HashMap<PathBuf, Vec<&diagnostics::Diagnostic>> = HashMap::new();
         for diagnostic in diagnostics {
             let place = diagnostic
@@ -260,10 +272,8 @@ impl Server<'_> {
             };
             let notification =
                 Notification::new("textDocument/publishDiagnostics".to_string(), params);
-            self.connection
-                .sender
-                .send(Message::Notification(notification))?;
+            self.outgoing.push(Message::Notification(notification));
         }
-        Ok((shown, fix_all))
+        (shown, fix_all)
     }
 }

@@ -160,8 +160,7 @@ fn help_fixes_become_quick_fixes() {
         "range": published.range,
         "context": { "diagnostics": [published] },
     });
-    let (connection, _client) = Connection::memory();
-    let server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
+    let server = started(Path::new("no-libraries"), versioned_edits());
     let Response { result, error, .. } =
         server.answer_code_actions(RequestId::from(1), params.clone());
     assert!(error.is_none(), "{error:?}");
@@ -181,7 +180,7 @@ fn help_fixes_become_quick_fixes() {
     );
     // An editor that takes no versioned edits gets none for text not
     // checked, as this file is not; else it gets them in `changes`.
-    let unchecked = Server::new(&connection, Path::new("no-libraries"), false, false, false);
+    let unchecked = started(Path::new("no-libraries"), json!({}));
     let refused = unchecked.answer_code_actions(RequestId::from(2), params);
     assert_eq!(refused.result, Some(json!([])));
     let unversioned =
@@ -291,13 +290,11 @@ fn fixes_all_sure_problems() {
     let text = "fn main() {\n    let count = 1\n    let a = cout\n}\n";
     std::fs::write(&file, text).unwrap();
     let uri = Url::from_file_path(&file).unwrap();
-    let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 3, "text": text });
     let open = json!({ "textDocument": document });
     let open = Notification::new("textDocument/didOpen".to_string(), open);
-    server.apply_notification(open).unwrap();
-    let Ok(Message::Notification(published)) = client.receiver.try_recv() else {
+    let Some(Message::Notification(published)) = server.receive(open.into()).pop() else {
         panic!("the open did not publish");
     };
     let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
@@ -336,23 +333,20 @@ fn a_save_checks_at_once() {
     let file = folder.join("main.peep");
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
-    let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let change = json!({
         "textDocument": { "uri": uri, "version": 2 },
         "contentChanges": [{ "text": "fn main() { a $ b; }\n" }],
     });
     let change = Notification::new("textDocument/didChange".to_string(), change);
-    server.apply_notification(change).unwrap();
     assert!(
-        client.receiver.try_recv().is_err(),
+        server.receive(change.into()).is_empty(),
         "a change was checked at once"
     );
     assert!(server.deadline.is_some());
     let save = json!({ "textDocument": { "uri": uri } });
     let save = Notification::new("textDocument/didSave".to_string(), save);
-    server.apply_notification(save).unwrap();
-    let Ok(Message::Notification(published)) = client.receiver.try_recv() else {
+    let Some(Message::Notification(published)) = server.receive(save.into()).pop() else {
         panic!("the save did not publish at once");
     };
     let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
@@ -392,12 +386,9 @@ fn a_save_verifies_closed_dependencies() {
     settled(&answer, "const Answer: i32 = 42;\n");
     settled(&stable, "const Stable: i32 = 10;\n");
     let uri = Url::from_file_path(&main).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let notify = |server: &mut Server, method: &str, params: serde_json::Value| {
-        server
-            .apply_notification(Notification::new(method.to_string(), params))
-            .unwrap();
+        server.receive(Notification::new(method.to_string(), params).into());
     };
     let hover = |server: &Server, needle: &str, expected: &str| {
         let params = place(&uri, text, needle, 0);
@@ -431,7 +422,7 @@ fn a_save_verifies_closed_dependencies() {
     });
     notify(&mut server, "textDocument/didChange", change);
     hover(&server, "Answer", "const Answer: i32 = 42"); // still pending
-    server.check_pending().unwrap();
+    server.check_pending();
     hover(&server, "Answer", "const Answer: i32 = 42"); // settled-stamp fast path
     notify(
         &mut server,
@@ -455,18 +446,17 @@ fn hover_reads_text_not_checked_yet() {
     let file = folder.join("main.peep");
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": "fn main() {}\n" } });
     let open = Notification::new("textDocument/didOpen".to_string(), open);
-    server.apply_notification(open).unwrap();
+    server.receive(open.into());
     let text = "fn main() {\n    let count: i64 = 2;\n}\n";
     let change = json!({
         "textDocument": { "uri": uri, "version": 2 },
         "contentChanges": [{ "text": text }],
     });
     let change = Notification::new("textDocument/didChange".to_string(), change);
-    server.apply_notification(change).unwrap();
+    server.receive(change.into());
     assert!(!server.pending.is_empty(), "the change was checked");
     let ask = |method: &str| {
         let params = place(&uri, text, "count", 0);
@@ -495,11 +485,13 @@ fn kept_fact_answers_wait_for_the_compile() {
     let file = folder.join("main.peep");
     std::fs::write(&file, "fn main() {}\n").unwrap();
     let uri = Url::from_file_path(&file).unwrap();
-    let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, true);
+    let capabilities = json!({
+        "workspace": { "workspaceEdit": { "documentChanges": true }, "semanticTokens": { "refreshSupport": true } },
+    });
+    let mut server = started(Path::new("no-libraries"), capabilities);
     let open = json!({ "textDocument": { "uri": uri, "languageId": "peeper", "version": 1, "text": "fn main() {}\n" } });
     let open = Notification::new("textDocument/didOpen".to_string(), open);
-    server.apply_notification(open).unwrap();
+    server.receive(open.into());
     let tokens = |server: &Server| {
         let params = json!({ "textDocument": { "uri": uri } });
         let method = "textDocument/semanticTokens/full".to_string();
@@ -529,7 +521,7 @@ fn kept_fact_answers_wait_for_the_compile() {
         "contentChanges": [{ "text": "fn main() {\n    let count: i64 = 2;\n}\n" }],
     });
     let change = Notification::new("textDocument/didChange".to_string(), change);
-    server.apply_notification(change).unwrap();
+    let sent = server.receive(change.into());
     assert_eq!(
         tokens(&server),
         json!(null),
@@ -541,16 +533,14 @@ fn kept_fact_answers_wait_for_the_compile() {
         "{}",
         refused.message
     );
-    let refreshes = |client: &Connection| {
-        let sent = client.receiver.try_iter();
-        let refreshes = sent.filter(|message| {
+    let refreshes = |sent: Vec<Message>| {
+        let refreshes = sent.iter().filter(|message| {
             matches!(message, Message::Request(request) if request.method == "workspace/semanticTokens/refresh")
         });
         refreshes.count()
     };
-    assert_eq!(refreshes(&client), 0);
-    server.check_pending().unwrap();
-    assert_eq!(refreshes(&client), 1);
+    assert_eq!(refreshes(sent), 0);
+    assert_eq!(refreshes(server.check_pending()), 1);
     assert_eq!(token_count(tokens(&server)), 3, "`main`, `count` and `i64`");
     _ = std::fs::remove_dir_all(&folder);
 }
@@ -590,12 +580,9 @@ const NAME: &str = \"Ada\";
     let (main_file, utils_file) = (folder.join("src/main.peep"), folder.join("src/utils.peep"));
     std::fs::write(&main_file, main).unwrap();
     std::fs::write(&utils_file, utils).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let notify = |server: &mut Server, method: &str, params: serde_json::Value| {
-        server
-            .apply_notification(Notification::new(method.to_string(), params))
-            .unwrap();
+        server.receive(Notification::new(method.to_string(), params).into());
     };
     let open = |file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
@@ -731,8 +718,7 @@ fn main() {
     let (main_file, utils_file) = (folder.join("src/main.peep"), folder.join("src/utils.peep"));
     std::fs::write(&main_file, main).unwrap();
     std::fs::write(&utils_file, utils).unwrap();
-    let (connection, _client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let notify = |server: &mut Server, method: &str, file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -741,8 +727,8 @@ fn main() {
             _ => json!({ "textDocument": document, "contentChanges": [{ "text": text }] }),
         };
         let notification = Notification::new(method.to_string(), params);
-        server.apply_notification(notification).unwrap();
-        server.check_pending().unwrap();
+        server.receive(notification.into());
+        server.check_pending();
     };
     let hover = |server: &Server, text: &str, needle: &str, nth: usize| {
         let params = place(
@@ -813,15 +799,13 @@ fn checks_an_open_file_nothing_imports() {
     let text = "fn Broken() { let x: bool = 3; }\n";
     std::fs::write(&unused, text).unwrap();
     let uri = Url::from_file_path(&unused).unwrap();
-    let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
     let open = Notification::new(
         "textDocument/didOpen".to_string(),
         json!({ "textDocument": document }),
     );
-    server.apply_notification(open).unwrap();
-    let Message::Notification(published) = client.receiver.recv().unwrap() else {
+    let Some(Message::Notification(published)) = server.receive(open.into()).pop() else {
         panic!("no publish");
     };
     let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
@@ -854,8 +838,7 @@ fn checks_a_library_by_its_folder() {
     std::fs::write(&used, "fn Used() -> i32 { return 1; }\n").unwrap();
     let wrong = folder.join("src/wrong.peep");
     std::fs::write(&wrong, "fn Wrong() -> i32 { return true; }\n").unwrap();
-    let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, Path::new("no-libraries"), true, false, false);
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
     let text = std::fs::read_to_string(&used).unwrap();
     let uri = Url::from_file_path(&used).unwrap();
     let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -863,8 +846,7 @@ fn checks_a_library_by_its_folder() {
         "textDocument/didOpen".to_string(),
         json!({ "textDocument": document }),
     );
-    server.apply_notification(open).unwrap();
-    let Message::Notification(published) = client.receiver.recv().unwrap() else {
+    let Some(Message::Notification(published)) = server.receive(open.into()).pop() else {
         panic!("no publish");
     };
     let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
@@ -885,8 +867,7 @@ fn checks_a_library_by_its_folder() {
         "textDocument/didSave".to_string(),
         json!({ "textDocument": { "uri": uri } }),
     );
-    server.apply_notification(save).unwrap();
-    let cleared = client.receiver.try_iter().any(|message| {
+    let cleared = server.receive(save.into()).into_iter().any(|message| {
         let Message::Notification(published) = message else {
             return false;
         };
@@ -895,6 +876,48 @@ fn checks_a_library_by_its_folder() {
     });
     assert!(cleared, "wrong.peep keeps its diagnostic");
     assert_eq!(server.checked.keys().collect::<Vec<_>>(), [&folder]);
+}
+
+/// An open peeper.toml is read as typed, as an open source file is: with
+/// none on disk, its folder is a project while the editor holds one, and
+/// an edit of its name is what the next check sees.
+#[test]
+fn reads_an_open_manifest_as_typed() {
+    let folder = std::env::temp_dir().join(format!("peeper-lsp-manifest-{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    let main = folder.join("src/main.peep");
+    std::fs::write(&main, "import \"app:util\";\nfn main() { util::Help(); }\n").unwrap();
+    std::fs::write(folder.join("src/util.peep"), "fn Help() {}\n").unwrap();
+    let mut server = started(Path::new("no-libraries"), versioned_edits());
+    let manifest = Url::from_file_path(folder.join("peeper.toml")).unwrap();
+    let document =
+        json!({ "uri": manifest, "languageId": "toml", "version": 1, "text": "name = \"app\"\n" });
+    let open = Notification::new(
+        "textDocument/didOpen".to_string(),
+        json!({ "textDocument": document }),
+    );
+    assert!(
+        server.receive(open.into()).is_empty(),
+        "the import is found"
+    );
+    assert_eq!(server.checked.keys().collect::<Vec<_>>(), [&folder]);
+    let change = json!({
+        "textDocument": { "uri": manifest, "version": 2 },
+        "contentChanges": [{ "text": "name = \"other\"\n" }],
+    });
+    server.receive(Notification::new("textDocument/didChange".to_string(), change).into());
+    let Some(Message::Notification(published)) = server.check_pending().pop() else {
+        panic!("the renamed project did not publish");
+    };
+    let published: PublishDiagnosticsParams = serde_json::from_value(published.params).unwrap();
+    assert_eq!(published.uri, Url::from_file_path(&main).unwrap());
+    assert_eq!(
+        published.diagnostics[0].code,
+        Some(NumberOrString::String("M0003".to_string())),
+        "no package `app` in the project `other`"
+    );
+    _ = std::fs::remove_dir_all(&folder);
 }
 
 /// A request answers only from a check of the text the editor has now:
@@ -922,8 +945,7 @@ fn answers_only_from_the_current_text() {
         main
     };
     let (first, second) = (project("first"), project("second"));
-    let (connection, client) = Connection::memory();
-    let mut server = Server::new(&connection, &libraries, true, false, false);
+    let mut server = started(&libraries, versioned_edits());
     let notify = |server: &mut Server, method: &str, file: &Path, text: &str| {
         let uri = Url::from_file_path(file).unwrap();
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -932,7 +954,7 @@ fn answers_only_from_the_current_text() {
             _ => json!({ "textDocument": document, "contentChanges": [{ "text": text }] }),
         };
         let notification = Notification::new(method.to_string(), params);
-        server.apply_notification(notification).unwrap();
+        server.receive(notification.into());
     };
     // Hover on `Value` in `file`.
     let hover = |server: &Server, file: &Path| {
@@ -968,7 +990,7 @@ fn answers_only_from_the_current_text() {
         serde_json::Value::Null,
         "not checked yet"
     );
-    server.check_pending().unwrap();
+    server.check_pending();
     // A syntax hole is checked around: hover answers from the current text.
     let holed = format!("{uses}fn (\n");
     notify(&mut server, "textDocument/didOpen", &second, &holed);
@@ -983,7 +1005,6 @@ fn answers_only_from_the_current_text() {
     );
     notify(&mut server, "textDocument/didOpen", &second, uses);
     assert_eq!(hover(&server, &second), value("2"), "loaded again");
-    for _ in client.receiver.try_iter() {}
 
     // Both callers' text stays unchanged while the shared dependency drops
     // the constant and adds a broken import alongside a valid one.
@@ -994,12 +1015,12 @@ fn answers_only_from_the_current_text() {
     for caller in [&first, &second] {
         assert_eq!(hover(&server, caller), json!(null), "bad edit is pending");
     }
-    server.check_pending().unwrap();
+    let sent = server.check_pending();
     for caller in [&first, &second] {
         assert_eq!(hover(&server, caller), json!(null), "latest load failed");
     }
-    let published = || {
-        client.receiver.try_iter().map(|message| {
+    let published = |sent: Vec<Message>| {
+        sent.into_iter().map(|message| {
             let Message::Notification(notification) = message else {
                 panic!("not a diagnostic notification: {message:?}");
             };
@@ -1008,8 +1029,8 @@ fn answers_only_from_the_current_text() {
         })
     };
     let library_uri = Url::from_file_path(&library).unwrap();
-    let expect_missing = || {
-        let diagnostics: Vec<_> = published().collect();
+    let expect_missing = |sent: Vec<Message>| {
+        let diagnostics: Vec<_> = published(sent).collect();
         assert_eq!(
             diagnostics.len(),
             3,
@@ -1024,7 +1045,7 @@ fn answers_only_from_the_current_text() {
             );
         }
     };
-    expect_missing();
+    expect_missing(sent);
     // The helper is held only in the failed load, but its edit still
     // rechecks both callers.
     notify(
@@ -1033,8 +1054,7 @@ fn answers_only_from_the_current_text() {
         &helper,
         "fn Help() { }\n",
     );
-    server.check_pending().unwrap();
-    expect_missing();
+    expect_missing(server.check_pending());
     notify(
         &mut server,
         "textDocument/didChange",
@@ -1044,7 +1064,7 @@ fn answers_only_from_the_current_text() {
     for caller in [&first, &second] {
         assert_eq!(hover(&server, caller), value("2"), "repair is pending");
     }
-    server.check_pending().unwrap();
+    let sent = server.check_pending();
     for caller in [&first, &second] {
         assert_eq!(hover(&server, caller), value("2"), "recovered load");
         let key = caller.parent().unwrap().parent().unwrap();
@@ -1055,7 +1075,7 @@ fn answers_only_from_the_current_text() {
             Path::new(&file.path) == caller
         }));
     }
-    let cleared: Vec<_> = published().collect();
+    let cleared: Vec<_> = published(sent).collect();
     assert_eq!(cleared.len(), 3);
     for publish in cleared {
         assert_eq!(publish.uri, library_uri);
@@ -1125,7 +1145,6 @@ fn kinds_without_hover(tree: &ast::Tree) -> HashMap<Span, &'static str> {
 fn checks_and_hovers_every_test_program() {
     let projects = std::env::temp_dir().join(format!("peeper-lsp-programs-{}", std::process::id()));
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
-    let (connection, _client) = Connection::memory();
     let mut panicked = Vec::new();
     let mut unexplained = Vec::new();
     let mut open_kinds = HashSet::new();
@@ -1133,7 +1152,7 @@ fn checks_and_hovers_every_test_program() {
         let folder = projects.join(&program.name);
         program.write_project(&folder);
         let check = || {
-            let server = opened(&program, &folder, &connection, &libraries);
+            let (server, _) = opened(&program, &folder, &libraries);
             for (name, _) in &program.sources {
                 let path = project::canonical_path(&folder.join("src").join(name)).unwrap();
                 let Some((checked, module)) = server.modules_of(&path).next() else {
@@ -1174,14 +1193,10 @@ fn checks_and_hovers_every_test_program() {
 }
 
 /// A server with each file of `program`, written as a project in `folder`,
-/// opened one by one, as an editor opens them.
-fn opened<'s>(
-    program: &TestProgram,
-    folder: &Path,
-    connection: &'s Connection,
-    libraries: &'s Path,
-) -> Server<'s> {
-    let mut server = Server::new(connection, libraries, true, false, false);
+/// opened one by one, as an editor opens them, and what it sent.
+fn opened(program: &TestProgram, folder: &Path, libraries: &Path) -> (Server, Vec<Message>) {
+    let mut server = started(libraries, versioned_edits());
+    let mut sent = Vec::new();
     for (file, text) in &program.sources {
         let uri = Url::from_file_path(folder.join("src").join(file)).unwrap();
         let document = json!({ "uri": uri, "languageId": "peeper", "version": 1, "text": text });
@@ -1189,10 +1204,28 @@ fn opened<'s>(
             "textDocument/didOpen".to_string(),
             json!({ "textDocument": document }),
         );
-        server.apply_notification(open).unwrap();
-        server.check_pending().unwrap();
+        sent.extend(server.receive(open.into()));
+        sent.extend(server.check_pending());
     }
+    (server, sent)
+}
+
+/// A server started by an editor that said it can do `capabilities`, beside
+/// the bundled libraries in `libraries`.
+fn started(libraries: &Path, capabilities: serde_json::Value) -> Server {
+    let mut server = Server::new(project::bundled_libraries(libraries).unwrap());
+    let initialize = Request::new(
+        RequestId::from(0),
+        "initialize".to_string(),
+        json!({ "capabilities": capabilities }),
+    );
+    server.receive(initialize.into());
     server
+}
+
+/// The capabilities of an editor that takes versioned edits.
+fn versioned_edits() -> serde_json::Value {
+    json!({ "workspace": { "workspaceEdit": { "documentChanges": true } } })
 }
 
 /// Every test program, opened as an editor opens it. One that the command
@@ -1204,13 +1237,12 @@ fn test_programs_in_the_editor() {
     let projects = std::env::temp_dir().join(format!("peeper-lsp-marked-{}", std::process::id()));
     let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../_builtin_library");
     let libraries_text = project::path_text(&project::canonical_path(&libraries).unwrap());
-    let (connection, client) = Connection::memory();
     let mut failures = Vec::new();
     let mut compared = 0;
     for program in test_programs::all() {
         let folder = projects.join(&program.name);
         program.write_project(&folder);
-        let server = opened(&program, &folder, &connection, &libraries);
+        let (server, sent) = opened(&program, &folder, &libraries);
         let folder_text = project::path_text(&project::canonical_path(&folder).unwrap());
         // As the command line writes paths: from the project's folder.
         let shown = |text: &str| {
@@ -1218,7 +1250,7 @@ fn test_programs_in_the_editor() {
                 .replace(&libraries_text, "<libraries>")
         };
         let mut published = HashMap::new();
-        for message in client.receiver.try_iter() {
+        for message in sent {
             if let Message::Notification(notification) = message
                 && notification.method == "textDocument/publishDiagnostics"
             {

@@ -41,7 +41,7 @@ use crate::host;
 use crate::server::Server;
 use crate::server::file_path;
 
-impl Server<'_> {
+impl Server {
     /// Answers go to definition with where the name at the given place is
     /// declared, hover with what it is, or what the keyword there does
     /// (`editor::hover`), and completion with the names that may be written
@@ -51,7 +51,8 @@ impl Server<'_> {
     /// (`editor::references`), in every file or in the one asked about.
     /// Rename edits each of those places, or fails saying why it is refused
     /// (`editor::rename`). Semantic tokens color each name by what it stands
-    /// for (`editor::name_classes`). Other requests are unknown.
+    /// for (`editor::name_classes`). Shutdown answers at once. Other
+    /// requests are unknown.
     pub(crate) fn answer_request(&self, request: Request) -> Response {
         let Request { id, method, params } = request;
         let place: TextDocumentPositionParams = match method.as_str() {
@@ -67,6 +68,7 @@ impl Server<'_> {
             },
             "textDocument/rename" => return self.answer_rename(id, params),
             "textDocument/semanticTokens/full" => return self.answer_semantic_tokens(id, params),
+            "shutdown" => return Response::new_ok(id, ()), // nothing to save
             _ => {
                 let code = ErrorCode::MethodNotFound as i32;
                 return Response::new_err(id, code, format!("unknown request `{method}`"));
@@ -235,7 +237,7 @@ impl Server<'_> {
 
 /// Keeps the editor's order in `sort_text` and replaces the whole word when
 /// inserting a snippet or when default insertion would leave a suffix.
-impl Server<'_> {
+impl Server {
     /// Answers semantic tokens with what each name of the file stands for,
     /// from the last compile of a program holding it; null while the file
     /// has a change no compile has seen (`modules_of`), whose places the
