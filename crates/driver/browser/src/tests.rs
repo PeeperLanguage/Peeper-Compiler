@@ -40,9 +40,16 @@ fn run(files: HashMap<String, String>) -> Value {
     result.expect("a run has a result")
 }
 
-/// The URI of `file`, a path in the project the page opens at /playground.
+/// The folder the page opens its project at; on Windows, where these tests
+/// may run, a path from the root needs a drive.
+#[cfg(unix)]
+const PAGE_ROOT: &str = "/playground";
+#[cfg(windows)]
+const PAGE_ROOT: &str = "C:/playground";
+
+/// The URI of `file`, a path in the project the page opens at `PAGE_ROOT`.
 fn page_uri(file: &str) -> Url {
-    Url::from_file_path(Path::new("/playground").join(file)).expect("an absolute path")
+    Url::from_file_path(Path::new(PAGE_ROOT).join(file)).expect("an absolute path")
 }
 
 /// Opens each of `files` in the page's server, as the page opens them.

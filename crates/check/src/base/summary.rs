@@ -483,8 +483,8 @@ impl Checker<'_, '_> {
             Read::Found(module, owner, definition) => {
                 let declared = &self.modules[definition.module.index()].declarations;
                 let found = (declared.get(definition.index)).and_then(|entry| {
-                    let loaded = &self.modules[definition.module.index()].ast;
-                    let name = entry.name.text(&loaded.file);
+                    let file = &self.modules[definition.module.index()].ast.file;
+                    let name = entry.name.text(file);
                     scope::name_of(self.modules, *module, *owner, name)
                 });
                 self.symbol_fingerprint(found)
