@@ -231,20 +231,20 @@ file.
 - In an editor session, `check` records facts for every declaration it
   checks: each name and what it refers to, and each literal's type. A
   command-line session records none.
-- Hover, definition, completion and signature help read the facts of the
-  declaration under the cursor. They are checked once and kept, so a warm
-  hover checks nothing.
+- Hover, definition and completion keep their own check of the declaration
+  under the cursor, on the text as typed: it takes 4.4 ms on the benchmark
+  program ([editor-facts-kept.md](editor-facts-kept.md), 3.3).
 - Unfinished code: the parser's holes stay, `check` checks what it can, and the
   facts for the rest are there.
-- A reference index maps each `DefId` to its origins, built from the facts of
-  every declaration. The editor session checks the whole workspace once in the
-  background and keeps it warm, so rename and find references also cover files
-  that are not open. Rename asks lookup whether the new name collides.
+- Find references, document highlight and rename scan the facts each kept
+  result holds; no index is stored beside them. Rename refuses a name that
+  could stand for something else where it is written, a change of export,
+  and a place in another package.
 - Semantic highlighting takes keywords, literals and comments from the lexer,
   and names from the facts: function, method, struct, interface, alias,
-  built-in type, type parameter, constant, variable (mutable or not),
-  parameter, field, module. The language server, the playground and the
-  terminal's diagnostic snippets all use the same data.
+  built-in type, type parameter, constant, variable, parameter, field,
+  module (`editor::name_classes`); a word the lexer reads as a keyword has
+  none. The language server and the playground use the same data.
 
 ### 4.8 One protocol, two transports
 
@@ -309,12 +309,12 @@ stops for review.
    reused function is not checked again for a run, which deletes the rule
    that a reused module's findings are kept whole
    (`Checker::report_from_body`).
-8. **Editor facts kept** ([editor-facts-kept.md](editor-facts-kept.md)). A
+8. **Editor facts kept** ([editor-facts-kept.md](editor-facts-kept.md); done). A
    reusable session keeps each result's facts. Adds find references,
    document highlight, rename and semantic highlighting, each with fixture
    marks; hover, definition and completion keep their own check of the
    declaration at the cursor, which is cheap.
-9. **One handler for the language server and the playground.** Deletes the
+9. **One handler for the language server and the playground** ([one-handler.md](one-handler.md)). Deletes the
    playground's JSON protocol.
 
 ## 6. Evidence from other compilers
