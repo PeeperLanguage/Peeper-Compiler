@@ -93,13 +93,14 @@ impl Server {
                 .collect()
         } else {
             loaded = (self.projects_holding(&file).into_iter())
-                .map(|(key, project)| {
+                .filter_map(|(key, project)| {
+                    let project = project.ok()?; // no project to load
                     let load = self
                         .checked
                         .get(&key)
                         .and_then(|checked| checked.program.as_ref())
                         .map_or(project::Load::Fresh, project::Load::Reuse);
-                    project::load(&project, &self.texts, load)
+                    Some(project::load(&project, &self.texts, load))
                 })
                 .collect();
             loaded.iter().collect()
@@ -357,6 +358,9 @@ impl Server {
             Response::new_err(id.clone(), ErrorCode::RequestFailed as i32, message)
         };
         for (key, project) in self.projects_holding(&file) {
+            let Ok(project) = project else {
+                continue; // its project file gives no project to rename in
+            };
             let Some(checked) = self.checked.get(&key) else {
                 continue;
             };

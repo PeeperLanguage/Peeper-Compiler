@@ -881,8 +881,9 @@ fn checks_a_library_by_its_folder() {
 }
 
 /// An open peeper.toml is read as typed, as an open source file is: with
-/// none on disk, its folder is a project while the editor holds one, and
-/// an edit of its name is what the next check sees.
+/// none on disk, its folder is a project while the editor holds one, an
+/// edit of its name is what the next check sees, and a name that gives no
+/// project is reported on it.
 #[test]
 fn reads_an_open_manifest_as_typed() {
     let folder = std::env::temp_dir().join(format!("peeper-lsp-manifest-{}", std::process::id()));
@@ -919,6 +920,41 @@ fn reads_an_open_manifest_as_typed() {
         Some(NumberOrString::String("M0003".to_string())),
         "no package `app` in the project `other`"
     );
+    // A name that is no package name gives no project: that is shown on
+    // peeper.toml, and main.peep's diagnostic is cleared; a good name again
+    // clears it.
+    let mut edit = |version: i32, text: &str| {
+        let change = json!({
+            "textDocument": { "uri": manifest, "version": version },
+            "contentChanges": [{ "text": text }],
+        });
+        server.receive(Notification::new("textDocument/didChange".to_string(), change).into());
+        let sent = server.check_pending().into_iter().map(|message| {
+            let Message::Notification(published) = message else {
+                panic!("not a publish: {message:?}");
+            };
+            serde_json::from_value::<PublishDiagnosticsParams>(published.params).unwrap()
+        });
+        sent.map(|published| (published.uri, published.diagnostics))
+            .collect::<HashMap<_, _>>()
+    };
+    let bad = edit(3, "name = \"my-app\"\n");
+    let [problem] = bad[&manifest].as_slice() else {
+        panic!("{bad:?}");
+    };
+    assert_eq!(
+        problem.code,
+        Some(NumberOrString::String("M0007".to_string()))
+    );
+    assert!(
+        problem.message.contains("name must start with a letter"),
+        "{}",
+        problem.message
+    );
+    assert_eq!(problem.range.start, Position::new(0, 0));
+    assert_eq!(bad[&Url::from_file_path(&main).unwrap()], []);
+    let fixed = edit(4, "name = \"app\"\n");
+    assert_eq!(fixed[&manifest], [], "the fixed name clears it");
     _ = std::fs::remove_dir_all(&folder);
 }
 

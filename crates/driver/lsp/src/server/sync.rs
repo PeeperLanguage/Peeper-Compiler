@@ -119,8 +119,11 @@ impl Server {
 
     /// The projects to check after `file` changed: its own (`project_of`)
     /// and each one whose latest load holds it, including through a bundled
-    /// library; once each, with its key.
-    pub(super) fn projects_holding(&self, file: &Path) -> Vec<(PathBuf, project::Project)> {
+    /// library; once each, with its key, or why its project file gives none.
+    pub(super) fn projects_holding(
+        &self,
+        file: &Path,
+    ) -> Vec<(PathBuf, Result<project::Project, String>)> {
         let holding = (self.checked.iter())
             .filter(|(_, checked)| {
                 checked
@@ -129,7 +132,7 @@ impl Server {
                     .is_some_and(|program| program.module_of(file).is_some())
             })
             .map(|(key, _)| key.as_path());
-        let mut projects: Vec<(PathBuf, project::Project)> = std::iter::once(file)
+        let mut projects: Vec<(PathBuf, Result<project::Project, String>)> = std::iter::once(file)
             .chain(holding)
             .filter_map(|file| self.project_of(file))
             .collect();
@@ -142,10 +145,10 @@ impl Server {
     /// by: the nearest folder above `file` holding peeper.toml, open or on
     /// disk, or else the file alone, while it is open or on disk. An open
     /// peeper.toml is read as typed, as an open source file is. The key
-    /// stays when `build` changes, and `file` may be a key. `None` when the
-    /// file is gone, or, after logging why, when the project cannot be
-    /// read.
-    fn project_of(&self, file: &Path) -> Option<(PathBuf, project::Project)> {
+    /// stays when `build` changes, and `file` may be a key. The project is
+    /// why not, a full message, when its project file gives none. `None`
+    /// when the file is gone.
+    fn project_of(&self, file: &Path) -> Option<(PathBuf, Result<project::Project, String>)> {
         let manifest_of = |folder: &Path| folder.join(project::manifest::FILE_NAME);
         let held = |path: &Path| self.texts.get(path);
         let folder = (file.ancestors()).find(|folder| {
@@ -157,7 +160,7 @@ impl Server {
                 return None; // a closed file that is gone: there is nothing to check
             }
             let project = project::lone_file(file.to_path_buf(), self.packages.clone());
-            return Some((file.to_path_buf(), project));
+            return Some((file.to_path_buf(), Ok(project)));
         };
         let manifest = manifest_of(folder);
         let read = match held(&manifest) {
@@ -167,21 +170,37 @@ impl Server {
         let project = read.and_then(|read| {
             project::project_in(folder.to_path_buf(), read, self.packages.clone())
         });
-        match project {
-            Ok(project) => Some((folder.to_path_buf(), project)),
-            Err(message) => {
-                eprintln!("peeper lsp: {message}"); // the editor's server log
-                None
-            }
-        }
+        Some((folder.to_path_buf(), project))
     }
 
     /// Checks the program of `project`, after a change to `file`, and
     /// publishes the diagnostics of its files, and an empty list for each file
     /// that had some last time and has none now. The check is kept by `key`
-    /// (`project_of`).
-    fn check(&mut self, key: PathBuf, project: project::Project, file: &Path, verify_disk: bool) {
+    /// (`project_of`). When the project file gives no project, that is its
+    /// one diagnostic, and the last load stays for answers until it does.
+    fn check(
+        &mut self,
+        key: PathBuf,
+        project: Result<project::Project, String>,
+        file: &Path,
+        verify_disk: bool,
+    ) {
         let mut checked = self.checked.remove(&key).unwrap_or_default();
+        let project = match project {
+            Ok(project) => project,
+            Err(message) => {
+                let problem =
+                    diagnostics::Diagnostic::new(diagnostics::INVALID_PROJECT_FILE, message);
+                let manifest = key.join(project::manifest::FILE_NAME);
+                let none = SourceMap::new(Vec::new()); // it is about no place in a file
+                let (published, fix_all) =
+                    self.publish(vec![&problem], &none, &checked.published, &manifest, &key);
+                checked.published = published;
+                checked.fix_all = fix_all;
+                self.checked.insert(key, checked);
+                return;
+            }
+        };
         let load = match (&checked.program, verify_disk) {
             (None, _) => project::Load::Fresh,
             (Some(previous), true) => project::Load::VerifyDisk(previous),

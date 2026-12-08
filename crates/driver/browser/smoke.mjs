@@ -132,6 +132,12 @@ assert.equal(mismatch.code, "T0001");
 assert.deepEqual(mismatch.range, { start: { line: 1, character: 11 }, end: { line: 1, character: 15 } });
 assert.equal(opened.wait, null, "an open is checked at once");
 
+// A project file that gives no project is reported on itself, until fixed.
+const badName = open("peeper.toml", 'name = "my-app"\n', 2);
+const [badProject] = published(badName.messages)[uri("peeper.toml")];
+assert.equal(badProject.code, "M0007");
+assert.deepEqual(published(open("peeper.toml", 'name = "playground"\n', 3).messages)[uri("peeper.toml")], []);
+
 // A change waits, then is checked when the page calls back.
 const changed = notify("textDocument/didChange", {
     textDocument: { uri: uri("src/other.peep"), version: 2 },
