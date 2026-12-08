@@ -285,8 +285,12 @@ fn a_place_answers_hover_and_definition() {
     assert!(hover(6, 4).is_string());
     assert_eq!(definition(6, 4), Value::Null);
     assert!(hover(8, 12).is_string());
-    let library = Url::from_file_path("/core/src/memory.peep").expect("an absolute path");
-    assert_eq!(definition(8, 12)["uri"], library.as_str());
+    // The libraries are under `LIBRARY_ROOT`, `/`, as in the page's wasm;
+    // on Windows that has no drive, so no URI names them.
+    if cfg!(unix) {
+        let library = Url::from_file_path("/core/src/memory.peep").expect("an absolute path");
+        assert_eq!(definition(8, 12)["uri"], library.as_str());
+    }
     // Nothing on the empty last line.
     let empty = at("textDocument/hover", 10, 0, json!({}));
     assert_eq!(empty.result, Some(Value::Null));
