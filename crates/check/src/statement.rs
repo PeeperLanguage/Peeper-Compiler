@@ -68,18 +68,10 @@ impl Checker<'_, '_> {
             ConstArguments::NONE => self.own_arguments(definition),
             copy => copy,
         };
-        // A function's body is a result of its own; a copy's is filed under
-        // the result it was made for.
-        let before = if copy.arguments == ConstArguments::NONE {
-            let before = self.tables.begin_result(Checking::Body(definition));
-            // The body works with its signature's types, what they hold too.
-            self.read_declaration(definition);
-            self.read_types(Some(signature));
-            before
-        } else {
-            let made_for = self.tables.result_of(copy);
-            self.tables.checking.replace(made_for)
-        };
+        self.tables.begin_result(Checking::Body(copy));
+        // The body works with its signature's types, what they hold too.
+        self.tables.read_copy(copy);
+        self.read_types(Some(signature));
         let frame = self.frame(definition, arguments, used_at, records_facts);
         let has_body = self.in_frame(frame, |checker| {
             let function = checker.function_declaration(definition);
@@ -119,7 +111,7 @@ impl Checker<'_, '_> {
             builder.body.blocks[outermost].statements = statements;
             true
         });
-        self.tables.end_result(before);
+        self.tables.end_result();
         if !has_body {
             return false;
         }

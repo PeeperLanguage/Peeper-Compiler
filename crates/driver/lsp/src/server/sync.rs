@@ -174,7 +174,8 @@ impl Server<'_> {
             // can name one.
             checked.results = compile::run(&program, host(), previous, &mut |_| {});
         }
-        let all = compile::reported(&program, &checked.results).collect();
+        let reported = compile::reported(&program, &checked.results);
+        let all = reported.iter().collect();
         let map = program.source_map();
         let (published, fix_all) =
             self.publish(all, &map, &checked.published, file, &project.root)?;

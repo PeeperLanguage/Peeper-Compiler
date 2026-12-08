@@ -37,6 +37,7 @@ use rustc_hash::FxHashMap;
 use session::Session;
 use source::Origin;
 use source::Owner;
+use source::SourceMap;
 use source::Span;
 use tree::ast;
 
@@ -88,6 +89,47 @@ impl Results {
         checked.chain(&self.entry_error)
     }
 
+    /// Every diagnostic (`diagnostics`), a copy's labeled at its first use
+    /// in program order, whichever module made it: so the order the checks
+    /// ran in cannot change it (docs/reuse-per-declaration.md, 3.3). One
+    /// that marks the use already, as a cycle through the copy does, says
+    /// where.
+    fn labeled_at_uses(
+        &self,
+        program: &model::program::Program,
+        map: &SourceMap,
+    ) -> Vec<Diagnostic> {
+        let mut first_use: FxHashMap<DeclarationCopy, (usize, u32, &Origin)> = FxHashMap::default();
+        for (place, &id) in self.order.iter().enumerate() {
+            for used in &self.checks(id).uses {
+                let (_, span) = map.locate(&used.at);
+                let key = (place, span.start, &used.at);
+                let first = first_use.entry(used.copy).or_insert(key);
+                if (key.0, key.1) < (first.0, first.1) {
+                    *first = key;
+                }
+            }
+        }
+        let types = self.types.as_ref();
+        let found = self.order.iter().flat_map(|&id| &self.checks(id).findings);
+        let labeled = found.map(|finding| {
+            let copy = finding.by.copy();
+            let mut diagnostic = finding.diagnostic.clone();
+            let (Some(&(_, _, at)), Some(types)) = (first_use.get(&copy), types) else {
+                return diagnostic;
+            };
+            let at_use = (diagnostic.labels.iter())
+                .any(|label| label.at.owner == at.owner && label.at.span == at.span);
+            if !at_use {
+                let name = model::program::copy_name(&program.modules, types, copy);
+                let message = format!("in `{name}`, the copy made here");
+                diagnostic = diagnostic.label(at.owner.clone(), at.span, message);
+            }
+            diagnostic
+        });
+        labeled.chain(self.entry_error.clone()).collect()
+    }
+
     /// The declarations with a result this compile reused instead of
     /// checking it again. Only tests read it: it is how a test outside this
     /// crate sees that an edit leaves what it does not touch unchecked.
@@ -115,10 +157,12 @@ struct ModuleResults {
 /// dropped after.
 pub struct CheckedFunction<'c> {
     pub function: DeclarationCopy,
-    /// The module whose compile built it: its own, or, for a copy, one
-    /// whose bodies call it, each of which builds its own.
+    /// The module whose output it goes in: its own, or, for a copy, the one
+    /// that built it and each other that calls it.
     pub module: ModuleId,
-    pub thir: &'c thir::Body,
+    /// Its checked body, on its first hand-off; `None` when a copy's body
+    /// goes to another module that calls it, to be written there only.
+    pub thir: Option<&'c thir::Body>,
     /// Its path-checked MIR, `None` when checking it found an error.
     pub mir: Option<Arc<mir::Body>>,
     pub types: &'c Types, // the compile's types so far, which the bodies name
@@ -194,14 +238,15 @@ pub fn interpret(
 /// module's tree has a hole, the check's are left out too: most would
 /// follow from the hole, and they come once it is filled; they stay in
 /// `results`, for the next compile that reuses them.
-pub fn reported<'a>(
-    program: &'a model::program::Program,
-    results: &'a Results,
-) -> impl Iterator<Item = &'a Diagnostic> {
+pub fn reported(program: &model::program::Program, results: &Results) -> Vec<Diagnostic> {
     let complete = |id: &ModuleId| program.modules[id.index()].ast.complete;
     let shown = program.checkable && program.order.iter().all(complete);
-    let mut checked: Vec<&Diagnostic> = results.diagnostics().filter(|_| shown).collect();
     let map = program.source_map();
+    let mut checked: Vec<Diagnostic> = if shown {
+        results.labeled_at_uses(program, &map)
+    } else {
+        Vec::new()
+    };
     checked.sort_by_cached_key(|diagnostic| {
         let places: Vec<(String, u32, u32)> = (diagnostic.labels.iter())
             .map(|label| {
@@ -214,9 +259,10 @@ pub fn reported<'a>(
     // A repeat says what one before it says and only adds places: a copy's
     // check finds again what its generic's own does, with the copy's use
     // added, and sorts after it.
-    let mut shown: Vec<&Diagnostic> = Vec::with_capacity(checked.len());
+    let mut shown: Vec<Diagnostic> = program.diagnostics.clone();
+    let loaded = shown.len();
     for diagnostic in checked {
-        let repeats = |earlier: &&Diagnostic| {
+        let repeats = |earlier: &Diagnostic| {
             earlier.code == diagnostic.code
                 && earlier.message == diagnostic.message
                 && earlier.labels.len() <= diagnostic.labels.len()
@@ -224,11 +270,11 @@ pub fn reported<'a>(
                     a.at.owner == b.at.owner && a.at.span == b.at.span && a.message == b.message
                 })
         };
-        if !shown.iter().any(repeats) {
+        if !shown[loaded..].iter().any(repeats) {
             shown.push(diagnostic);
         }
     }
-    program.diagnostics.iter().chain(shown)
+    shown
 }
 
 /// Checks every declaration of `program`, lowers each function to MIR and
@@ -446,23 +492,27 @@ fn settle_kept<'p>(
                 // result is its type, signature or value, and its body has
                 // a result of its own.
                 match result {
-                    Checking::Body(definition) => {
-                        compile_declaration(tables, session, definition, thir, use_output);
+                    Checking::Body(copy) if copy.arguments == ConstArguments::NONE => {
+                        compile_declaration(tables, session, copy.definition, thir, use_output);
                     }
-                    Checking::Declaration(definition) => {
-                        Checker::new(modules, tables, session).check_declaration(definition);
+                    // A copy is made on demand: one that no longer holds is
+                    // made again by a use that still needs it. Its body is
+                    // built here only when its type was reused.
+                    Checking::Body(copy) if tables.is_settled(Checking::Declaration(copy)) => {
+                        session.hand_on(tables, copy, thir, use_output);
                     }
+                    Checking::Body(_) => {}
+                    Checking::Declaration(copy) if copy.arguments == ConstArguments::NONE => {
+                        Checker::new(modules, tables, session).check_declaration(copy.definition);
+                    }
+                    Checking::Declaration(_) => {}
                 }
                 continue;
             }
             Checker::new(modules, tables, session).reuse_result(&cached.checks, result);
-            if let Checking::Body(definition) = result {
-                let function = DeclarationCopy {
-                    definition,
-                    arguments: ConstArguments::NONE,
-                };
+            if let Checking::Body(function) = result {
                 let summary = cached.loan_summaries.get(&function).cloned();
-                session.reuse_loan_summary(function, summary);
+                session.reuse_loan_summary(tables, function, summary);
             }
         }
     }
@@ -498,7 +548,7 @@ fn compile_declaration<'p>(
             if check::generics::first_copy_parameter(tree, declared.signature).is_some() =>
         {
             let name = declared.name.span;
-            let settled = tables.is_settled(Checking::Body(definition));
+            let settled = tables.is_settled(Checking::Body(function));
             let mut checker = Checker::new(modules, tables, session);
             let signature = checker.function_type(definition, name);
             if !settled {

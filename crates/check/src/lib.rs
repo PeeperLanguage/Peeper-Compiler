@@ -33,6 +33,7 @@ use model::semantic_types::TypeId;
 use model::semantic_types::Types;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
+use source::Origin;
 use source::SourceFile;
 use source::Span;
 
@@ -49,12 +50,25 @@ pub struct Tables {
     /// The module being compiled: the copies made while no result is
     /// built, at its end, are its.
     compiling: ModuleId,
-    /// The result being built, if any: what is read and found is filed
-    /// under it, and the copies it makes are its module's (`Checking`).
-    checking: Option<Checking>,
+    /// The results being built, innermost last, each with how many frames
+    /// were on the stack when it began: what is read and found is filed
+    /// under the last (`building`), and a cycle under the one its first
+    /// frame is checked in (`report_cycle`).
+    building: Vec<(usize, Checking)>,
     /// Whether each result records what it reads, for a later compile to
     /// reuse it by (`record_reads`); a compile no other follows does not.
     records_reads: bool,
+    /// Each copy of a declaration with type or `const` parameters that
+    /// this compile made or reused: one for the program, made by the first
+    /// module that uses it (docs/reuse-per-declaration.md, 3.3).
+    copies: FxHashMap<DeclarationCopy, generics::copies::Copied>,
+    /// Exact types without a checked `where` or a scheduled body.
+    deferred_signatures: FxHashMap<DeclarationCopy, TypeId>,
+    /// A struct given an open type has no copy to hold its field types.
+    open_struct_fields: FxHashMap<DeclarationCopy, Box<[TypeId]>>,
+    /// No copy grown from these is built any more: each nesting level
+    /// could double the copies.
+    roots_too_deep: FxHashSet<DeclarationCopy>,
     /// What each declaration's check found about its text, by
     /// declaration; `None` unless the tables are an editor's (`new`).
     facts: Option<FxHashMap<DefId, Vec<Fact>>>,
@@ -107,16 +121,9 @@ struct TableWork {
     /// What each result checked in the module read; fingerprinted when the
     /// module finishes, everything read being settled then.
     reads: FxHashMap<Checking, FxHashSet<Read>>,
-    copies: FxHashMap<DeclarationCopy, generics::copies::Copied>,
-    /// Exact types without a checked `where` or a scheduled body.
-    deferred_signatures: FxHashMap<DeclarationCopy, TypeId>,
-    /// Not built yet, in the order made.
+    /// The copies the module made whose bodies are not built yet, in the
+    /// order made: the module that makes a copy builds it.
     copies_to_build: Vec<DeclarationCopy>,
-    /// A struct given an open type has no copy to hold its field types.
-    open_struct_fields: FxHashMap<DeclarationCopy, Box<[TypeId]>>,
-    /// No copy grown from these is built any more: each nesting level
-    /// could double the copies.
-    roots_too_deep: FxHashSet<DeclarationCopy>,
 }
 
 /// A declaration being checked.
@@ -131,21 +138,28 @@ struct Frame {
     records_facts: bool,
 }
 
-/// What a check builds: a declaration's type, signature or value, or a
-/// function's body. What it reads and finds is filed under it, so that a
-/// later compile can take it alone (docs/reuse-per-declaration.md, 3.2).
+/// What a check builds: the type, signature or value of a declaration or
+/// a copy of one, or the body of a function or a copy of one; a
+/// declaration's own is the copy given nothing. What it reads and finds is
+/// filed under it, so that a later compile can take it alone
+/// (docs/reuse-per-declaration.md, 3.2, 3.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Checking {
-    Declaration(DefId),
-    Body(DefId),
+    Declaration(DeclarationCopy),
+    Body(DeclarationCopy),
 }
 
 impl Checking {
-    /// The declaration whose result it is.
-    pub fn definition(self) -> DefId {
+    /// The declaration or copy whose result it is.
+    pub fn copy(self) -> DeclarationCopy {
         match self {
-            Checking::Declaration(definition) | Checking::Body(definition) => definition,
+            Checking::Declaration(copy) | Checking::Body(copy) => copy,
         }
+    }
+
+    /// The declaration whose result, or whose copy's, it is.
+    pub fn definition(self) -> DefId {
+        self.copy().definition
     }
 }
 
@@ -165,6 +179,21 @@ pub struct ModuleChecks {
     /// What the module's checks found, each with the result it is filed
     /// under, in the order found.
     pub findings: Vec<Finding>,
+    /// Each use of a copy by a result of the module: gathering labels a
+    /// copy's findings at its first use in program order.
+    pub uses: Vec<Use>,
+    /// Each copy whose results the module keeps, with its type: the module
+    /// that made it first (`Copied::kept_in`).
+    copies: FxHashMap<DeclarationCopy, TypeId>,
+}
+
+/// That a result used a copy, at a place in the declaration whose text
+/// holds the use.
+#[derive(Clone, Debug)]
+pub struct Use {
+    pub by: Checking,
+    pub copy: DeclarationCopy,
+    pub at: Origin,
 }
 
 /// A diagnostic, and the result whose check found it.
@@ -197,10 +226,10 @@ struct ModuleResolution {
 /// What a result reads, by a key that outlives a compile.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Read {
-    /// A declaration's face: its type, signature or value.
-    Declaration(DefId),
+    /// The face of a declaration or copy: its type, signature or value.
+    Declaration(DeclarationCopy),
     /// A function's loan summary, which a caller's body checks lending by.
-    Loans(DefId),
+    Loans(DeclarationCopy),
     /// A function's text, whose body a run at compile time used.
     Body(DefId),
     /// That a name of the owner in a module stands for the declaration it
@@ -234,6 +263,8 @@ impl Tables {
                     found: base::found::Found::new(declarations),
                     results: FxHashMap::default(),
                     findings: Vec::new(),
+                    uses: Vec::new(),
+                    copies: FxHashMap::default(),
                 }
             })
             .collect();
@@ -242,8 +273,12 @@ impl Tables {
             types,
             work: (0..modules.len()).map(|_| TableWork::default()).collect(),
             compiling: ModuleId::from_index(0),
-            checking: None,
+            building: Vec::new(),
             records_reads: false,
+            copies: FxHashMap::default(),
+            deferred_signatures: FxHashMap::default(),
+            open_struct_fields: FxHashMap::default(),
+            roots_too_deep: FxHashSet::default(),
             facts: for_editor.then(FxHashMap::default),
             stack: Vec::new(),
         }
@@ -260,22 +295,19 @@ impl Tables {
     /// The module of the result being built, or the module being compiled
     /// between results: a copy made then is its own.
     pub fn checking(&self) -> ModuleId {
-        (self.checking).map_or(self.compiling, |result| result.definition().module)
+        (self.building()).map_or(self.compiling, |result| result.definition().module)
     }
 
-    /// The result the body of `function` is filed under: its own, or a
-    /// copy's that it was made for (`Copied::made_for`).
-    pub fn result_of(&self, function: DeclarationCopy) -> Checking {
-        if function.arguments == ConstArguments::NONE {
-            return Checking::Body(function.definition);
+    /// The module whose findings and kept results hold `result`'s: a
+    /// declaration's own module, and a copy's, the module that made it.
+    pub fn result_module(&self, result: Checking) -> ModuleId {
+        let copy = result.copy();
+        if copy.arguments == ConstArguments::NONE {
+            return copy.definition.module;
         }
-        self.current_work().copies[&function].made_for
-    }
-
-    /// What the module of the result being built works out on its way
-    /// (`checking`).
-    fn current_work(&self) -> &TableWork {
-        &self.work[self.checking().index()]
+        (self.copies.get(&copy))
+            .expect("a copy's result is asked for once the copy is made")
+            .kept_in
     }
 
     /// What the module of the result being built works out on its way, to
@@ -291,11 +323,10 @@ impl Tables {
         self.stack.iter().any(|frame| frame.copy() == copy)
     }
 
-    /// Whether the module being checked made `copy`, a copy of a
-    /// declaration with type or `const` parameters: one with an error is
-    /// not kept.
+    /// Whether this compile made or reused `copy`, a copy of a declaration
+    /// with type or `const` parameters.
     pub fn made_copy(&self, copy: DeclarationCopy) -> bool {
-        self.current_work().copies.contains_key(&copy)
+        self.copies.contains_key(&copy)
     }
 }
 

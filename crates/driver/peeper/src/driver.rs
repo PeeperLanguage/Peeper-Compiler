@@ -204,8 +204,7 @@ impl<W: Write> Command<W> {
     /// it wrote; gives the program's exit code.
     fn execute_interpret(&mut self, program: &model::program::Program) -> u8 {
         let (results, ran) = compile::interpret(program, self.target);
-        let found = compile::reported(program, &results);
-        let diagnostics: Vec<Diagnostic> = found.cloned().collect();
+        let diagnostics = compile::reported(program, &results);
         if !self.print(&diagnostics, &program.source_map()) {
             return 1;
         }
@@ -275,15 +274,14 @@ fn compile<'p>(
             target,
             compile::Results::default(),
             &mut |checked| {
-                if let Some(mir) = &checked.mir {
-                    dumped.add(checked.function, checked.thir, mir, checked.types);
+                if let (Some(thir), Some(mir)) = (checked.thir, &checked.mir) {
+                    dumped.add(checked.function, thir, mir, checked.types);
                 }
             },
         );
         (Vec::new(), results)
     };
-    let found = compile::reported(program, &results);
-    (found.cloned().collect(), ll, dumped)
+    (compile::reported(program, &results), ll, dumped)
 }
 
 /// The exit code a program ended with; one a signal stopped is 128 plus the

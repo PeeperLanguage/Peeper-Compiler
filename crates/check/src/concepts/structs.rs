@@ -299,13 +299,8 @@ pub(crate) fn field_types_given<'c>(
         definition,
         arguments,
     };
-    if checker
-        .tables
-        .current_work_mut()
-        .open_struct_fields
-        .contains_key(&given)
-    {
-        return &checker.tables.current_work_mut().open_struct_fields[&given];
+    if checker.tables.open_struct_fields.contains_key(&given) {
+        return &checker.tables.open_struct_fields[&given];
     }
     let frame = checker.frame(definition, arguments, span, false);
     let fields = checker.in_frame(frame, |checker| {
@@ -322,7 +317,6 @@ pub(crate) fn field_types_given<'c>(
     });
     checker
         .tables
-        .current_work_mut()
         .open_struct_fields
         .entry(given)
         .or_insert(fields)

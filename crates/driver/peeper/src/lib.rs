@@ -41,7 +41,9 @@ pub fn write_program<'p>(
                 let Some(body) = mir else {
                     return; // it has errors
                 };
-                each_function(function, thir, &body, types);
+                if let Some(thir) = thir {
+                    each_function(function, thir, &body, types);
+                }
                 queue.add(
                     module,
                     function,

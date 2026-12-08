@@ -174,7 +174,7 @@ fn run(files: HashMap<String, String>) -> Value {
         let output: Vec<Value> = ran.output.iter().map(piece).collect();
         json!({ "output": output, "exit_code": ran.exit_code })
     });
-    let found: Vec<Diagnostic> = compile::reported(&program, &results).cloned().collect();
+    let found: Vec<Diagnostic> = compile::reported(&program, &results);
     let mut printed = Vec::new();
     printer::print(
         &mut printed,
@@ -285,22 +285,24 @@ fn diagnostics_json(program: &model::program::Program, results: &compile::Result
             "message": label.message,
         })
     };
-    let entries = compile::reported(program, results).map(|diagnostic| {
-        let severity = match diagnostic.code.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-            Severity::Info => "info",
-            Severity::Hint => "hint",
-        };
-        let mut places = diagnostic.labels.iter().map(place);
-        json!({
-            "severity": severity,
-            "code": diagnostic.code.id,
-            "message": diagnostic.full_message(),
-            "place": places.next(),
-            "related": places.collect::<Vec<_>>(),
-        })
-    });
+    let entries = compile::reported(program, results)
+        .into_iter()
+        .map(|diagnostic| {
+            let severity = match diagnostic.code.severity {
+                Severity::Error => "error",
+                Severity::Warning => "warning",
+                Severity::Info => "info",
+                Severity::Hint => "hint",
+            };
+            let mut places = diagnostic.labels.iter().map(place);
+            json!({
+                "severity": severity,
+                "code": diagnostic.code.id,
+                "message": diagnostic.full_message(),
+                "place": places.next(),
+                "related": places.collect::<Vec<_>>(),
+            })
+        });
     Value::Array(entries.collect())
 }
 

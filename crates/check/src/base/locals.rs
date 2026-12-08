@@ -136,7 +136,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let outer = std::mem::replace(&mut self.in_constant, true);
         let checked = check(self);
         self.in_constant = outer;
-        let by = self.checker.tables.checking;
+        let by = self.checker.tables.building();
         if self.checker.tables.module_checks[module].findings[reported..]
             .iter()
             .any(|finding| Some(finding.by) == by && finding.diagnostic.is_error())

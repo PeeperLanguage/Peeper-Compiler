@@ -299,7 +299,7 @@ fn a_program_with_a_syntax_hole_does_not_start() {
     // reported until the hole is filled.
     assert!(program.checkable);
     assert!(codes(&mut results.diagnostics()).contains(&"T0001"));
-    let reported = codes(&mut compile::reported(&program, &results));
+    let reported = codes(&mut compile::reported(&program, &results).iter());
     assert!(
         reported.iter().all(|code| code.starts_with('P')),
         "{reported:?}"

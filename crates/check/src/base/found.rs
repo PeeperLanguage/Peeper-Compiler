@@ -3,6 +3,8 @@
 //! first time anything asks, as its own module's work. Its results are in
 //! the compile's one type table, so any module reads them as they are.
 
+use ids::ConstArguments;
+use ids::DeclarationCopy;
 use ids::DefId;
 use ids::ModuleId;
 use model::editor_facts::FactKind;
@@ -162,7 +164,11 @@ impl Checker<'_, '_> {
             self.report_cycle(start, used_at);
             return on_cycle;
         }
-        let asker = self.tables.begin_result(Checking::Declaration(definition));
+        let own = DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        };
+        self.tables.begin_result(Checking::Declaration(own));
         let arguments = self.own_arguments(definition);
         let frame = self.frame(definition, arguments, used_at, true);
         // A type parameter's name where it is declared means what its uses
@@ -190,7 +196,7 @@ impl Checker<'_, '_> {
                 check(checker, definition)
             })
         });
-        self.tables.end_result(asker);
+        self.tables.end_result();
         let checks = &mut self.tables.module_checks[module];
         results(&mut checks.found)[index] = State::Done(result.clone());
         self.read_types(result.named_type());
@@ -202,12 +208,13 @@ impl Checker<'_, '_> {
     /// signatures, through pointers too. A change to any of them checks the
     /// result again.
     pub(crate) fn read_types(&mut self, ty: Option<semantic_types::TypeId>) {
-        let Some(by) = self.tables.checking else {
+        let Some(by) = self.tables.building() else {
             return;
         };
         let mut pending: Vec<semantic_types::TypeId> = ty.into_iter().collect();
         while let Some(ty) = pending.pop() {
-            let work = &mut self.tables.work[by.definition().module.index()];
+            let module = self.tables.result_module(by).index();
+            let work = &mut self.tables.work[module];
             if !work.read_types.insert((by, ty)) {
                 continue;
             }

@@ -5,7 +5,6 @@
 use arena::Id;
 use diagnostics::Diagnostic;
 use eval::interpreter;
-use ids::ConstArguments;
 use ids::DeclarationCopy;
 use mir::constant;
 use model::entries;
@@ -20,8 +19,8 @@ use crate::Finding;
 impl Checker<'_, '_> {
     /// Checks the body of the function `copy`, of the type `signature`
     /// (`copy_type`), asked for at `used_at`, into `thir`, and reports what
-    /// it finds: a copy's at its use. Whether it found an error; `None` when
-    /// there is no body or the signature had an error.
+    /// it finds, under the body's result. Whether it found an error; `None`
+    /// when there is no body or the signature had an error.
     pub fn check_function_body(
         &mut self,
         copy: DeclarationCopy,
@@ -29,50 +28,41 @@ impl Checker<'_, '_> {
         used_at: Span,
         thir: &mut thir::Body,
     ) -> Option<bool> {
-        let module = copy.definition.module.index();
+        let by = Checking::Body(copy);
+        let module = self.tables.result_module(by).index();
         let reported = self.tables.module_checks[module].findings.len();
         let checked = self.check_body(copy, signature, used_at, thir, false);
         let found = &self.tables.module_checks[module].findings[reported..];
-        let failed = found.iter().any(|finding| finding.diagnostic.is_error());
-        self.report_from_body(copy, reported);
+        let failed =
+            (found.iter()).any(|finding| finding.by == by && finding.diagnostic.is_error());
+        self.drop_reported_again(by, reported);
         checked.then_some(failed)
     }
 
     /// Reports `found`, what the phases after checking found in the body
-    /// of the function `copy`: a copy's at its use. Whether one is an
+    /// of the function `copy`, under the body's result. Whether one is an
     /// error.
     pub fn report_found(&mut self, copy: DeclarationCopy, found: Vec<Diagnostic>) -> bool {
         let failed = found.iter().any(Diagnostic::is_error);
-        let module = copy.definition.module.index();
+        let by = Checking::Body(copy);
+        let module = self.tables.result_module(by).index();
         let reported = self.tables.module_checks[module].findings.len();
-        let by = self.tables.result_of(copy);
         let found = found
             .into_iter()
             .map(|diagnostic| Finding { by, diagnostic });
         self.tables.module_checks[module].findings.extend(found);
-        self.report_from_body(copy, reported);
+        self.drop_reported_again(by, reported);
         failed
     }
 
-    /// Reports what checking the body of `copy` found, the findings of its
-    /// declaration's module past the first `reported`: a copy's where it was
-    /// made (`Copied::reported_in`), a function's where they are. A reused
-    /// body's are kept whole: it is checked again only for a run, and finds
-    /// what they hold.
-    fn report_from_body(&mut self, copy: DeclarationCopy, reported: usize) {
-        let module = copy.definition.module.index();
-        if copy.arguments != ConstArguments::NONE {
-            let copied = &self.tables.current_work().copies[&copy];
-            let (used_by, used_at, reported_in) =
-                (copied.used_by, copied.used_at, copied.reported_in);
-            self.report_from_copy(copy, reported, (used_by, used_at), reported_in);
-        } else if (self.tables.module_checks[module].results)
-            .get(&Checking::Body(copy.definition))
-            .is_some_and(|kept| kept.reused)
-        {
-            self.tables.module_checks[module]
-                .findings
-                .truncate(reported);
+    /// Drops what the body `by` found past the first `reported` findings of
+    /// its module when its result was reused: it is checked again only for
+    /// a run, and finds what the kept findings hold.
+    fn drop_reported_again(&mut self, by: Checking, reported: usize) {
+        let module = self.tables.result_module(by).index();
+        let checks = &mut self.tables.module_checks[module];
+        if (checks.results.get(&by)).is_some_and(|kept| kept.reused) {
+            checks.findings.truncate(reported);
         }
     }
 

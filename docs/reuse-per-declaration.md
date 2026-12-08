@@ -218,6 +218,74 @@ reports are gathered. `TableWork::copies`, `copies_to_build` and
 `roots_too_deep` move to the session, once; `Copied::used_in` and
 `reported_in` go, and so does hashing a generic's text into its readers.
 
+#### Plan for part 3
+
+**Today, per module** (`check/src/generics/copies.rs`). A copy is made the
+first time a module uses it (`copy_type`, `:138`; `function_type_given`,
+`:65`) and kept in that module's `TableWork`: `copies` (each `Copied`:
+its type, its nesting `depth`, `parent` and `root`, `reported_in`,
+`used_by`, `used_at`, `made_for`), `copies_to_build`,
+`deferred_signatures`, `open_struct_fields` and `roots_too_deep`. Its
+check's findings move to the user's module with a label at the use
+(`report_from_copy`, `:380`), and a repeat in that module is dropped:
+the first reporter wins, so the order of checking decides which shows.
+Each using module builds the copy's body again (`builder`,
+`compile/src/session.rs`) and
+writes it, `linkonce_odr` (`llvm/src/body.rs:110`).
+
+**After, once per program:**
+
+- **A result of its own.** `Checking` names a `DeclarationCopy`, not a
+  `DefId`: a declaration's result is the copy with no arguments, a copy's
+  is the copy itself, for its signature or type and for its body. A
+  `Declaration` read names a copy the same way, so a user reads the face
+  of the copy it uses.
+- **What a copy reads.** Its generic's text (`Read::Body` of the generic,
+  as a run reads a body), and what its own check looks up and reaches,
+  arguments' types included, as any result records. The generic's face no
+  longer hashes its whole text (`summary.rs`, `face`): only copies read
+  it.
+- **Made once, kept with its first user's module.** The tables keep one
+  `copies` map for the session. A copy's kept result is stored with the
+  module whose check made it first, so that module's settling pass settles
+  it in the groups of its reads: a copy and a type it holds that holds the
+  copy (`struct Node { next: *Wrap<Node> }`) read each other and are one
+  group. Its arguments come from modules before that one, or from it.
+- **Its findings belong to it.** They are filed under the copy's result,
+  with no label at a use. Each use is recorded with the user's result
+  (the copy and where it is used). Gathering adds one label, "in `X`, the
+  copy made here", at the first use in program order, so the order of
+  checking cannot change it (target page, 4.4 and open question 1).
+  `report_from_copy`, `Copied::used_by`, `used_at`, `reported_in` and
+  `made_for` go; so does gathering's rule for a copy's repeat, there being
+  none.
+- **Limits as now, for copies made in this compile.** A copy's body is
+  checked at its module's end (`copies_to_build`), from a nearly empty
+  stack, so nesting through bodies cannot be counted on the stack: an
+  endless `fn Grow<T>() { Grow::<[1]T>(); }` would never reach a limit.
+  Each copy made keeps the chain it grew from (`depth`, `parent`, `root`)
+  and `roots_too_deep` stays, in the one copy table of the compile, never
+  kept between compiles: a reused copy is not made again, starts no chain,
+  and its body is not checked again. The limits of 64 copies of one
+  declaration on a branch and 256 nested copies, and their messages, stay.
+- **One body, handed to each user.** The session builds a copy's body once
+  (`builder` keys it by the copy alone) and hands its MIR on to each module
+  that uses it, which writes it `linkonce_odr` as now.
+- `deferred_signatures` and `open_struct_fields` become the session's
+  tables too, keyed by the copy.
+
+**Measures.** Copies of `Wrap<i32>` in `run_generics_across_modules`: 2
+to 1. Editing a generic's body checks its copies again, not every module
+that calls it. Tests: one copy made for two modules; its error shown once,
+at the first use, whichever module is checked first; an edit of a
+generic's body checks the copies, not their users, while their faces are
+the same; the endless-copies fixtures report as now.
+
+**Pieces:** 1. `Checking` and `Read` name copies, with 2, which reads
+them: a respelling alone has no reader. 2. One copy table and copy
+results, findings at the first use. 3. One body per copy, handed to each
+user.
+
 ### 3.4 Bodies kept with their results
 
 A function's result keeps its MIR (the session's `Arc`). A run of a reused
@@ -328,4 +396,37 @@ mode:
 - one read of a module's type names for a function in place of one per
   parameter: cheaper but coarser, adding any type would check the
   module's functions again (the owner's call).
+
+### Part 3 (copies as results of their own)
+
+| | Before | After |
+| --- | --- | --- |
+| Checks of `Wrap<i32>` used by two modules | 2 | 1 (`a_copy_used_by_two_modules_is_made_once`) |
+| Callers checked again after an edit of a generic's body | every module that calls it | the first caller only (`a_generic_body_edit_checks_its_copies_not_their_users`) |
+| Fixture output | | unchanged |
+| Instructions of one fresh compile | 4,360.4M | 4,380.9M (+0.5%) |
+| Peak memory | 262 MB | 267 MB |
+
+Built as planned, with these differences:
+
+- **Made on demand.** Settling makes no copy: a kept copy that does not
+  hold is dropped, and a reader whose copy is not settled is checked again,
+  which makes it if it still uses it. So the first caller of an edited
+  generic is checked again; the others reuse. Remaking a copy while
+  settling made copies whose arguments name declarations an edit deleted.
+- **A false `where` is each caller's error.** The copy's check keeps which
+  constraints are false (`Copied::false_constraints`) and reports nothing;
+  each use reports them at the call, primary there (`use_copy`). A copy
+  with an error is never reused between compiles.
+- **A copy reads its arguments' types,** a value argument's too.
+- **The generic's face no longer hashes its whole text**: its copies'
+  results do.
+- **One body per copy, written into each module that calls it**
+  (`Session::hand_on_copies`): LLVM drops an unused `linkonce_odr`
+  function, so the module that built it alone is not enough.
+  `CheckedFunction::thir` is `None` for such a hand-off, so a copy is dumped
+  once.
+- **A stack of results being built** (`Tables::building`) replaces the one
+  current result: a cycle is filed under the result its first frame is
+  checked in, so a cycle through a copy is labeled at the copy's use.
 

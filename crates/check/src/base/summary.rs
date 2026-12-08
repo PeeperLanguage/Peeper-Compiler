@@ -18,6 +18,7 @@ use ids::ModuleId;
 use model::entries;
 use model::program::Module;
 use model::semantic_types::Type;
+use model::semantic_types::TypeId;
 use model::thir::Symbol;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
@@ -33,6 +34,7 @@ use crate::ModuleChecks;
 use crate::ModuleResolution;
 use crate::Read;
 use crate::Tables;
+use crate::Use;
 use crate::base::scope;
 
 fn resolved_imports(modules: &[Module], module: ModuleId) -> impl Iterator<Item = &str> {
@@ -79,7 +81,12 @@ impl ModuleChecks {
         // A fixed order, so the groups are the same every run.
         results.sort_by_key(|result| {
             let definition = result.definition();
-            (definition.index, matches!(result, Checking::Body(_)))
+            let arguments = result.copy().arguments.index();
+            (
+                definition.index,
+                arguments,
+                matches!(result, Checking::Body(_)),
+            )
         });
         let place: FxHashMap<Checking, usize> = (results.iter().enumerate())
             .map(|(place, &result)| (result, place))
@@ -105,8 +112,8 @@ impl Read {
     /// or a text comes from no result.
     fn result(&self) -> Option<Checking> {
         match *self {
-            Read::Declaration(definition) => Some(Checking::Declaration(definition)),
-            Read::Loans(definition) => Some(Checking::Body(definition)),
+            Read::Declaration(copy) => Some(Checking::Declaration(copy)),
+            Read::Loans(copy) => Some(Checking::Body(copy)),
             Read::Body(_) | Read::Found(..) | Read::Name(..) | Read::Names(..) => None,
         }
     }
@@ -114,23 +121,33 @@ impl Read {
 
 impl Tables {
     /// Starts building `result`: what is read is filed under it from now on,
-    /// afresh. Gives the result built before, which `end_result` puts back.
-    pub(crate) fn begin_result(&mut self, result: Checking) -> Option<Checking> {
+    /// afresh, until `end_result`.
+    pub(crate) fn begin_result(&mut self, result: Checking) {
         if self.records_reads {
-            let work = &mut self.work[result.definition().module.index()];
+            let module = self.result_module(result).index();
+            let work = &mut self.work[module];
             work.reads.insert(result, FxHashSet::default());
         }
-        self.checking.replace(result)
+        self.building.push((self.stack.len(), result));
     }
 
-    /// Ends the result begun last, `begin_result` having given `before`.
-    pub(crate) fn end_result(&mut self, before: Option<Checking>) {
-        self.checking = before;
+    /// Ends the result begun last.
+    pub(crate) fn end_result(&mut self) {
+        self.building.pop();
+    }
+
+    /// The result being built, if any: the one begun last.
+    pub(crate) fn building(&self) -> Option<Checking> {
+        self.building.last().map(|&(_, result)| result)
     }
 
     /// Whether `result` was checked or reused in this compile.
     pub fn is_settled(&self, result: Checking) -> bool {
-        let module = result.definition().module.index();
+        let copy = result.copy();
+        if copy.arguments != ConstArguments::NONE && !self.copies.contains_key(&copy) {
+            return false; // not made or reused in this compile yet
+        }
+        let module = self.result_module(result).index();
         self.module_checks[module].results.contains_key(&result)
             || self.work[module].reads.contains_key(&result)
     }
@@ -138,26 +155,33 @@ impl Tables {
     /// Records that the result being built read `read`. Only a result
     /// reads: a check settling kept results is not kept itself.
     fn read(&mut self, read: Read) {
-        let Some(by) = self.checking else {
+        let Some(by) = self.building() else {
             return;
         };
-        let work = &mut self.work[by.definition().module.index()];
+        let module = self.result_module(by).index();
+        let work = &mut self.work[module];
         if let Some(reads) = work.reads.get_mut(&by) {
             reads.insert(read);
         }
+    }
+
+    /// Records that the result being built read the face of `copy`.
+    pub(crate) fn read_copy(&mut self, copy: DeclarationCopy) {
+        self.read(Read::Declaration(copy));
     }
 
     /// Records that the body `by` read the loans of each function of
     /// `callees`, which its loan check reads. A copy's are the face of its
     /// generic, which a call reads already.
     pub fn read_loans(&mut self, by: Checking, callees: impl IntoIterator<Item = DeclarationCopy>) {
-        let work = &mut self.work[by.definition().module.index()];
+        let module = self.result_module(by).index();
+        let work = &mut self.work[module];
         let Some(reads) = work.reads.get_mut(&by) else {
             return;
         };
         for callee in callees {
             if callee.arguments == ConstArguments::NONE {
-                reads.insert(Read::Loans(callee.definition));
+                reads.insert(Read::Loans(callee));
             }
         }
     }
@@ -166,7 +190,11 @@ impl Tables {
 impl Checker<'_, '_> {
     /// Records that the result being built read the declaration `definition`.
     pub(crate) fn read_declaration(&mut self, definition: DefId) {
-        self.tables.read(Read::Declaration(definition));
+        let own = DeclarationCopy {
+            definition,
+            arguments: ConstArguments::NONE,
+        };
+        self.tables.read(Read::Declaration(own));
     }
 
     /// Records that the result being built looked up `name` of `owner` in
@@ -242,10 +270,15 @@ impl Checker<'_, '_> {
                     .get(definition.index))
                 .is_none()
             });
+            // A copy with an error is made again: what its use reports, as a
+            // false `where`, is worked out anew (`use_copy`).
+            let failed_copy =
+                (previous.copies.get(&member.copy())).is_some_and(|&ty| ty == TypeId::INVALID);
             if self.tables.is_settled(member)
                 || kept.text != self.text_fingerprint(member.definition())
                 || cycle
                 || gone
+                || failed_copy
             {
                 return false;
             }
@@ -258,10 +291,15 @@ impl Checker<'_, '_> {
                 {
                     continue;
                 }
-                if let Read::Declaration(definition) = *read
-                    && !self.tables.is_settled(Checking::Declaration(definition))
+                if let Read::Declaration(copy) = *read
+                    && !self.tables.is_settled(Checking::Declaration(copy))
                 {
-                    self.check_declaration(definition);
+                    // Settling makes no copy: a reader of one not made yet
+                    // is checked again, and makes it if it still uses it.
+                    if copy.arguments != ConstArguments::NONE {
+                        return false;
+                    }
+                    self.check_declaration(copy.definition);
                 }
                 if self.fingerprint(read) != fingerprint {
                     return false;
@@ -275,6 +313,15 @@ impl Checker<'_, '_> {
     /// found, each place moved as its declaration moved since, and what it
     /// read. Only a fresh check finds a place anew.
     pub fn reuse_result(&mut self, previous: &ModuleChecks, result: Checking) {
+        // A kept copy joins this compile's table, kept by the module whose
+        // results are settled, before anything asks for its module.
+        if let Checking::Declaration(copy) = result
+            && copy.arguments != ConstArguments::NONE
+        {
+            let compiling = self.tables.compiling;
+            self.tables
+                .reuse_copy(copy, previous.copies[&copy], compiling);
+        }
         let kept = &previous.results[&result];
         let shifts: Vec<(DefId, i64)> = (kept.places.iter())
             .map(|&(definition, then)| {
@@ -292,6 +339,14 @@ impl Checker<'_, '_> {
                 finding
             })
             .collect();
+        let uses: Vec<Use> = (previous.uses.iter())
+            .filter(|used| used.by == result)
+            .cloned()
+            .map(|mut used| {
+                move_origin(&mut used.at, &shifts);
+                used
+            })
+            .collect();
         let places = (kept.places.iter())
             .map(|&(definition, _)| (definition, self.declaration_start(definition)))
             .collect();
@@ -301,20 +356,39 @@ impl Checker<'_, '_> {
             reads: kept.reads.clone(),
             reused: true,
         };
-        let checks = &mut self.tables.module_checks[result.definition().module.index()];
-        if let Checking::Declaration(definition) = result {
-            checks.found.reuse_slot(&previous.found, definition.index);
+        let module = self.tables.result_module(result).index();
+        let checks = &mut self.tables.module_checks[module];
+        match result {
+            Checking::Declaration(copy) if copy.arguments == ConstArguments::NONE => {
+                checks
+                    .found
+                    .reuse_slot(&previous.found, copy.definition.index);
+            }
+            Checking::Declaration(copy) => {
+                checks.copies.insert(copy, previous.copies[&copy]);
+            }
+            Checking::Body(_) => {}
         }
         checks.findings.extend(found);
+        checks.uses.extend(uses);
         checks.results.insert(result, kept);
     }
 
     /// Each declaration a place of `result`'s findings in `module` is owned
     /// by, with where it begins now.
     fn found_places(&self, module: ModuleId, result: Checking) -> Vec<(DefId, u32)> {
-        let found = self.tables.module_checks[module.index()].findings.iter();
-        let mut owners: Vec<DefId> = (found.filter(|finding| finding.by == result))
-            .flat_map(|finding| places_of(&finding.diagnostic))
+        let checks = &self.tables.module_checks[module.index()];
+        let found = checks
+            .findings
+            .iter()
+            .filter(|finding| finding.by == result);
+        let uses = checks.uses.iter().filter(|used| used.by == result);
+        let used_at = uses.filter_map(|used| match used.at.owner {
+            Owner::Declaration(definition) => Some(definition),
+            Owner::File(_) => None,
+        });
+        let mut owners: Vec<DefId> = (found.flat_map(|finding| places_of(&finding.diagnostic)))
+            .chain(used_at)
             .collect();
         owners.sort_by_key(|definition| (definition.module.index(), definition.index));
         owners.dedup();
@@ -368,8 +442,16 @@ impl Checker<'_, '_> {
     /// A hash of what `read` reads now.
     fn fingerprint(&self, read: &Read) -> u64 {
         match read {
-            Read::Declaration(definition) => self.face(*definition),
-            Read::Loans(definition) => self.demands.loans_fingerprint(*definition),
+            Read::Declaration(copy) => {
+                let mut hasher = DefaultHasher::new();
+                self.face(copy.definition).hash(&mut hasher);
+                // A copy's own face is its type, in the table results are kept with.
+                (self.tables.copies.get(copy))
+                    .map(|copied| copied.ty)
+                    .hash(&mut hasher);
+                hasher.finish()
+            }
+            Read::Loans(copy) => self.demands.loans_fingerprint(copy.definition),
             Read::Body(definition) => self.text_fingerprint(*definition),
             Read::Found(module, owner, definition) => {
                 let declared = &self.modules[definition.module.index()].declarations;
@@ -447,12 +529,6 @@ impl Checker<'_, '_> {
         let file = &module.ast.file;
         definition.index.hash(&mut hasher);
         entry.hash_text(file, &mut hasher);
-        // Another module's use builds a copy of a generic function or type
-        // from its text, until a copy is a result of its own.
-        if !entry.copy_parameters.is_empty() {
-            file.slice(module.ast.decls.span(entry.declaration))
-                .hash(&mut hasher);
-        }
         if let Some(ty) = self.checked_type(definition) {
             ty.hash(&mut hasher);
             let parts = match &self.tables.types[ty] {
@@ -487,25 +563,30 @@ fn places_of(diagnostic: &Diagnostic) -> impl Iterator<Item = DefId> + '_ {
 /// that declaration's bytes. A place lies in its owner's text, so it stays
 /// in the file.
 fn move_places(diagnostic: &mut Diagnostic, shifts: &[(DefId, i64)]) {
-    let move_origin = |origin: &mut Origin| {
-        let Owner::Declaration(definition) = origin.owner else {
-            return;
-        };
-        let Some(&(_, shift)) = shifts.iter().find(|&&(owner, _)| owner == definition) else {
-            return;
-        };
-        let moved = |offset: u32| {
-            let moved = i64::from(offset) + shift;
-            usize::try_from(moved).expect("a place lies in its owner's text")
-        };
-        origin.span = Span::new(moved(origin.span.start), moved(origin.span.end));
-    };
     for label in &mut diagnostic.labels {
-        move_origin(&mut label.at);
+        move_origin(&mut label.at, shifts);
     }
     for note in &mut diagnostic.notes {
         if let NoteKind::Help(fixes) | NoteKind::Guess(fixes) = &mut note.kind {
-            fixes.iter_mut().for_each(|fix| move_origin(&mut fix.at));
+            fixes
+                .iter_mut()
+                .for_each(|fix| move_origin(&mut fix.at, shifts));
         }
     }
+}
+
+/// Moves `origin`, when a declaration of `shifts` owns it, by that
+/// declaration's bytes.
+fn move_origin(origin: &mut Origin, shifts: &[(DefId, i64)]) {
+    let Owner::Declaration(definition) = origin.owner else {
+        return;
+    };
+    let Some(&(_, shift)) = shifts.iter().find(|&&(owner, _)| owner == definition) else {
+        return;
+    };
+    let moved = |offset: u32| {
+        let moved = i64::from(offset) + shift;
+        usize::try_from(moved).expect("a place lies in its owner's text")
+    };
+    origin.span = Span::new(moved(origin.span.start), moved(origin.span.end));
 }

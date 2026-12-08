@@ -6,6 +6,7 @@
 
 use arena::Id;
 use arena::List;
+use diagnostics::Diagnostic;
 use ids::ConstArguments;
 use ids::DeclarationCopy;
 use ids::DefId;
@@ -14,6 +15,7 @@ use model::editor_facts;
 use model::entries;
 use model::semantic_types;
 use model::thir;
+use source::Origin;
 use source::Owner;
 use source::Span;
 use tree::ast;
@@ -21,14 +23,17 @@ use tree::ast;
 use crate::Checker;
 use crate::Checking;
 use crate::Finding;
+use crate::Frame;
+use crate::Use;
 use crate::concepts::structs;
 
-/// A copy of a declaration with type or `const` parameters
-/// (`TableWork::copies`).
+/// A copy of a declaration with type or `const` parameters (`Tables::copies`).
+/// How it was reached, its nesting, holds only for a copy made in this
+/// compile: a copy reused from a compile before is not made again.
 pub(crate) struct Copied {
     /// A function copy's function type, or a type copy's type; `None`
-    /// while it is checked. One with an error is removed (`copy_type`).
-    ty: Option<semantic_types::TypeId>,
+    /// while it is checked; invalid for one with an error (`copy_type`).
+    pub(crate) ty: Option<semantic_types::TypeId>,
     /// The copies it is made inside, each in the one before, counting
     /// itself: 1 for one a declaration given nothing makes.
     depth: u32,
@@ -37,17 +42,12 @@ pub(crate) struct Copied {
     /// The copy at depth 1 it grew from: itself, or the root of the one
     /// it is made inside.
     root: DeclarationCopy,
-    /// The module whose check made it, or the copy it is made inside: what
-    /// the check of a function copy's body finds is reported there. Its own
-    /// check's errors go to the use's module, as the use's.
-    pub(crate) reported_in: ModuleId,
-    /// The declaration whose text holds the use it was made for, a call or
-    /// a type: what owns the label at the use.
-    pub(crate) used_by: DefId,
-    /// The result being built when it was made: what its checks read and
-    /// find is filed under it, as copies are made per use (`Checking`).
-    pub(crate) made_for: Checking,
-    pub(crate) used_at: Span,
+    /// The module whose compile made it: its results and findings are
+    /// kept with that module's (`Tables::result_module`).
+    pub(crate) kept_in: ModuleId,
+    /// Each `where` constraint false for what it is given, in its
+    /// declaration's text: an error of each use (`use_copy`).
+    pub(crate) false_constraints: Vec<Span>,
 }
 
 /// A declaration that keeps making new copies of itself, even indirectly,
@@ -81,16 +81,11 @@ impl Checker<'_, '_> {
         if !defer_copies {
             return self.copy_type(copy, used_at);
         }
-        if let Some(&ty) = self
-            .tables
-            .current_work_mut()
-            .deferred_signatures
-            .get(&copy)
-        {
+        if let Some(&ty) = self.tables.deferred_signatures.get(&copy) {
             return ty;
         }
-        if let Some(&Copied { ty: Some(ty), .. }) = self.tables.current_work_mut().copies.get(&copy)
-        {
+        if let Some(&Copied { ty: Some(ty), .. }) = self.tables.copies.get(&copy) {
+            self.use_copy(copy, used_at);
             return ty;
         }
         let own = self.function_type(copy.definition, used_at);
@@ -106,22 +101,18 @@ impl Checker<'_, '_> {
             self.report_cycle(start, used_at);
             return semantic_types::TypeId::INVALID;
         }
+        // No copy is made: what the check finds is the user's, at the use.
         let user = self.current_declaration();
-        let reported = self.tables.module_checks[copy.definition.module.index()]
-            .findings
-            .len();
+        let mark = self.findings_mark();
         let frame = self.frame(copy.definition, copy.arguments, used_at, false);
         let ty = source::grow_stack(|| {
             self.in_frame(frame, |checker| {
                 checker.check_function(copy.definition, false)
             })
         });
-        self.report_from_copy(copy, reported, (user, used_at), user.module);
+        self.label_since(mark, copy, (user, used_at));
         if ty != semantic_types::TypeId::INVALID {
-            self.tables
-                .current_work_mut()
-                .deferred_signatures
-                .insert(copy, ty);
+            self.tables.deferred_signatures.insert(copy, ty);
         }
         ty
     }
@@ -152,41 +143,32 @@ impl Checker<'_, '_> {
         if copy.arguments == ConstArguments::NONE || own == semantic_types::TypeId::INVALID {
             return own;
         }
-        if let Some(&Copied { ty, .. }) = self.tables.current_work_mut().copies.get(&copy) {
+        if let Some(&Copied { ty, .. }) = self.tables.copies.get(&copy) {
             // No type yet: asked for again inside its own check, as a
             // `where` or a field can.
-            return ty.unwrap_or_else(|| {
+            let Some(ty) = ty else {
                 let mut frames = self.tables.stack.iter();
                 let start = (frames.position(|frame| frame.copy() == copy))
                     .expect("a copy without a type is being checked");
                 self.report_cycle(start, used_at);
-                semantic_types::TypeId::INVALID
-            });
+                return semantic_types::TypeId::INVALID;
+            };
+            self.use_copy(copy, used_at);
+            return ty;
         }
-        let made_inside = self
-            .tables
-            .stack
-            .last()
-            .expect("a use is being checked")
-            .copy();
-        let (depth, parent, root, reported_in) = match self.tables.work
-            [self.tables.checking().index()]
-        .copies
-        .get(&made_inside)
-        {
-            Some(inside) => (
-                inside.depth + 1,
-                Some(made_inside),
-                inside.root,
-                inside.reported_in,
-            ),
-            None => (1, None, copy, self.current_module()),
+        // Made outside any copy, as when a compile settles a kept one, it
+        // starts a chain of its own.
+        let made_inside = self.tables.stack.last().map(Frame::copy);
+        let inside = made_inside.and_then(|made_inside| self.tables.copies.get(&made_inside));
+        let (depth, parent, root) = match inside {
+            Some(inside) => (inside.depth + 1, made_inside, inside.root),
+            None => (1, None, copy),
         };
         if depth > RECURSIVE_COPY_LIMIT {
             let recursive = self.repeats_copy_definition(copy.definition, parent, root, depth);
             if recursive || depth > COPY_NESTING_LIMIT {
                 // Report once at the use that exceeded a limit, then stop this root.
-                if !self.tables.current_work_mut().roots_too_deep.insert(root) {
+                if !self.tables.roots_too_deep.insert(root) {
                     return semantic_types::TypeId::INVALID;
                 }
                 let name = model::program::declared_path(self.modules, copy.definition);
@@ -202,43 +184,56 @@ impl Checker<'_, '_> {
                 return self.error(diagnostics::NOT_SUPPORTED, message, used_at);
             }
         }
-        let used_by = self.current_declaration();
-        let made_for = (self.tables.checking).expect("a copy is made while a result is built");
-        self.tables.current_work_mut().copies.insert(
+        let kept_in = self.tables.compiling;
+        self.tables.copies.insert(
             copy,
             Copied {
                 ty: None,
                 depth,
                 parent,
                 root,
-                reported_in,
-                used_by,
-                used_at,
-                made_for,
+                kept_in,
+                false_constraints: Vec::new(),
             },
         );
-        let module = copy.definition.module.index();
-        let reported = self.tables.module_checks[module].findings.len();
+        // Its own check is a result of its own, which a later compile may
+        // reuse whole (docs/reuse-per-declaration.md, 3.3).
+        self.tables.begin_result(Checking::Declaration(copy));
+        // What it is given is part of it: each argument's type, a value's
+        // too, and what that type reaches.
+        let given: Vec<semantic_types::TypeId> = (self
+            .tables
+            .types
+            .arguments(copy.arguments)
+            .iter())
+        .map(|argument| match argument {
+            semantic_types::ConstArgument::Type(ty)
+            | semantic_types::ConstArgument::Value(semantic_types::CheckedConstant::PerCopy(ty))
+            | semantic_types::ConstArgument::Value(semantic_types::CheckedConstant::Known(
+                semantic_types::Constant { ty, .. },
+            )) => *ty,
+        })
+        .collect();
+        for ty in given {
+            self.read_types(Some(ty));
+        }
         let frame = self.frame(copy.definition, copy.arguments, used_at, true);
         // A type's copies are checked inside each other's fields.
         let ty =
             source::grow_stack(|| self.in_frame(frame, |checker| check(checker, copy.definition)));
-        let user = self.current_declaration();
-        self.report_from_copy(copy, reported, (user, used_at), user.module);
+        self.tables.end_result();
+        self.use_copy(copy, used_at);
+        // One with an error is kept too: its findings are shown once, at its
+        // first use, and another use is not checked again.
+        let copied = (self.tables.copies.get_mut(&copy)).expect("the copy was just made");
+        copied.ty = Some(ty);
+        (self.tables.module_checks[kept_in.index()].copies).insert(copy, ty);
         if ty == semantic_types::TypeId::INVALID {
-            // Not kept: another use that asks for it is told why as well.
-            self.tables.current_work_mut().copies.remove(&copy);
             return ty;
         }
-        let copied =
-            (self.tables.current_work_mut().copies.get_mut(&copy)).expect("the copy was just made");
-        copied.ty = Some(ty);
         if has_body {
-            self.tables
-                .current_work_mut()
-                .deferred_signatures
-                .remove(&copy);
-            self.tables.current_work_mut().copies_to_build.push(copy);
+            self.tables.deferred_signatures.remove(&copy);
+            self.tables.work[kept_in.index()].copies_to_build.push(copy);
         }
         ty
     }
@@ -257,7 +252,7 @@ impl Checker<'_, '_> {
             let Some(ancestor) = parent else { break };
             // A failed signature may have removed an ancestor. Don't follow
             // a copy remade at a different place in the expansion.
-            let Some(copied) = self.tables.current_work().copies.get(&ancestor) else {
+            let Some(copied) = self.tables.copies.get(&ancestor) else {
                 break;
             };
             if copied.depth != ancestor_depth || copied.root != root {
@@ -373,33 +368,32 @@ impl Checker<'_, '_> {
         self.error(diagnostics::WRONG_ARGUMENT_COUNT, message, span);
     }
 
-    /// Moves what checking `copy` reported in its declaration's module,
-    /// past the first `reported` diagnostics, to the module `into`, each
-    /// marking the use it was made for. Another copy's check may find the
-    /// same in the declaration's text: the module keeps the first.
-    pub(crate) fn report_from_copy(
+    /// Labels each finding the result being built found since `mark`, in
+    /// checking `copy` with no copy made, at the use `used_at` in the text
+    /// of `used_by`, which holds the use; one the result found before is
+    /// dropped. A copy made is a result of its own, which gathering labels
+    /// at its first use instead.
+    fn label_since(
         &mut self,
+        mark: usize,
         copy: DeclarationCopy,
-        reported: usize,
         (used_by, used_at): (DefId, Span),
-        into: ModuleId,
     ) {
-        let modules = self.modules;
-        let definition = copy.definition;
-        let found = &mut self.tables.module_checks[definition.module.index()].findings;
-        if found.len() == reported {
-            return;
-        }
-        let found: Vec<Finding> = found.drain(reported..).collect();
-
-        let name = model::program::copy_name(modules, &self.tables.types, copy);
-        let into = &mut self.tables.module_checks[into.index()].findings;
-        for Finding { by, diagnostic } in found {
-            if (into.iter()).any(|earlier| earlier.diagnostic.reports_same(&diagnostic)) {
+        let by = (self.tables.building()).expect("a use is in a result");
+        let module = self.tables.result_module(by).index();
+        let name = model::program::copy_name(self.modules, &self.tables.types, copy);
+        let found = &mut self.tables.module_checks[module].findings;
+        let new: Vec<Finding> = found.drain(mark..).collect();
+        for Finding { by, diagnostic } in new {
+            let before = found.iter().filter(|earlier| earlier.by == by);
+            if before
+                .into_iter()
+                .any(|earlier| earlier.diagnostic.reports_same(&diagnostic))
+            {
                 continue;
             }
-            // One that marks the use already, as one about the use itself
-            // (`constraints_hold`) or a cycle through the copy, says where.
+            // One that marks the use already, as a cycle through the copy
+            // does, says where.
             let use_owner = Owner::Declaration(used_by);
             let at_use = (diagnostic.labels.iter())
                 .any(|label| label.at.owner == use_owner && label.at.span == used_at);
@@ -409,7 +403,35 @@ impl Checker<'_, '_> {
                 let message = format!("in `{name}`, the copy made here");
                 diagnostic.label(used_by, used_at, message)
             };
-            into.push(Finding { by, diagnostic });
+            found.push(Finding { by, diagnostic });
+        }
+    }
+
+    /// Records that the result being built uses `copy`, at `used_at` in the
+    /// text of the declaration being checked: it reads the copy's face, and
+    /// the use may be the one gathering labels the copy's findings at. A
+    /// `where` constraint false for the copy is this use's error, at the use.
+    fn use_copy(&mut self, copy: DeclarationCopy, used_at: Span) {
+        self.tables.read_copy(copy);
+        let Some(by) = self.tables.building() else {
+            return; // a copy a compile settles is used by no result
+        };
+        let user = self.current_declaration();
+        let at = Origin {
+            owner: Owner::Declaration(user),
+            span: used_at,
+        };
+        let module = self.tables.result_module(by).index();
+        (self.tables.module_checks[module].uses).push(Use { by, copy, at });
+        let false_constraints = self.tables.copies[&copy].false_constraints.clone();
+        let file = &self.modules[copy.definition.module.index()].ast.file;
+        let name = model::program::copy_name(self.modules, &self.tables.types, copy);
+        for span in false_constraints {
+            let message = format!("`{}` is false for `{name}`", file.slice(span));
+            let diagnostic = Diagnostic::new(diagnostics::INVALID_OPERATION, message)
+                .label(user, used_at, "")
+                .label(copy.definition, span, "");
+            self.report(diagnostic);
         }
     }
 }
@@ -461,10 +483,29 @@ impl crate::Tables {
         None
     }
 
+    /// Puts `copy`, kept by `module` from a compile before with the type
+    /// `ty`, in this compile's copy table. It is not made again, so it
+    /// starts a chain of its own; its body is reused with its results.
+    pub(crate) fn reuse_copy(
+        &mut self,
+        copy: DeclarationCopy,
+        ty: semantic_types::TypeId,
+        module: ModuleId,
+    ) {
+        let copied = Copied {
+            ty: Some(ty),
+            depth: 1,
+            parent: None,
+            root: copy,
+            kept_in: module,
+            false_constraints: Vec::new(),
+        };
+        self.copies.insert(copy, copied);
+    }
+
     /// Whether `copy` grew from a root that already hit a copy limit:
     /// its body is not built.
     pub fn grew_too_deep(&self, copy: DeclarationCopy) -> bool {
-        let work = self.current_work();
-        (work.copies.get(&copy)).is_some_and(|copied| work.roots_too_deep.contains(&copied.root))
+        (self.copies.get(&copy)).is_some_and(|copied| self.roots_too_deep.contains(&copied.root))
     }
 }

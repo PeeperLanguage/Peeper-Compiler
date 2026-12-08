@@ -60,10 +60,7 @@ impl<'p> Checker<'_, 'p> {
             .stack
             .last()
             .expect("a declaration is being checked");
-        self.tables
-            .current_work()
-            .copies
-            .contains_key(&frame.copy())
+        self.tables.copies.contains_key(&frame.copy())
     }
 
     /// Whether the declaration being checked is a generic declaration's own
@@ -136,9 +133,15 @@ impl<'p> Checker<'_, 'p> {
                 && (earlier.labels.iter().zip(labels).rev().skip(1))
                     .all(|(a, b)| a.at.span == b.at.span && a.at.owner == b.at.owner)
         };
-        let found = &mut self.tables.module_checks[first.module.index()].findings;
+        // A cycle is its first declaration's: the result its first frame is
+        // checked in, which a copy's use labels when gathered.
+        let by = (self.tables.building.iter().rev())
+            .find(|&&(depth, _)| depth <= start)
+            .map(|&(_, result)| result)
+            .expect("a cycle is found while a result is built");
+        let module = self.tables.result_module(by).index();
+        let found = &mut self.tables.module_checks[module].findings;
         if !found.iter().any(same_path) {
-            let by = (self.tables.checking).expect("a cycle is found by the result being built");
             found.push(Finding { by, diagnostic });
         }
     }

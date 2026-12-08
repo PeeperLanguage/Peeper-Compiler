@@ -40,6 +40,10 @@ pub struct Session<'p> {
     /// the module being checked (`finish_loan_checks`).
     waiting_loan_checks: Vec<(DeclarationCopy, mir::Body)>,
     debug_types: TableDebugTypes,
+    /// Each copy given to the output of a module other than the one that
+    /// built it, which calls it: a module's machine code holds each copy it
+    /// calls, and holds it once.
+    handed: FxHashSet<(ModuleId, DeclarationCopy)>,
 }
 
 /// What the compile of one module built: the bodies of its functions and of
@@ -68,6 +72,7 @@ impl<'p> Session<'p> {
             builds: (0..modules.len()).map(|_| Builds::default()).collect(),
             waiting_loan_checks: Vec::new(),
             debug_types: TableDebugTypes::default(),
+            handed: FxHashSet::default(),
         }
     }
 
@@ -81,11 +86,12 @@ impl<'p> Session<'p> {
     /// none yet.
     pub(crate) fn reuse_loan_summary(
         &mut self,
+        tables: &Tables,
         function: DeclarationCopy,
         summary: Option<Option<LoanSummary>>,
     ) {
         if let Some(summary) = summary {
-            let builds = &mut self.builds[function.definition.module.index()];
+            let builds = &mut self.builds[builder(tables, function).index()];
             builds.loan_summaries.insert(function, summary);
         }
     }
@@ -99,8 +105,9 @@ impl<'p> Session<'p> {
 
     /// Gives the function `function`, in the compile of the module being
     /// checked, to `use_output` with its MIR: built now into `thir`, or
-    /// kept from a run at compile time that built it first. Nothing when it
-    /// has no body or its signature has an error.
+    /// kept from a run at compile time that built it first; then each copy
+    /// it calls that another module built (`hand_on_copies`). Nothing when
+    /// it has no body or its signature has an error.
     pub(crate) fn hand_on(
         &mut self,
         tables: &mut Tables,
@@ -115,7 +122,7 @@ impl<'p> Session<'p> {
             };
             *thir = kept;
             built.mir.clone()
-        } else if tables.is_settled(Checking::Body(function.definition))
+        } else if tables.is_settled(Checking::Body(function))
             && function.arguments == ConstArguments::NONE
         {
             return; // reused from an earlier compile, not built (`settle_kept`)
@@ -135,14 +142,51 @@ impl<'p> Session<'p> {
             }
             mir
         };
+        let calls = (mir.as_deref()).map(|mir| mir.named_functions().collect::<Vec<_>>());
         use_output(CheckedFunction {
             function,
             module,
-            thir,
+            thir: Some(thir),
             mir,
             types: &tables.types,
             debug_types: &self.debug_types.table,
         });
+        self.hand_on_copies(tables, module, calls.unwrap_or_default(), use_output);
+    }
+
+    /// Gives each copy of `calls`, and each copy those call, that a module
+    /// other than `module` built, to `use_output` for `module` too, once:
+    /// built once for the program, a copy is written into each module that
+    /// calls it (docs/reuse-per-declaration.md, 3.3).
+    fn hand_on_copies(
+        &mut self,
+        tables: &Tables,
+        module: ModuleId,
+        mut calls: Vec<DeclarationCopy>,
+        use_output: &mut dyn FnMut(CheckedFunction),
+    ) {
+        while let Some(copy) = calls.pop() {
+            if copy.arguments == ConstArguments::NONE || !tables.made_copy(copy) {
+                continue;
+            }
+            let built_by = builder(tables, copy);
+            if built_by == module || !self.handed.insert((module, copy)) {
+                continue;
+            }
+            let built = self.builds[built_by.index()].bodies.get(&copy);
+            let Some(mir) = built.and_then(|built| built.mir.clone()) else {
+                continue; // no body, or an error
+            };
+            calls.extend(mir.named_functions());
+            use_output(CheckedFunction {
+                function: copy,
+                module,
+                thir: None,
+                mir: Some(mir),
+                types: &tables.types,
+                debug_types: &self.debug_types.table,
+            });
+        }
     }
 
     /// Checks the body of the function `function`, asked for at `used_at`,
@@ -202,7 +246,7 @@ impl<'p> Session<'p> {
         }
         if let Some(mir) = &mir {
             // Its loan check read what each function it calls lends.
-            let by = tables.result_of(function);
+            let by = Checking::Body(function);
             tables.read_loans(by, mir.named_functions());
         }
         failed |= Checker::new(modules, tables, self).report_found(function, found);
@@ -370,14 +414,10 @@ impl<'p> check::Demands<'p> for Session<'p> {
     }
 }
 
-/// The module whose compile builds the body of `function`: its own; a copy
-/// is built by each module whose bodies use it.
+/// The module whose compile builds the body of `function`: its own; a copy's,
+/// the module that made it, once for the program.
 fn builder(tables: &Tables, function: DeclarationCopy) -> ModuleId {
-    if function.arguments == ConstArguments::NONE {
-        function.definition.module
-    } else {
-        tables.checking()
-    }
+    tables.result_module(Checking::Body(function))
 }
 
 /// How the interpreter holds a value of `ty`, aggregates at most `depth`

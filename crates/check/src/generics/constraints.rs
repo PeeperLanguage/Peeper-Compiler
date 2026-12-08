@@ -9,6 +9,7 @@ use diagnostics::Diagnostic;
 use mir::constant;
 use model::semantic_types;
 use model::thir;
+use source::Span;
 use tree::ast;
 
 use crate::Checker;
@@ -56,23 +57,21 @@ impl Checker<'_, '_> {
                 }
             }
         }
-        let used = (self.tables.current_work_mut().copies.get(&copy))
-            .map(|copied| (copied.used_by, copied.used_at));
-        let made = used.map_or(String::new(), |_| {
-            let name = model::program::copy_name(self.modules, &self.tables.types, copy);
-            format!(" for `{name}`")
-        });
-        for constraint in false_ones {
-            holds = false;
-            let tree = &self.module().ast;
-            let span = tree.children.constraints.span(constraint);
-            let text = tree.file.slice(span);
-            let message = format!("`{text}` is false{made}");
-            let mut diagnostic = Diagnostic::new(diagnostics::INVALID_OPERATION, message);
-            if let Some((used_by, used_at)) = used {
-                diagnostic = diagnostic.label(used_by, used_at, "");
-            }
-            // A copy's is moved to the use's module (`report_from_copy`).
+        let tree = &self.module().ast;
+        let spans: Vec<Span> = (false_ones.iter())
+            .map(|&constraint| tree.children.constraints.span(constraint))
+            .collect();
+        holds &= spans.is_empty();
+        // A made copy's false constraint is each caller's error, reported at
+        // each use (`use_copy`); a copy checked without being made is the
+        // use's own check.
+        if let Some(copied) = self.tables.copies.get_mut(&copy) {
+            copied.false_constraints = spans;
+            return holds;
+        }
+        for span in spans {
+            let message = format!("`{}` is false", tree.file.slice(span));
+            let diagnostic = Diagnostic::new(diagnostics::INVALID_OPERATION, message);
             self.report(diagnostic.label(self.current_declaration(), span, ""));
         }
         holds

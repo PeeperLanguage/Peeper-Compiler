@@ -984,7 +984,7 @@ fn a_moved_declarations_error_is_shown_where_it_now_is() {
     let fresh = run(&program, x86_64(), Results::reusable(), &mut |_| {});
     let map = program.source_map();
     let place = |results: &Results| -> Vec<(usize, usize)> {
-        (reported(&program, results))
+        (reported(&program, results).iter())
             .map(|diagnostic| {
                 let (file, span) = map.locate(&diagnostic.labels[0].at);
                 file.position(span.start as usize)
@@ -994,6 +994,82 @@ fn a_moved_declarations_error_is_shown_where_it_now_is() {
     // `Sub` was on line 2; the line added above moves it to line 3.
     assert_eq!(place(&reused)[0].0, 3);
     assert_eq!(place(&reused), place(&fresh));
+}
+
+/// The modules of the copy tests: `left` and `right` both call `Wrap(300)`.
+fn wrapping(wrap_body: &str) -> [(&'static str, String); 3] {
+    [
+        (
+            "app:boxes",
+            format!(
+                "struct Box<T> {{ value: T }}\nfn Wrap<T>(value: T) -> Box<T> {{ {wrap_body} }}"
+            ),
+        ),
+        (
+            "app:left",
+            "import \"app:boxes\";\nfn Left() -> i32 { return boxes::Wrap(300).value; }"
+                .to_string(),
+        ),
+        (
+            "app:right",
+            "import \"app:boxes\";\nfn Right() -> i32 { return boxes::Wrap(300).value; }"
+                .to_string(),
+        ),
+    ]
+}
+
+/// Two modules call one copy: it is checked and built once, and its body is
+/// given to the other module too, which writes it without checking it.
+#[test]
+fn a_copy_used_by_two_modules_is_made_once() {
+    let modules = wrapping("return .{ value = value };");
+    let modules: Vec<(&str, &str)> = modules
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let program = load(&modules);
+    let (mut checked, mut handed) = (0, Vec::new());
+    run(
+        &program,
+        x86_64(),
+        Results::reusable(),
+        &mut |function: CheckedFunction| {
+            if function.function.arguments == ids::ConstArguments::NONE {
+                return;
+            }
+            match function.thir {
+                Some(_) => checked += 1,
+                None => handed.push(function.module),
+            }
+        },
+    );
+    assert_eq!(checked, 1, "`Wrap<i32>` is checked once");
+    assert_eq!(
+        handed.len(),
+        1,
+        "and given to the second module that calls it"
+    );
+}
+
+/// Editing a generic's body checks its copy again, not the modules that
+/// call it, whose reads of the copy's type are the same, but for the first:
+/// settling makes no copy, so the first caller is checked again and makes
+/// it, which the second then reuses.
+#[test]
+fn a_generic_body_edit_checks_its_copies_not_their_users() {
+    let first = wrapping("return .{ value = value };");
+    let first: Vec<(&str, &str)> = first
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let (results, _) = rechecked_functions(&first, Results::reusable());
+    let edited = wrapping("let kept = value; return .{ value = kept };");
+    let edited: Vec<(&str, &str)> = edited
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let (_, checked) = rechecked_functions(&edited, results);
+    assert_eq!(checked, ["Left", "Wrap"], "the first caller, then `Wrap<i32>`");
 }
 
 /// The modules of the slot tests: `user` reads `lib::Two` alone.
@@ -1880,19 +1956,19 @@ fn copies_report_once_to_the_calling_module() {
     );
     assert_eq!(own, std::slice::from_ref(&wrong_whatever_its_types));
     assert_eq!(
-        found(&mut results.diagnostics()),
+        found(&mut reported(&program, &results).iter()),
         [
             wrong_whatever_its_types,
-            (
-                "mismatched types: expected `bool`, found `i32`".to_string(),
-                vec!["1 ".to_string()],
-            ),
             (
                 "operator `+` cannot be applied to `bool`".to_string(),
                 vec![
                     "x + x ".to_string(),
                     "add(T, x) in `add<bool>`, the copy made here".to_string(),
                 ]
+            ),
+            (
+                "mismatched types: expected `bool`, found `i32`".to_string(),
+                vec!["1 ".to_string()],
             ),
         ]
     );
@@ -1957,9 +2033,8 @@ fn a_copy_repeats_no_error_of_a_reused_function() {
 }
 
 /// A constraint false for what a call gives is the error of each such call,
-/// in the module the call is written in, marked at the call, with the
-/// constraint marked in its function's module; the function's own module
-/// reports nothing.
+/// marked at the call, with the constraint marked in its function's module;
+/// the function's own module reports nothing.
 #[test]
 fn a_false_constraint_is_reported_at_each_call() {
     let program = load(&[
@@ -2004,6 +2079,16 @@ fn a_false_constraint_is_reported_at_each_call() {
             .collect()
     };
     assert_eq!(found(results.checks(ModuleId::from_index(0))), []);
+    let shown: Vec<(String, Vec<String>)> = (reported(&program, &results).iter())
+        .map(|diagnostic| {
+            let labels = diagnostic.labels.iter().map(|label| {
+                let (file, span) = map.locate(&label.at);
+                let module = file.path.rsplit('/').next().unwrap_or_default();
+                format!("{module}: {} {}", file.slice(span), label.message)
+            });
+            (diagnostic.message.clone(), labels.collect())
+        })
+        .collect();
     let at = |call: &str| {
         (
             "`T: Number` is false for `Largest<bool>`".to_string(),
@@ -2013,10 +2098,7 @@ fn a_false_constraint_is_reported_at_each_call() {
             ],
         )
     };
-    assert_eq!(
-        found(results.checks(ModuleId::from_index(1))),
-        [at("true, false"), at("false, true")]
-    );
+    assert_eq!(shown, [at("true, false"), at("false, true")]);
 }
 
 /// An importer's call builds a copy of a function with `const T: type`
@@ -2326,7 +2408,7 @@ fn an_edit_reuses_only_what_a_fresh_compile_agrees_with() {
     // Each diagnostic with every place it points at.
     let shown = |program: &model::program::Program, results: &Results| {
         let map = program.source_map();
-        let shown = reported(program, results).map(|diagnostic| {
+        let shown = reported(program, results).into_iter().map(|diagnostic| {
             let labels = diagnostic.labels.iter();
             let places: Vec<String> = labels
                 .map(|label| format!("{}:{:?}", map.locate(&label.at).0.path, label.at.span))
@@ -2507,9 +2589,11 @@ fn checked_bodies(text: &str) -> (Vec<String>, Vec<String>) {
     let main = program.entry.expect("`app:main` is the entry module");
     let mut bodies = Vec::new();
     let results = run(&program, x86_64(), Results::reusable(), &mut |checked| {
-        if checked.module == main {
+        if checked.module == main
+            && let Some(thir) = checked.thir
+        {
             let unnamed = |_| -> &str { unreachable!("the bodies name no function") };
-            bodies.push(checked.thir.text(checked.types, unnamed));
+            bodies.push(thir.text(checked.types, unnamed));
         }
     });
     (bodies, messages(&results))
