@@ -7,32 +7,32 @@ fn reallocate(ptr: rawptr, size: usize) -> rawptr;
 #[extern("peeper_rt_v1_free")]
 fn free(ptr: rawptr);
 
-// Gives memory and takes it back. Code that needs memory takes a
-// `&mut Allocator`, so its caller picks where the memory comes from.
-//
-// `align` is where a piece may start: at an address that is a multiple of
-// it, a power of two up to 16. Every allocator here gives `none` for
-// another `align`, or when it has no room.
-//
-// `Realloc` gives a piece of `new_size` bytes holding the first bytes of
-// `memory`, a piece of `old_size` bytes, as many as both have: `memory`
-// itself when it can grow or shrink where it is, else a new piece, and
-// `memory` is freed. With no room it gives `none` and `memory` is kept. A
-// `memory` of `none` is a new piece.
+/// Gives memory and takes it back. Code that needs memory takes a
+/// `&mut Allocator`, so its caller picks where the memory comes from.
+///
+/// `align` is where a piece may start: at an address that is a multiple of
+/// it, a power of two up to 16. Every allocator here gives `none` for
+/// another `align`, or when it has no room.
+///
+/// `Realloc` gives a piece of `new_size` bytes holding the first bytes of
+/// `memory`, a piece of `old_size` bytes, as many as both have: `memory`
+/// itself when it can grow or shrink where it is, else a new piece, and
+/// `memory` is freed. With no room it gives `none` and `memory` is kept. A
+/// `memory` of `none` is a new piece.
 iface Allocator {
     fn Allocate(&mut self, size: usize, align: usize) -> rawptr,
     fn Realloc(&mut self, memory: rawptr, old_size: usize, new_size: usize, align: usize) -> rawptr,
     fn Free(&mut self, memory: rawptr)
 }
 
-// A new `T` from `allocator`, not set yet: `none` when it has no room.
+/// A new `T` from `allocator`, not set yet: `none` when it has no room.
 fn New(const T: type, allocator: &mut Allocator) -> *T {
     return allocator.Allocate(size_of(T), align_of(T)) as *T;
 }
 
-// Puts `value` in `place` and gives back the value that was there: a way to
-// take a value out of a place behind a reference, which cannot be moved
-// from.
+/// Puts `value` in `place` and gives back the value that was there: a way to
+/// take a value out of a place behind a reference, which cannot be moved
+/// from.
 fn Replace(const T: type, place: &mut T, value: T) -> T {
     let mut old = value;
     // `old` and `place` trade their bytes.
@@ -48,18 +48,18 @@ fn Replace(const T: type, place: &mut T, value: T) -> T {
     return old;
 }
 
-// Whether every allocator here can start a piece at a multiple of `align`:
-// the heap's blocks start at a multiple of 16.
+/// Whether every allocator here can start a piece at a multiple of `align`:
+/// the heap's blocks start at a multiple of 16.
 fn aligns(align: usize) -> bool {
     return align != 0 && align <= 16 && (align & (align - 1)) == 0;
 }
 
-// `offset` moved up to the next multiple of `align`.
+/// `offset` moved up to the next multiple of `align`.
 fn aligned(offset: usize, align: usize) -> usize {
     return (offset + align - 1) / align * align;
 }
 
-// Copies `size` bytes from `from` to `to`, which do not overlap.
+/// Copies `size` bytes from `from` to `to`, which do not overlap.
 fn copy(to: rawptr, from: rawptr, size: usize) {
     for i in 0..size {
         let byte = (to + i) as *u8;
@@ -67,7 +67,7 @@ fn copy(to: rawptr, from: rawptr, size: usize) {
     }
 }
 
-// The program's heap.
+/// The program's heap.
 struct Heap {}
 fn Heap::Allocate(&mut self, size: usize, align: usize) -> rawptr {
     if !aligns(align) {
@@ -83,12 +83,12 @@ fn Heap::Realloc(&mut self, memory: rawptr, old_size: usize, new_size: usize, al
 }
 fn Heap::Free(&mut self, memory: rawptr) { free(memory); }
 
-// Hands out pieces of one block, one after another. Freeing one piece gives
-// nothing back, which keeps it fast: `Reset` takes every piece back at once,
-// and `Release` gives the block back to the heap.
+/// Hands out pieces of one block, one after another. Freeing one piece gives
+/// nothing back, which keeps it fast: `Reset` takes every piece back at once,
+/// and `Release` gives the block back to the heap.
 struct Arena { heap: Heap, block: rawptr, size: usize, used: usize }
 
-// An arena of `size` bytes; one that got no block has no room.
+/// An arena of `size` bytes; one that got no block has no room.
 fn Arena::New(size: usize) -> Arena {
     let mut arena = Arena::{ heap = Heap::{}, block = none, size = 0, used = 0 };
     arena.block = arena.heap.Allocate(size, 16);
@@ -108,8 +108,8 @@ fn Arena::Allocate(&mut self, size: usize, align: usize) -> rawptr {
     self.used = start + size;
     return self.block + start;
 }
-// The newest piece grows or shrinks where it is; another is copied to a
-// new piece.
+/// The newest piece grows or shrinks where it is; another is copied to a
+/// new piece.
 fn Arena::Realloc(&mut self, memory: rawptr, old_size: usize, new_size: usize, align: usize) -> rawptr {
     if memory != none && old_size <= self.used && memory + old_size == self.block + self.used {
         let start = self.used - old_size;
@@ -128,7 +128,7 @@ fn Arena::Realloc(&mut self, memory: rawptr, old_size: usize, new_size: usize, a
     }
     return moved;
 }
-// A piece is given back only with all the others, by `Reset`.
+/// A piece is given back only with all the others, by `Reset`.
 fn Arena::Free(&mut self, memory: rawptr) {}
 fn Arena::Reset(&mut self) { self.used = 0; }
 fn Arena::Release(&mut self) {
@@ -138,12 +138,12 @@ fn Arena::Release(&mut self) {
     self.used = 0;
 }
 
-// Hands out chunks of one size from one block. Each chunk is given back on
-// its own and handed out again.
+/// Hands out chunks of one size from one block. Each chunk is given back on
+/// its own and handed out again.
 struct Pool { heap: Heap, block: rawptr, chunk: usize, align: usize, free: rawptr }
 
-// A pool of `count` chunks of `chunk` bytes, each starting at a multiple of
-// `align`; one with a wrong `align`, or that got no block, has no chunks.
+/// A pool of `count` chunks of `chunk` bytes, each starting at a multiple of
+/// `align`; one with a wrong `align`, or that got no block, has no chunks.
 fn Pool::New(chunk: usize, align: usize, count: usize) -> Pool {
     let mut pool = Pool::{ heap = Heap::{}, block = none, chunk = 0, align = 0, free = none };
     if !aligns(align) || count == 0 {
@@ -182,7 +182,7 @@ fn Pool::Allocate(&mut self, size: usize, align: usize) -> rawptr {
     self.free = (chunk as *rawptr).*;
     return chunk;
 }
-// Every chunk has the same room, so a piece stays where it is.
+/// Every chunk has the same room, so a piece stays where it is.
 fn Pool::Realloc(&mut self, memory: rawptr, old_size: usize, new_size: usize, align: usize) -> rawptr {
     if memory == none {
         return self.Allocate(new_size, align);
@@ -207,14 +207,14 @@ fn Pool::Release(&mut self) {
     self.free = none;
 }
 
-// Hands out pieces of one block like an arena, but `Free` gives back the
-// newest piece, so pieces are given back newest first.
+/// Hands out pieces of one block like an arena, but `Free` gives back the
+/// newest piece, so pieces are given back newest first.
 struct Stack { arena: Arena, top: rawptr, last: rawptr }
 
-// What a `Stack` keeps before each piece: itself as it was before it.
+/// What a `Stack` keeps before each piece: itself as it was before it.
 struct mark { used: usize, top: rawptr, last: rawptr }
 
-// A stack of `size` bytes; one that got no block has no room.
+/// A stack of `size` bytes; one that got no block has no room.
 fn Stack::New(size: usize) -> Stack {
     return Stack::{ arena = Arena::New(size), top = none, last = none };
 }
@@ -234,8 +234,8 @@ fn Stack::Allocate(&mut self, size: usize, align: usize) -> rawptr {
     self.last = at;
     return piece;
 }
-// Only the newest piece is resized, as only it is freed. Its mark stays:
-// freeing the piece, moved or not, goes back to before it.
+/// Only the newest piece is resized, as only it is freed. Its mark stays:
+/// freeing the piece, moved or not, goes back to before it.
 fn Stack::Realloc(&mut self, memory: rawptr, old_size: usize, new_size: usize, align: usize) -> rawptr {
     if memory == none {
         return self.Allocate(new_size, align);
