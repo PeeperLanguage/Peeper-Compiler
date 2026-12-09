@@ -258,7 +258,17 @@ impl<'p> Checker<'_, 'p> {
         &mut self,
         path: Id<ast::Type>,
     ) -> Option<(Symbol, Option<semantic_types::TypeId>)> {
-        let (symbol, owner_type, arguments) = self.resolve_path(path)?;
+        let resolved = self.resolve_path(path)?;
+        self.as_value_path(path, resolved)
+    }
+
+    /// What `resolve_path` found the path `path` to stand for, written as a
+    /// value: one given type arguments after its name is reported.
+    pub(crate) fn as_value_path(
+        &mut self,
+        path: Id<ast::Type>,
+        (symbol, owner_type, arguments): (Symbol, Option<semantic_types::TypeId>, List<ast::Type>),
+    ) -> Option<(Symbol, Option<semantic_types::TypeId>)> {
         if !arguments.is_empty() {
             let span = self.module().ast.types.span(path);
             self.not_supported(span, "paths with type arguments");
@@ -329,7 +339,7 @@ impl<'p> Checker<'_, 'p> {
             self.report_unknown(diagnostics::UNDEFINED_NAME, span, message, meant);
             return None;
         };
-        self.record(span, editor_facts::FactKind::Name(found));
+        self.record(span, editor_facts::FactKind::named(found));
         if elsewhere && !model::program::is_exported(name) {
             self.report(
                 Diagnostic::new(
@@ -390,8 +400,8 @@ fn declared_names(
 }
 
 /// What `name` of `owner` stands for in `module` of `modules` alone: an
-/// import, then a declaration, of the module's own names; a function of a
-/// type.
+/// import, then a declaration, of the module's own names; a case or a
+/// function of a type.
 pub(super) fn name_of(
     modules: &[model::program::Module],
     module: ModuleId,
@@ -400,6 +410,10 @@ pub(super) fn name_of(
 ) -> Option<Symbol> {
     let mut imports = imports_of(modules, module, owner);
     if let Some((_, symbol)) = imports.find(|&(imported, _)| imported == name) {
+        return Some(symbol);
+    }
+    let mut cases = cases_of(modules, owner);
+    if let Some((_, symbol)) = cases.find(|&(case, _)| case == name) {
         return Some(symbol);
     }
     let &index = declared_names(modules, module, owner)?.get(name)?;
@@ -416,7 +430,32 @@ pub(crate) fn names_of(
 ) -> impl Iterator<Item = (&str, Symbol)> {
     let declared = (declared_names(modules, module, owner).into_iter().flatten())
         .map(move |(name, &index)| (&**name, Symbol::declared(modules, DefId { module, index })));
-    imports_of(modules, module, owner).chain(declared)
+    (imports_of(modules, module, owner).chain(cases_of(modules, owner))).chain(declared)
+}
+
+/// The cases of `owner`, when it is an enum type, with what each stands
+/// for; a name never stands for both a case and a function of one type
+/// (`module_names`).
+fn cases_of(
+    modules: &[model::program::Module],
+    owner: Owner,
+) -> impl Iterator<Item = (&str, Symbol)> {
+    let owner = match owner {
+        Owner::Type(owner) => Some(owner),
+        Owner::Module => None,
+    };
+    owner.into_iter().flat_map(move |owner| {
+        let declared_in = &modules[owner.module.index()];
+        // An earlier compile's reads, checked again after an edit, may name
+        // a type this load no longer declares.
+        let entry = declared_in.declarations.get(owner.index);
+        let cases = entry.and_then(|entry| entry.cases()).unwrap_or_default();
+        let file = &declared_in.ast.file;
+        (cases.iter().enumerate()).map(move |(place, case)| {
+            let place = place as u32;
+            (case.text(file), Symbol::Case { owner, place })
+        })
+    })
 }
 
 /// The names `module`'s written imports bring in among the names of

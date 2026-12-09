@@ -1,0 +1,160 @@
+[T0003]: `A` is already declared in this enum
+   --> src/main.peep:11:5
+   |
+ 9 | enum Twice {
+10 |     A,
+   |     - first declared here
+11 |     A, //~ error[T0003]: `A` is already declared in this enum
+   |     ^ declared again here
+
+[T0043]: enum payloads that hold references are not supported
+   --> src/main.peep:19:10
+   |
+18 | enum Loan {
+19 |     Ref: &i32, //~ error[T0043]: enum payloads that hold references are not supported
+   |          ^^^^
+
+[T0043]: enums in `extern` functions are not supported
+   --> src/main.peep:23:16
+   |
+22 | #[extern("take")]
+23 | fn take(shape: Shape); //~ error[T0043]: enums in `extern` functions are not supported
+   |                ^^^^^
+
+[T0001]: `Shape::Circle` takes a payload: write `Shape::Circle::(value)`
+   --> src/main.peep:32:13
+   |
+31 | fn main() {
+32 |     let a = Shape::Circle; //~ error[T0001]: `Shape::Circle` takes a payload: write `Shape::Circle::(value)`
+   |             ^^^^^^^^^^^^^
+
+[T0001]: `Shape::Empty` has no payload: write `Shape::Empty`
+   --> src/main.peep:33:13
+   |
+32 |     let a = Shape::Circle; //~ error[T0001]: `Shape::Circle` takes a payload: write `Shape::Circle::(value)`
+33 |     let b = Shape::Empty::(1); //~ error[T0001]: `Shape::Empty` has no payload: write `Shape::Empty`
+   |             ^^^^^^^^^^^^^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:34:29
+   |
+33 |     let b = Shape::Empty::(1); //~ error[T0001]: `Shape::Empty` has no payload: write `Shape::Empty`
+34 |     let c = Shape::Circle::(true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                             ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+34 |     let c = Shape::Circle::(true as i32); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0001]: `Other::Leaf` is not a case of `Shape`
+   --> src/main.peep:36:18
+   |
+35 |     let d = Shape::Empty;
+36 |     let e = d is Other::Leaf; //~ error[T0001]: `Other::Leaf` is not a case of `Shape`
+   |                  ^^^^^^^^^^^
+
+[T0001]: `is` takes an enum value, found `i32`
+   --> src/main.peep:37:13
+   |
+36 |     let e = d is Other::Leaf; //~ error[T0001]: `Other::Leaf` is not a case of `Shape`
+37 |     let f = 3 is Shape::Empty; //~ error[T0001]: `is` takes an enum value, found `i32`
+   |             ^
+
+[T0046]: `match` does not handle `Shape::Circle`
+   --> src/main.peep:38:11
+   |
+37 |     let f = 3 is Shape::Empty; //~ error[T0001]: `is` takes an enum value, found `i32`
+38 |     match d { //~ error[T0046]: `match` does not handle `Shape::Circle`
+   |           ^
+   |
+   = help: add an arm for each, or a last `_` arm
+
+[T0047]: this arm never runs: the arms before it match all it matches
+   --> src/main.peep:43:9
+   |
+42 |         _ => {}
+43 |         Shape::Empty => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ^^^^^^^^^^^^
+
+[T0047]: this arm never runs: the arms before it match all it matches
+   --> src/main.peep:47:9
+   |
+46 |         Shape::Empty => {}
+47 |         Shape::Empty => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ^^^^^^^^^^^^
+
+[T0002]: unknown name `Square` in type `Shape`
+   --> src/main.peep:50:20
+   |
+49 |     }
+50 |     let g = Shape::Square; //~ error[T0002]: unknown name `Square` in type `Shape`
+   |                    ^^^^^^
+
+[T0001]: `i32` is not a struct
+   --> src/main.peep:51:13
+   |
+50 |     let g = Shape::Square; //~ error[T0002]: unknown name `Square` in type `Shape`
+51 |     let h = Shape::Circle::{ radius = 1 }; //~ error[T0001]: `i32` is not a struct
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0001]: `Shape::Empty` has no payload: write `Shape::Empty`
+   --> src/main.peep:52:13
+   |
+51 |     let h = Shape::Circle::{ radius = 1 }; //~ error[T0001]: `i32` is not a struct
+52 |     let i = Shape::Empty::{ radius = 1 }; //~ error[T0001]: `Shape::Empty` has no payload: write `Shape::Empty`
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+[T0004]: `Point` is not an enum case
+   --> src/main.peep:54:13
+   |
+53 |     // Only an enum case takes `::( )`, in a value, a test or a pattern.
+54 |     let j = Point::(1); //~ error[T0004]: `Point` is not an enum case
+   |             ^^^^^
+
+[T0004]: `Point` is not an enum case
+   --> src/main.peep:55:18
+   |
+54 |     let j = Point::(1); //~ error[T0004]: `Point` is not an enum case
+55 |     let k = d is Point; //~ error[T0004]: `Point` is not an enum case
+   |                  ^^^^^
+
+[T0043]: paths with type arguments are not supported
+   --> src/main.peep:56:13
+   |
+55 |     let k = d is Point; //~ error[T0004]: `Point` is not an enum case
+56 |     let l = Shape::Circle::<i32>::{ radius = 1 }; //~ error[T0043]: paths with type arguments are not supported
+   |             ^^^^^^^^^^^^^^^^^^^^
+
+[T0002]: unknown name `circle`
+   --> src/main.peep:60:9
+   |
+59 |         Shape::Empty => {}
+60 |         circle => {} //~ error[T0002]: unknown name `circle`
+   |         ^^^^^^
+
+[T0002]: unknown name `Circel` in type `Shape`
+   --> src/main.peep:64:16
+   |
+63 |         Shape::Empty => {}
+64 |         Shape::Circel::(r) => {} //~ error[T0002]: unknown name `Circel` in type `Shape`
+   |                ^^^^^^
+   |
+   = help: did you mean `Circle`?
+   |
+64 |         Shape::Circle::(r) => {} //~ error[T0002]: unknown name `Circel` in type `Shape`
+
+[T0004]: `Point` is not an enum case
+   --> src/main.peep:68:9
+   |
+67 |         Shape::Empty => {}
+68 |         Point::(x) => {} //~ error[T0004]: `Point` is not an enum case
+   |         ^^^^^
+
+[T0043]: struct patterns are not supported
+   --> src/main.peep:72:25
+   |
+71 |         Shape::Empty => {}
+72 |         Shape::Circle::(.{ radius }) => {} //~ error[T0043]: struct patterns are not supported
+   |                         ^^^^^^^^^^^
+
+Compilation failed with 21 error(s)

@@ -1,10 +1,7 @@
 # Enums, and `?T` on top of them
 
-Status: PROPOSAL, for the owner's review. Nothing here is built. The parser
-reads declarations, `is` and `match` today
-(`crates/syntax/parser/src/concepts/enums.rs`), but a payload with `with`,
-which this page replaces with `::( )` and `::{ }`. The checker refuses each
-form with T0043 (`crates/check/src/concepts/enums.rs`).
+Status: enums are built as this page describes, except what "Not yet"
+lists. `?T` on top of them is still a proposal.
 
 ## Programs that need them
 
@@ -67,9 +64,9 @@ let ok = Result::<i32>::Ok::(5);
 
 - A case without a payload is written by its path.
 - `Case::(value)` gives a case its payload, of any type.
-- `Case::{ fields }` is the typed struct literal, `Point::{ x = 1 }`, with
-  the case where the struct's type stands: it builds a struct payload. It is
-  no new rule, so a struct payload needs no second way to be written.
+- `Case::{ fields }` is `Case::(.{ fields })`: the struct literal is built
+  as the payload type, as `.{ }` is built as any type it is expected to
+  have. A payload that is no struct is an error, as `let x: i32 = .{ }` is.
 - A payload for a case without one, or none for a case with one, is an error.
 - The case is always written in full, `Enum::Case`. A shorter form inferred
   from the expected type (`.Circle::(2.0)`) is left for later.
@@ -141,8 +138,7 @@ to read a payload keeps the type of a name the same everywhere it is used.
 
 ## Copying, comparing, constants, C
 
-- An enum copies when every payload copies, as a struct copies when every
-  field does.
+- An enum value moves, as a struct value does: neither copies.
 - `==` is not defined on enums, as on structs; `is` and `match` compare cases.
 - Enum values and `is` tests are constants when their parts are: compile-time
   evaluation runs the same lowered code.
@@ -173,12 +169,13 @@ the type is made, and the walks over values read the shape, not the kind.
 
 | Phase | Work |
 |---|---|
-| Parser | a type that starts with `{` is a struct type, and `struct {` there gets an `info` note with a fix; `Case::( )` as a value and a pattern; `Case::{ }` as a pattern (as a value it is read today); `with` goes, and with it the keyword, which nothing else uses |
+| Parser | a type that starts with `{` is a struct type, and `struct {` there gets an `info` note with a fix; `Path::( )` and `Path::{ }` as values and patterns, kept with their path, which the checker resolves to a type or a case; no `with` keyword |
 | Checker | the enum type and its cases; the three expressions; `match` coverage and patterns |
 | THIR | a variant literal, a case test, and the payload of a case as a place, like a field; a `match` becomes tests and blocks |
-| Lowering | write the tag and the payload; read the tag; reach the payload at its offset, typed as the case's payload |
-| Flow | moving a payload moves its subject (today a move out of a part is T0035) |
-| MIR, interpreter, LLVM | none: tags and payloads are loads and stores at offsets of known classes |
+| Lowering | write the tag and the payload; read the tag; reach the payload at its offset, typed as the case's payload; moving a payload out copies it and marks the whole enum moved, the outermost one when payloads nest |
+| Flow | none: it sees the whole enum moved, never a part |
+| MIR, LLVM | none: tags and payloads are loads and stores at offsets of known classes |
+| Interpreter | reads an enum constant back by its tag: the tag, then that case's payload |
 
 Because MIR knows only loads, stores and offsets, enums reach the backends
 with no new instruction.
@@ -202,6 +199,22 @@ two cases: one without a payload, written `none`, and one whose payload is a
 - Methods on `?T`, such as helpers, come later: a method's type must be
   declared in its module, so they need the rule that `core:global` holds the
   built-in types and declares their methods.
+
+## Not yet
+
+Each is refused with T0043 where it is written.
+
+- A payload that holds a reference (`Ref: &i32`): the loan check knows each
+  holder by its place, and cases share theirs.
+- A payload type written in place (`Rectangle: { width: f64, height: f64 }`):
+  struct and enum types without a name are not supported anywhere yet. When
+  they are, a named struct with the same fields is still another type: only
+  `.{ }` builds such a payload.
+- A struct pattern of a payload (`Case::{ a, b }`, `Case::(.{ a, _ })`), and
+  `Case::(none)`.
+
+Moving a payload that does not copy out of a field (`match holder.shape`) is
+refused as a move through a reference; `match &holder.shape` lends it.
 
 ## Open points
 

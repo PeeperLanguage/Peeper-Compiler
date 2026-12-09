@@ -1,0 +1,98 @@
+// Enums: a value is one of a few cases, and a case may carry a payload of
+// any type. `Enum::Case::(value)` gives a case its payload, and
+// `Enum::Case::{ fields }` builds a struct payload in place. `is` tests a
+// case; `match` runs the arm of the case a value is, and every case must
+// have an arm, or a last `_`.
+// Run: peeper run examples/19_enums.peep
+struct Size { width: i32, height: i32 }
+
+enum Shape {
+    Empty,
+    Circle: i32,
+    Box: Size,
+}
+
+enum Result<T> {
+    Ok: T,
+    Failed,
+}
+
+enum Wrapped {
+    One: Shape,
+    Nothing,
+}
+
+const Unit: Shape = Shape::Box::{ width = 1, height = 1 };
+
+fn Area(shape: &Shape) -> i32 {
+    match shape {
+        Shape::Circle::(radius) => {
+            return 3 * radius.* * radius.*;
+        }
+        Shape::Box::(size) => {
+            return size.width * size.height;
+        }
+        Shape::Empty => {
+            return 0;
+        }
+    }
+}
+
+fn Half(n: i32) -> Result<i32> {
+    if n % 2 == 1 {
+        return Result::<i32>::Failed;
+    }
+    return Result::<i32>::Ok::(n / 2);
+}
+
+fn main() {
+    let empty = Shape::Empty;
+    let circle = Shape::Circle::(2);
+    let box = Shape::Box::{ width = 3, height = 4 };
+    let same = Shape::Box::(.{ width = 3, height = 4 });
+    println("areas:", Area(&empty), Area(&circle), Area(&box), Area(&same));
+    println("constant:", Area(&Unit));
+
+    println("is:", circle is Shape::Circle, box is Shape::Circle);
+
+    match Half(10) {
+        Result::<i32>::Ok::(half) => {
+            println("half:", half);
+        }
+        Result::<i32>::Failed => {
+            println("odd");
+        }
+    }
+
+    // A pattern can look inside a payload that is itself an enum.
+    let wrapped = Wrapped::One::(Shape::Circle::(5));
+    match wrapped {
+        Wrapped::One::(Shape::Circle::(radius)) => {
+            println("wrapped circle:", radius);
+        }
+        Wrapped::One::(_) => {
+            println("wrapped other shape");
+        }
+        Wrapped::Nothing => {
+            println("nothing");
+        }
+    }
+
+    // `match &value` gives each name a reference into the payload.
+    let mut grows = Shape::Box::{ width = 1, height = 2 };
+    match &mut grows {
+        Shape::Box::(size) => {
+            size.width = 10;
+        }
+        _ => {}
+    }
+    println("grown:", Area(&grows));
+
+    // Each line below is an error; remove the `//` to see it.
+    // let a = Shape::Circle::{ radius = 1 };     // `i32` is not a struct
+    // let b = Shape::Empty::(1);                 // `Shape::Empty` has no payload
+    // let c = Shape::Circle;                     // `Shape::Circle` takes a payload
+    // let d = Size::(1);                         // `Size` is not an enum case
+    // let e = Shape::Box::<i32>::{ width = 1, height = 2 };  // type arguments
+    // match circle { Shape::Empty => {} }        // misses `Shape::Circle`, `Shape::Box`
+}

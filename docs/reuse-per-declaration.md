@@ -225,7 +225,7 @@ first time a module uses it (`copy_type`, `:138`; `function_type_given`,
 `:65`) and kept in that module's `TableWork`: `copies` (each `Copied`:
 its type, its nesting `depth`, `parent` and `root`, `reported_in`,
 `used_by`, `used_at`, `made_for`), `copies_to_build`,
-`deferred_signatures`, `open_struct_fields` and `roots_too_deep`. Its
+`deferred_signatures`, `open_part_types` and `roots_too_deep`. Its
 check's findings move to the user's module with a label at the use
 (`report_from_copy`, `:380`), and a repeat in that module is dropped:
 the first reporter wins, so the order of checking decides which shows.
@@ -271,7 +271,7 @@ writes it, `linkonce_odr` (`llvm/src/body.rs:110`).
 - **One body, handed to each user.** The session builds a copy's body once
   (`builder` keys it by the copy alone) and hands its MIR on to each module
   that uses it, which writes it `linkonce_odr` as now.
-- `deferred_signatures` and `open_struct_fields` become the session's
+- `deferred_signatures` and `open_part_types` become the session's
   tables too, keyed by the copy.
 
 **Measures.** Copies of `Wrap<i32>` in `run_generics_across_modules`: 2

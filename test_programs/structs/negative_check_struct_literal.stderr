@@ -39,17 +39,17 @@
 16 |     let missing = Point::{ x = 1 }; //~ error[T0029]: missing fields `y`, `z` in `Point`
    |                   ^^^^^^^^^^^^^^^^
 
-[T0001]: expected a struct type, found `i32`
+[T0001]: `i32` is not a struct
    --> src/main.peep:17:22
    |
 16 |     let missing = Point::{ x = 1 }; //~ error[T0029]: missing fields `y`, `z` in `Point`
-17 |     let not_struct = i32::{ x = 1 }; //~ error[T0001]: expected a struct type, found `i32`
-   |                      ^^^
+17 |     let not_struct = i32::{ x = 1 }; //~ error[T0001]: `i32` is not a struct
+   |                      ^^^^^^^^^^^^^^
 
 [P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
    --> src/main.peep:18:19
    |
-17 |     let not_struct = i32::{ x = 1 }; //~ error[T0001]: expected a struct type, found `i32`
+17 |     let not_struct = i32::{ x = 1 }; //~ error[T0001]: `i32` is not a struct
 18 |     let untyped = .{ x = 1 }; //~ error[P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
    |                   ^^^^^^^^^^
 

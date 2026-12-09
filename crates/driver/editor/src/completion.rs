@@ -76,7 +76,7 @@ impl<'p> Found<'p> {
         } else {
             None
         };
-        let named = |(name, symbol)| (name, Some(editor_facts::FactKind::Name(symbol)));
+        let named = |(name, symbol)| (name, Some(editor_facts::FactKind::named(symbol)));
         let receiver = before.is_some_and(|token| token.kind == TokenKind::Dot);
         let (names, owner_type, separator) = match before.map(|token| (token.kind, token.span)) {
             Some((TokenKind::Dot, dot)) => {
@@ -165,10 +165,20 @@ impl<'p> Found<'p> {
                         let head = crate::head(tree, method);
                         (NameKind::Method, Some(crate::one_line(&tree.file, head)))
                     }
+                    Some(Member::Case(case)) => {
+                        let declared = tree.children.variants.span(case);
+                        (
+                            NameKind::EnumCase,
+                            Some(crate::one_line(&tree.file, declared)),
+                        )
+                    }
                     None => unreachable!("a member's place is among its owner's members"),
                 }
             }
             Some(editor_facts::FactKind::Name(symbol)) => match symbol {
+                thir::Symbol::Case { .. } => {
+                    unreachable!("a case's fact is a member (`FactKind::named`)")
+                }
                 thir::Symbol::Function(function) => {
                     let takes_self = model::program::entry(modules, function)
                         .function()
@@ -189,7 +199,7 @@ impl<'p> Found<'p> {
                 thir::Symbol::Type(definition) => {
                     let kind = match model::program::entry(modules, definition).kind {
                         entries::EntryKind::Interface { .. } => NameKind::Interface,
-                        entries::EntryKind::Enum => NameKind::Enum,
+                        entries::EntryKind::Enum { .. } => NameKind::Enum,
                         _ => NameKind::Type,
                     };
                     (kind, Some(self.declared_head(definition)))

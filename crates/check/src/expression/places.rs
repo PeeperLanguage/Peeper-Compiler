@@ -37,7 +37,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if types[viewed].elements().is_some() || types[viewed].is_slice_shaped() {
             return arrays::check_length(self, value, viewed, field);
         }
-        if types[viewed].has_fields() {
+        if structs::has_fields(self.checker, viewed) {
             let place = self.through_pointer(value, span);
             if self.body.exprs[place].ty == TypeId::INVALID {
                 return Expr::INVALID; // reported: a raw pointer it cannot go through

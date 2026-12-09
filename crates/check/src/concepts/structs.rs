@@ -10,8 +10,6 @@ use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
 use diagnostics::suggest::nearest_name;
-use ids::ConstArguments;
-use ids::DeclarationCopy;
 use ids::DefId;
 use model::editor_facts;
 
@@ -24,7 +22,6 @@ use tree::ast;
 use tree::ast::Ident;
 
 use crate::Checker;
-use crate::Frame;
 
 /// The type a struct type written at `span` names: none yet, as only a
 /// declared struct is checked.
@@ -98,56 +95,42 @@ pub(crate) fn declare_struct_type(
     ty
 }
 
-/// `Type::{ name = value, ... }`, written at `span`, or `.{ ... }` taking
-/// the struct type `expected`: a struct value with each field set once.
-/// A field that is unknown, set twice or missing is reported.
+/// `.{ name = value, ... }`, written at `span`, of the struct type
+/// `expected`: a struct value with each field set once. A field that is
+/// unknown, set twice or missing is reported.
 pub(crate) fn check_struct_literal(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    written: Option<Id<ast::Type>>,
     fields: List<ast::FieldValue>,
     span: Span,
     expected: Option<semantic_types::TypeId>,
 ) -> thir::Expr {
     let tree = &builder.checker.module().ast;
-    let ty = match (written, expected) {
-        (Some(written), _) => builder.checker.resolve_value_type(written),
-        // A struct, or one given an open type (`open_struct`).
-        (None, Some(expected))
-            if matches!(
-                builder.checker.tables.types[expected],
-                semantic_types::Type::Struct { .. } | semantic_types::Type::Named { .. }
-            ) =>
-        {
-            expected
-        }
-        // Reported where it was written, or one each copy decides.
-        (None, Some(expected))
-            if expected == semantic_types::TypeId::INVALID
+    let ty = match expected {
+        // A struct, one given an open type (`open_type`), one each copy
+        // decides, or one reported where it was written.
+        Some(expected)
+            if has_fields(builder.checker, expected)
+                || expected == semantic_types::TypeId::INVALID
                 || builder.checker.tables.types[expected].is_decided_per_copy() =>
         {
             expected
         }
-        (None, _) => {
+        Some(expected) => {
+            let message = format!("`{}` is not a struct", builder.checker.type_text(expected));
+            builder
+                .checker
+                .error(diagnostics::TYPE_MISMATCH, message, span)
+        }
+        None => {
             let message = "this struct literal needs its type: write `Type::{` in place of `.{`";
             builder
                 .checker
                 .error(diagnostics::MISSING_TYPE, message, span)
         }
     };
-    let (semantic_types::Type::Struct { definition, .. }
-    | semantic_types::Type::Named { definition, .. }) = builder.checker.tables.types[ty]
-    else {
+    let definition = builder.checker.tables.types[ty].definition();
+    let Some(definition) = definition.filter(|_| has_fields(builder.checker, ty)) else {
         let open = builder.checker.tables.types[ty].is_decided_per_copy();
-        if ty != semantic_types::TypeId::INVALID && !open {
-            let message = format!(
-                "expected a struct type, found `{}`",
-                builder.checker.type_text(ty)
-            );
-            let span = written.map_or(span, |written| tree.types.span(written));
-            builder
-                .checker
-                .error(diagnostics::TYPE_MISMATCH, message, span);
-        }
         // For their own errors; what each field's type is, is not known.
         for field in tree.children.lists.items(fields) {
             let value = tree.children.field_values[field].value;
@@ -222,6 +205,19 @@ pub(crate) fn check_struct_literal(
     }
 }
 
+/// Whether a value of `ty` has fields: a struct, a copy or one given an
+/// open type, whose fields are read with what it is given.
+pub(crate) fn has_fields(checker: &Checker<'_, '_>, ty: semantic_types::TypeId) -> bool {
+    match checker.tables.types[ty] {
+        semantic_types::Type::Struct { .. } => true,
+        semantic_types::Type::Named { definition, .. } => matches!(
+            model::program::entry(checker.modules, definition).kind,
+            model::entries::EntryKind::Struct { .. }
+        ),
+        _ => false,
+    }
+}
+
 /// `place.name`: the field `name` of `place`, a checked struct in a place.
 pub(crate) fn check_field(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
@@ -245,7 +241,7 @@ pub(crate) fn check_field(
 /// order, and its type; `None` after reporting that the type has no such
 /// field, with its nearest field name. A struct given an open type has no
 /// copy holding its fields' types: they are read with what it is given
-/// (`field_types_given`).
+/// (`part_types_given`).
 fn field_index(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     ty: semantic_types::TypeId,
@@ -277,53 +273,11 @@ fn field_index(
     builder.checker.record(name.span, member);
     let field_type =
         if let semantic_types::Type::Named { arguments, .. } = builder.checker.tables.types[ty] {
-            field_types_given(builder.checker, definition, arguments, name.span)[index]
+            let parts = (builder.checker).part_types_given(definition, arguments, name.span);
+            parts[index].expect("a field has a type")
         } else {
             let members = builder.checker.tables.types.members(ty);
             members.expect("a struct has members").fields[index]
         };
     Some((index, field_type))
-}
-
-/// The types of the fields of the struct `definition`, in order, given
-/// `arguments`, asked for at `span`: each as its declaration writes it,
-/// read again with them (`resolve_value_type`), recording nothing, once
-/// for each `arguments`. For a struct given an open type, which has no
-/// copy to hold them.
-pub(crate) fn field_types_given<'c>(
-    checker: &'c mut Checker<'_, '_>,
-    definition: DefId,
-    arguments: ConstArguments,
-    span: Span,
-) -> &'c [semantic_types::TypeId] {
-    let given = DeclarationCopy {
-        definition,
-        arguments,
-    };
-    if checker.tables.open_struct_fields.contains_key(&given) {
-        return &checker.tables.open_struct_fields[&given];
-    }
-    let frame = Frame {
-        definition,
-        arguments,
-        used_at: span,
-        records_facts: false,
-    };
-    let fields = checker.in_frame(frame, |checker| {
-        let tree = &checker.module().ast;
-        let &ast::Decl::Type(written) = checker.declaration(definition) else {
-            unreachable!("only a struct declaration is given type arguments");
-        };
-        let ast::Type::Struct { fields } = tree.types[written.ty] else {
-            unreachable!("only a struct declaration is given type arguments");
-        };
-        (tree.children.lists.items(fields))
-            .map(|field| checker.resolve_value_type(tree.children.fields[field].ty))
-            .collect()
-    });
-    checker
-        .tables
-        .open_struct_fields
-        .entry(given)
-        .or_insert(fields)
 }

@@ -67,6 +67,21 @@ impl Lowering<'_> {
                     let place = self.place_of(expression, true)?;
                     self.read(place, ty, span)
                 }
+                thir::ExprKind::Payload { value, .. } => self.lower_payload(*value, ty, span)?,
+                thir::ExprKind::IsCase { value, case } => {
+                    let enum_type = self.types.real(self.thir.exprs[*value].ty);
+                    let (tag, _) = layout::enum_placed(self.types, enum_type);
+                    let class = self.class(tag).expect("a tag is an integer");
+                    let place = self.place_of(*value, true)?;
+                    let read = self.load(class, place, span);
+                    let compare = mir::InstructionKind::Compare {
+                        comparison: mir::Comparison::Equal,
+                        class,
+                        left: read,
+                        right: mir::Operand::integer(class, u64::from(*case)),
+                    };
+                    Value::Register(self.emit(compare, span))
+                }
                 thir::ExprKind::Length(value) => self.lower_length(*value, span)?,
                 thir::ExprKind::Binary {
                     op: op @ (operators::BinaryOp::LogicalAnd | operators::BinaryOp::LogicalOr),
@@ -103,6 +118,7 @@ impl Lowering<'_> {
                     ))
                 }
                 thir::ExprKind::ToInterface { .. }
+                | thir::ExprKind::Variant { .. }
                 | thir::ExprKind::StructLiteral(_)
                 | thir::ExprKind::ArrayLiteral(_)
                 | thir::ExprKind::Range { .. }
@@ -120,6 +136,39 @@ impl Lowering<'_> {
                 }
             })
         })
+    }
+
+    /// The payload of the enum value `value`, of the type `ty`, read where
+    /// it is. One that moves is copied out, and the enum it is in, the
+    /// outermost one when payloads nest, is marked moved whole: no enum is
+    /// left with a part moved.
+    fn lower_payload(
+        &mut self,
+        value: Id<thir::Expr>,
+        ty: semantic_types::TypeId,
+        span: Span,
+    ) -> Option<Value> {
+        let enum_type = self.types.real(self.thir.exprs[value].ty);
+        let (_, offset) = layout::enum_placed(self.types, enum_type);
+        let payload = self.place_of(value, true)?.then(mir::Step::Offset(offset));
+        let mut outermost = value;
+        let mut nested = 1;
+        while let thir::ExprKind::Payload { value, .. } = self.thir.exprs[outermost].kind {
+            outermost = value;
+            nested += 1;
+        }
+        let outermost_type = self.types.real(self.thir.exprs[outermost].ty);
+        let whole = mir::Place {
+            root: payload.root,
+            steps: payload.steps[..payload.steps.len() - nested].into(),
+        };
+        if !self.moves_out(&whole, outermost_type) || self.types.is_copy(ty) {
+            return Some(self.read(payload, ty, span));
+        }
+        let copy = mir::Place::whole(self.temporary(ty, span));
+        self.put(copy.clone(), Value::Memory(payload), ty, span);
+        self.mark_moved(whole, outermost_type, span);
+        Some(Value::Memory(copy))
     }
 
     /// The value of `expression`, of the type `ty`, built in a new
@@ -181,6 +230,25 @@ impl Lowering<'_> {
         span: Span,
     ) {
         match value {
+            constant::Value::Aggregate(parts)
+                if let semantic_types::Type::Enum { .. } = self.types[ty] =>
+            {
+                let (tag, payload_offset) = layout::enum_placed(self.types, ty);
+                let [case, payload @ ..] = &parts[..] else {
+                    unreachable!("an enum's constant starts with its tag")
+                };
+                self.constant_into(case, tag, place.clone(), span);
+                if let [payload] = payload {
+                    let constant::Value::Integer(case) = case else {
+                        unreachable!("a tag is an integer")
+                    };
+                    let case = bigint::to_u64(64, false, case).expect("a tag fits 64 bits");
+                    let payloads = self.types.payloads(ty).expect("an enum has payloads");
+                    let payload_type = payloads[case as usize].expect("its case has a payload");
+                    let at = place.then(mir::Step::Offset(payload_offset));
+                    self.constant_into(payload, self.types.real(payload_type), at, span);
+                }
+            }
             constant::Value::Aggregate(parts) => {
                 let elements = match self.types[ty] {
                     semantic_types::Type::Array { element, .. } => {
@@ -338,6 +406,12 @@ impl Lowering<'_> {
                 thir::ExprKind::Field { value, index } => {
                     let ty = self.thir.exprs[value].ty;
                     let (offset, _) = model::layout::field_placed(self.types, ty, index as usize);
+                    steps.push(Ok(mir::Step::Offset(offset)));
+                    outer = value;
+                }
+                thir::ExprKind::Payload { value, .. } => {
+                    let ty = self.types.real(self.thir.exprs[value].ty);
+                    let (_, offset) = model::layout::enum_placed(self.types, ty);
                     steps.push(Ok(mir::Step::Offset(offset)));
                     outer = value;
                 }
@@ -905,6 +979,19 @@ impl Lowering<'_> {
                 _ if ty == semantic_types::TypeId::INVALID => None,
                 thir::ExprKind::StructLiteral(fields) => {
                     self.lower_struct_literal(*fields, ty, place)
+                }
+                thir::ExprKind::Variant { case, payload } => {
+                    let (tag, payload_offset) = layout::enum_placed(self.types, ty);
+                    let class = self.class(tag).expect("a tag is an integer");
+                    let case = mir::Operand::integer(class, u64::from(*case));
+                    self.store(class, place.clone(), case, span);
+                    match payload {
+                        Some(payload) => {
+                            let at = place.then(mir::Step::Offset(payload_offset));
+                            self.lower_into(*payload, at)
+                        }
+                        None => Some(()),
+                    }
                 }
                 thir::ExprKind::Constant(value) => {
                     self.constant_into(value, ty, place, span);

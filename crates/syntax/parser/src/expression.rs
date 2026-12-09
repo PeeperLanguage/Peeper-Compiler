@@ -56,8 +56,8 @@ impl Rules {
         first: TokenKind,
         second: TokenKind,
     ) -> Option<AfterPathRule> {
-        let (paired, read) = self.after_path[first as usize]?;
-        (paired == second).then_some(read)
+        let (paired, read) = self.after_path[second as usize]?;
+        (paired == first).then_some(read)
     }
 
     const fn binary_operator(&mut self, kind: TokenKind, op: BinaryOp) {

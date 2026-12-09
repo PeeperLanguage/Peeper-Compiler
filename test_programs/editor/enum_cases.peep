@@ -1,0 +1,21 @@
+// A case is a member of its enum: hover and definition find where it is
+// declared, and completion after `Shape::` offers the cases.
+enum Shape {
+    Empty,
+    Circle: i32,
+}
+
+fn main() {
+    let s = Shape::Circle::(2);
+    //             ^ hover
+    //             ^ definition
+    match s {
+        Shape::Circle::(r) => {
+            println(r);
+        }
+        Shape::Empty => {}
+        //     ^ hover
+    }
+    let e = Shape::Em; //~ error[T0002]: unknown name `Em` in type `Shape`
+    //               ^ completion
+}

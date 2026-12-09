@@ -1,0 +1,43 @@
+//@ run
+
+// An enum value is a constant when its parts are: the tag and the payload of
+// its case are kept, and a constant function may match it.
+
+struct Size { width: i32, height: i32 }
+
+enum Shape {
+    Empty,
+    Circle: i32,
+    Box: Size,
+}
+
+const Unit: Shape = Shape::Circle::(1);
+const Nothing: Shape = Shape::Empty;
+const Square: Shape = Shape::Box::{ width = 2, height = 3 };
+const IsUnit: bool = Unit is Shape::Circle;
+const Shapes: [2]Shape = [2]Shape{ Shape::Empty, Shape::Circle::(9) };
+
+fn Area(s: Shape) -> i32 {
+    match s {
+        Shape::Circle::(r) => {
+            return r;
+        }
+        Shape::Box::(size) => {
+            return size.width * size.height;
+        }
+        Shape::Empty => {
+            return 0;
+        }
+    }
+}
+
+const SquareArea: i32 = Area(Square);
+
+fn main() {
+    println(IsUnit);
+    println(Area(Unit));
+    println(Area(Nothing));
+    println(Area(Square));
+    println(SquareArea);
+    println(Area(Shapes[1]));
+}

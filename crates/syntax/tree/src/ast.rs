@@ -143,6 +143,22 @@ impl Tree {
         ending.any(|part| matches!(self.exprs[part], Expr::Invalid))
     }
 
+    /// The types the declared type `ty` writes for its parts, in order: a
+    /// struct's fields', an enum's cases' payloads (`None` for a case
+    /// without one); none for any other type.
+    pub fn part_types(&self, ty: Id<Type>) -> Vec<Option<Id<Type>>> {
+        let lists = &self.children.lists;
+        match self.types[ty] {
+            Type::Struct { fields } => (lists.items(fields))
+                .map(|field| Some(self.children.fields[field].ty))
+                .collect(),
+            Type::Enum { variants } => (lists.items(variants))
+                .map(|variant| self.children.variants[variant].payload)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The parts of `expr`, if it is a written range.
     pub fn written_range(&self, expr: Id<Expr>) -> Option<WrittenRange> {
         match &self.exprs[expr] {
@@ -440,7 +456,7 @@ pub enum Stmt {
     Continue,
 }
 
-/// `pattern => { }`; the pattern is a `Pattern::Wildcard` or a `Pattern::Case`.
+/// `pattern => { }`; the pattern is a `Pattern::Wildcard` or a `Pattern::Path`.
 #[derive(Clone, Copy, Debug)]
 pub struct MatchArm {
     pub pattern: Id<Pattern>,
@@ -453,10 +469,11 @@ pub enum Pattern {
     Wildcard,
     /// `none`
     None,
-    /// `Enum::Case` or `Enum::Case with pattern`; the inner pattern is a `None`,
-    /// a `Wildcard`, a `Binding`, a `Struct` or a `Case`
-    Case {
-        case: Id<Type>,
+    /// `Path`, `Path::(pattern)` or `Path::{ fields }`: what `path` names, an
+    /// enum case, matched with `inner`, a `None`, a `Wildcard`, a `Binding`,
+    /// a `Struct` or a `Path`
+    Path {
+        path: Id<Type>,
         inner: Option<Id<Pattern>>,
     },
     /// a name to bind; its text is its span
@@ -548,13 +565,13 @@ pub enum Expr {
     Range(WrittenRange),
     /// `@place`
     RawAddress(Id<Expr>),
-    /// `Type::{ name = value }`, or `.{ ... }` without a type
-    StructLiteral {
-        ty: Option<Id<Type>>,
-        fields: List<FieldValue>,
-    },
-    /// `Enum::Variant with payload`; the case is a `Type::Path`
-    VariantLiteral { case: Id<Type>, payload: Id<Expr> },
+    /// `.{ name = value, ... }`, whose type is the one expected
+    StructLiteral { fields: List<FieldValue> },
+    /// `Path::{ ... }`: the struct literal `literal` given the type `path`
+    /// names, or the payload of the enum case it names
+    TypedLiteral { path: Id<Type>, literal: Id<Expr> },
+    /// `Path::(value)`: `value` given to what `path` names, an enum case
+    PathValue { path: Id<Type>, value: Id<Expr> },
     /// an expression that could not be parsed
     Invalid,
 }
@@ -589,9 +606,11 @@ impl Expr {
             | Expr::Char { .. }
             | Expr::Print { .. }
             | Expr::StructLiteral { .. }
+            | Expr::TypedLiteral { .. }
+            | Expr::PathValue { .. }
             | Expr::Invalid => Precedence::Call,
             Expr::CaseTest { .. } => Precedence::Equality,
-            Expr::OrElse { .. } | Expr::VariantLiteral { .. } => Precedence::Lowest,
+            Expr::OrElse { .. } => Precedence::Lowest,
             Expr::Pipe { .. } | Expr::RawAddress(_) => Precedence::Prefix,
             Expr::Range(_) => Precedence::Range,
         }

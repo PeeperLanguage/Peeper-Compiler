@@ -10,6 +10,7 @@ mod expression;
 pub mod fold;
 mod functions;
 pub mod generics;
+mod pattern;
 mod statement;
 
 #[cfg(test)]
@@ -64,8 +65,9 @@ pub struct Tables {
     copies: FxHashMap<DeclarationCopy, generics::copies::Copied>,
     /// Exact types without a checked `where` or a scheduled body.
     deferred_signatures: FxHashMap<DeclarationCopy, TypeId>,
-    /// A struct given an open type has no copy to hold its field types.
-    open_struct_fields: FxHashMap<DeclarationCopy, Box<[TypeId]>>,
+    /// A type declaration given an open type has no copy to hold the types
+    /// of its parts (`part_types_given`).
+    open_part_types: FxHashMap<DeclarationCopy, Box<[Option<TypeId>]>>,
     /// No copy grown from these is built any more: each nesting level
     /// could double the copies.
     roots_too_deep: FxHashSet<DeclarationCopy>,
@@ -281,7 +283,7 @@ impl Tables {
             records_reads: false,
             copies: FxHashMap::default(),
             deferred_signatures: FxHashMap::default(),
-            open_struct_fields: FxHashMap::default(),
+            open_part_types: FxHashMap::default(),
             roots_too_deep: FxHashSet::default(),
             facts: for_editor.then(FxHashMap::default),
             stack: Vec::new(),

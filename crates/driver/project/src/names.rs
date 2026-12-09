@@ -63,12 +63,14 @@ pub fn module_names(
             );
             continue;
         };
-        // A struct's fields and an interface's methods are its names too:
-        // `p.x` and a call through an interface must each mean one thing.
+        // A struct's fields, an interface's methods and an enum's cases are
+        // its names too: `p.x`, a call through an interface and
+        // `Shape::Circle` must each mean one thing.
         let text = entry.name.text(file);
         let members = match &declarations.entry(owner_type).kind {
             entries::EntryKind::Struct { fields } => &fields[..],
             entries::EntryKind::Interface { methods } => &methods[..],
+            entries::EntryKind::Enum { cases } => &cases[..],
             _ => &[],
         };
         let first = (members.iter().map(|member| member.span))

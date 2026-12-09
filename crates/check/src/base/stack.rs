@@ -70,7 +70,7 @@ impl<'p> Checker<'_, 'p> {
             entries::EntryKind::Constant | entries::EntryKind::Function(_) => "depends on itself",
             entries::EntryKind::Struct { .. }
             | entries::EntryKind::Interface { .. }
-            | entries::EntryKind::Enum
+            | entries::EntryKind::Enum { .. }
             | entries::EntryKind::Alias => "holds itself",
         };
         let first_text = model::program::declared_path(modules, first);
@@ -95,7 +95,7 @@ impl<'p> Checker<'_, 'p> {
                 entries::EntryKind::Constant | entries::EntryKind::Function(_) => "uses",
                 entries::EntryKind::Struct { .. }
                 | entries::EntryKind::Interface { .. }
-                | entries::EntryKind::Enum => "holds",
+                | entries::EntryKind::Enum { .. } => "holds",
             };
             let asker_text = model::program::declared_path(modules, asker);
             let asked_text = model::program::declared_path(modules, asked);

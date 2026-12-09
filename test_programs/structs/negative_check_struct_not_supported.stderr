@@ -1,21 +1,15 @@
-[T0043]: enum declarations are not supported
-  --> src/main.peep:9:6
-  |
-9 | enum Shape { //~ error[T0043]: enum declarations are not supported
-  |      ^^^^^
-
 [T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
-   --> src/main.peep:19:16
+   --> src/main.peep:10:16
    |
-18 | #[extern("take")]
-19 | fn take(point: Point); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+ 9 | #[extern("take")]
+10 | fn take(point: Point); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
    |                ^^^^^
 
 [T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
-   --> src/main.peep:22:14
+   --> src/main.peep:13:14
    |
-21 | #[extern("give")]
-22 | fn give() -> Place; //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+12 | #[extern("give")]
+13 | fn give() -> Place; //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
    |              ^^^^^
 
-Compilation failed with 3 error(s)
+Compilation failed with 2 error(s)

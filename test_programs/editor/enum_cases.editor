@@ -1,0 +1,21 @@
+== main.peep:9:20 hover
+```peeper
+Circle: i32
+```
+
+---
+
+*in* `enum_cases:main` *· line 5*
+== main.peep:9:20 definition
+src/main.peep:5:5
+== main.peep:16:16 hover
+```peeper
+Empty
+```
+
+---
+
+*in* `enum_cases:main` *· line 4*
+== main.peep:19:22 completion
+Empty EnumMember Empty
+Circle EnumMember Circle: i32

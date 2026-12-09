@@ -1,0 +1,37 @@
+//@ run
+//@ target: i686-linux
+
+// Built for 32-bit x86, where a `u64` payload is aligned to 4 bytes, not 8:
+// the tag and the payload are placed for this target. It prints what
+// run_enums prints for the same cases on 64 bits.
+
+enum Wide {
+    Small: u8,
+    Big: u64,
+    Count: usize,
+}
+
+fn Show(w: &Wide) {
+    match w {
+        Wide::Small::(n) => {
+            println(n.*);
+        }
+        Wide::Big::(n) => {
+            println(n.*);
+        }
+        Wide::Count::(n) => {
+            println(n.*);
+        }
+    }
+}
+
+fn main() {
+    let values = [3]Wide{
+        Wide::Small::(255),
+        Wide::Big::(18446744073709551615),
+        Wide::Count::(4294967295),
+    };
+    for value in &values {
+        Show(value);
+    }
+}

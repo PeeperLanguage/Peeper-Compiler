@@ -95,6 +95,14 @@ pub enum ConstantShape {
     },
     /// Fields in payload order, each with its byte offset.
     Record(Box<[(u64, ConstantShape)]>),
+    /// An enum value: its tag, an unsigned integer of `tag` bits at its
+    /// start, then the payload at `payload_offset` of the case the tag
+    /// names, given as `[tag]` or `[tag, payload]`.
+    Variants {
+        tag: u32,
+        payload_offset: u64,
+        payloads: Box<[Option<ConstantShape>]>,
+    },
 }
 
 impl ConstantShape {
@@ -119,6 +127,17 @@ impl ConstantShape {
                     remaining -= field.fixed_payload_cost(depth, remaining)?;
                 }
                 limit - remaining
+            }
+            // Its tag, and the largest payload, as which case it is is known
+            // only when it is read.
+            ConstantShape::Variants { tag, payloads, .. } => {
+                let depth = depth.checked_sub(1)?;
+                let tag = ConstantShape::Integer(*tag).fixed_payload_cost(depth, limit)?;
+                let mut largest = 0;
+                for payload in payloads.iter().flatten() {
+                    largest = largest.max(payload.fixed_payload_cost(depth, limit - tag)?);
+                }
+                tag + largest
             }
             // `Limbs::as_slice` includes both inline limbs even for narrow integers.
             ConstantShape::Integer(width) => width.div_ceil(64).max(2) as usize * size_of::<u64>(),
@@ -247,7 +266,7 @@ pub fn run_function<'b>(
     let mut remaining = usize::MAX;
     if matches!(
         result,
-        ConstantShape::Array { .. } | ConstantShape::Record(_)
+        ConstantShape::Array { .. } | ConstantShape::Record(_) | ConstantShape::Variants { .. }
     ) {
         // The payload budget counts the children, not the root node.
         let limit = constant::AGGREGATE_BUDGET + constant::AGGREGATE_VALUE_COST;
@@ -811,6 +830,26 @@ impl<'b, 'f> Interpreter<'b, 'f> {
                 let mut values = Vec::with_capacity(fields.len());
                 for (offset, field) in fields.iter() {
                     values.push(self.constant_of(field, location.offset(*offset)?, remaining)?);
+                }
+                return Ok(constant::Value::Aggregate(values.into()));
+            }
+            ConstantShape::Variants {
+                tag,
+                payload_offset,
+                payloads,
+            } => {
+                let tag = self.constant_of(&ConstantShape::Integer(*tag), location, remaining)?;
+                let constant::Value::Integer(case) = &tag else {
+                    unreachable!("a tag is read as an integer")
+                };
+                let case = bigint::to_u64(64, false, case).ok_or(INVALID_ACCESS)?;
+                let payload = usize::try_from(case)
+                    .ok()
+                    .and_then(|case| payloads.get(case));
+                let mut values = vec![tag];
+                if let Some(payload) = payload.ok_or(INVALID_ACCESS)? {
+                    let at = location.offset(*payload_offset)?;
+                    values.push(self.constant_of(payload, at, remaining)?);
                 }
                 return Ok(constant::Value::Aggregate(values.into()));
             }

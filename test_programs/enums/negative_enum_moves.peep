@@ -1,0 +1,35 @@
+// Moving a payload moves the enum value it is in; a reference into a
+// payload keeps its enum lent.
+
+struct Size { width: i32, height: i32 }
+
+enum Shape {
+    Empty,
+    Box: Size,
+}
+
+fn Use(s: Shape) {}
+
+fn main() {
+    let a = Shape::Box::{ width = 1, height = 2 };
+    match a {
+        Shape::Box::(size) => {
+            println(size.width);
+        }
+        _ => {}
+    }
+    Use(a); //~ error[T0034]: `a` is used after it was moved
+
+    let mut b = Shape::Box::{ width = 1, height = 2 };
+    match &mut b {
+        Shape::Box::(size) => {
+            b = Shape::Empty; //~ error[T0037]: `b` is changed while a `&mut` reference to it is still in use
+            size.width = 2;
+        }
+        _ => {}
+    }
+
+    let c = Shape::Empty;
+    Use(c);
+    println(c is Shape::Empty); //~ error[T0034]: `c` is used after it was moved
+}

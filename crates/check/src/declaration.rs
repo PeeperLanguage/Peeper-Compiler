@@ -123,7 +123,9 @@ impl Checker<'_, '_> {
     )]
     fn declare_written_type(&mut self, definition: DefId, written: ast::TypeDecl) -> TypeId {
         match self.module().ast.types[written.ty] {
-            ast::Type::Enum { .. } => crate::concepts::enums::declare_enum_type(self, written),
+            ast::Type::Enum { variants } => {
+                crate::concepts::enums::declare_enum_type(self, variants, definition, written)
+            }
             ast::Type::Interface { .. } => {
                 crate::concepts::interfaces::declare_interface_type(self, definition)
             }
@@ -235,14 +237,14 @@ impl Checker<'_, '_> {
 
     /// `resolved`, written at `span`, as a value's type: a named type, or
     /// copy of one, is checked (`copy_type`); one given an open type
-    /// (`open_struct`) is not copied.
+    /// (`open_type`) is not copied.
     pub(crate) fn value_type_at(&mut self, resolved: TypeId, span: Span) -> TypeId {
         match self.tables.types[resolved] {
             Type::Named {
                 definition,
                 arguments,
             } if self.tables.types.is_open(resolved) => {
-                self.open_struct(resolved, definition, arguments, span)
+                self.open_type(resolved, definition, arguments, span)
             }
             Type::Named {
                 definition,
@@ -486,6 +488,7 @@ impl Checker<'_, '_> {
             }
             Symbol::Builtin(ty) | Symbol::TypeArgument { ty, .. } => return ty,
             Symbol::Function(_) | Symbol::Constant(_) | Symbol::Local(_) => "a value",
+            Symbol::Case { .. } => "an enum case",
             Symbol::Module(_) => "a module",
         };
         let message = format!("`{name}` is {what}, not a type");
@@ -566,6 +569,31 @@ impl Checker<'_, '_> {
         );
         self.report(diagnostic);
         Some(TypeId::INVALID)
+    }
+
+    /// The type the path `path`, which `resolve_path` found to stand for
+    /// `symbol` given `arguments`, names (`type_named_by`).
+    pub(crate) fn path_type(
+        &mut self,
+        path: Id<ast::Type>,
+        symbol: Symbol,
+        arguments: List<ast::Type>,
+    ) -> TypeId {
+        let tree = &self.module().ast;
+        let span = tree.types.span(path);
+        let ast::Type::Path(segments) = tree.types[path] else {
+            unreachable!("only a path is resolved as one")
+        };
+        let last = (tree.children.lists.items(segments).last()).expect("a path has a name");
+        let name = if let ast::Type::Generic { name, .. } = tree.types[last] {
+            Span {
+                start: span.start,
+                end: name.span.end,
+            }
+        } else {
+            span
+        };
+        self.type_named_by(symbol, name, arguments, span)
     }
 
     /// `&target` or `&mut target`, of `target` resolved and written at
@@ -708,21 +736,11 @@ impl Checker<'_, '_> {
                 }
                 // `module::Box<i32>`: what the last name, given its type
                 // arguments, names.
-                ast::Type::Path(segments) => {
+                ast::Type::Path(_) => {
                     let Some((symbol, _, arguments)) = self.resolve_path(ty) else {
                         return TypeId::INVALID; // reported
                     };
-                    let last =
-                        (tree.children.lists.items(segments).last()).expect("a path has a name");
-                    let name = if let ast::Type::Generic { name, .. } = tree.types[last] {
-                        Span {
-                            start: span.start,
-                            end: name.span.end,
-                        }
-                    } else {
-                        span
-                    };
-                    return self.type_named_by(symbol, name, arguments, span);
+                    return self.path_type(ty, symbol, arguments);
                 }
                 ast::Type::Generic { name, arguments } => {
                     let Some(symbol) = self.resolve_global(name.text(&tree.file)) else {

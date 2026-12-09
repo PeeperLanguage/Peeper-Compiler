@@ -469,10 +469,10 @@ impl<'t> Dumper<'t> {
         let (kind, nested) = match t.patterns[id] {
             Pattern::Wildcard => ("wildcard pattern", vec![]),
             Pattern::None => ("none pattern", vec![]),
-            Pattern::Case { case, inner } => {
-                let mut nested = vec![Item::Type(case)];
+            Pattern::Path { path, inner } => {
+                let mut nested = vec![Item::Type(path)];
                 nested.extend(inner.map(Item::Pattern));
-                ("case pattern", nested)
+                ("path pattern", nested)
             }
             Pattern::Binding => ("declared name", vec![]),
             Pattern::Struct(fields) => (
@@ -534,15 +534,24 @@ impl<'t> Dumper<'t> {
                 )
             }
             Expr::RawAddress(place) => ("address expression", None, one(place)),
-            Expr::StructLiteral { ty, fields } => {
-                let mut nested: Vec<Item> = ty.map(Item::Type).into_iter().collect();
-                nested.extend(t.children.lists.items(fields).map(Item::FieldValue));
-                ("struct literal", None, nested)
-            }
-            Expr::VariantLiteral { case, payload } => (
-                "variant literal",
+            Expr::StructLiteral { fields } => (
+                "struct literal",
                 None,
-                vec![Item::Type(case), Item::Expr(payload)],
+                t.children
+                    .lists
+                    .items(fields)
+                    .map(Item::FieldValue)
+                    .collect(),
+            ),
+            Expr::TypedLiteral { path, literal } => (
+                "typed literal",
+                None,
+                vec![Item::Type(path), Item::Expr(literal)],
+            ),
+            Expr::PathValue { path, value } => (
+                "path value",
+                None,
+                vec![Item::Type(path), Item::Expr(value)],
             ),
             Expr::Name => ("name reference", None, vec![]),
             Expr::Number => ("number literal", None, vec![]),

@@ -1,10 +1,3 @@
-[T0043]: enum declarations are not supported
-  --> src/main.peep:7:6
-  |
-6 | struct Local { x: i32 }
-7 | enum Status { Ready } //~ error[T0043]: enum declarations are not supported
-  |      ^^^^^^
-
 [P0005]: `P` is not a type declared in this module
    --> src/main.peep:10:4
    |
@@ -127,12 +120,12 @@
 39 |     let e = Local::g(); //~ error[T0002]: unknown name `g` in type `Local`
    |                    ^
 
-[T0002]: unknown name `Ready` in type `Status`
+[T0002]: unknown name `Done` in type `Status`
    --> src/main.peep:41:21
    |
-40 |     // An enum's variants are not supported, so `Ready` names no function.
-41 |     let f = Status::Ready; //~ error[T0002]: unknown name `Ready` in type `Status`
-   |                     ^^^^^
+40 |     // An enum's cases are among its type's names.
+41 |     let f = Status::Done; //~ error[T0002]: unknown name `Done` in type `Status`
+   |                     ^^^^
 
 [T0001]: mismatched types: expected `&Local`, found `Local`
    --> src/main.peep:44:24
@@ -184,4 +177,4 @@
    |
    = help: write `let mut local`
 
-Compilation failed with 22 error(s)
+Compilation failed with 21 error(s)

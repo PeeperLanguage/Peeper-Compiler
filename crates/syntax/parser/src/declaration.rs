@@ -47,11 +47,13 @@ pub(crate) fn starts_declaration(kind: TokenKind) -> bool {
     RULES.declarations[kind as usize].is_some() || kind == TokenKind::Import
 }
 
+/// Whether `kind` begins a parameter; a `{` there is taken for the body of
+/// a function whose `)` is missing.
 fn starts_parameter(kind: TokenKind) -> bool {
     matches!(
         kind,
         TokenKind::Const | TokenKind::Mut | TokenKind::Underscore | TokenKind::SelfValue
-    ) || starts_type(kind)
+    ) || (starts_type(kind) && kind != TokenKind::LeftBrace)
 }
 
 impl Parser {
@@ -467,9 +469,10 @@ impl Parser {
         if kind == TokenKind::Arrow {
             self.next();
             result = Some(self.type_expr());
-        } else if starts_type(kind) && !starts_declaration(kind) {
+        } else if starts_type(kind) && kind != TokenKind::LeftBrace && !starts_declaration(kind) {
             // A type right after the parameters can only be the result; `fn`,
-            // `struct`, `enum` or `iface` there starts the next declaration.
+            // `struct`, `enum` or `iface` there starts the next declaration,
+            // and `{` the body.
             let at = self.here();
             let fix = self.fix(at, " ->");
             self.repair(

@@ -1,0 +1,8 @@
+[T0002]: unknown name `Em` in type `Shape`
+   --> src/main.peep:19:20
+   |
+18 |     }
+19 |     let e = Shape::Em; //~ error[T0002]: unknown name `Em` in type `Shape`
+   |                    ^^
+
+Compilation failed with 1 error(s)

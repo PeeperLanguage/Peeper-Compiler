@@ -549,11 +549,7 @@ impl<'t> Lowering<'t> {
     /// lowering's temporaries moves nothing: nothing reads the temporary
     /// again.
     fn read(&mut self, place: mir::Place, ty: semantic_types::TypeId, span: Span) -> Value {
-        let temporary = matches!(
-            place.root,
-            mir::Root::Slot(slot) if slot.index() >= self.variable_slots
-        );
-        let moves = !self.types.is_copy(ty) && !temporary;
+        let moves = self.moves_out(&place, ty);
         let Some(class) = self.class(ty) else {
             return if moves {
                 Value::Moving(place, span)
@@ -566,6 +562,17 @@ impl<'t> Lowering<'t> {
             self.mark_moved(place, ty, span);
         }
         Value::Register(value)
+    }
+
+    /// Whether reading the value of the type `ty` at `place` moves it out:
+    /// it does not copy, and it is not in one of lowering's temporaries,
+    /// which nothing reads again.
+    fn moves_out(&self, place: &mir::Place, ty: semantic_types::TypeId) -> bool {
+        let temporary = matches!(
+            place.root,
+            mir::Root::Slot(slot) if slot.index() >= self.variable_slots
+        );
+        !self.types.is_copy(ty) && !temporary
     }
 
     /// `Moved` for the value of the type `ty`, which moves, just read at
@@ -647,7 +654,8 @@ impl<'t> Lowering<'t> {
             Some(
                 layout::Representation::TwoWords { .. }
                 | layout::Representation::Record { .. }
-                | layout::Representation::Repeat { .. },
+                | layout::Representation::Repeat { .. }
+                | layout::Representation::Variants { .. },
             ) => None,
             Some(layout::Representation::Nothing) | None => unreachable!("no value has this type"),
         }
@@ -741,6 +749,9 @@ impl<'t> Lowering<'t> {
                     second: layout::SecondWord::Table,
                 },
             ) => &mir::REFERENCE_WORDS,
+            Some(layout::Representation::Variants { .. }) => {
+                unreachable!("an enum's payloads hold no loan")
+            }
             Some(layout::Representation::Nothing) | None => {
                 unreachable!("a type with holders has values")
             }
@@ -866,10 +877,27 @@ impl<'t> Lowering<'t> {
                 // A generic struct's copy as written: `Box<i32>`.
                 let name = model::program::type_text(self.modules, self.types, ty);
                 let names = model::program::field_names(self.modules, members.definition);
-                let fields: Vec<(String, semantic_types::TypeId)> = (names
-                    .map(str::to_string)
-                    .zip(members.fields.iter().copied()))
+                let fields: Vec<(String, u64, semantic_types::TypeId)> = (names
+                    .zip(members.offsets.iter().zip(members.fields)))
+                .map(|(name, (&offset, &field))| (name.to_string(), offset, field))
                 .collect();
+                return self.debug_struct(ty, &name, &fields, depth);
+            }
+            // Its tag, then each payload as a member at the payload's place,
+            // named by its case, as C's debug info shows a union.
+            semantic_types::Type::Enum { definition, .. } => {
+                let name = model::program::type_text(self.modules, self.types, ty);
+                let (tag, payload_offset) = layout::enum_placed(self.types, ty);
+                let payloads = self.types.payloads(ty).expect("an enum has payloads");
+                let entry = model::program::entry(self.modules, *definition);
+                let file = &self.modules[definition.module.index()].ast.file;
+                let cases = entry.cases().expect("an enum has cases");
+                let fields: Vec<(String, u64, semantic_types::TypeId)> =
+                    std::iter::once(("case".to_string(), 0, tag))
+                        .chain((cases.iter().zip(payloads)).filter_map(|(case, payload)| {
+                            Some((case.text(file).to_string(), payload_offset, (*payload)?))
+                        }))
+                        .collect();
                 return self.debug_struct(ty, &name, &fields, depth);
             }
             semantic_types::Type::Range { element } => {
@@ -877,10 +905,13 @@ impl<'t> Lowering<'t> {
                     unreachable!("a range is of integers")
                 };
                 let name = format!("{}[{integer}]", semantic_types::builtin::RANGE);
-                let fields: Vec<(String, semantic_types::TypeId)> =
-                    (self.types.range_fields(*element))
-                        .map(|(field, ty)| (field.to_string(), ty))
-                        .into();
+                let fields: Vec<(String, u64, semantic_types::TypeId)> =
+                    (self.types.range_fields(*element).into_iter().enumerate())
+                        .map(|(index, (field, field_type))| {
+                            let (offset, _) = layout::field_placed(self.types, ty, index);
+                            (field.to_string(), offset, field_type)
+                        })
+                        .collect();
                 return self.debug_struct(ty, &name, &fields, depth);
             }
             semantic_types::Type::Invalid
@@ -920,14 +951,14 @@ impl<'t> Lowering<'t> {
         }
     }
 
-    /// The debug type of the struct `name`, of type `ty`, with `fields`:
-    /// its number comes before its members, as a `*T` field may reach it
-    /// again.
+    /// The debug type of the struct, range or enum `name`, of type `ty`,
+    /// with `fields`, each with where it is: its number comes before its
+    /// members, as a `*T` field may reach it again.
     fn debug_struct(
         &mut self,
         ty: semantic_types::TypeId,
         name: &str,
-        fields: &[(String, semantic_types::TypeId)],
+        fields: &[(String, u64, semantic_types::TypeId)],
         depth: u32,
     ) -> mir::DebugTypeId {
         let composite = self.debug_table().table.reserve();
@@ -935,8 +966,8 @@ impl<'t> Lowering<'t> {
         let (size, _) = layout::layout(self.types, ty);
         let mut members = Vec::with_capacity(fields.len());
         if depth < DEEPEST_DEBUG_TYPE {
-            for (index, (field_name, field)) in fields.iter().enumerate() {
-                let (offset, _) = layout::field_placed(self.types, ty, index);
+            for (field_name, offset, field) in fields {
+                let offset = *offset;
                 // Structs hold structs as deep as the declarations nest.
                 let base = source::grow_stack(|| self.debug_type(*field, depth + 1));
                 members.push(mir::DebugMember {

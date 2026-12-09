@@ -258,6 +258,7 @@ pub enum NameClass {
     /// A type's function, or an interface's method.
     Method,
     Field,
+    EnumCase,
     Parameter,
     Variable,
     /// A `const`, at module scope or in a body.
@@ -299,7 +300,7 @@ pub fn name_classes(
         EntryKind::Constant => NameClass::Constant,
         EntryKind::Struct { .. } => NameClass::Struct,
         EntryKind::Interface { .. } => NameClass::Interface,
-        EntryKind::Enum => NameClass::Enum,
+        EntryKind::Enum { .. } => NameClass::Enum,
         EntryKind::Alias => NameClass::Type,
     };
     let written = &modules[module.index()].ast.file;
@@ -313,6 +314,9 @@ pub fn name_classes(
         }
         let class = match fact.kind {
             editor_facts::FactKind::Name(thir::Symbol::Module(_)) => NameClass::Module,
+            editor_facts::FactKind::Name(thir::Symbol::Case { .. }) => {
+                unreachable!("a case's fact is a member (`FactKind::named`)")
+            }
             editor_facts::FactKind::Name(
                 thir::Symbol::Function(definition)
                 | thir::Symbol::Constant(definition)
@@ -336,6 +340,7 @@ pub fn name_classes(
             editor_facts::FactKind::Member { owner, .. } => {
                 match model::program::entry(modules, owner).kind {
                     EntryKind::Interface { .. } => NameClass::Method,
+                    EntryKind::Enum { .. } => NameClass::EnumCase,
                     _ => NameClass::Field,
                 }
             }
@@ -451,6 +456,7 @@ pub enum NameKind {
     Function,
     Method, // a function taking `self`
     Field,
+    EnumCase,
     Variable,
     Constant,
     Type, // a struct, an alias or a built-in type
@@ -725,6 +731,9 @@ impl<'p> Found<'p> {
             | editor_facts::FactKind::Parameter { .. } => {
                 Some((&self.module().ast.file, fact.span))
             }
+            editor_facts::FactKind::Name(thir::Symbol::Case { .. }) => {
+                unreachable!("a case's fact is a member (`FactKind::named`)")
+            }
             editor_facts::FactKind::Name(thir::Symbol::TypeArgument { declared, .. }) => {
                 Some((&self.module().ast.file, declared))
             }
@@ -745,6 +754,7 @@ impl<'p> Found<'p> {
                 let name = match member(&self.program.modules, owner, place)? {
                     Member::Field(field) => tree.children.fields[field].name,
                     Member::Method(method) => tree.decls[method].name(),
+                    Member::Case(case) => tree.children.variants[case].name,
                 };
                 Some((&tree.file, name.span))
             }
@@ -768,6 +778,9 @@ impl<'p> Found<'p> {
         let modules = self.program.modules.as_slice();
         let module = self.module();
         match kind {
+            editor_facts::FactKind::Name(thir::Symbol::Case { .. }) => {
+                unreachable!("a case's fact is a member (`FactKind::named`)")
+            }
             editor_facts::FactKind::Name(thir::Symbol::Local(thir::Local::Variable(variable))) => {
                 let variable = &self.body.variables[variable];
                 let ty = self.known_type(variable.ty);
@@ -822,6 +835,11 @@ impl<'p> Found<'p> {
                     Member::Method(method) => {
                         let elsewhere = declared_in.path != module.path;
                         markdown::declaration_hover(tree, method, path, None, None, elsewhere)
+                    }
+                    Member::Case(case) => {
+                        let declared = tree.children.variants[case].name.span;
+                        let shown = tree.file.slice(tree.children.variants.span(case));
+                        markdown::hover_text(&tree.file, path, declared, shown, None, None)
                     }
                 })
             }
@@ -904,6 +922,7 @@ impl<'p> Found<'p> {
 enum Member {
     Field(Id<ast::Field>),
     Method(Id<ast::Decl>), // of an interface
+    Case(Id<ast::Variant>),
 }
 
 /// The member at `place` of the type declaration `owner` of `modules`
@@ -919,7 +938,8 @@ fn member(modules: &[Module], owner: DefId, place: u32) -> Option<Member> {
         ast::Type::Interface { methods } => {
             lists.items(methods).nth(place as usize).map(Member::Method)
         }
-        _ => unreachable!("only a struct or an interface has members"),
+        ast::Type::Enum { variants } => lists.items(variants).nth(place as usize).map(Member::Case),
+        _ => unreachable!("only a struct, an interface or an enum has members"),
     }
 }
 

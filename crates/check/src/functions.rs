@@ -510,6 +510,10 @@ impl Checker<'_, '_> {
                 let what = "struct, array, range, slice and `&str` parameters and results of `extern` functions";
                 self.not_supported(span, what)
             }
+            // No C type is a tag and a shared payload slot.
+            semantic_types::Type::Enum { .. } => {
+                self.not_supported(span, "enums in `extern` functions")
+            }
             semantic_types::Type::InterfaceReference { .. } => {
                 self.not_supported(span, "interface references in `extern` functions")
             }

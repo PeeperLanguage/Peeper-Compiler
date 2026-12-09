@@ -433,6 +433,7 @@ fn completion_items(result: editor::Completions<'_>, cursor: Position) -> Vec<Co
                 editor::NameKind::Function => CompletionItemKind::FUNCTION,
                 editor::NameKind::Method => CompletionItemKind::METHOD,
                 editor::NameKind::Field => CompletionItemKind::FIELD,
+                editor::NameKind::EnumCase => CompletionItemKind::ENUM_MEMBER,
                 editor::NameKind::Variable => CompletionItemKind::VARIABLE,
                 editor::NameKind::Constant => CompletionItemKind::CONSTANT,
                 editor::NameKind::Type => CompletionItemKind::STRUCT,

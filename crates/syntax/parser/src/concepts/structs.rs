@@ -1,12 +1,16 @@
-//! Structs: `struct { name: Type, ... }` and `Type::{ name = value, ... }`.
+//! Structs: `{ name: Type, ... }` and `Type::{ name = value, ... }`.
 //! The tree holds a struct type (`ast::Type::Struct`) and a struct literal
-//! (`ast::Expr::StructLiteral`), with `ast::Field` and `ast::FieldValue`.
+//! (`ast::Expr::StructLiteral`, inside `ast::Expr::TypedLiteral` when a
+//! path is written before it), with `ast::Field` and `ast::FieldValue`.
 //! Reading a field, as in `point.x`, is an infix rule of `expression.rs`.
 
 use crate::declaration;
 use crate::is_name;
 use arena::Id;
+use arena::List;
 use diagnostics::Diagnostic;
+use source::Span;
+use token::Token;
 use token::TokenKind;
 use tree::ast;
 use tree::operators;
@@ -19,46 +23,75 @@ use crate::Rules;
 pub(crate) const fn rows(rules: &mut Rules) {
     rules.declaration(TokenKind::Struct, declaration::type_decl);
     rules.type_start(TokenKind::Struct, struct_type);
+    rules.type_start(TokenKind::LeftBrace, braced_struct_type);
     rules.prefix(TokenKind::Dot, anonymous_literal);
     rules.after_path(TokenKind::ColonColon, TokenKind::LeftBrace, typed_literal);
 }
 
 /// Reads `{ name: Type, ... }`, the fields of a struct type that starts at
-/// `start`.
+/// `start`, after `struct`: a declaration's body, or a type where `struct`
+/// is not needed, which is noted with a fix that deletes it.
 fn struct_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
-    let fields = p.delimited(
-        TokenKind::LeftBrace,
-        TokenKind::RightBrace,
-        true,
-        is_name,
-        |p| {
+    // In a declaration the name comes between `struct` and its fields.
+    let keyword = p.tokens[p.pos - 1];
+    if keyword.kind == TokenKind::Struct {
+        let fix = p.fix(Span::new(start as usize, p.tok().span.start as usize), "");
+        p.repair(
+            Diagnostic::new(
+                diagnostics::REDUNDANT_STRUCT_KEYWORD,
+                "`struct` is not needed before a struct type",
+            )
+            .label(&p.tree.file, keyword.span, "")
+            .help("remove `struct`", vec![fix]),
+        );
+    }
+    let open = p.expect(TokenKind::LeftBrace);
+    struct_fields(p, open, start)
+}
+
+/// Reads `name: Type, ... }`, after the `{` of a struct type that starts at
+/// `start`.
+fn braced_struct_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
+    let open = p.tokens[p.pos - 1];
+    struct_fields(p, Some(open), start)
+}
+
+/// Reads the fields of a struct type that starts at `start` and their `}`,
+/// after `open`, its `{`; with no `{` the type has no fields.
+fn struct_fields(p: &mut Parser, open: Option<Token>, start: u32) -> Id<ast::Type> {
+    let mut fields = List::EMPTY;
+    if let Some(open) = open {
+        fields = p.items(TokenKind::RightBrace, true, is_name, |p| {
             let start = p.tok().span.start;
             let name = p.name();
             p.expect(TokenKind::Colon);
             let ty = p.type_expr();
             p.add(start, ast::Field { name, ty })
-        },
-    );
+        });
+        p.close(TokenKind::RightBrace, open);
+    }
     p.add(start, ast::Type::Struct { fields })
 }
 
 /// Reads `.{ name = value, ... }`, a struct literal without a type.
 fn anonymous_literal(p: &mut Parser) -> Id<ast::Expr> {
     let start = p.tok().span.start;
-    literal(p, None, start)
+    literal(p, start)
 }
 
-/// Reads `::{ name = value, ... }` after the type `path`.
+/// Reads `::{ name = value, ... }` after `path`.
 fn typed_literal(p: &mut Parser, path: Id<ast::Type>) -> Id<ast::Expr> {
+    // The literal spans the path too: what it reports names what is built.
     let start = p.tree.types.span(path).start;
-    literal(p, Some(path), start)
+    let literal = literal(p, start);
+    p.add(start, ast::Expr::TypedLiteral { path, literal })
 }
 
-/// Reads `::{ name = value, ... }` after `ty`, or `.{ ... }` when there is
-/// no type, a literal that starts at `start`. A `name: value` field, the
-/// colon of a declaration where a field is set, is read as if it were `=`,
-/// and all such colons are reported in one error.
-fn literal(p: &mut Parser, ty: Option<Id<ast::Type>>, start: u32) -> Id<ast::Expr> {
+/// Reads `::{ name = value, ... }` or `.{ ... }`, a literal that starts at
+/// `start`. A `name: value` field, the colon of a declaration where a field
+/// is set, is read as if it were `=`, and all such colons are reported in
+/// one error.
+fn literal(p: &mut Parser, start: u32) -> Id<ast::Expr> {
     p.next(); // `::` or `.`
     let mut colons = Vec::new();
     let fields = p.delimited(
@@ -88,7 +121,7 @@ fn literal(p: &mut Parser, ty: Option<Id<ast::Type>>, start: u32) -> Id<ast::Exp
         .label(&p.tree.file, colons[0].at.span, "");
         p.repair(d.help("set a field with `=`", colons));
     }
-    p.add(start, ast::Expr::StructLiteral { ty, fields })
+    p.add(start, ast::Expr::StructLiteral { fields })
 }
 
 #[cfg(test)]
@@ -143,11 +176,15 @@ mod tests {
         tree.children.lists.items(fields).map(field).collect()
     }
 
-    /// The struct literal `expr`: its type as written, if any, and each field
+    /// The struct literal `expr`: its path as written, if any, and each field
     /// as `name = value`, the value as written.
     fn literal(tree: &ast::Tree, expr: Id<ast::Expr>) -> (Option<&str>, Vec<String>) {
-        let ast::Expr::StructLiteral { ty, fields } = tree.exprs[expr] else {
-            panic!("not a struct literal: {:?}", tree.exprs[expr])
+        let (path, literal) = match tree.exprs[expr] {
+            ast::Expr::TypedLiteral { path, literal } => (Some(path), literal),
+            _ => (None, expr),
+        };
+        let ast::Expr::StructLiteral { fields } = tree.exprs[literal] else {
+            panic!("not a struct literal: {:?}", tree.exprs[literal])
         };
         let field = |id| {
             let ast::FieldValue { name, value } = tree.children.field_values[id];
@@ -157,15 +194,15 @@ mod tests {
                 written(tree, tree.exprs.span(value))
             )
         };
-        let ty = ty.map(|ty| written(tree, tree.types.span(ty)));
-        (ty, tree.children.lists.items(fields).map(field).collect())
+        let path = path.map(|path| written(tree, tree.types.span(path)));
+        (path, tree.children.lists.items(fields).map(field).collect())
     }
 
     /// A struct declaration's type is a struct type, which a field's type can
     /// be too; a `;` after its `}` is allowed.
     #[test]
     fn parses_declarations() {
-        let text = "struct Pair<T> {\n    first: T,\n    second: struct { flag: bool },\n};\n";
+        let text = "struct Pair<T> {\n    first: T,\n    second: { flag: bool },\n};\n";
         let (tree, errors) = testing::parse_text(text);
         assert!(errors.is_empty(), "{errors:?}");
         let declarations: Vec<_> = tree.declarations().collect();
@@ -177,10 +214,23 @@ mod tests {
         assert_eq!(declared.type_parameters.len(), 1);
         let found = fields(&tree, declared.ty);
         let names: Vec<_> = found.iter().map(|(field, _)| field.as_str()).collect();
-        assert_eq!(names, ["first: T", "second: struct { flag: bool }"]);
+        assert_eq!(names, ["first: T", "second: { flag: bool }"]);
         let nested = fields(&tree, found[1].1);
         assert_eq!(nested[0].0, "flag: bool");
         assert_eq!(nested.len(), 1);
+    }
+
+    /// `struct` before a struct type that is not a declaration's is noted,
+    /// not an error, with a fix that deletes it; the type is the same.
+    #[test]
+    fn notes_struct_before_a_struct_type() {
+        let text = "fn f(p: struct { a: i32 }) {}";
+        let (tree, notes) = testing::parse_text(text);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(!notes[0].is_error());
+        assert_eq!(fixed(text, &notes[0]), "fn f(p: { a: i32 }) {}");
+        let ty = (tree.types.ids()).find(|&ty| matches!(tree.types[ty], ast::Type::Struct { .. }));
+        assert_eq!(fields(&tree, ty.unwrap())[0].0, "a: i32");
     }
 
     #[test]
@@ -241,10 +291,10 @@ mod tests {
         assert_eq!(literal(&tree, found), (Some("Pair::<A, B>"), Vec::new()));
         // The `::` before `{` ends the path: its type is the generic one,
         // not a path of one segment.
-        let ast::Expr::StructLiteral { ty: Some(ty), .. } = tree.exprs[found] else {
+        let ast::Expr::TypedLiteral { path, .. } = tree.exprs[found] else {
             panic!("not a typed literal")
         };
-        assert!(matches!(tree.types[ty], ast::Type::Generic { .. }));
+        assert!(matches!(tree.types[path], ast::Type::Generic { .. }));
     }
 
     /// Every span of a tree read from broken structs lies in the text and

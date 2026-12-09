@@ -93,9 +93,12 @@ pub const DUPLICATE_FIELD: Code = error("T0040");
 pub const NOT_SUPPORTED: Code = error("T0043");
 pub const EVALUATION_FAILED: Code = error("T0044");
 pub const UNSAFE_OPERATION: Code = error("T0045");
+pub const MISSING_CASE: Code = error("T0046");
+pub const UNREACHABLE_ARM: Code = error("T0047");
 pub const UNREACHABLE_CODE: Code = warning("W0001");
 pub const HIDDEN_MUTABLE: Code = warning("W0018");
 pub const REDUNDANT_PRELUDE_IMPORT: Code = info("S0004");
+pub const REDUNDANT_STRUCT_KEYWORD: Code = info("S0005");
 
 /// One message about the source.
 #[derive(Clone, Debug)]

@@ -40,7 +40,10 @@ pub enum EntryKind {
     Interface {
         methods: Box<[Ident]>,
     },
-    Enum,
+    /// An enum, with its cases' names in order.
+    Enum {
+        cases: Box<[Ident]>,
+    },
     Alias,
     Constant,
 }
@@ -243,6 +246,14 @@ impl Entry {
         }
     }
 
+    /// An enum's cases' names, in order; `None` for any other declaration.
+    pub fn cases(&self) -> Option<&[Ident]> {
+        match &self.kind {
+            EntryKind::Enum { cases } => Some(cases),
+            _ => None,
+        }
+    }
+
     /// What it holds as a function.
     pub fn function(&self) -> &FunctionEntry {
         match &self.kind {
@@ -256,7 +267,7 @@ impl Entry {
     pub fn is_type(&self) -> bool {
         matches!(
             self.kind,
-            EntryKind::Struct { .. } | EntryKind::Interface { .. } | EntryKind::Enum
+            EntryKind::Struct { .. } | EntryKind::Interface { .. } | EntryKind::Enum { .. }
         )
     }
 
@@ -309,7 +320,8 @@ impl Entry {
             }
             EntryKind::Struct { fields } => text(fields, hasher),
             EntryKind::Interface { methods } => text(methods, hasher),
-            EntryKind::Enum | EntryKind::Alias | EntryKind::Constant => {}
+            EntryKind::Enum { cases } => text(cases, hasher),
+            EntryKind::Alias | EntryKind::Constant => {}
         }
     }
 }

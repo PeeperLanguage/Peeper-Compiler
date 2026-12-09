@@ -327,7 +327,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// Makes `block` the current block, for names declared before its
     /// statements; gives the enclosing block and where its names start, for
     /// `close_block`.
-    fn open_block(&mut self, block: Id<ast::Block>) -> (Id<Block>, usize) {
+    pub(crate) fn open_block(&mut self, block: Id<ast::Block>) -> (Id<Block>, usize) {
         let opened = Block {
             parent: Some(self.block),
             statements: List::EMPTY,
@@ -342,7 +342,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// Checks the statements of `block`, opened by `open_block`, after
     /// `first` (`check_statements`), and makes `enclosing` the current block
     /// again.
-    fn close_block(
+    pub(crate) fn close_block(
         &mut self,
         block: Id<ast::Block>,
         enclosing: (Id<Block>, usize),
@@ -514,7 +514,9 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 }
                 ast::Stmt::Return(value) => Stmt::Return(self.check_return_value(span, value)),
                 ast::Stmt::Panic(message) => self.check_panic(message)?,
-                ast::Stmt::Match { .. } => crate::concepts::enums::check_match(self, span)?,
+                ast::Stmt::Match { subject, arms } => {
+                    crate::concepts::enums::check_match(self, subject, arms, span)
+                }
                 ast::Stmt::Expression(value) => Stmt::Expression(self.add_expr(value, None)),
                 ast::Stmt::Assign { target, op, value } => self.assign(target, op, value, span)?,
                 ast::Stmt::If {

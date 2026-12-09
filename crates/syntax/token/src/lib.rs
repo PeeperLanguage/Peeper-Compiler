@@ -390,13 +390,15 @@ tokens! {
         Else = "else",
         /// Declares a type whose value is one of its cases.
         ///
-        /// Not supported.
+        /// A case may carry a payload of a type written after `:`. `Case::(value)` makes a case with a payload, `Case::{ fields }` one whose payload is a struct. Only `match` reads a payload. An enum value moves as a struct does.
         ///
         /// ```peeper
         /// enum Shape {
-        ///     Circle,
-        ///     Square,
+        ///     Empty,
+        ///     Circle: f64,
         /// }
+        ///
+        /// let s = Shape::Circle::(2.0);
         /// ```
         Enum = "enum",
         /// Declares a function.
@@ -463,7 +465,7 @@ tokens! {
         In = "in",
         /// Tests whether a value is a given enum case.
         ///
-        /// Not supported.
+        /// It gives a `bool` and leaves the value where it is: the value does not move.
         ///
         /// ```peeper
         /// if shape is Shape::Circle {
@@ -482,7 +484,16 @@ tokens! {
         Let = "let",
         /// Picks a block by which case a value is.
         ///
-        /// Not supported.
+        /// The arms are tried in order. Together they must handle every case, or end with a `_` arm. `Case::(name)` names the payload in its block: the payload moves or copies into it, as `let` would. Matching `&value` or `&mut value` makes each name a reference into the payload instead.
+        ///
+        /// ```peeper
+        /// match shape {
+        ///     Shape::Circle::(radius) => {
+        ///         println(radius);
+        ///     }
+        ///     Shape::Empty => {}
+        /// }
+        /// ```
         Match = "match",
         /// Lets something change.
         ///
@@ -593,14 +604,6 @@ tokens! {
         /// }
         /// ```
         Where = "where",
-        /// Gives an enum case its payload, in a value or a pattern.
-        ///
-        /// Not supported.
-        ///
-        /// ```peeper
-        /// let shape = Shape::Circle with 2.0;
-        /// ```
-        With = "with",
 
         // Words with a fixed meaning that are not keywords: values and
         // bindings the language gives, written where a name goes. In the

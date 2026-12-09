@@ -86,11 +86,11 @@
 77 |     Sum(Plain::{ x = 1 }); //~ label: in `Sum<Plain>`, the copy made here
    |     --------------------- in `Sum<Plain>`, the copy made here
 
-[P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
+[T0001]: `i32` is not a struct
    --> src/main.peep:64:19
    |
 63 | fn Make<T>() -> T {
-64 |     let made: T = .{ x = 7 }; //~ error[P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
+64 |     let made: T = .{ x = 7 }; //~ error[T0001]: `i32` is not a struct
    |                   ^^^^^^^^^^
 ...
 77 |     Sum(Plain::{ x = 1 }); //~ label: in `Sum<Plain>`, the copy made here
