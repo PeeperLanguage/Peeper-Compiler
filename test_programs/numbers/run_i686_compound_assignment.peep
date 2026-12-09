@@ -6,7 +6,7 @@ fn main() {
     let mut address: rawptr = @values[0];
     address += size_of(i32);
     let second = address as *i32;
-    second.* += 5;
+    unsafe second.* += 5;
 
     let mut count: usize = 4294967295;
     count += 2;

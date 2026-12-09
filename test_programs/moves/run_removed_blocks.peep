@@ -74,7 +74,7 @@ fn in_a_scope() -> i32 {
     for pass in 0..3 {
         let mut n = pass + 3;
         let held = @n;
-        total = total + held.*;
+        unsafe total = total + held.*;
     }
     return total;
 }

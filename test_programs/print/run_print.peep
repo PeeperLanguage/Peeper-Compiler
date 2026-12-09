@@ -50,7 +50,7 @@ fn main() -> i32 {
     let shared = &point.y;
     println("shared:", shared, shared.*);
     let raw = @point;
-    println("raw:", raw.*.x, raw.*.y);
+    unsafe println("raw:", raw.*.x, raw.*.y);
     let changed = &mut point.x;
     println("changed:", changed);
     changed.* = 30;
@@ -62,7 +62,7 @@ fn main() -> i32 {
 
     print("no newline");
     print();
-    Write(Stdout, c" | written\n", 11);
+    unsafe Write(Stdout, c" | written\n", 11);
     println();
 
     let address: rawptr = none;
@@ -71,8 +71,8 @@ fn main() -> i32 {
     // What `print` calls are functions of the prelude, which a program can
     // call too: an integer of no limbs is zero.
     let mut unread: i64 = 9;
-    PrintInt(1, 0, @unread as rawptr);
-    PrintText(c" direct\n");
-    Flush();
+    unsafe PrintInt(1, 0, @unread as rawptr);
+    unsafe PrintText(c" direct\n");
+    unsafe Flush();
     return 0;
 }

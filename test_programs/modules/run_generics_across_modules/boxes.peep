@@ -67,5 +67,5 @@ fn Double(n: i32) -> i32 {
 }
 
 fn Next(node: &Node) -> i32 {
-    return node.next.*.value;
+    unsafe return node.next.*.value;
 }

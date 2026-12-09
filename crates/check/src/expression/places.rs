@@ -236,6 +236,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let target = self.checker.value_type_at(target, span);
         let ty = match self.checker.tables.types[self.body.exprs[reference].ty] {
             Type::RawPointer { .. } if target != TypeId::INVALID => {
+                if !self.in_unsafe {
+                    self.checker.error(
+                        diagnostics::UNSAFE_OPERATION,
+                        "following a raw pointer is allowed only in `unsafe` code",
+                        span,
+                    );
+                }
                 let held = self.checker.reached_through_pointer(target, span);
                 held.unwrap_or(TypeId::INVALID)
             }

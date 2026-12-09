@@ -68,10 +68,10 @@
 36 |     println(s.double()); //~ error[T0002]: unknown name `doubel` in interface `Shape`
 
 [T0043]: raw pointers to owned interfaces are not supported
-   --> src/main.peep:40:39
+   --> src/main.peep:40:46
    |
-40 | fn pointer(p: *Shape) -> f64 { return p.*.area(); } //~ error[T0043]: raw pointers to owned interfaces are not supported
-   |                                       ^
+40 | fn pointer(p: *Shape) -> f64 { unsafe return p.*.area(); } //~ error[T0043]: raw pointers to owned interfaces are not supported
+   |                                              ^
 
 [T0001]: `NoGrow` does not implement `Shape`: it has no method `grow`
    --> src/main.peep:44:10

@@ -30,6 +30,7 @@ pub(super) fn entry(
         parameters: parameters.iter().map(kind).collect(),
         owner_parameters: function.signature.owner_parameters.len(),
         type_parameters: function.signature.type_parameters.len(),
+        marked_unsafe: function.marked_unsafe,
     };
     let copy_parameters = model::program::copy_parameters(tree, function.signature);
     (

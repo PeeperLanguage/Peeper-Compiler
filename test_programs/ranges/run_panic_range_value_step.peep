@@ -8,7 +8,7 @@ fn make(step: u32) -> range[i32] {
 }
 
 fn main() {
-    Write(Stdout, c"before\n", 7);
+    unsafe Write(Stdout, c"before\n", 7);
     let r = make(0);
-    Write(Stdout, c"after\n", 6);
+    unsafe Write(Stdout, c"after\n", 6);
 }

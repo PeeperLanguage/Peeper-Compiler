@@ -36,9 +36,8 @@ fn steps(step: u32) -> u32 {
     return 1;
 }
 const Z = steps(0); //~ error[T0044]: this call cannot be evaluated at compile time
-// C functions cannot run while compiling.
-const W = Write(Stdout, c"x", 1); //~ error[T0044]: this call cannot be evaluated at compile time
-//~ label: an `extern` function cannot run at compile time
+// A C function is called only in `unsafe` code, which a constant is not.
+const W = Write(Stdout, c"x", 1); //~ error[T0045]: calling `Write` is allowed only in `unsafe` code
 // A constant that needs itself to be computed.
 const LOOP = back(); //~ error[T0013]: `LOOP` depends on itself
 fn back() -> i32 {
@@ -93,7 +92,7 @@ fn spread_sum() -> i32 {
 const SPREAD = spread_sum(); //~ error[T0044]: this call cannot be evaluated at compile time
 fn read_none() -> i32 {
     let p: *i32 = none;
-    return p.*;
+    unsafe return p.*;
 }
 const NONE = read_none(); //~ error[T0044]: this call cannot be evaluated at compile time
 fn too_big() -> i32 {
@@ -108,7 +107,7 @@ const TOO_DEEP = too_deep(0); //~ error[T0044]: this call cannot be evaluated at
 // `none` is no address, but nothing can be read through it.
 fn reads_none() -> i32 {
     let nothing: *i32 = none;
-    return nothing.*; //~ label: this reads or writes memory the program does not own
+    unsafe return nothing.*; //~ label: this reads or writes memory the program does not own
 }
 const READS_NONE = reads_none(); //~ error[T0044]: this call cannot be evaluated at compile time
 // Few steps a call, but a call holds room for every value of its body, so
@@ -189,24 +188,24 @@ const COMPARES_ADDRESSES = compares_addresses(); //~ error[T0044]: this call can
 fn casts_pointer() -> u8 {
     let mut n = 1;
     let bytes = @n as *u8; //~ label: a pointer cast cannot run at compile time, as it could read an address
-    return bytes.*;
+    unsafe return bytes.*;
 }
 const CASTS_POINTER = casts_pointer(); //~ error[T0044]: this call cannot be evaluated at compile time
 // What a variable held is gone when it ends, even where a newer one could be.
 fn reads_ended() -> i32 {
-    return gives_pointer().*; //~ label: this reads or writes memory the program does not own
+    unsafe return gives_pointer().*; //~ label: this reads or writes memory the program does not own
 }
 const READS_ENDED = reads_ended(); //~ error[T0044]: this call cannot be evaluated at compile time
 fn writes_ended() -> i32 {
     let ended = gives_pointer();
-    ended.* = 5; //~ label: this reads or writes memory the program does not own
+    unsafe ended.* = 5; //~ label: this reads or writes memory the program does not own
     return 1;
 }
 const WRITES_ENDED = writes_ended(); //~ error[T0044]: this call cannot be evaluated at compile time
 fn reads_through(ended: *i32) -> i32 {
     let mut mine = 7;
     let held = @mine;
-    return ended.* + held.*; //~ label: this reads or writes memory the program does not own
+    unsafe return ended.* + held.*; //~ label: this reads or writes memory the program does not own
 }
 fn ended_under_a_call() -> i32 {
     return reads_through(gives_pointer());
@@ -218,7 +217,7 @@ fn ended_with_its_block() -> i32 {
         let mut n = pass;
         outlived = @n;
     }
-    return outlived.*; //~ label: this reads or writes memory the program does not own
+    unsafe return outlived.*; //~ label: this reads or writes memory the program does not own
 }
 const ENDED_WITH_ITS_BLOCK = ended_with_its_block(); //~ error[T0044]: this call cannot be evaluated at compile time
 fn from_an_earlier_pass() -> i32 {
@@ -226,7 +225,7 @@ fn from_an_earlier_pass() -> i32 {
     for pass in 0..2 {
         let mut n = pass;
         if pass == 1 {
-            return earlier.*; //~ label: this reads or writes memory the program does not own
+            unsafe return earlier.*; //~ label: this reads or writes memory the program does not own
         }
         earlier = @n;
     }
@@ -241,7 +240,7 @@ fn past_a_continue() -> i32 {
             earlier = @n;
             continue;
         }
-        return earlier.*;
+        unsafe return earlier.*;
     }
     return 0;
 }
@@ -250,7 +249,7 @@ fn casts_back() -> i32 {
     let mut n = 3;
     let raw: rawptr = @n;
     let back = raw as *i32; //~ label: a pointer cast cannot run at compile time, as it could read an address
-    return back.*;
+    unsafe return back.*;
 }
 const CASTS_BACK = casts_back(); //~ error[T0044]: this call cannot be evaluated at compile time
 // A parameter has no scope end: it ends with its call.
@@ -258,11 +257,11 @@ fn own_parameter(mut value: i32) -> *i32 {
     return same_pointer(@value);
 }
 fn reads_parameter() -> i32 {
-    return own_parameter(1).*; //~ label: this reads or writes memory the program does not own
+    unsafe return own_parameter(1).*; //~ label: this reads or writes memory the program does not own
 }
 const READS_PARAMETER = reads_parameter(); //~ error[T0044]: this call cannot be evaluated at compile time
 // A C function called by a function a constant runs cannot run either.
 fn writes() -> i32 {
-    return Write(Stdout, c"x", 1); //~ label: an `extern` function cannot run at compile time
+    unsafe return Write(Stdout, c"x", 1); //~ label: an `extern` function cannot run at compile time
 }
 const WRITES = writes(); //~ error[T0044]: this call cannot be evaluated at compile time

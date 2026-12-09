@@ -1,0 +1,53 @@
+//@ run
+
+// `unsafe` marks the statement after it, a block too, as code the compiler
+// cannot check: following a raw pointer and calling C or an `unsafe fn`.
+
+struct Counter { count: i32 }
+
+fn Counter::Get(&self) -> i32 {
+    return self.count;
+}
+
+// Safe to call: what it does with the pointers it is given is its own.
+fn Swap(a: *i32, b: *i32) {
+    unsafe {
+        let kept = a.*;
+        a.* = b.*;
+        b.* = kept;
+    }
+}
+
+// Its callers promise `place` points to an `i32`.
+unsafe fn Set(place: *i32, value: i32) {
+    unsafe place.* = value;
+}
+
+fn main() {
+    let mut x = 1;
+    let mut y = 2;
+    Swap(@x, @y);
+    println(x, y); // 2 1
+
+    // A name an `unsafe` statement declares stays visible after it.
+    let p = @x;
+    unsafe let read = p.*;
+    println(read); // 2
+
+    unsafe Set(p, 5);
+    unsafe if p.* == 5 {
+        println("set"); // set
+    }
+
+    // Fields and methods through a pointer.
+    let mut counter = Counter::{ count = 7 };
+    let at = @counter;
+    unsafe {
+        at.count = at.count + 1;
+        {
+            println(at.Get()); // 8
+        }
+    }
+
+    unsafe Write(Stdout, c"written\n", 8); // written
+}

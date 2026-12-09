@@ -1,0 +1,36 @@
+// What only `unsafe` code may do.
+
+#[extern("peeper_rt_v1_free")]
+fn free(memory: rawptr);
+
+struct Counter { count: i32 }
+
+fn Counter::Get(&self) -> i32 {
+    return self.count;
+}
+
+unsafe fn Set(place: *i32, value: i32) {
+    place.* = value; //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+}
+
+// A generic body's own check reports it, once.
+fn Read<T>(place: *T) -> T {
+    return place.*; //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+}
+
+fn main() {
+    let mut x = 1;
+    let p = @x;
+    let moved = (p as rawptr + 0) as *i32; // making and moving a pointer is safe
+    println(p.*); //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+    unsafe println(p.*);
+    // An `unsafe` statement ends where it ends.
+    println(moved.*); //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+    Set(p, 2); //~ error[T0045]: calling `Set` is allowed only in `unsafe` code
+    free(none); //~ error[T0045]: calling `free` is allowed only in `unsafe` code
+    let mut counter = Counter::{ count = 1 };
+    let at = @counter;
+    println(at.count, at.Get()); //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+    //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+    println(Read(p));
+}

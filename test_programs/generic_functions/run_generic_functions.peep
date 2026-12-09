@@ -36,7 +36,7 @@ fn Set<T>(place: &mut T, value: T) {
 }
 
 fn At<T>(pointer: *T) -> T {
-    return pointer.*;
+    unsafe return pointer.*;
 }
 
 // Each type parameter has its own type.

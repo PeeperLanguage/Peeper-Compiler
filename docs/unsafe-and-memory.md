@@ -1,6 +1,7 @@
 # Unsafe code, optionals and run-time memory
 
-Status: PROPOSAL, for the owner's review. Nothing here is built.
+Status: PROPOSAL, for the owner's review. Built: `unsafe` statements and
+`unsafe fn` (error T0045).
 
 ## The problems
 
@@ -51,7 +52,8 @@ Making a raw pointer (`@x`), casting it and adding to it stay safe: none of
 them reads memory, and each failure above happens at the line that follows
 the pointer.
 
-An unsafe operation is accepted only inside an `unsafe` block:
+An unsafe operation is accepted only in the statement after `unsafe`. That
+statement may be a block; a `let` keeps its name visible after it:
 
 ```peeper
 fn Swap(a: *i32, b: *i32) {
@@ -61,11 +63,19 @@ fn Swap(a: *i32, b: *i32) {
         b.* = kept;
     }
 }
+
+fn Read(p: *i32) -> i32 {
+    unsafe let value = p.*;
+    return value + 1;
+}
 ```
+
+A block alone would end the name `value`: a block is not an expression, so
+`let value = unsafe { p.* };` cannot be written.
 
 A function whose callers must keep a promise the checker cannot see is an
 `unsafe fn`. Calling it is unsafe. Its body is checked like any other: its
-own unsafe operations still need a block, so every unsafe line is marked.
+own unsafe operations are still marked, so every unsafe line is.
 
 ```peeper
 unsafe fn Fill(place: *i32, count: usize, value: i32) {
@@ -243,7 +253,7 @@ println(items[0]);
 
 | Part | Change |
 | --- | --- |
-| Lexer, parser | `unsafe` blocks and `unsafe fn`; `?T` and `orelse` are parsed already |
+| Lexer, parser | `unsafe` statements and `unsafe fn`; `?T` and `orelse` are parsed already |
 | Checker | the two unsafe operations outside a block; `?T` and `orelse` (refused today with T0043); a range index on `*T` (T0043 today) |
 | Flow | a move out through `*T` (T0035 today, `crates/flow/src/variable_state.rs:373`); the `in` borrow of a result built from a raw pointer |
 | Lowering, MIR, interpreter, LLVM | `?T` values and `orelse`; a slice built from an address and a length |

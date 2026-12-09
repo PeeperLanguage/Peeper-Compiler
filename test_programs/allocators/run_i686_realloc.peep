@@ -11,7 +11,7 @@ fn Filled(allocator: &mut memory::Allocator, count: usize) -> rawptr {
     let piece = allocator.Allocate(count, 1);
     for i in 0..count {
         let byte = (piece + i) as *u8;
-        byte.* = (i + 1) as u8;
+        unsafe byte.* = (i + 1) as u8;
     }
     return piece;
 }
@@ -20,7 +20,7 @@ fn Filled(allocator: &mut memory::Allocator, count: usize) -> rawptr {
 fn Sum(piece: rawptr, count: usize) -> usize {
     let mut sum: usize = 0;
     for i in 0..count {
-        sum = sum + ((piece + i) as *u8).* as usize;
+        unsafe sum = sum + ((piece + i) as *u8).* as usize;
     }
     return sum;
 }

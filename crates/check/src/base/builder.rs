@@ -37,6 +37,8 @@ pub(crate) struct ThirBuilder<'a, 'c, 'p> {
     pub(crate) block: Id<Block>,
     pub(crate) result: TypeId, // the function's result type
     pub(crate) loops: u32,     // how many loops the code being checked is in
+    /// Whether the code being checked is in an `unsafe` statement.
+    pub(crate) in_unsafe: bool,
     /// Whether this expression must supply a compile-time value. Expression
     /// evaluation itself happens at a demand, after checking.
     pub(crate) in_constant: bool,
@@ -58,6 +60,7 @@ impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
             block: Id::from_index(0), // the function's, added first (`Checker::check_body`)
             result,
             loops: 0,
+            in_unsafe: false,
             in_constant: false,
         }
     }

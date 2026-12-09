@@ -142,7 +142,7 @@ fn main() {
     println(size_of(Box::<u8>), size_of(Box::<i64>), size_of(Node::<u8>));
     let mut last: Node<i32> = .{ value = 2, next = none };
     let first: Node<i32> = .{ value = 1, next = @last };
-    println(first.value + first.next.*.value, Unwrap(a), Nest::<i8>(6).value.value);
+    unsafe println(first.value + first.next.*.value, Unwrap(a), Nest::<i8>(6).value.value);
     let chain: Chain<u8> = .{ value = 4, next = .{ to = none } };
     let deep: Deep<i16> = .{ inner = .{ value = .{ value = 5 } } };
     println(chain.value, deep.inner.value.value, size_of(Chain::<u8>));

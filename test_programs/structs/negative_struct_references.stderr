@@ -67,18 +67,18 @@
    = help: make `g` a `&mut` reference
 
 [T0043]: raw pointers to structs holding references are not supported
-   --> src/main.peep:43:16
+   --> src/main.peep:43:23
    |
 42 | fn pointer(p: *Pair) {
-43 |     let read = p.*.first; //~ error[T0043]: raw pointers to structs holding references are not supported
-   |                ^
+43 |     unsafe let read = p.*.first; //~ error[T0043]: raw pointers to structs holding references are not supported
+   |                       ^
 
 [T0043]: raw pointers to structs holding references are not supported
-   --> src/main.peep:47:16
+   --> src/main.peep:47:23
    |
 46 | fn pointer_field(p: *Pair) {
-47 |     let read = p.first; //~ error[T0043]: raw pointers to structs holding references are not supported
-   |                ^
+47 |     unsafe let read = p.first; //~ error[T0043]: raw pointers to structs holding references are not supported
+   |                       ^
 
 [T0043]: references to structs holding references in `extern` functions are not supported
    --> src/main.peep:51:13

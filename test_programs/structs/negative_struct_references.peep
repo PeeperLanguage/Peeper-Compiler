@@ -40,11 +40,11 @@ fn slice_through_shared(g: &Grid) {
 
 // Nothing follows a raw pointer to say what it may point into.
 fn pointer(p: *Pair) {
-    let read = p.*.first; //~ error[T0043]: raw pointers to structs holding references are not supported
+    unsafe let read = p.*.first; //~ error[T0043]: raw pointers to structs holding references are not supported
 }
 
 fn pointer_field(p: *Pair) {
-    let read = p.first; //~ error[T0043]: raw pointers to structs holding references are not supported
+    unsafe let read = p.first; //~ error[T0043]: raw pointers to structs holding references are not supported
 }
 
 #[extern("takes")]

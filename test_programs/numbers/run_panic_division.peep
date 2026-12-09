@@ -6,7 +6,7 @@ fn divide(left: i32, right: i32) -> i32 {
 }
 
 fn main() {
-    Write(Stdout, c"before\n", 7);
+    unsafe Write(Stdout, c"before\n", 7);
     divide(1, 0);
-    Write(Stdout, c"after\n", 6);
+    unsafe Write(Stdout, c"after\n", 6);
 }

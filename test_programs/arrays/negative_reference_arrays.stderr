@@ -112,11 +112,11 @@
    |                ----------------------------- reference used later here
 
 [T0043]: raw pointers to arrays holding references are not supported
-   --> src/main.peep:96:13
+   --> src/main.peep:96:20
    |
 95 | fn Pointer(p: *[2]&i32) {
-96 |     println(p.*[0].*); //~ error[T0043]: raw pointers to arrays holding references are not supported
-   |             ^
+96 |     unsafe println(p.*[0].*); //~ error[T0043]: raw pointers to arrays holding references are not supported
+   |                    ^
 
 [T0043]: raw pointers to references are not supported
    --> src/main.peep:99:26

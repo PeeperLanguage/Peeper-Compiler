@@ -22,14 +22,14 @@ struct Node { value: i32, next: *Node }
 
 fn node(allocator: &mut memory::Allocator, value: i32) -> *Node {
     let made = allocator.Allocate(size_of(Node), align_of(Node)) as *Node;
-    made.value = value;
+    unsafe made.value = value;
     return made;
 }
 
 fn sum_of_two(allocator: &mut memory::Allocator) -> i32 {
     let first = node(allocator, 3);
     let second = node(allocator, 4);
-    let sum = first.value + second.value;
+    unsafe let sum = first.value + second.value;
     allocator.Free(first as rawptr);
     allocator.Free(second as rawptr);
     return sum;

@@ -101,9 +101,9 @@ fn references() -> i32 {
 fn pointers() -> i64 {
     let mut value: i64 = 5;
     let p: *i64 = @value;
-    p.* = p.* * 3;
+    unsafe p.* = p.* * 3;
     let bytes = @value as *u8;
-    bytes.* = 16;
+    unsafe bytes.* = 16;
     let nothing: rawptr = none;
     if p as rawptr == nothing {
         return 0;
@@ -126,7 +126,7 @@ struct Spaced { small: u8, wide: i64 }
 fn spacing() -> u8 {
     let mut spaced = Spaced::{ small = 1, wide = 2 };
     let bytes = @spaced as *[12]u8;
-    return bytes.*[8];
+    unsafe return bytes.*[8];
 }
 
 fn text() -> &cstr {
@@ -140,7 +140,7 @@ fn is_nothing(pointer: *i32) -> bool {
 struct Holder { at: *i32, count: i32 }
 
 fn store(at: *i32, value: i32) {
-    at.* = value;
+    unsafe at.* = value;
 }
 
 // An address can be used as long as nothing reads it: passed to calls, and
@@ -151,7 +151,7 @@ fn kept_addresses() -> i32 {
     let moved = holder;
     let both = [2]Holder{moved, Holder::{ at = @held, count = 1 }};
     store(both[0].at, both[0].count);
-    store(both[1].at, both[0].at.* + both[1].count);
+    unsafe store(both[1].at, both[0].at.* + both[1].count);
     if both[0].at == none {
         return 0;
     }
@@ -168,7 +168,7 @@ fn address_of_address() -> i32 {
     let mut n = 1;
     let mut p = @n;
     let pointers = @p;
-    pointers.*.* = 9;
+    unsafe pointers.*.* = 9;
     return n;
 }
 

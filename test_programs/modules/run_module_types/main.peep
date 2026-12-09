@@ -37,7 +37,7 @@ fn main() {
     println("slice:", count(&points));
     let mut held = geometry::Point::{ x = 4, y = 0 };
     let pointer: *geometry::Point = @held;
-    println("pointer:", pointer.*.x);
+    unsafe println("pointer:", pointer.*.x);
     println("element:", points[2].y);
     println("as:", 3.5 as geometry::Count);
     let spot: Spot = geometry::Origin();

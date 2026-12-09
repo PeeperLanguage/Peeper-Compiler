@@ -8,8 +8,8 @@ import "core:memory";
 fn main() {
     let negative: i32 = -1;
     let mut buffer = [3]u8{0, 0, 0};
-    println(Write(Stdout, c"x", negative), Read(Stdin, @buffer[0], negative));
-    println(Read(negative, @buffer[0], 1));
+    unsafe println(Write(Stdout, c"x", negative), Read(Stdin, @buffer[0], negative));
+    unsafe println(Read(negative, @buffer[0], 1));
     let huge: usize = 1;
     let mut heap = memory::Heap::{};
     println(heap.Allocate(huge << 62, 16) == none);

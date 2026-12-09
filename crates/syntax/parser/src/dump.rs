@@ -180,7 +180,8 @@ impl<'t> Dumper<'t> {
                         nested.extend(self.names("declared name", owner_parameters));
                         nested.extend(self.signature(Some(f.name), f.signature));
                         nested.extend(f.body.map(Item::Block));
-                        ("function declaration", None, span, nested)
+                        let marked = f.marked_unsafe.then_some("unsafe");
+                        ("function declaration", marked, span, nested)
                     }
                     Decl::Const {
                         metadata,
@@ -449,6 +450,7 @@ impl<'t> Dumper<'t> {
                 nested.extend(body.map(Item::Block));
                 ("for in statement", None, nested)
             }
+            Stmt::Unsafe(statement) => ("unsafe statement", None, vec![Item::Stmt(statement)]),
             Stmt::Break => ("break statement", None, vec![]),
             Stmt::Continue => ("continue statement", None, vec![]),
             Stmt::Block(_) | Stmt::Const(_) => {

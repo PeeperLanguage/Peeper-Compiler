@@ -93,7 +93,7 @@ fn TwoMuts() {
 
 // Nothing follows a raw pointer to say what it may point into.
 fn Pointer(p: *[2]&i32) {
-    println(p.*[0].*); //~ error[T0043]: raw pointers to arrays holding references are not supported
+    unsafe println(p.*[0].*); //~ error[T0043]: raw pointers to arrays holding references are not supported
 }
 
 fn PointerToReference(p: *&i32) {} //~ error[T0043]: raw pointers to references are not supported

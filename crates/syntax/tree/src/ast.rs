@@ -254,6 +254,8 @@ pub struct Function {
     pub name: Ident,
     pub signature: Signature,
     pub body: Option<Id<Block>>,
+    /// Written `unsafe fn`: a call of it needs an `unsafe` block.
+    pub marked_unsafe: bool,
 }
 
 /// A function's type: its type parameters, parameters, result, the origins
@@ -380,6 +382,9 @@ pub struct Block {
 #[derive(Clone, Copy, Debug)]
 pub enum Stmt {
     Block(Id<Block>),
+    /// `unsafe statement`: a statement, a block too, in which code the
+    /// compiler cannot check is allowed.
+    Unsafe(Id<Stmt>),
     /// `let mut name: Type = value;`
     Let {
         mutable: bool,

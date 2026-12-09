@@ -565,6 +565,20 @@ tokens! {
         /// type Meters = i64;
         /// ```
         Type = "type",
+        /// Marks code the compiler cannot check.
+        ///
+        /// Following a raw pointer and calling an `extern` function or an `unsafe fn` are allowed only in the statement after `unsafe`, which may be a block. Before `fn`, it declares a function whose callers must keep a promise the compiler cannot check, so a call of it is `unsafe` code too.
+        ///
+        /// ```peeper
+        /// fn Swap(a: *i32, b: *i32) {
+        ///     unsafe {
+        ///         let kept = a.*;
+        ///         a.* = b.*;
+        ///         b.* = kept;
+        ///     }
+        /// }
+        /// ```
+        Unsafe = "unsafe",
         /// Says what a function's type parameters and `const` values must satisfy.
         ///
         /// Written after the result, before the body: a list of `name: Bound`, each checked when compiling, for each set of types and values the function is called with. A `Bound` that is an interface must be implemented by the type; one that is a function must give `true` when called with the name first, then any arguments written after it. A call for which one does not hold is an error.

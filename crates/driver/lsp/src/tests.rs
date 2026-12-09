@@ -1010,8 +1010,8 @@ fn runs_the_files_it_is_given() {
     );
 
     let streams = "import \"core:global\";\nfn main() {\n    \
-        global::Write(global::Stderr, c\"a\", 1);\n    println(1);\n    println(2);\n    \
-        global::Write(global::Stderr, c\"b\", 1);\n}\n";
+        unsafe global::Write(global::Stderr, c\"a\", 1);\n    println(1);\n    println(2);\n    \
+        unsafe global::Write(global::Stderr, c\"b\", 1);\n}\n";
     let expected = json!([
         { "stream": "stderr", "text": "a" },
         { "stream": "stdout", "text": "1\n2\n" },

@@ -8,11 +8,11 @@
    = help: borrow it instead, or read only parts that copy
 
 [T0035]: cannot move out of a reference or pointer
-   --> src/main.peep:15:17
+   --> src/main.peep:15:24
    |
 14 | fn take_raw(point: *Point) {
-15 |     let moved = point.*; //~ error[T0035]: cannot move out of a reference or pointer
-   |                 ^^^^^^^ this value's type moves
+15 |     unsafe let moved = point.*; //~ error[T0035]: cannot move out of a reference or pointer
+   |                        ^^^^^^^ this value's type moves
    |
    = help: borrow it instead, or read only parts that copy
 

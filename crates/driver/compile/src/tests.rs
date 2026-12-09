@@ -776,7 +776,7 @@ fn the_prelude_exports_only_upper_case_names() {
             (
                 "app:main",
                 "import \"core:global\";
-                fn main() { Exit(Stdout); global::Exit(global::Stdout); let Exit = hidden; global::hidden; }",
+                fn main() { unsafe Exit(Stdout); unsafe global::Exit(global::Stdout); let Exit = hidden; global::hidden; }",
             ),
         ]);
     assert_eq!(
@@ -1353,6 +1353,28 @@ fn a_struct_field_edit_reaches_importers_through_a_struct() {
     assert_eq!(checked, ["app:utils"]);
 }
 
+/// Marking a function `unsafe` makes each call of it outside `unsafe` code
+/// an error, in a module that imports it too, after an edit as well.
+#[test]
+fn marking_a_function_unsafe_reaches_its_callers() {
+    let utils = |mark: &str| format!("{mark}fn Run() {{}}");
+    let (safe, marked) = (utils(""), utils("unsafe "));
+    let main = (
+        "app:main",
+        "import \"app:utils\";\nfn main() { utils::Run(); unsafe utils::Run(); }",
+    );
+    let (first, _) = recompile(&[("app:utils", &safe), main], Results::reusable());
+    let program = load(&[("app:utils", &safe), main]);
+    assert_eq!(messages(&program, &first), [] as [&str; 0]);
+    let (second, checked) = recompile(&[("app:utils", &marked), main], first);
+    assert_eq!(checked, ["app:utils", "app:main"]);
+    let program = load(&[("app:utils", &marked), main]);
+    assert_eq!(
+        messages(&program, &second),
+        ["calling `utils::Run` is allowed only in `unsafe` code"]
+    );
+}
+
 /// `main` reads a field of a struct it never names, which points to itself,
 /// through the pointer `other`'s function gives, so a field's edit reaches
 /// it: a new type, and a new name, which is an error in `main`.
@@ -1368,7 +1390,7 @@ fn a_struct_field_edit_reaches_importers_through_a_pointer() {
     let main = (
         "app:main",
         "import \"app:other\";
-        fn main() { println(other::First().*.x); }",
+        fn main() { unsafe println(other::First().*.x); }",
     );
     let (first, _) = recompile(
         &[PRINTING, ("app:utils", &start), other, main],

@@ -19,34 +19,34 @@ fn allocate_point(size: usize) -> *Point;
 fn release(memory: rawptr);
 
 // What a raw pointer points to can be written, even from a `let`.
-fn set(p: *i32, value: i32) { p.* = value; }
+fn set(p: *i32, value: i32) { unsafe p.* = value; }
 
-fn set_through(holder: &*i32, value: i32) { holder.*.* = value; }
+fn set_through(holder: &*i32, value: i32) { unsafe holder.*.* = value; }
 
-fn set_field(holder: &Holder, value: i32) { holder.value.* = value; }
+fn set_field(holder: &Holder, value: i32) { unsafe holder.value.* = value; }
 
-fn read_twice(pp: **i32) -> i32 { return pp.*.*; }
+fn read_twice(pp: **i32) -> i32 { unsafe return pp.*.*; }
 
-fn keep(slot: *rawptr, p: rawptr) { slot.* = p; }
+fn keep(slot: *rawptr, p: rawptr) { unsafe slot.* = p; }
 
 // 6
 fn heap() -> i32 {
-    let p = allocate_i32(4);
+    unsafe let p = allocate_i32(4);
     if p == none { return 0; }
-    p.* = 5;
-    set(p, p.* + 1);
-    let value = p.*;
-    release(p);
+    unsafe p.* = 5;
+    unsafe set(p, p.* + 1);
+    unsafe let value = p.*;
+    unsafe release(p);
     return value;
 }
 
 // 7: `.` looks through a typed raw pointer.
 fn fields() -> i32 {
-    let point = allocate_point(8);
-    point.x = 3;
-    point.y = 4;
-    let total = point.x + point.y;
-    release(point);
+    unsafe let point = allocate_point(8);
+    unsafe point.x = 3;
+    unsafe point.y = 4;
+    unsafe let total = point.x + point.y;
+    unsafe release(point);
     return total;
 }
 
@@ -54,16 +54,16 @@ fn fields() -> i32 {
 fn addresses() -> i32 {
     let mut x = 10;
     let p = @x;
-    p.* = p.* + 1;
+    unsafe p.* = p.* + 1;
     let mut q = @x;
     let qq = @q;
-    qq.*.* = x + 1;
+    unsafe qq.*.* = x + 1;
     set_through(&p, x);
     let holder = Holder::{ memory = p, value = p };
     set_field(&holder, x);
     let mut s = Point::{ x = 1, y = 2 };
     let y = @s.y;
-    y.* = 20;
+    unsafe y.* = 20;
     if holder.memory != holder.value { return 0; }
     return x + s.y;
 }
@@ -99,7 +99,7 @@ fn casts() -> i32 {
     let mut x = 9;
     let untyped: rawptr = @x;
     let back = untyped as *i32;
-    if none == typed && none != back { return back.*; }
+    unsafe if none == typed && none != back { return back.*; }
     return 0;
 }
 

@@ -17,8 +17,8 @@ fn List(allocator: &mut memory::Allocator, count: i32) -> *Node {
         if node == none {
             return list;
         }
-        node.value = i + 1;
-        node.next = list;
+        unsafe node.value = i + 1;
+        unsafe node.next = list;
         list = node;
     }
     return list;
@@ -28,8 +28,8 @@ fn Sum(list: *Node) -> i32 {
     let mut sum: i32 = 0;
     let mut node = list;
     for node != none {
-        sum = sum + node.value;
-        node = node.next;
+        unsafe sum = sum + node.value;
+        unsafe node = node.next;
     }
     return sum;
 }

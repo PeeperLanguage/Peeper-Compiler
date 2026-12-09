@@ -59,6 +59,16 @@ pub struct FunctionEntry {
     pub owner_parameters: usize,
     /// How many `<T>` it declares, its owner's not counted.
     pub type_parameters: usize,
+    /// Written `unsafe fn`.
+    pub marked_unsafe: bool,
+}
+
+impl FunctionEntry {
+    /// Whether a call of it is `unsafe` code: it is an `unsafe fn`,
+    /// or C runs it.
+    pub fn unsafe_to_call(&self) -> bool {
+        self.marked_unsafe || matches!(self.runs, Runs::C { .. })
+    }
 }
 
 /// What a call gives one parameter of a function.
@@ -283,6 +293,7 @@ impl Entry {
                 parameters,
                 owner_parameters,
                 type_parameters,
+                marked_unsafe,
             }) => {
                 owner.map(|ident| ident.text(file)).hash(hasher);
                 std::mem::discriminant(runs).hash(hasher);
@@ -294,6 +305,7 @@ impl Entry {
                 parameters.hash(hasher);
                 owner_parameters.hash(hasher);
                 type_parameters.hash(hasher);
+                marked_unsafe.hash(hasher);
             }
             EntryKind::Struct { fields } => text(fields, hasher),
             EntryKind::Interface { methods } => text(methods, hasher),

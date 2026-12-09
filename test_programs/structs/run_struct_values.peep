@@ -21,12 +21,12 @@ type Place = Point;
 struct Empty {}
 
 fn first() -> i32 {
-    Write(Stdout, c"first\n", 6);
+    unsafe Write(Stdout, c"first\n", 6);
     return 1;
 }
 
 fn second() -> i64 {
-    Write(Stdout, c"second\n", 7);
+    unsafe Write(Stdout, c"second\n", 7);
     return 2;
 }
 

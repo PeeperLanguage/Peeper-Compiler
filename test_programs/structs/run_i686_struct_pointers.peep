@@ -10,7 +10,7 @@ fn Length(list: *Node) -> i32 {
     let mut node = list;
     for node != none {
         count = count + 1;
-        node = node.*.next;
+        unsafe node = node.*.next;
     }
     return count;
 }
@@ -18,8 +18,8 @@ fn Length(list: *Node) -> i32 {
 fn Push(list: *Node, value: i32) -> *Node {
     let mut heap = memory::Heap::{};
     let node = heap.Allocate(size_of(Node), align_of(Node)) as *Node;
-    node.*.value = value;
-    node.*.next = list;
+    unsafe node.*.value = value;
+    unsafe node.*.next = list;
     return node;
 }
 
@@ -37,8 +37,8 @@ fn Reverse(list: *Node) -> *Node {
     let mut done: *Node = none;
     let mut node = list;
     for node != none {
-        let next = node.*.next;
-        node.*.next = done;
+        unsafe let next = node.*.next;
+        unsafe node.*.next = done;
         done = node;
         node = next;
     }
@@ -60,7 +60,7 @@ fn Sum(tree: *Tree) -> i32 {
     if tree == none {
         return 0;
     }
-    return Sum(tree.*.left) + tree.*.value + Sum(tree.*.right);
+    unsafe return Sum(tree.*.left) + tree.*.value + Sum(tree.*.right);
 }
 
 // Each points to the other.
@@ -120,8 +120,8 @@ fn main() {
     list = Reverse(list);
     let mut node = list;
     for node != none {
-        print(node.*.value, "");
-        node = node.*.next;
+        unsafe print(node.*.value, "");
+        unsafe node = node.*.next;
     }
     println();
 
@@ -134,11 +134,11 @@ fn main() {
     let mut ping = Ping::{ pong = none, value = 5 };
     let mut pong = Pong::{ ping = @ping, value = 6 };
     ping.pong = @pong;
-    println(ping.pong.*.ping.*.pong.*.value);
+    unsafe println(ping.pong.*.ping.*.pong.*.value);
 
     let mut inner = Inner::{ outer = Outer::{ inner = none, value = 7 }, value = 8 };
     let outer = Outer::{ inner = @inner, value = 9 };
-    println(outer.inner.*.outer.value, outer.inner.*.value, outer.value);
+    unsafe println(outer.inner.*.outer.value, outer.inner.*.value, outer.value);
 
     let none_chain: *Chain = none;
     let none_back: **Chain = none;
@@ -155,13 +155,13 @@ fn main() {
         both = [_]*Chain{pointer, none_chain},
         value = 11,
     };
-    println(second.next.*.value, second.back.*.*.value, second.both[0].*.value);
+    unsafe println(second.next.*.value, second.back.*.*.value, second.both[0].*.value);
     println(second.both[1] == none);
 
     println(EmptyLate());
     let mut late = Late::{ value = 12 };
     let pointer_to_late: *Late = @late;
-    println(pointer_to_late.*.value);
+    unsafe println(pointer_to_late.*.value);
 
     let early = NamesEarly::{ holding = none, value = 13 };
     let names = NamesLate::{ holding = early.holding, value = 14 };

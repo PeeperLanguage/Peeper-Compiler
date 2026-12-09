@@ -480,6 +480,13 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
             };
             let checked = match tree.stmts[statement] {
                 ast::Stmt::Block(block) => Stmt::Block(self.check_block(block)),
+                // The statement itself, so a name it declares stays visible.
+                ast::Stmt::Unsafe(inner) => {
+                    let enclosing = std::mem::replace(&mut self.in_unsafe, true);
+                    let checked = self.check_statement(inner);
+                    self.in_unsafe = enclosing;
+                    return checked;
+                }
                 ast::Stmt::Let {
                     mutable,
                     name,

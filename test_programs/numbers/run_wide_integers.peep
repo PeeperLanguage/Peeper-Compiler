@@ -69,6 +69,6 @@ fn main() {
     // A `u200` is kept in 25 bytes: those after it in its 32-byte slot stay.
     let mut bytes = [32]u8{(0..32)...};
     let wide = @bytes as *u200;
-    wide.* = 1;
+    unsafe wide.* = 1;
     println("store:", bytes[0], bytes[24], bytes[25], bytes[31]);
 }
