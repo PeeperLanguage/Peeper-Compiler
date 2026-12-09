@@ -1,0 +1,55 @@
+name: Comment as Peeper Bot
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+        type: string
+      body:
+        description: Comment text
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  comment:
+    if: >-
+      github.repository == 'PeeperLanguage/compiler' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'itsfuad' &&
+      github.triggering_actor == 'itsfuad' &&
+      github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate inputs
+        env:
+          PR: ${{ inputs.pr }}
+          BODY: ${{ inputs.body }}
+        run: |
+          [[ "$PR" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid PR number"; exit 1; }
+          case "$(printf '%s' "$BODY" | tr -d '[:space:]')" in
+            "") echo "The comment is empty."; exit 1 ;;
+            /merge) echo "Use Peeper's normal merge queue."; exit 1 ;;
+          esac
+
+      - name: Mint Peeper Bot token
+        id: bot
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.PEEPER_BOT_APP_ID }}
+          private-key: ${{ secrets.PEEPER_BOT_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      - name: Post PR comment
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          PR: ${{ inputs.pr }}
+          BODY: ${{ inputs.body }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --silent
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" \
+            --raw-field "body=$BODY" --jq '.html_url'
