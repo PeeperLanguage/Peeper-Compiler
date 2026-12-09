@@ -1,0 +1,67 @@
+name: Queue on /merge
+
+# A collaborator with write access comments `/merge` on a pull request they
+# have read in full, and peeper-bot queues it. This workflow never checks out
+# or runs code from the pull request; the comment text is read through `env`.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  queue:
+    name: Queue pull request as peeper-bot
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/merge')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - id: gate
+        name: Verify the command and its author
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+          BODY: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          if [ "$(printf '%s' "$BODY" | tr -d '[:space:]')" != "/merge" ]; then
+            echo "The comment is not exactly /merge."
+            exit 0
+          fi
+          permission="$(gh api "repos/$REPOSITORY/collaborators/$COMMENTER/permission" --jq .permission)"
+          case "$permission" in
+            admin|maintain|write) ;;
+            *)
+              echo "$COMMENTER has no write access."
+              exit 0
+              ;;
+          esac
+          # shortcut: the head is read when this job starts, seconds after the
+          # comment, so a push in that gap is queued too; pin it to the
+          # comment's time if anyone but the reader can push to the branch.
+          head_sha="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Mint peeper-bot token
+        id: mint-token
+        if: steps.gate.outputs.ready == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.PEEPER_BOT_APP_ID }}
+          private-key: ${{ secrets.PEEPER_BOT_PRIVATE_KEY }}
+      # The queue still runs CI on the pull request merged onto the newest
+      # `main`; `--match-head-commit` makes queueing fail after a later push.
+      - name: Queue pull request
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ steps.mint-token.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          HEAD_SHA: ${{ steps.gate.outputs.head_sha }}
+        run: |
+          gh pr merge "$PR_NUMBER" --repo "$REPOSITORY" --merge --auto \
+            --match-head-commit "$HEAD_SHA"
