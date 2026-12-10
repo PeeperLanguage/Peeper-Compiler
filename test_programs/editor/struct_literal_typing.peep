@@ -1,0 +1,13 @@
+// While a struct literal's field is typed, with no `=` yet or nothing in
+// the braces, completion offers the fields of the literal's type; after its
+// `}`, what it would anywhere.
+struct Size { width: i32, height: i32 }
+
+fn main() {
+    let e: Size = .{ wi }; //~ error[P0002]: expected `=`, found `}`
+    //                ^ completion
+    let f = Size::{ };
+    //             ^ completion
+    let g = Size::{ width = 1, height = 2 };
+    //                                     ^ completion
+}

@@ -1,0 +1,22 @@
+// Completion where a struct literal's field is named offers the fields of
+// the literal's type, written or expected, and for a case's payload too;
+// in a field's value, and on a path before `::{`, it offers what it would
+// anywhere.
+struct Size { width: i32, height: i32 }
+
+enum Shape {
+    Empty,
+    Box: Size,
+}
+
+fn main() {
+    let a = Size::{ width = 1, height = 2 };
+    //              ^ completion
+    let b = Shape::Box::{ width = 1, height = 2 };
+    //                               ^ completion
+    //             ^ completion
+    let c: Size = .{ wi = 1, width = 1, height = 2 }; //~ error[T0010]: `Size` has no field `wi`
+    //                ^ completion
+    let d = Size::{ width = a.width, height = 2 };
+    //                      ^ completion
+}

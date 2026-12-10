@@ -1,0 +1,8 @@
+[P0002]: expected `=`, found `}`
+  --> src/main.peep:7:25
+  |
+6 | fn main() {
+7 |     let e: Size = .{ wi }; //~ error[P0002]: expected `=`, found `}`
+  |                         ^ expected `=` here
+
+Compilation failed with 1 error(s)

@@ -1,0 +1,8 @@
+[T0010]: `Size` has no field `wi`
+   --> src/main.peep:18:22
+   |
+17 |     //             ^ completion
+18 |     let c: Size = .{ wi = 1, width = 1, height = 2 }; //~ error[T0010]: `Size` has no field `wi`
+   |                      ^^
+
+Compilation failed with 1 error(s)
