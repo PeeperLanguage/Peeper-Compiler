@@ -291,7 +291,7 @@ fn a_wide_constant_is_loaded_from_read_only_data() {
 fn a_c_call_carries_how_c_passes_each_value() {
     let program = "#[extern(\"c_mix\")]
 fn mix(a: i5, b: u100, c: i200, d: bool) -> i100;
-fn main() { let x = mix(1, 2, 3, true); }";
+fn main() { unsafe let x = mix(1, 2, 3, true); }";
     let text = lowered(program);
     let call = "in C (signext, 2 x i64, memory 32 align 8 byval, zeroext) -> 2 x i64\n";
     assert!(text.contains(call), "{text}");

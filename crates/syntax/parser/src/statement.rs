@@ -41,6 +41,11 @@ pub(crate) const fn statement_rows(rules: &mut Rules) {
         let block = p.block();
         p.block_statement(block)
     });
+    rules.statement(TokenKind::Unsafe, |p| {
+        let start = p.next().span.start;
+        let statement = p.stmt();
+        p.add(start, Stmt::Unsafe(statement))
+    });
 }
 
 /// Whether `kind` begins a statement other than an expression statement.
@@ -469,6 +474,38 @@ mod tests {
             let fixed = fixed.map(|f| format!("fn f() {{ {f} }}"));
             one_error(&format!("fn f() {{ {text} }}"), message, fixed.as_deref());
         }
+    }
+
+    /// `unsafe` marks the statement after it, a block or a `let` too, and
+    /// before `fn` the function.
+    #[test]
+    fn parses_unsafe() {
+        let text = "unsafe fn f() {
+    unsafe let n = p.*;
+    unsafe { }
+}
+fn g() { }
+";
+        let want = "module
+  function declaration unsafe
+    declared name f
+    block
+      unsafe statement
+        let statement
+          declared name n
+          dereference expression
+            name reference p
+      unsafe statement
+        block { }
+  function declaration
+    declared name g
+    block { }
+";
+        assert_eq!(dump_of(text), want);
+        assert_eq!(
+            testing::messages("fn f() { unsafe fn g() {} }"),
+            ["expected expression, found `fn`"]
+        );
     }
 
     /// `panic` takes one expression and ends with `;`.

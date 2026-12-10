@@ -121,6 +121,15 @@ pub enum Type {
         definition: DefId,
         arguments: ConstArguments,
     },
+    /// The type an enum declaration makes, or a copy of a generic one for
+    /// its `arguments` (`Type::Named`): a value is one of its cases, with
+    /// that case's payload, if it has one. The payloads' types are its
+    /// representation's (`Types::payloads`); the case names stay in the
+    /// declaration. Its identity is a struct's.
+    Enum {
+        definition: DefId,
+        arguments: ConstArguments,
+    },
     /// `[length]element`: `length` values of the `element` type, one after
     /// another.
     Array {
@@ -235,6 +244,7 @@ impl Type {
             | Type::Alias { .. }
             | Type::Named { .. }
             | Type::Struct { .. }
+            | Type::Enum { .. }
             | Type::Array { .. }
             | Type::Range { .. }
             | Type::Interface { .. }
@@ -261,11 +271,12 @@ impl Type {
     }
 
     /// The declaration that names the type, for a type with one: a struct,
-    /// an interface, or a declared name not checked yet.
+    /// an enum, an interface, or a declared name not checked yet.
     pub fn definition(&self) -> Option<DefId> {
         match *self {
             Type::Named { definition, .. }
             | Type::Struct { definition, .. }
+            | Type::Enum { definition, .. }
             | Type::Interface { definition, .. } => Some(definition),
             _ => None,
         }
@@ -276,7 +287,9 @@ impl Type {
     /// `ConstArguments::NONE` for any other type.
     pub fn arguments(&self) -> ConstArguments {
         match *self {
-            Type::Named { arguments, .. } | Type::Struct { arguments, .. } => arguments,
+            Type::Named { arguments, .. }
+            | Type::Struct { arguments, .. }
+            | Type::Enum { arguments, .. } => arguments,
             _ => ConstArguments::NONE,
         }
     }
@@ -482,10 +495,11 @@ impl Types {
         id
     }
 
-    /// Makes the declared struct or interface `named`, defined by an earlier
-    /// compile whose table this one keeps, a declared name again, so its
-    /// check defines it afresh (`define_struct` and `define_interface` take
-    /// a declared name), and one that fails leaves nothing of before.
+    /// Makes the declared struct, enum or interface `named`, defined by an
+    /// earlier compile whose table this one keeps, a declared name again, so
+    /// its check defines it afresh (`define_struct`, `define_enum` and
+    /// `define_interface` take a declared name), and one that fails leaves
+    /// nothing of before.
     pub fn undefine(&mut self, named: TypeId) {
         let entry = &mut self.types[named.0 as usize];
         entry.representation = None;
@@ -494,7 +508,10 @@ impl Types {
             Type::Struct {
                 definition,
                 arguments,
-                ..
+            }
+            | Type::Enum {
+                definition,
+                arguments,
             } => {
                 *slot = Type::Named {
                     definition,
@@ -512,11 +529,15 @@ impl Types {
     }
 
     /// The types a value of `id` holds or names, one level down: its parts,
-    /// an alias's type among them, and a struct's fields. A walk over them
-    /// that remembers what it met meets each type it can reach once.
+    /// an alias's type among them, a struct's fields and an enum's payloads.
+    /// A walk over them that remembers what it met meets each type it can
+    /// reach once.
     pub fn reached(&self, id: TypeId) -> impl Iterator<Item = TypeId> + '_ {
         let fields = self.members(id).map_or(&[][..], |members| members.fields);
-        self.parts(self.written(id)).chain(fields.iter().copied())
+        let payloads = self.payloads(id).unwrap_or_default();
+        (self.parts(self.written(id)))
+            .chain(fields.iter().copied())
+            .chain(payloads.iter().flatten().copied())
     }
 
     /// How a value of the type `id` is laid out (`layout::represent`),
@@ -541,6 +562,8 @@ impl Types {
                 ..
             }) => (holders > 0).then_some(mutable_holder),
             Some(&layout::Representation::Repeat { base, .. }) => self.holds_loans(base),
+            // An enum's payloads hold none (`declare_enum_type`).
+            Some(layout::Representation::Variants { .. }) => None,
             Some(
                 layout::Representation::Register(_)
                 | layout::Representation::TwoWords { .. }
@@ -563,6 +586,7 @@ impl Types {
                     .unwrap_or(usize::MAX)
                     .saturating_mul(self.holders_in(base))
             }
+            Some(layout::Representation::Variants { .. }) => 0,
             Some(
                 layout::Representation::Register(_)
                 | layout::Representation::TwoWords { .. }
@@ -620,7 +644,7 @@ impl Types {
                 };
                 self.is_copy(base)
             }
-            Type::Struct { .. } | Type::Interface { .. } => false,
+            Type::Struct { .. } | Type::Enum { .. } | Type::Interface { .. } => false,
             // No value of these is moved: an error, nothing, not yet a value,
             // or one each copy decides for.
             Type::Invalid
@@ -755,6 +779,7 @@ impl Types {
             | Type::Str
             | Type::Alias { .. }
             | Type::Struct { .. }
+            | Type::Enum { .. }
             | Type::Interface { .. }
             | Type::InterfaceReference { .. }
             | Type::RawPointer { target: None } => {
@@ -886,11 +911,16 @@ impl Types {
     fn same_kind(a: &Type, b: &Type) -> bool {
         match (a, b) {
             (
-                Type::Named { definition, .. } | Type::Struct { definition, .. },
+                Type::Named { definition, .. }
+                | Type::Struct { definition, .. }
+                | Type::Enum { definition, .. },
                 Type::Named {
                     definition: given, ..
                 }
                 | Type::Struct {
+                    definition: given, ..
+                }
+                | Type::Enum {
                     definition: given, ..
                 },
             ) => definition == given,
@@ -920,9 +950,9 @@ impl Types {
             Type::Function {
                 parameters, result, ..
             } => (Some(*result), parameters, &[]),
-            Type::Named { arguments, .. } | Type::Struct { arguments, .. } => {
-                (None, &[], self.arguments(*arguments))
-            }
+            Type::Named { arguments, .. }
+            | Type::Struct { arguments, .. }
+            | Type::Enum { arguments, .. } => (None, &[], self.arguments(*arguments)),
             Type::Interface { methods, .. } => (None, methods, &[]),
             Type::Alias { real: part, .. }
             | Type::Array { element: part, .. }
@@ -948,9 +978,9 @@ impl Types {
     fn values<'a>(&'a self, ty: &'a Type) -> impl Iterator<Item = &'a CheckedConstant> + 'a {
         let (length, arguments): (Option<&CheckedConstant>, &[ConstArgument]) = match ty {
             Type::Array { length, .. } => (Some(length), &[]),
-            Type::Named { arguments, .. } | Type::Struct { arguments, .. } => {
-                (None, self.arguments(*arguments))
-            }
+            Type::Named { arguments, .. }
+            | Type::Struct { arguments, .. }
+            | Type::Enum { arguments, .. } => (None, self.arguments(*arguments)),
             _ => (None, &[]),
         };
         let values = arguments.iter().filter_map(|argument| match argument {
@@ -1066,7 +1096,10 @@ impl Types {
             | Type::Struct {
                 definition,
                 arguments,
-                ..
+            }
+            | Type::Enum {
+                definition,
+                arguments,
             } => {
                 let name = name_of(Naming::Declaration(*definition)).to_string();
                 out.push_str(&self.copy_text(name, *arguments, name_of));
@@ -1132,6 +1165,7 @@ impl Index<TypeId> for Types {
 mod arrays;
 pub mod builtin;
 mod conversions;
+mod enums;
 mod integers;
 mod interfaces;
 mod primitive;

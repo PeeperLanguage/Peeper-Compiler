@@ -266,7 +266,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ast::Expr::ArrayLiteral { ty, entries } => {
                     crate::concepts::arrays::check_array_literal(self, ty, entries, span)
                 }
-                ast::Expr::CaseTest { .. } => crate::concepts::enums::check_case_test(self, span),
+                ast::Expr::CaseTest { value, case } => {
+                    crate::concepts::enums::check_case_test(self, value, case)
+                }
                 ast::Expr::Char { .. } => crate::concepts::chars::check_char_literal(self, span),
                 ast::Expr::OrElse { .. } => crate::concepts::optionals::check_or_else(self, span),
                 ast::Expr::Pipe { value, target } => {
@@ -281,11 +283,39 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ast::Expr::RawAddress(place) => {
                     crate::concepts::raw_pointers::check_raw_address(self, place, span)
                 }
-                ast::Expr::StructLiteral { ty, fields } => {
-                    crate::concepts::structs::check_struct_literal(self, ty, fields, span, expected)
+                ast::Expr::StructLiteral { fields } => {
+                    crate::concepts::structs::check_struct_literal(self, fields, span, expected)
                 }
-                ast::Expr::VariantLiteral { .. } => {
-                    crate::concepts::enums::check_variant_literal(self, span)
+                // The path names the literal's type, or an enum case the
+                // literal is the payload of.
+                ast::Expr::TypedLiteral { path, literal } => {
+                    let written = tree.types.span(path);
+                    let ty = if let ast::Type::Path(_) = tree.types[path] {
+                        match self.checker.resolve_path(path) {
+                            None => TypeId::INVALID, // reported
+                            Some(resolved @ (model::thir::Symbol::Case { .. }, _, _)) => {
+                                let Some((model::thir::Symbol::Case { place, .. }, Some(owner))) =
+                                    self.checker.as_value_path(path, resolved)
+                                else {
+                                    // Reported; its fields still are checked.
+                                    return self.check_expr(literal, Some(TypeId::INVALID));
+                                };
+                                return crate::concepts::enums::check_case_payload(
+                                    self, owner, place, written, literal, span,
+                                );
+                            }
+                            Some((symbol, _, arguments)) => {
+                                let named = self.checker.path_type(path, symbol, arguments);
+                                self.checker.value_type_at(named, written)
+                            }
+                        }
+                    } else {
+                        self.checker.resolve_value_type(path)
+                    };
+                    self.check_expr(literal, Some(ty))
+                }
+                ast::Expr::PathValue { path, value } => {
+                    crate::concepts::enums::check_variant_literal(self, path, value, span)
                 }
                 ast::Expr::Name => {
                     let symbol = self.resolve(span);
@@ -318,15 +348,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     self.checker.report(diagnostic);
                     Expr::INVALID
                 }
-                ast::Expr::Path(path) => {
-                    // A function as a value is refused, so a type's
-                    // arguments before it are not needed.
-                    let symbol = self
-                        .checker
-                        .resolve_value_path(path)
-                        .map(|(symbol, _)| symbol);
-                    self.check_symbol_value(symbol, span)
-                }
+                // A function as a value is refused, so a type's arguments
+                // before it are needed only by a case.
+                ast::Expr::Path(path) => match self.checker.resolve_value_path(path) {
+                    Some((model::thir::Symbol::Case { place, .. }, Some(owner))) => {
+                        crate::concepts::enums::check_case_value(self, owner, place, span)
+                    }
+                    found => self.check_symbol_value(found.map(|(symbol, _)| symbol), span),
+                },
                 ast::Expr::Call {
                     callee,
                     type_arguments,

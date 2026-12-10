@@ -39,6 +39,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 | thir::Symbol::TypeArgument { .. },
             ) => "a type",
             Some(thir::Symbol::Module(_)) => "a module",
+            Some(thir::Symbol::Case { .. }) => {
+                unreachable!("a case is named by a path, which checks it")
+            }
         };
         let text = self.checker.module().ast.file.slice(span);
         let message = format!("`{text}` is {what}, not a value");

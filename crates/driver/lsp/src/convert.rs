@@ -216,7 +216,7 @@ pub(crate) fn position(file: &SourceFile, offset: usize) -> Position {
 
 /// The token types the server names, in the order of the legend it gives
 /// the editor; a token names one by its place here.
-pub(crate) const TOKEN_TYPES: [SemanticTokenType; 11] = [
+pub(crate) const TOKEN_TYPES: [SemanticTokenType; 12] = [
     SemanticTokenType::NAMESPACE,
     SemanticTokenType::TYPE,
     SemanticTokenType::STRUCT,
@@ -228,6 +228,7 @@ pub(crate) const TOKEN_TYPES: [SemanticTokenType; 11] = [
     SemanticTokenType::PROPERTY,
     SemanticTokenType::PARAMETER,
     SemanticTokenType::VARIABLE,
+    SemanticTokenType::ENUM_MEMBER,
 ];
 
 /// The one token modifier, `readonly`, the first bit of a token's modifiers.
@@ -258,6 +259,7 @@ pub(crate) fn semantic_tokens(
             NameClass::Function => (SemanticTokenType::FUNCTION, 0),
             NameClass::Method => (SemanticTokenType::METHOD, 0),
             NameClass::Field => (SemanticTokenType::PROPERTY, 0),
+            NameClass::EnumCase => (SemanticTokenType::ENUM_MEMBER, 0),
             NameClass::Parameter => (SemanticTokenType::PARAMETER, 0),
             NameClass::Variable => (SemanticTokenType::VARIABLE, 0),
             NameClass::Constant => (SemanticTokenType::VARIABLE, 1), // readonly

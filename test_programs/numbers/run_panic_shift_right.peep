@@ -6,7 +6,7 @@ fn shift(value: i32, count: i32) -> i32 {
 }
 
 fn main() {
-    Write(Stdout, c"before\n", 7);
+    unsafe Write(Stdout, c"before\n", 7);
     shift(1, 32);
-    Write(Stdout, c"after\n", 6);
+    unsafe Write(Stdout, c"after\n", 6);
 }

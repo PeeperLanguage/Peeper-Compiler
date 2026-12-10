@@ -37,9 +37,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
         body
     }
 
-    /// A loop's variable `name`, set each pass, declared in the current
-    /// block.
-    pub(super) fn declare_loop_variable(&mut self, ty: TypeId, name: Ident) -> Id<Variable> {
+    /// The variable `name` of the current block, visible from its start,
+    /// which a statement the checker writes there sets: a loop's variable,
+    /// set each pass, or a name a `match` arm gives.
+    pub(crate) fn declare_block_variable(&mut self, ty: TypeId, name: Ident) -> Id<Variable> {
         let variable = self.body.add(
             Variable {
                 ty,
@@ -75,9 +76,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let enclosing = self.open_block(body);
         let index = index.map(|index| {
             let usize = self.checker.tables.types.usize;
-            self.declare_loop_variable(usize, index)
+            self.declare_block_variable(usize, index)
         });
-        let value = value.map(|value| self.declare_loop_variable(element, value));
+        let value = value.map(|value| self.declare_block_variable(element, value));
         let body = self.check_loop_body(body, enclosing, None);
         Stmt::ForRange {
             index,
@@ -216,11 +217,11 @@ impl builder::ThirBuilder<'_, '_, '_> {
         );
         let enclosing = self.open_block(body);
         let counter = match index {
-            Some(index) => self.declare_loop_variable(usize, index),
+            Some(index) => self.declare_block_variable(usize, index),
             None => self.add_hidden_variable(usize, false, span),
         };
         let (element_value, value_type) = self.array_element(items, counter, element, borrow, span);
-        let variable = self.declare_loop_variable(value_type, value);
+        let variable = self.declare_block_variable(value_type, value);
         let let_value = self.body.add(
             Stmt::Let {
                 variable,

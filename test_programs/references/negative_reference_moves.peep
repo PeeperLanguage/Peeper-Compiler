@@ -12,7 +12,7 @@ fn take(point: &Point) {
 }
 
 fn take_raw(point: *Point) {
-    let moved = point.*; //~ error[T0035]: cannot move out of a reference or pointer
+    unsafe let moved = point.*; //~ error[T0035]: cannot move out of a reference or pointer
 }
 
 fn give(point: &Point) -> Point {

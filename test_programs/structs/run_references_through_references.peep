@@ -53,7 +53,7 @@ fn ChangeAfterLastRead() {
 // A raw pointer holds no loan, so a store of one through a pointer the
 // check cannot follow is not refused.
 fn PutPointer(place: **i32, value: *i32) {
-    place.* = value;
+    unsafe place.* = value;
 }
 
 fn RawPointer() {
@@ -61,7 +61,7 @@ fn RawPointer() {
     let mut slot: *i32 = @value;
     PutPointer(@slot, @value);
     value = 6;
-    println(slot.*);
+    unsafe println(slot.*);
 }
 
 // An interface whose struct lives as long as `framed`.

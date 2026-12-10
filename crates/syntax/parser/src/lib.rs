@@ -61,8 +61,9 @@ use crate::types::TypeStartRule;
 /// are a build error, not one replacing the other.
 pub(crate) struct Rules {
     prefix: [Option<PrefixRule>; 256],
-    /// After a path, the rule of the token there when the token after it is
-    /// the one paired with it (`Point::{` begins a struct literal).
+    /// After a path, indexed by the second of the two tokens there, the
+    /// rule that reads them when the first is the one paired with it
+    /// (`Point::{` begins a struct literal, `Shape::Circle::(` a case).
     after_path: [Option<(TokenKind, AfterPathRule)>; 256],
     infix: [Option<(Precedence, InfixRule)>; 256],
     binary: [Option<BinaryOp>; 256],
@@ -126,10 +127,10 @@ impl Rules {
         read: AfterPathRule,
     ) {
         assert!(
-            self.after_path[first as usize].is_none(),
-            "two rules continue a path with one token"
+            self.after_path[second as usize].is_none(),
+            "two rules continue a path with one pair of tokens"
         );
-        self.after_path[first as usize] = Some((second, read));
+        self.after_path[second as usize] = Some((first, read));
     }
 }
 

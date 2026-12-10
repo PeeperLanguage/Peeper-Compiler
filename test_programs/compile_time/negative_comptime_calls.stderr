@@ -63,332 +63,332 @@
 38 | const Z = steps(0); //~ error[T0044]: this call cannot be evaluated at compile time
    |           ^^^^^^^^
 
-[T0044]: this call cannot be evaluated at compile time
+[T0045]: calling `Write` is allowed only in `unsafe` code
    --> src/main.peep:40:11
    |
-39 | // C functions cannot run while compiling.
-40 | const W = Write(Stdout, c"x", 1); //~ error[T0044]: this call cannot be evaluated at compile time
-   |           ^^^^^^^^^^^^^^^^^^^^^^ an `extern` function cannot run at compile time
+39 | // A C function is called only in `unsafe` code, which a constant is not.
+40 | const W = Write(Stdout, c"x", 1); //~ error[T0045]: calling `Write` is allowed only in `unsafe` code
+   |           ^^^^^
 
 [T0013]: `LOOP` depends on itself
-   --> src/main.peep:43:7
+   --> src/main.peep:42:7
    |
-42 | // A constant that needs itself to be computed.
-43 | const LOOP = back(); //~ error[T0013]: `LOOP` depends on itself
+41 | // A constant that needs itself to be computed.
+42 | const LOOP = back(); //~ error[T0013]: `LOOP` depends on itself
    |       ^^^^   ------ `LOOP` uses `back`
    |       |
    |       ^^^^ `LOOP` is defined here
-44 | fn back() -> i32 {
-45 |     return LOOP; //~ label: `back` uses `LOOP`, closing the cycle
+43 | fn back() -> i32 {
+44 |     return LOOP; //~ label: `back` uses `LOOP`, closing the cycle
    |            ---- `back` uses `LOOP`, closing the cycle
 
 [T0013]: `self_call` depends on itself
-   --> src/main.peep:47:4
+   --> src/main.peep:46:4
    |
-46 | }
-47 | fn self_call() -> i32 { //~ error[T0013]: `self_call` depends on itself
+45 | }
+46 | fn self_call() -> i32 { //~ error[T0013]: `self_call` depends on itself
    |    ^^^^^^^^^ `self_call` is defined here
-48 |     const SELF = self_call(); //~ label: `self_call` uses `self_call`, closing the cycle
+47 |     const SELF = self_call(); //~ label: `self_call` uses `self_call`, closing the cycle
    |                  ----------- `self_call` uses `self_call`, closing the cycle
 
 [T0013]: `ping` depends on itself
-   --> src/main.peep:52:4
+   --> src/main.peep:51:4
    |
-51 | // A cycle through another function, which the run really takes.
-52 | fn ping() -> i32 { //~ error[T0013]: `ping` depends on itself
+50 | // A cycle through another function, which the run really takes.
+51 | fn ping() -> i32 { //~ error[T0013]: `ping` depends on itself
    |    ^^^^ `ping` is defined here
-53 |     const P = pong(1); //~ label: `ping` uses `ping`, closing the cycle
+52 |     const P = pong(1); //~ label: `ping` uses `ping`, closing the cycle
    |               ------- `ping` uses `ping`, closing the cycle
 
 [T0001]: mismatched types: expected `i32`, found `bool`
-   --> src/main.peep:64:12
+   --> src/main.peep:63:12
    |
-63 | fn broken() -> i32 {
-64 |     return true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+62 | fn broken() -> i32 {
+63 |     return true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
    |            ^^^^
    |
    = help: add `as i32` to convert, which can change the value
    |
-64 |     return true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+63 |     return true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 
 [T0004]: the value of a constant must be known at compile time
-   --> src/main.peep:73:15
+   --> src/main.peep:72:15
    |
-71 | fn main() {
-72 |     let n = 2;
+70 | fn main() {
+71 |     let n = 2;
    |         - `n` gets its value only when the program runs
-73 |     const F = half(n); //~ error[T0004]: the value of a constant must be known at compile time
+72 |     const F = half(n); //~ error[T0004]: the value of a constant must be known at compile time
    |               ^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-   --> src/main.peep:80:17
+   --> src/main.peep:79:17
    |
-77 |     let values = [3]i32{1, 2, 3};
-78 |     return values[at]; //~ label: index out of bounds: the length is 3
+76 |     let values = [3]i32{1, 2, 3};
+77 |     return values[at]; //~ label: index out of bounds: the length is 3
    |            ---------- index out of bounds: the length is 3
-79 | }
-80 | const OUTSIDE = outside(5); //~ error[T0044]: this call cannot be evaluated at compile time
+78 | }
+79 | const OUTSIDE = outside(5); //~ error[T0044]: this call cannot be evaluated at compile time
    |                 ^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-   --> src/main.peep:86:23
+   --> src/main.peep:85:23
    |
-83 |     let view: &[]i32 = &values;
-84 |     return view[at]; //~ label: index out of bounds of the slice
+82 |     let view: &[]i32 = &values;
+83 |     return view[at]; //~ label: index out of bounds of the slice
    |            -------- index out of bounds of the slice
-85 | }
-86 | const OUTSIDE_SLICE = outside_slice(5); //~ error[T0044]: this call cannot be evaluated at compile time
+84 | }
+85 | const OUTSIDE_SLICE = outside_slice(5); //~ error[T0044]: this call cannot be evaluated at compile time
    |                       ^^^^^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-   --> src/main.peep:93:16
+   --> src/main.peep:92:16
    |
-87 | fn spread_length(n: i32) -> [2]i32 {
-88 |     return [2]i32{0..n...}; //~ label: array literal needs exactly 2 values
+86 | fn spread_length(n: i32) -> [2]i32 {
+87 |     return [2]i32{0..n...}; //~ label: array literal needs exactly 2 values
    |            --------------- array literal needs exactly 2 values
 ...
-92 | }
-93 | const SPREAD = spread_sum(); //~ error[T0044]: this call cannot be evaluated at compile time
+91 | }
+92 | const SPREAD = spread_sum(); //~ error[T0044]: this call cannot be evaluated at compile time
    |                ^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-   --> src/main.peep:98:14
+   --> src/main.peep:97:14
    |
-95 |     let p: *i32 = none;
-96 |     return p.*;
-   |            --- this reads or writes memory the program does not own
-97 | }
-98 | const NONE = read_none(); //~ error[T0044]: this call cannot be evaluated at compile time
+94 |     let p: *i32 = none;
+95 |     unsafe return p.*;
+   |                   --- this reads or writes memory the program does not own
+96 | }
+97 | const NONE = read_none(); //~ error[T0044]: this call cannot be evaluated at compile time
    |              ^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:103:17
+    --> src/main.peep:102:17
     |
- 99 | fn too_big() -> i32 {
-100 |     let values = [10000000]i32{(0..10000000)...};
+ 98 | fn too_big() -> i32 {
+ 99 |     let values = [10000000]i32{(0..10000000)...};
     |                  ------------------------------- this ran more than 1000000 steps
 ...
-102 | }
-103 | const TOO_BIG = too_big(); //~ error[T0044]: this call cannot be evaluated at compile time
+101 | }
+102 | const TOO_BIG = too_big(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                 ^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:107:18
+    --> src/main.peep:106:18
     |
-104 | fn too_deep(n: i32) -> i32 {
-105 |     return too_deep(n + 1) + 1; //~ label: this went 100000 calls deep
+103 | fn too_deep(n: i32) -> i32 {
+104 |     return too_deep(n + 1) + 1; //~ label: this went 100000 calls deep
     |            --------------- this went 100000 calls deep
-106 | }
-107 | const TOO_DEEP = too_deep(0); //~ error[T0044]: this call cannot be evaluated at compile time
+105 | }
+106 | const TOO_DEEP = too_deep(0); //~ error[T0044]: this call cannot be evaluated at compile time
     |                  ^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:113:20
+    --> src/main.peep:112:20
     |
-110 |     let nothing: *i32 = none;
-111 |     return nothing.*; //~ label: this reads or writes memory the program does not own
-    |            --------- this reads or writes memory the program does not own
-112 | }
-113 | const READS_NONE = reads_none(); //~ error[T0044]: this call cannot be evaluated at compile time
+109 |     let nothing: *i32 = none;
+110 |     unsafe return nothing.*; //~ label: this reads or writes memory the program does not own
+    |                   --------- this reads or writes memory the program does not own
+111 | }
+112 | const READS_NONE = reads_none(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                    ^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:122:20
+    --> src/main.peep:121:20
     |
-119 |     }
-120 |     return wide_calls(n + 1) + 1; //~ label: this ran out of stack
+118 |     }
+119 |     return wide_calls(n + 1) + 1; //~ label: this ran out of stack
     |            ----------------- this ran out of stack
-121 | }
-122 | const WIDE_CALLS = wide_calls(0); //~ error[T0044]: this call cannot be evaluated at compile time
+120 | }
+121 | const WIDE_CALLS = wide_calls(0); //~ error[T0044]: this call cannot be evaluated at compile time
     |                    ^^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:133:16
+    --> src/main.peep:132:16
     |
-127 |     for 0..190000 {
-128 |         let held = values; //~ label: this ran more than 1000000 steps
+126 |     for 0..190000 {
+127 |         let held = values; //~ label: this ran more than 1000000 steps
     |                    ------ this ran more than 1000000 steps
 ...
-132 | }
-133 | const COPIES = copies(); //~ error[T0044]: this call cannot be evaluated at compile time
+131 | }
+132 | const COPIES = copies(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                ^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:142:15
+    --> src/main.peep:141:15
     |
-136 |     for 0..190000 {
-137 |         let values = [400000]i32{(0..400000)...}; //~ label: this ran more than 1000000 steps
+135 |     for 0..190000 {
+136 |         let values = [400000]i32{(0..400000)...}; //~ label: this ran more than 1000000 steps
     |                      --------------------------- this ran more than 1000000 steps
 ...
-141 | }
-142 | const FILLS = fills(); //~ error[T0044]: this call cannot be evaluated at compile time
+140 | }
+141 | const FILLS = fills(); //~ error[T0044]: this call cannot be evaluated at compile time
     |               ^^^^^^^
 
 [T0004]: the value of a constant must be known at compile time
-    --> src/main.peep:148:15
+    --> src/main.peep:147:15
     |
-146 | }
-147 | fn unknown(given: i32) -> i32 { //~ label: `given` gets its value only when the program runs
+145 | }
+146 | fn unknown(given: i32) -> i32 { //~ label: `given` gets its value only when the program runs
     |            ----- `given` gets its value only when the program runs
-148 |     const K = double(given); //~ error[T0004]: the value of a constant must be known at compile time
+147 |     const K = double(given); //~ error[T0004]: the value of a constant must be known at compile time
     |               ^^^^^^^^^^^^^
 
 [T0004]: the value of a constant must be known at compile time
-    --> src/main.peep:150:15
+    --> src/main.peep:149:15
     |
-148 |     const K = double(given); //~ error[T0004]: the value of a constant must be known at compile time
-149 |     let later = 1; //~ label: `later` gets its value only when the program runs
+147 |     const K = double(given); //~ error[T0004]: the value of a constant must be known at compile time
+148 |     let later = 1; //~ label: `later` gets its value only when the program runs
     |         ----- `later` gets its value only when the program runs
-150 |     const L = later + 1; //~ error[T0004]: the value of a constant must be known at compile time
+149 |     const L = later + 1; //~ error[T0004]: the value of a constant must be known at compile time
     |               ^^^^^^^^^
 
 [T0004]: the value of a constant must be known at compile time
-    --> src/main.peep:156:17
+    --> src/main.peep:155:17
     |
-154 | fn yes() -> bool { return true; }
-155 | fn reached_capture(given: bool) -> bool { //~ label: `given` gets its value only when the program runs
+153 | fn yes() -> bool { return true; }
+154 | fn reached_capture(given: bool) -> bool { //~ label: `given` gets its value only when the program runs
     |                    ----- `given` gets its value only when the program runs
-156 |     const Bad = yes() && given; //~ error[T0004]: the value of a constant must be known at compile time
+155 |     const Bad = yes() && given; //~ error[T0004]: the value of a constant must be known at compile time
     |                 ^^^^^^^^^^^^^^
 
 [T0004]: the value of a constant must be known at compile time
-    --> src/main.peep:164:15
+    --> src/main.peep:163:15
     |
-161 | // array's `len` is known from its type.
-162 | fn named(after_len: i32) -> i32 { //~ label: `after_len` gets its value only when the program runs
+160 | // array's `len` is known from its type.
+161 | fn named(after_len: i32) -> i32 { //~ label: `after_len` gets its value only when the program runs
     |          --------- `after_len` gets its value only when the program runs
-163 |     let held = [3]i32{1, 2, 3};
-164 |     const M = double(held.len as i32) + double(after_len); //~ error[T0004]: the value of a constant must be known at compile time
+162 |     let held = [3]i32{1, 2, 3};
+163 |     const M = double(held.len as i32) + double(after_len); //~ error[T0004]: the value of a constant must be known at compile time
     |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0004]: a constant cannot hold a mutable reference, as all its uses would share one value
-    --> src/main.peep:170:22
+    --> src/main.peep:169:22
     |
-169 | // Rust refuses this too: all its uses would share one value.
-170 | const LENT_MUTABLY = &mut 5; //~ error[T0004]: a constant cannot hold a mutable reference, as all its uses would share one value
+168 | // Rust refuses this too: all its uses would share one value.
+169 | const LENT_MUTABLY = &mut 5; //~ error[T0004]: a constant cannot hold a mutable reference, as all its uses would share one value
     |                      ^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:180:17
+    --> src/main.peep:179:17
     |
-179 | }
-180 | const POINTER = gives_pointer(); //~ error[T0044]: this call cannot be evaluated at compile time
+178 | }
+179 | const POINTER = gives_pointer(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                 ^^^^^^^^^^^^^^^ an address is known only when the program runs
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:187:28
+    --> src/main.peep:186:28
     |
-184 |     let mut b = 2;
-185 |     return @a == @b; //~ label: an address is known only when the program runs
+183 |     let mut b = 2;
+184 |     return @a == @b; //~ label: an address is known only when the program runs
     |            -------- an address is known only when the program runs
-186 | }
-187 | const COMPARES_ADDRESSES = compares_addresses(); //~ error[T0044]: this call cannot be evaluated at compile time
+185 | }
+186 | const COMPARES_ADDRESSES = compares_addresses(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                            ^^^^^^^^^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:194:23
+    --> src/main.peep:193:23
     |
-190 |     let mut n = 1;
-191 |     let bytes = @n as *u8; //~ label: a pointer cast cannot run at compile time, as it could read an address
+189 |     let mut n = 1;
+190 |     let bytes = @n as *u8; //~ label: a pointer cast cannot run at compile time, as it could read an address
     |                 --------- a pointer cast cannot run at compile time, as it could read an address
 ...
-193 | }
-194 | const CASTS_POINTER = casts_pointer(); //~ error[T0044]: this call cannot be evaluated at compile time
+192 | }
+193 | const CASTS_POINTER = casts_pointer(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                       ^^^^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:199:21
+    --> src/main.peep:198:21
     |
-196 | fn reads_ended() -> i32 {
-197 |     return gives_pointer().*; //~ label: this reads or writes memory the program does not own
-    |            ----------------- this reads or writes memory the program does not own
-198 | }
-199 | const READS_ENDED = reads_ended(); //~ error[T0044]: this call cannot be evaluated at compile time
+195 | fn reads_ended() -> i32 {
+196 |     unsafe return gives_pointer().*; //~ label: this reads or writes memory the program does not own
+    |                   ----------------- this reads or writes memory the program does not own
+197 | }
+198 | const READS_ENDED = reads_ended(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                     ^^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:205:22
+    --> src/main.peep:204:22
     |
-201 |     let ended = gives_pointer();
-202 |     ended.* = 5; //~ label: this reads or writes memory the program does not own
-    |     ------------ this reads or writes memory the program does not own
+200 |     let ended = gives_pointer();
+201 |     unsafe ended.* = 5; //~ label: this reads or writes memory the program does not own
+    |            ------------ this reads or writes memory the program does not own
 ...
-204 | }
-205 | const WRITES_ENDED = writes_ended(); //~ error[T0044]: this call cannot be evaluated at compile time
+203 | }
+204 | const WRITES_ENDED = writes_ended(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                      ^^^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:214:28
+    --> src/main.peep:213:28
     |
-208 |     let held = @mine;
-209 |     return ended.* + held.*; //~ label: this reads or writes memory the program does not own
-    |            ------- this reads or writes memory the program does not own
+207 |     let held = @mine;
+208 |     unsafe return ended.* + held.*; //~ label: this reads or writes memory the program does not own
+    |                   ------- this reads or writes memory the program does not own
 ...
-213 | }
-214 | const ENDED_UNDER_A_CALL = ended_under_a_call(); //~ error[T0044]: this call cannot be evaluated at compile time
+212 | }
+213 | const ENDED_UNDER_A_CALL = ended_under_a_call(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                            ^^^^^^^^^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:223:30
+    --> src/main.peep:222:30
     |
-220 |     }
-221 |     return outlived.*; //~ label: this reads or writes memory the program does not own
-    |            ---------- this reads or writes memory the program does not own
-222 | }
-223 | const ENDED_WITH_ITS_BLOCK = ended_with_its_block(); //~ error[T0044]: this call cannot be evaluated at compile time
+219 |     }
+220 |     unsafe return outlived.*; //~ label: this reads or writes memory the program does not own
+    |                   ---------- this reads or writes memory the program does not own
+221 | }
+222 | const ENDED_WITH_ITS_BLOCK = ended_with_its_block(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                              ^^^^^^^^^^^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:235:30
+    --> src/main.peep:234:30
     |
-228 |         if pass == 1 {
-229 |             return earlier.*; //~ label: this reads or writes memory the program does not own
-    |                    --------- this reads or writes memory the program does not own
+227 |         if pass == 1 {
+228 |             unsafe return earlier.*; //~ label: this reads or writes memory the program does not own
+    |                           --------- this reads or writes memory the program does not own
 ...
-234 | }
-235 | const FROM_AN_EARLIER_PASS = from_an_earlier_pass(); //~ error[T0044]: this call cannot be evaluated at compile time
+233 | }
+234 | const FROM_AN_EARLIER_PASS = from_an_earlier_pass(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                              ^^^^^^^^^^^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:248:25
+    --> src/main.peep:247:25
     |
-243 |         }
-244 |         return earlier.*;
-    |                --------- this reads or writes memory the program does not own
+242 |         }
+243 |         unsafe return earlier.*;
+    |                       --------- this reads or writes memory the program does not own
 ...
-247 | }
-248 | const PAST_A_CONTINUE = past_a_continue(); //~ error[T0044]: this call cannot be evaluated at compile time
+246 | }
+247 | const PAST_A_CONTINUE = past_a_continue(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                         ^^^^^^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:255:20
+    --> src/main.peep:254:20
     |
-251 |     let raw: rawptr = @n;
-252 |     let back = raw as *i32; //~ label: a pointer cast cannot run at compile time, as it could read an address
+250 |     let raw: rawptr = @n;
+251 |     let back = raw as *i32; //~ label: a pointer cast cannot run at compile time, as it could read an address
     |                ----------- a pointer cast cannot run at compile time, as it could read an address
 ...
-254 | }
-255 | const CASTS_BACK = casts_back(); //~ error[T0044]: this call cannot be evaluated at compile time
+253 | }
+254 | const CASTS_BACK = casts_back(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                    ^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:263:25
+    --> src/main.peep:262:25
     |
-260 | fn reads_parameter() -> i32 {
-261 |     return own_parameter(1).*; //~ label: this reads or writes memory the program does not own
-    |            ------------------ this reads or writes memory the program does not own
-262 | }
-263 | const READS_PARAMETER = reads_parameter(); //~ error[T0044]: this call cannot be evaluated at compile time
+259 | fn reads_parameter() -> i32 {
+260 |     unsafe return own_parameter(1).*; //~ label: this reads or writes memory the program does not own
+    |                   ------------------ this reads or writes memory the program does not own
+261 | }
+262 | const READS_PARAMETER = reads_parameter(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                         ^^^^^^^^^^^^^^^^^
 
 [T0044]: this call cannot be evaluated at compile time
-    --> src/main.peep:268:16
+    --> src/main.peep:267:16
     |
-265 | fn writes() -> i32 {
-266 |     return Write(Stdout, c"x", 1); //~ label: an `extern` function cannot run at compile time
-    |            ---------------------- an `extern` function cannot run at compile time
-267 | }
-268 | const WRITES = writes(); //~ error[T0044]: this call cannot be evaluated at compile time
+264 | fn writes() -> i32 {
+265 |     unsafe return Write(Stdout, c"x", 1); //~ label: an `extern` function cannot run at compile time
+    |                   ---------------------- an `extern` function cannot run at compile time
+266 | }
+267 | const WRITES = writes(); //~ error[T0044]: this call cannot be evaluated at compile time
     |                ^^^^^^^^
 
 Compilation failed with 39 error(s)

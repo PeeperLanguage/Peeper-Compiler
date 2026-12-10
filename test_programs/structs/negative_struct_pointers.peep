@@ -67,7 +67,7 @@ fn main() {
 
 // No loan would follow what is read through these.
 fn ReadBefore(pair: *Pair) {
-    let value = pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
+    unsafe let value = pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
 }
 
 struct View {
@@ -79,11 +79,11 @@ struct Pair {
 }
 
 fn ReadAfter(pair: *Pair) {
-    let value = pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
+    unsafe let value = pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
 }
 
 fn ReadField(view: View) {
-    let value = view.pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
+    unsafe let value = view.pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
 }
 
 struct Selfish {
@@ -92,7 +92,7 @@ struct Selfish {
 }
 
 fn ReadSelfish(selfish: *Selfish) {
-    let next = selfish.*.next; //~ error[T0043]: raw pointers to structs holding references are not supported
+    unsafe let next = selfish.*.next; //~ error[T0043]: raw pointers to structs holding references are not supported
 }
 
 fn Address(pair: Pair) {

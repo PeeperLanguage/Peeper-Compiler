@@ -449,7 +449,11 @@ fn constant_shape(
         .ok_or(interpreter::AGGREGATE_LIMIT)?;
     let aggregate = matches!(
         types.representation(ty),
-        Some(layout::Representation::Record { .. } | layout::Representation::Repeat { .. })
+        Some(
+            layout::Representation::Record { .. }
+                | layout::Representation::Repeat { .. }
+                | layout::Representation::Variants { .. }
+        )
     );
     if aggregate && depth == 0 {
         return Err(interpreter::AGGREGATE_LIMIT);
@@ -484,6 +488,24 @@ fn constant_shape(
                     .map(|(offset, &ty)| Ok((offset, nested(ty)?)))
                     .collect::<Result<_, _>>()?,
             )
+        }
+        _ if let Some(layout::Representation::Variants {
+            payloads,
+            payload_offset,
+            ..
+        }) = types.representation(ty) =>
+        {
+            let (tag, _) = layout::enum_placed(types, ty);
+            let semantic_types::Type::Integer(tag) = types[tag] else {
+                unreachable!("a tag is an integer")
+            };
+            ConstantShape::Variants {
+                tag: tag.bits,
+                payload_offset: *payload_offset,
+                payloads: (payloads.iter())
+                    .map(|payload| payload.map(&mut nested).transpose())
+                    .collect::<Result<_, _>>()?,
+            }
         }
         ty if ty.borrows() == Some(true) => {
             return Err(

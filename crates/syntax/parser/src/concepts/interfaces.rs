@@ -36,6 +36,7 @@ fn interface_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
                     name,
                     signature,
                     body: None,
+                    marked_unsafe: false,
                 }),
             )
         },

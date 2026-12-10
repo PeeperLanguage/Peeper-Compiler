@@ -45,11 +45,3 @@ impl Types {
         })
     }
 }
-
-impl Type {
-    /// Whether a value of the type has fields: a struct, a copy or one given
-    /// an open type, whose fields are read with what it is given.
-    pub fn has_fields(&self) -> bool {
-        matches!(self, Type::Struct { .. } | Type::Named { .. })
-    }
-}

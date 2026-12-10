@@ -776,7 +776,7 @@ fn the_prelude_exports_only_upper_case_names() {
             (
                 "app:main",
                 "import \"core:global\";
-                fn main() { Exit(Stdout); global::Exit(global::Stdout); let Exit = hidden; global::hidden; }",
+                fn main() { unsafe Exit(Stdout); unsafe global::Exit(global::Stdout); let Exit = hidden; global::hidden; }",
             ),
         ]);
     assert_eq!(
@@ -1324,6 +1324,46 @@ fn a_struct_field_edit_checks_its_importers() {
     assert_eq!(checked, ["app:main"], "a field's name");
 }
 
+/// A `match` over an imported enum is checked again when a case is added,
+/// as it no longer handles every case, and when cases change order, as
+/// each case's number does.
+#[test]
+fn an_enum_case_edit_checks_its_importers() {
+    let main = (
+        "app:main",
+        "import \"app:utils\";
+fn Number(shape: utils::Shape) -> i32 {
+    match shape {
+        utils::Shape::Empty => {
+            return 0;
+        }
+        utils::Shape::Circle::(radius) => {
+            return radius;
+        }
+    }
+}",
+    );
+    let start = ("app:utils", "enum Shape { Empty, Circle: i32 }");
+    let added = (
+        "app:utils",
+        "enum Shape { Empty, Circle: i32, Square: i32 }",
+    );
+    let reordered = ("app:utils", "enum Shape { Circle: i32, Empty }");
+    let (first, _) = recompile(&[start, main], Results::reusable());
+    let (second, checked) = recompile(&[added, main], first);
+    assert_eq!(checked, ["app:main"], "a case added");
+    let fresh = recompile(&[added, main], Results::reusable()).0;
+    let program = load(&[added, main]);
+    assert_eq!(messages(&program, &second), messages(&program, &fresh));
+    assert_eq!(
+        messages(&program, &second),
+        ["`match` does not handle `Shape::Square`"]
+    );
+    let (third, checked) = recompile(&[reordered, main], second);
+    assert_eq!(checked, ["app:main"], "cases reordered");
+    assert!(messages(&load(&[reordered, main]), &third).is_empty());
+}
+
 /// `main` names `utils` nowhere, but holds its struct through `other`'s, so
 /// a field's edit reaches it; an edit of a body does not.
 #[test]
@@ -1353,6 +1393,28 @@ fn a_struct_field_edit_reaches_importers_through_a_struct() {
     assert_eq!(checked, ["app:utils"]);
 }
 
+/// Marking a function `unsafe` makes each call of it outside `unsafe` code
+/// an error, in a module that imports it too, after an edit as well.
+#[test]
+fn marking_a_function_unsafe_reaches_its_callers() {
+    let utils = |mark: &str| format!("{mark}fn Run() {{}}");
+    let (safe, marked) = (utils(""), utils("unsafe "));
+    let main = (
+        "app:main",
+        "import \"app:utils\";\nfn main() { utils::Run(); unsafe utils::Run(); }",
+    );
+    let (first, _) = recompile(&[("app:utils", &safe), main], Results::reusable());
+    let program = load(&[("app:utils", &safe), main]);
+    assert_eq!(messages(&program, &first), [] as [&str; 0]);
+    let (second, checked) = recompile(&[("app:utils", &marked), main], first);
+    assert_eq!(checked, ["app:utils", "app:main"]);
+    let program = load(&[("app:utils", &marked), main]);
+    assert_eq!(
+        messages(&program, &second),
+        ["calling `utils::Run` is allowed only in `unsafe` code"]
+    );
+}
+
 /// `main` reads a field of a struct it never names, which points to itself,
 /// through the pointer `other`'s function gives, so a field's edit reaches
 /// it: a new type, and a new name, which is an error in `main`.
@@ -1368,7 +1430,7 @@ fn a_struct_field_edit_reaches_importers_through_a_pointer() {
     let main = (
         "app:main",
         "import \"app:other\";
-        fn main() { println(other::First().*.x); }",
+        fn main() { unsafe println(other::First().*.x); }",
     );
     let (first, _) = recompile(
         &[PRINTING, ("app:utils", &start), other, main],

@@ -454,7 +454,7 @@ fn a_program_with_a_syntax_hole_does_not_start() {
 #[test]
 fn a_program_that_keeps_changing_streams_makes_few_pieces_and_keeps_its_text() {
     let run = interpreted(
-        "import \"core:global\";\nfn main() {\n    for {\n        global::Write(global::Stderr, c\"a\", 1);\n        global::Write(global::Stdout, c\"b\", 1);\n    }\n}\n",
+        "import \"core:global\";\nfn main() {\n    for {\n        unsafe global::Write(global::Stderr, c\"a\", 1);\n        unsafe global::Write(global::Stdout, c\"b\", 1);\n    }\n}\n",
     );
     assert!(run.output.len() <= 10_001, "{} pieces", run.output.len());
     let bytes: usize = run.output.iter().map(|piece| piece.text.len()).sum();
@@ -481,7 +481,7 @@ fn a_program_that_prints_forever_stops_with_what_it_printed() {
 #[test]
 fn a_function_outside_peeper_stops_the_run_by_its_name() {
     let run = interpreted(
-        "#[extern(\"puts\")]\nfn puts(text: &cstr) -> i32;\nfn main() {\n    println(1);\n    puts(c\"a\");\n}\n",
+        "#[extern(\"puts\")]\nfn puts(text: &cstr) -> i32;\nfn main() {\n    println(1);\n    unsafe puts(c\"a\");\n}\n",
     );
     assert_eq!(
         (run.exit_code, &written(&run, Stream::Stdout)[..]),
@@ -499,13 +499,13 @@ fn memory_a_program_gets_wrong_stops_it() {
     let header = "#[extern(\"malloc\")]\nfn malloc(size: usize) -> *i32;\n\
                   #[extern(\"free\")]\nfn release(block: rawptr);\n";
     let twice = format!(
-        "{header}fn main() {{\n    let block = malloc(4);\n    release(block);\n    release(block);\n}}\n"
+        "{header}fn main() {{\n    unsafe let block = malloc(4);\n    unsafe release(block);\n    unsafe release(block);\n}}\n"
     );
     let stderr = written(&interpreted(&twice), Stream::Stderr);
     assert!(stderr.starts_with(b"panic: this frees memory that is not allocated\n"));
 
     let huge = format!(
-        "{header}fn main() -> i32 {{\n    let block = malloc(4000000000);\n    if block == none {{\n        return 7;\n    }}\n    return 0;\n}}\n"
+        "{header}fn main() -> i32 {{\n    unsafe let block = malloc(4000000000);\n    if block == none {{\n        return 7;\n    }}\n    return 0;\n}}\n"
     );
     assert_eq!(
         interpreted(&huge).exit_code,
@@ -513,21 +513,21 @@ fn memory_a_program_gets_wrong_stops_it() {
         "no memory gives null, as C does"
     );
 
-    let forged_range = "fn main() {\n    let mut words = [3]u64{21474836480, 0, 0};\n    let forged = @words as *range[i32];\n    let values = [2]i32{forged.*...};\n    println(values[0]);\n}\n";
+    let forged_range = "fn main() {\n    let mut words = [3]u64{21474836480, 0, 0};\n    let forged = @words as *range[i32];\n    unsafe let values = [2]i32{forged.*...};\n    println(values[0]);\n}\n";
     let stderr = written(&interpreted(forged_range), Stream::Stderr);
     assert!(
         stderr.starts_with(b"panic: division by zero\n"),
         "bytes a raw pointer gives are not checked as a range made by code"
     );
 
-    let ended = "fn same(p: *i32) -> *i32 {\n    return p;\n}\nfn gives() -> *i32 {\n    let mut n = 5;\n    return same(@n);\n}\nfn main() {\n    println(gives().*);\n}\n";
+    let ended = "fn same(p: *i32) -> *i32 {\n    return p;\n}\nfn gives() -> *i32 {\n    let mut n = 5;\n    return same(@n);\n}\nfn main() {\n    unsafe println(gives().*);\n}\n";
     assert_eq!(
         written(&interpreted(ended), Stream::Stdout),
         b"5\n",
         "only a constant's run ends memory: a program's reads what is there, as native code does"
     );
 
-    let forged_address = "struct Two { first: i64, second: i64 }\nfn main() {\n    let mut word: u64 = 18446744073709551615;\n    let forged = @word as **Two;\n    println(forged.*.*.second);\n}\n";
+    let forged_address = "struct Two { first: i64, second: i64 }\nfn main() {\n    let mut word: u64 = 18446744073709551615;\n    let forged = @word as **Two;\n    unsafe println(forged.*.*.second);\n}\n";
     let stderr = written(&interpreted(forged_address), Stream::Stderr);
     assert!(stderr.starts_with(b"panic: this reads or writes memory the program does not own\n"));
 }
@@ -544,7 +544,7 @@ fn recursion_past_the_stack_stops_as_a_panic() {
 #[test]
 fn exit_ends_a_program_with_its_code_and_keeps_its_output() {
     let run = interpreted(
-        "import \"core:global\";\nfn main() {\n    global::Write(global::Stderr, c\"bad\\n\", 4);\n    println(1.5, -7i128);\n    global::Exit(3);\n    println(2);\n}\n",
+        "import \"core:global\";\nfn main() {\n    unsafe global::Write(global::Stderr, c\"bad\\n\", 4);\n    println(1.5, -7i128);\n    unsafe global::Exit(3);\n    println(2);\n}\n",
     );
     assert_eq!(run.exit_code, 3);
     assert_eq!(written(&run, Stream::Stdout), b"1.5 -7\n");
@@ -563,11 +563,11 @@ fn a_size_past_any_block_gives_null_and_a_negative_length_fails() {
         "#[extern(\"malloc\")]\nfn allocate(size: i64) -> *u8;\n\
          #[extern(\"calloc\")]\nfn cleared(count: i64, size: i64) -> *u8;\n\
          fn main() {\n    let negative: i64 = -1;\n    let huge: i64 = 1;\n    \
-         println(allocate(negative) == none, cleared(negative, 1) == none);\n    \
-         println(allocate(huge << 62) == none);\n    \
+         unsafe println(allocate(negative) == none, cleared(negative, 1) == none);\n    \
+         unsafe println(allocate(huge << 62) == none);\n    \
          let length: i32 = -1;\n    \
          let mut buffer = [3]u8{0, 0, 0};\n    \
-         println(Write(Stdout, c\"x\", length), Read(Stdin, @buffer[0], length));\n}\n",
+         unsafe println(Write(Stdout, c\"x\", length), Read(Stdin, @buffer[0], length));\n}\n",
     );
     assert_eq!(run.exit_code, 0);
     assert_eq!(written(&run, Stream::Stdout), b"true true\ntrue\n-1 -1\n");

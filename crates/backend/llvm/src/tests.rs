@@ -139,7 +139,7 @@ fn panics_name_files_from_the_project_folder() {
 #[test]
 fn strings_and_extern_calls() {
     let text = ll(
-        "fn f(a: u8, b: f32) { let s = c\"hi\\n\"; Exit(3); }",
+        "fn f(a: u8, b: f32) { let s = c\"hi\\n\"; unsafe Exit(3); }",
         "x86_64-linux",
     );
     for line in [
@@ -172,9 +172,9 @@ fn extern_calls_pass_integers_as_c_does() {
     let memory = "#[extern(\"c_memory\")]\nfn memory(a: i200, b: i65) -> i200;\n";
     let program = |wider: bool| {
         if wider {
-            format!("{externs}{memory}fn f() {{ {calls} memory(7i200, 8i65); }}")
+            format!("{externs}{memory}fn f() {{ unsafe {{ {calls} memory(7i200, 8i65); }} }}")
         } else {
-            format!("{externs}fn f() {{ {calls} }}")
+            format!("{externs}fn f() {{ unsafe {{ {calls} }} }}")
         }
     };
     let expected: [(&str, &[&str]); 5] = [

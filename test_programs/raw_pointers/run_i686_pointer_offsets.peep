@@ -11,12 +11,12 @@ fn main() {
     let mut at = block;
     for i in 0..count {
         let slot = at as *i32;
-        slot.* = 10 + i as i32;
+        unsafe slot.* = 10 + i as i32;
         at = at + 4;
     }
     let first = block as *i32;
     let third = (block + 8) as *i32;
-    println(first.*, third.*, block + 0 == block, block + 4 == block);
+    unsafe println(first.*, third.*, block + 0 == block, block + 4 == block);
     // An offset wraps at the pointer's 32 bits, back to `block`.
     println(block + 4294967295 + 1 == block);
     heap.Free(block);

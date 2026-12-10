@@ -1,19 +1,10 @@
 // C functions do not take or give structs until the C ABI's struct rules are
-// written; enums come later.
+// written.
 struct Point {
     x: i32,
 }
 
 type Place = Point;
-
-enum Shape { //~ error[T0043]: enum declarations are not supported
-    Circle,
-}
-
-// A field may hold an enum: its declaration is what is not supported.
-struct Drawing {
-    shape: Shape,
-}
 
 #[extern("take")]
 fn take(point: Point); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported

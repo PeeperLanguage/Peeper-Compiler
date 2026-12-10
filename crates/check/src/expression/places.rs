@@ -37,7 +37,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if types[viewed].elements().is_some() || types[viewed].is_slice_shaped() {
             return arrays::check_length(self, value, viewed, field);
         }
-        if types[viewed].has_fields() {
+        if structs::has_fields(self.checker, viewed) {
             let place = self.through_pointer(value, span);
             if self.body.exprs[place].ty == TypeId::INVALID {
                 return Expr::INVALID; // reported: a raw pointer it cannot go through
@@ -236,6 +236,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let target = self.checker.value_type_at(target, span);
         let ty = match self.checker.tables.types[self.body.exprs[reference].ty] {
             Type::RawPointer { .. } if target != TypeId::INVALID => {
+                if !self.in_unsafe {
+                    self.checker.error(
+                        diagnostics::UNSAFE_OPERATION,
+                        "following a raw pointer is allowed only in `unsafe` code",
+                        span,
+                    );
+                }
                 let held = self.checker.reached_through_pointer(target, span);
                 held.unwrap_or(TypeId::INVALID)
             }

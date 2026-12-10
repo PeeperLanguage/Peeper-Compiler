@@ -1,0 +1,74 @@
+// What the checker refuses in enum values, `is` and `match`.
+
+enum Shape {
+    Empty,
+    Circle: i32,
+}
+
+// No path names the second `A`, so the enum is not used further.
+enum Twice {
+    A,
+    A, //~ error[T0003]: `A` is already declared in this enum
+}
+
+enum Other { Leaf }
+
+struct Point { x: i32 }
+
+enum Loan {
+    Ref: &i32, //~ error[T0043]: enum payloads that hold references are not supported
+}
+
+#[extern("take")]
+fn take(shape: Shape); //~ error[T0043]: enums in `extern` functions are not supported
+
+fn Each(t: Twice) {
+    match t {
+        Twice::A => {}
+    }
+}
+
+fn main() {
+    let a = Shape::Circle; //~ error[T0001]: `Shape::Circle` takes a payload: write `Shape::Circle::(value)`
+    let b = Shape::Empty::(1); //~ error[T0001]: `Shape::Empty` has no payload: write `Shape::Empty`
+    let c = Shape::Circle::(true); //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    let d = Shape::Empty;
+    let e = d is Other::Leaf; //~ error[T0001]: `Other::Leaf` is not a case of `Shape`
+    let f = 3 is Shape::Empty; //~ error[T0001]: `is` takes an enum value, found `i32`
+    match d { //~ error[T0046]: `match` does not handle `Shape::Circle`
+        Shape::Empty => {}
+    }
+    match d {
+        _ => {}
+        Shape::Empty => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+    }
+    match d {
+        Shape::Empty => {}
+        Shape::Empty => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        _ => {}
+    }
+    let g = Shape::Square; //~ error[T0002]: unknown name `Square` in type `Shape`
+    let h = Shape::Circle::{ radius = 1 }; //~ error[T0001]: `i32` is not a struct
+    let i = Shape::Empty::{ radius = 1 }; //~ error[T0001]: `Shape::Empty` has no payload: write `Shape::Empty`
+    // Only an enum case takes `::( )`, in a value, a test or a pattern.
+    let j = Point::(1); //~ error[T0004]: `Point` is not an enum case
+    let k = d is Point; //~ error[T0004]: `Point` is not an enum case
+    let l = Shape::Circle::<i32>::{ radius = 1 }; //~ error[T0043]: paths with type arguments are not supported
+    // One mistake in an arm is one error: no case is then said to be missing.
+    match d {
+        Shape::Empty => {}
+        circle => {} //~ error[T0002]: unknown name `circle`
+    }
+    match d {
+        Shape::Empty => {}
+        Shape::Circel::(r) => {} //~ error[T0002]: unknown name `Circel` in type `Shape`
+    }
+    match d {
+        Shape::Empty => {}
+        Point::(x) => {} //~ error[T0004]: `Point` is not an enum case
+    }
+    match d {
+        Shape::Empty => {}
+        Shape::Circle::(.{ radius }) => {} //~ error[T0043]: struct patterns are not supported
+    }
+}

@@ -83,7 +83,7 @@ fn main() -> i32 {
 
     let mut f = [2]i32{20, 0};
     let address = @f[1];
-    address.* = f[0] + 1;
+    unsafe address.* = f[0] + 1;
     println("raw:", f[1]);
 
     let nothing = [0]i32{};

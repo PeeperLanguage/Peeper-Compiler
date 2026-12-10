@@ -192,6 +192,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
             return thir::Expr::INVALID;
         };
+        if let Callee::Function(function) = callee
+            && !self.in_unsafe
+            && model::program::entry(self.checker.modules, function.definition)
+                .function()
+                .unsafe_to_call()
+        {
+            let message = format!("calling `{text}` is allowed only in `unsafe` code");
+            self.checker
+                .error(diagnostics::UNSAFE_OPERATION, message, callee_span);
+        }
         let fixed = parameters.len() - usize::from(variadic) - first;
         // A `const` parameter is not among the type's, but takes an argument.
         let all = fixed + const_places.len();

@@ -98,12 +98,12 @@ fn main() -> i32 {
     grid[1] = [3]i32{40, 41, 42};
     println("known index:", grid[1][2]);
 
-    let memory = zeroed(1, 65536);
-    let buffer = memory.*;
+    unsafe let memory = zeroed(1, 65536);
+    unsafe let buffer = memory.*;
     let filled = fill(buffer, 9);
     let copy = filled;
     println("big:", copy[65535], copy[0], buffer[65535]);
-    release(memory);
+    unsafe release(memory);
 
     // Values built straight into a place they are read from.
     let mut point = Inner::{ x = 1, y = 2 };

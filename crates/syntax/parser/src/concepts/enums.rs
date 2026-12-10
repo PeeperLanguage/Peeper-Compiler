@@ -1,6 +1,6 @@
-//! Enums: the type `enum { A, B: Payload }` and its declaration, a variant
-//! literal (`Enum::Case with payload`), a case test (`x is Enum::Case`) and
-//! `match`.
+//! Enums: the type `enum { A, B: Payload }` and its declaration, a value
+//! given to a path (`Enum::Case::(payload)`), a case test (`x is Enum::Case`)
+//! and `match`. What a path names, the checker finds.
 
 use crate::declaration;
 use crate::is_name;
@@ -16,16 +16,12 @@ use token::TokenKind;
 use crate::Parser;
 use crate::Rules;
 
-/// Adds the rules that read enum types and declarations, variant
-/// literals, `is` tests and `match` to `rules`.
+/// Adds the rules that read enum types and declarations, values given to a
+/// path, `is` tests and `match` to `rules`.
 pub(crate) const fn rows(rules: &mut Rules) {
     rules.declaration(TokenKind::Enum, declaration::type_decl);
     rules.type_start(TokenKind::Enum, enum_type);
-    rules.infix(
-        TokenKind::With,
-        operators::Precedence::Call,
-        variant_literal,
-    );
+    rules.after_path(TokenKind::ColonColon, TokenKind::LeftParen, path_value);
     rules.infix(TokenKind::Is, operators::Precedence::Equality, case_test);
     rules.statement(TokenKind::Match, match_statement);
 }
@@ -51,58 +47,28 @@ fn enum_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
     p.add(start, ast::Type::Enum { variants })
 }
 
-/// Reports `case` unless it is a full path `Enum::Case` (or a type already
-/// reported as invalid).
-fn require_path(p: &mut Parser, case: Id<ast::Type>) {
-    if !matches!(p.tree.types[case], ast::Type::Path(_) | ast::Type::Invalid) {
-        let span = p.tree.types.span(case);
-        p.repair(
-            Diagnostic::new(
-                diagnostics::INVALID_EXPRESSION,
-                "enum case must use a fully named path",
-            )
-            .label(&p.tree.file, span, "write `Enum::Variant`"),
-        );
-    }
+/// Reads `::(value)` after `path`; what the path names, an enum case, the
+/// checker finds.
+fn path_value(p: &mut Parser, path: Id<ast::Type>) -> Id<ast::Expr> {
+    p.next(); // `::`
+    let open = p.next();
+    let value = p.expr(operators::Precedence::Lowest);
+    p.close(TokenKind::RightParen, open);
+    let start = p.tree.types.span(path).start;
+    p.add(start, ast::Expr::PathValue { path, value })
 }
 
-/// Reads `with payload` after `case`, which is a full path `Enum::Case`.
-fn variant_literal(p: &mut Parser, case: Id<ast::Expr>) -> Id<ast::Expr> {
-    p.next();
-    let payload = p.expr(operators::Precedence::Lowest);
-    let path = match p.tree.exprs[case] {
-        ast::Expr::Path(path) if matches!(p.tree.types[path], ast::Type::Path(_)) => path,
-        _ => {
-            let span = p.tree.exprs.span(case);
-            p.repair(
-                Diagnostic::new(
-                    diagnostics::INVALID_EXPRESSION,
-                    "enum case must use a fully named path",
-                )
-                .label(&p.tree.file, span, "write `Enum::Variant`"),
-            );
-            return case;
-        }
-    };
-    p.add(
-        p.start_of(case),
-        ast::Expr::VariantLiteral {
-            case: path,
-            payload,
-        },
-    )
-}
-
-/// Reads `is Enum::Case` after `value`; the case is a full path.
+/// Reads `is Enum::Case` after `value`; the case is a path written as in an
+/// expression (`Result::<i32>::Ok`).
 fn case_test(p: &mut Parser, value: Id<ast::Expr>) -> Id<ast::Expr> {
     p.next();
-    let case = p.type_expr();
-    require_path(p, case);
+    let case = p.expression_path();
     p.add(p.start_of(value), ast::Expr::CaseTest { value, case })
 }
 
-/// Reads `match subject { arms }`. An arm is `_ => { }`, `Enum::Case => { }`
-/// or `Enum::Case with pattern => { }`; arms are not separated by commas.
+/// Reads `match subject { arms }`. An arm is `_ => { }`, `Enum::Case => { }`,
+/// `Enum::Case::(pattern) => { }` or `Enum::Case::{ fields } => { }`; arms
+/// are not separated by commas.
 fn match_statement(p: &mut Parser) -> Id<ast::Stmt> {
     let start = p.next().span.start;
     let subject = p.expr(operators::Precedence::Lowest);
@@ -140,7 +106,7 @@ fn match_arm(p: &mut Parser) -> (Id<ast::Pattern>, Id<ast::Block>) {
         let start = p.next().span.start;
         p.add(start, ast::Pattern::Wildcard)
     } else {
-        case_pattern(p)
+        path_pattern(p)
     };
     if p.at(TokenKind::LeftBrace) {
         let at = p.here();
@@ -159,23 +125,30 @@ fn match_arm(p: &mut Parser) -> (Id<ast::Pattern>, Id<ast::Block>) {
     (pattern, p.block())
 }
 
-/// Reads `Enum::Case`, perhaps followed by `with` and the pattern of its
-/// payload. The case is a full path.
-fn case_pattern(p: &mut Parser) -> Id<ast::Pattern> {
-    // Cases in cases, `A::B with C::D with ...`, are a deep recursion.
+/// Reads a path written as in an expression, perhaps followed by an inner
+/// pattern, `::(pattern)` or `::{ fields }`; what the path names, an enum
+/// case, the checker finds.
+fn path_pattern(p: &mut Parser) -> Id<ast::Pattern> {
+    // Cases in cases, `A::B::(C::D::(...))`, are a deep recursion.
     source::grow_stack(|| {
         let start = p.tok().span.start;
-        let case = p.type_expr();
-        require_path(p, case);
-        let inner = p.at(TokenKind::With).then(|| {
-            p.next();
-            payload_pattern(p)
-        });
-        p.add(start, ast::Pattern::Case { case, inner })
+        let path = p.expression_path();
+        let inner = match (p.at(TokenKind::ColonColon), p.ahead(1).kind) {
+            (true, TokenKind::LeftBrace) => Some(p.struct_pattern()),
+            (true, TokenKind::LeftParen) => {
+                p.next();
+                let open = p.next();
+                let inner = payload_pattern(p);
+                p.close(TokenKind::RightParen, open);
+                Some(inner)
+            }
+            _ => None,
+        };
+        p.add(start, ast::Pattern::Path { path, inner })
     })
 }
 
-/// Reads the pattern after `with`: `none`, `_`, a name to bind,
+/// Reads the pattern of a payload, in `::( )`: `none`, `_`, a name to bind,
 /// `.{ fields }`, or another case.
 fn payload_pattern(p: &mut Parser) -> Id<ast::Pattern> {
     let t = p.tok();
@@ -193,12 +166,12 @@ fn payload_pattern(p: &mut Parser) -> Id<ast::Pattern> {
             let name = p.name();
             p.tree.add(ast::Pattern::Binding, name.span)
         }
-        TokenKind::Ident => case_pattern(p),
+        TokenKind::Ident => path_pattern(p),
         _ => {
             p.fail(
                 Diagnostic::new(
                     diagnostics::EXPECTED_TOKEN,
-                    "expected a pattern after `with`",
+                    "expected the pattern of a payload",
                 )
                 .label(&p.tree.file, t.span, "")
                 .help(
@@ -223,11 +196,11 @@ mod tests {
     /// parentheses.
     fn shape(tree: &ast::Tree, pattern: Id<ast::Pattern>) -> String {
         match tree.patterns[pattern] {
-            ast::Pattern::Case { case, inner } => {
-                let case = tree.file.slice(tree.types.span(case));
+            ast::Pattern::Path { path, inner } => {
+                let path = tree.file.slice(tree.types.span(path));
                 match inner {
-                    Some(inner) => format!("{case}({})", shape(tree, inner)),
-                    None => case.to_string(),
+                    Some(inner) => format!("{path}({})", shape(tree, inner)),
+                    None => path.to_string(),
                 }
             }
             ast::Pattern::Wildcard => "_".to_string(),
@@ -275,20 +248,20 @@ mod tests {
         assert_eq!(testing::messages("enum E { A: }").len(), 1);
     }
 
-    /// A variant literal takes the whole expression after `with`, and a case
-    /// test binds as `==` does.
+    /// A path value takes the whole expression in its parentheses, and a
+    /// case test binds as `==` does.
     #[test]
     fn parses_expressions() {
         let (tree, errors) =
-            testing::parse_text("fn f() { Shape::Line with 1 + 2; a is E::B && c; }");
+            testing::parse_text("fn f() { Shape::Line::(1 + 2); a is E::B && c; }");
         assert!(errors.is_empty(), "{errors:?}");
         let found = testing::statements(&tree);
         let text = |span| tree.file.slice(span);
-        let ast::Expr::VariantLiteral { case, payload } = tree.exprs[found[0]] else {
-            panic!("not a variant literal: {:?}", tree.exprs[found[0]])
+        let ast::Expr::PathValue { path, value } = tree.exprs[found[0]] else {
+            panic!("not a path value: {:?}", tree.exprs[found[0]])
         };
-        assert_eq!(text(tree.types.span(case)), "Shape::Line");
-        assert_eq!(text(tree.exprs.span(payload)), "1 + 2");
+        assert_eq!(text(tree.types.span(path)), "Shape::Line");
+        assert_eq!(text(tree.exprs.span(value)), "1 + 2");
         let ast::Expr::Binary { left, .. } = tree.exprs[found[1]] else {
             panic!("not a binary operation: {:?}", tree.exprs[found[1]])
         };
@@ -307,10 +280,12 @@ mod tests {
             "fn f() {
             match shape {
                 Shape::Dot => { }
-                Shape::Line with .{ end } => { }
-                Shape::Maybe with none => { }
-                Shape::Wrap with Inner::Leaf with value => { }
-                Shape::Any with _ => { }
+                Shape::Line::{ end } => { }
+                Shape::Maybe::(none) => { }
+                Shape::Wrap::(Inner::Leaf::(value)) => { }
+                Shape::Any::(_) => { }
+                Shape::Pair::(.{ first, _ }) => { }
+                Result::<i32>::Ok => { }
                 _ => { }
             }
         }",
@@ -333,27 +308,29 @@ mod tests {
                 "Shape::Maybe(none)",
                 "Shape::Wrap(Inner::Leaf(bind value))",
                 "Shape::Any(_)",
+                "Shape::Pair(struct of 2)",
+                "Result::<i32>::Ok",
                 "_"
             ]
         );
     }
 
-    /// Each mistake is one error.
+    /// Each mistake is one error. A path of one name is no mistake here:
+    /// whether it names a case, the checker finds.
     #[test]
     fn errors() {
-        let path = "enum case must use a fully named path";
+        for text in ["a is b;", "a::(1);", "match x { a => {} }"] {
+            assert!(testing::messages(&format!("fn f() {{ {text} }}")).is_empty());
+        }
         for (text, message) in [
-            ("a is b;", path),
-            ("a with 1;", path),
-            ("match x { a => {} }", path),
             ("match x { A::B {} }", "expected `=>` after match case"),
             (
                 "match x { A::B => {}, _ => {} }",
                 "match arms do not use commas",
             ),
             (
-                "match x { A::B with => {} }",
-                "expected a pattern after `with`",
+                "match x { A::B::() => {} }",
+                "expected the pattern of a payload",
             ),
         ] {
             assert_eq!(
@@ -369,7 +346,7 @@ mod tests {
     #[test]
     fn broken_and_deep_input() {
         for text in [
-            "fn f() { A::B with ; }",
+            "fn f() { A::B::( ; }",
             "fn f() { match }",
             "fn f() { match x { }",
             "fn f() { match x { let } }",
@@ -379,8 +356,9 @@ mod tests {
             assert!(!errors.is_empty(), "{text}");
         }
         let deep = format!(
-            "fn f() {{ match x {{ {}c => {{}} }} }}",
-            "A::B with ".repeat(100_000)
+            "fn f() {{ match x {{ {}c{} => {{}} }} }}",
+            "A::B::(".repeat(100_000),
+            ")".repeat(100_000)
         );
         assert_eq!(testing::parse_text(&deep).0.top_level.len(), 1);
     }

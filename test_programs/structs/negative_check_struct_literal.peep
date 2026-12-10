@@ -14,7 +14,7 @@ fn main() {
     let twice = Point::{ x = 1, y = 2, z = 3, x = 4 }; //~ error[T0040]: field `x` is set twice
     //~ label: first set here
     let missing = Point::{ x = 1 }; //~ error[T0029]: missing fields `y`, `z` in `Point`
-    let not_struct = i32::{ x = 1 }; //~ error[T0001]: expected a struct type, found `i32`
+    let not_struct = i32::{ x = 1 }; //~ error[T0001]: `i32` is not a struct
     let untyped = .{ x = 1 }; //~ error[P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
     let wrong_value = Point::{ x = true, y = 2, z = 3 }; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 }

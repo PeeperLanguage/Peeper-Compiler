@@ -39,6 +39,16 @@ pub enum Representation {
     /// walks the levels of arrays in arrays, which nest as deep as the source
     /// does. `count` is `None` while a length is each copy's.
     Repeat { base: TypeId, count: Option<u64> },
+    /// A tag of the class `tag` at the start, the place of the value's case
+    /// among its enum's, then one slot at `payload_offset` that every case's
+    /// payload shares, `None` for a case without one (`variants`): an enum.
+    Variants {
+        tag: Class,
+        payloads: Box<[Option<TypeId>]>,
+        payload_offset: u64,
+        size: u64,
+        align: u64,
+    },
     /// No value: an error's type, `void`, or a function's.
     Nothing,
 }
@@ -97,8 +107,8 @@ pub(crate) fn represent(types: &Types, ty: &Type) -> Option<Representation> {
         | Type::Parameter { .. }
         | Type::Undecided
         | Type::Alias { .. } => return None,
-        Type::Struct { .. } => {
-            unreachable!("a struct's record is given when it is defined (`define_struct`)")
+        Type::Struct { .. } | Type::Enum { .. } => {
+            unreachable!("a declared type's is given when it is defined (`define_struct`)")
         }
     })
 }
@@ -128,6 +138,53 @@ pub fn record(types: &Types, fields: Box<[TypeId]>) -> Representation {
     }
 }
 
+/// The variants of an enum whose cases have `payloads`, complete types in
+/// case order: a tag in the narrowest of `u8`, `u16` and `u32` that numbers
+/// every case, then the payload slot, as big as the biggest payload and
+/// aligned as the most aligned one; the size rounded up to the alignment.
+pub fn variants(types: &Types, payloads: Box<[Option<TypeId>]>) -> Representation {
+    let tag = match payloads.len() {
+        0..=256 => Class::I8,
+        257..=65_536 => Class::I16,
+        _ => Class::I32,
+    };
+    let tag_bytes = tag.bytes(types.target.pointer_bytes());
+    let (mut slot_size, mut align) = (0u64, tag_bytes);
+    for &payload in payloads.iter().flatten() {
+        let (size, payload_align) = layout(types, payload);
+        slot_size = slot_size.max(size);
+        align = align.max(payload_align);
+    }
+    let payload_offset = tag_bytes.next_multiple_of(align);
+    let end = payload_offset.saturating_add(slot_size);
+    Representation::Variants {
+        tag,
+        payloads,
+        payload_offset,
+        size: end.checked_next_multiple_of(align).unwrap_or(u64::MAX),
+        align,
+    }
+}
+
+/// The tag of a value of the enum type `ty`, as the unsigned integer type
+/// of its class, at the value's start; and where its payload slot starts.
+pub fn enum_placed(types: &Types, ty: TypeId) -> (TypeId, u64) {
+    let Some(&Representation::Variants {
+        tag,
+        payload_offset,
+        ..
+    }) = types.representation(ty)
+    else {
+        unreachable!("only an enum has a tag")
+    };
+    let tag = match tag {
+        Class::I8 => TypeId::U8,
+        Class::I16 => TypeId::U16,
+        _ => TypeId::U32,
+    };
+    (tag, payload_offset)
+}
+
 /// The size and alignment in bytes of a value of type `ty` in memory for
 /// the target of `types`: an integer is aligned as the next of 8, 16, 32, 64
 /// and 128 bits that holds it, a 64-bit one as the target says, and wider
@@ -151,7 +208,10 @@ pub fn layout(types: &Types, ty: TypeId) -> (u64, u64) {
             (class.bytes(pointer_bytes), align)
         }
         Some(Representation::TwoWords { .. }) => (2 * pointer_bytes, pointer_bytes),
-        Some(&Representation::Record { size, align, .. }) => (size, align),
+        Some(
+            &Representation::Record { size, align, .. }
+            | &Representation::Variants { size, align, .. },
+        ) => (size, align),
         Some(&Representation::Repeat { base, count }) => {
             let (size, align) = layout(types, base);
             // An open type is never laid out: no copy is made from it.
@@ -181,7 +241,10 @@ pub fn field_placed(types: &Types, ty: TypeId, index: usize) -> (u64, TypeId) {
             [(0, TypeId::RAWPTR), (pointer_bytes, second)][index]
         }
         Some(
-            Representation::Register(_) | Representation::Repeat { .. } | Representation::Nothing,
+            Representation::Register(_)
+            | Representation::Repeat { .. }
+            | Representation::Variants { .. }
+            | Representation::Nothing,
         )
         | None => unreachable!("only a record and two words have fields"),
     }

@@ -37,6 +37,7 @@ pub(crate) type DeclarationRule = fn(&mut Parser, Metadata) -> Id<Decl>;
 /// each takes the declaration's doc comment and attributes.
 pub(crate) const fn declaration_rows(rules: &mut Rules) {
     rules.declaration(TokenKind::Fn, function_decl);
+    rules.declaration(TokenKind::Unsafe, function_decl);
     rules.declaration(TokenKind::Const, const_decl);
     rules.declaration(TokenKind::Type, type_decl);
 }
@@ -513,7 +514,12 @@ impl Parser {
 /// or by `;` for a function defined elsewhere. A generic type's function
 /// names its type's parameters after the type: `fn Box<T>::name`.
 fn function_decl(p: &mut Parser, metadata: Metadata) -> Id<Decl> {
-    let start = p.next().span.start;
+    let start = p.tok().span.start;
+    let marked_unsafe = p.at(TokenKind::Unsafe);
+    if marked_unsafe {
+        p.next();
+    }
+    p.expect(TokenKind::Fn);
     // `Box::` or `Box<T>::`; `Name<T>(` is a generic function's own name.
     let mut after = 1;
     if p.ahead(1).kind == TokenKind::Less {
@@ -560,6 +566,7 @@ fn function_decl(p: &mut Parser, metadata: Metadata) -> Id<Decl> {
             name,
             signature,
             body,
+            marked_unsafe,
         }),
     )
 }

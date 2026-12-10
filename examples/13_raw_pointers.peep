@@ -1,6 +1,7 @@
 // Raw pointers: `*T` points to a `T`, `rawptr` to anything. Nothing checks
 // them; they are for C and low-level code. `@x` takes an address, `.*`
-// reads or writes through it, and `none` is null.
+// reads or writes through it, and `none` is null. Following one, or
+// calling C, is written after `unsafe`.
 // Run: peeper run examples/13_raw_pointers.peep
 #[extern("malloc")]
 fn allocate(size: usize) -> *i32;
@@ -9,17 +10,17 @@ fn allocate(size: usize) -> *i32;
 fn release(memory: rawptr);         // any `*T` passes as a `rawptr`
 
 fn read_twice(pp: **i32) -> i32 {
-    return pp.*.*;                  // through two levels
+    unsafe return pp.*.*;           // through two levels
 }
 
 fn keep(slot: *rawptr, p: rawptr) {
-    slot.* = p;                     // an untyped pointer, written through a pointer
+    unsafe slot.* = p;              // an untyped pointer, written through a pointer
 }
 
 fn main() {
     let mut n = 7;
     let p = @n;                     // `*i32`
-    p.* = p.* + 1;                  // n is 8
+    unsafe p.* = p.* + 1;           // n is 8
     let mut q = p;
     let total = read_twice(@q);     // 8; `@q` is `**i32`
 
@@ -29,12 +30,14 @@ fn main() {
         panic "the slot was not written";
     }
 
-    let heap = allocate(4);
+    unsafe let heap = allocate(4);
     if heap == none {
         panic "out of memory";
     }
-    heap.* = 34;
-    let value = heap.*;
-    release(heap);
+    unsafe {
+        heap.* = 34;
+    }
+    unsafe let value = heap.*;
+    unsafe release(heap);
     println("n:", n, "total:", total, "heap:", value);
 }

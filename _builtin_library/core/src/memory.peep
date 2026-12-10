@@ -41,9 +41,11 @@ fn Replace(const T: type, place: &mut T, value: T) -> T {
     for i in 0..size_of(T) {
         let x = (a + i) as *u8;
         let y = (b + i) as *u8;
-        let byte = x.*;
-        x.* = y.*;
-        y.* = byte;
+        unsafe {
+            let byte = x.*;
+            x.* = y.*;
+            y.* = byte;
+        }
     }
     return old;
 }
@@ -63,7 +65,7 @@ fn aligned(offset: usize, align: usize) -> usize {
 fn copy(to: rawptr, from: rawptr, size: usize) {
     for i in 0..size {
         let byte = (to + i) as *u8;
-        byte.* = ((from + i) as *u8).*;
+        unsafe byte.* = ((from + i) as *u8).*;
     }
 }
 
@@ -73,15 +75,17 @@ fn Heap::Allocate(&mut self, size: usize, align: usize) -> rawptr {
     if !aligns(align) {
         return none;
     }
-    return allocate(size);
+    unsafe return allocate(size);
 }
 fn Heap::Realloc(&mut self, memory: rawptr, old_size: usize, new_size: usize, align: usize) -> rawptr {
     if !aligns(align) {
         return none;
     }
-    return reallocate(memory, new_size);
+    unsafe return reallocate(memory, new_size);
 }
-fn Heap::Free(&mut self, memory: rawptr) { free(memory); }
+fn Heap::Free(&mut self, memory: rawptr) {
+    unsafe free(memory);
+}
 
 /// Hands out pieces of one block, one after another. Freeing one piece gives
 /// nothing back, which keeps it fast: `Reset` takes every piece back at once,
@@ -179,7 +183,7 @@ fn Pool::Allocate(&mut self, size: usize, align: usize) -> rawptr {
         return none;
     }
     let chunk = self.free;
-    self.free = (chunk as *rawptr).*;
+    unsafe self.free = (chunk as *rawptr).*;
     return chunk;
 }
 /// Every chunk has the same room, so a piece stays where it is.
@@ -197,7 +201,7 @@ fn Pool::Free(&mut self, memory: rawptr) {
         return;
     }
     let next = memory as *rawptr;
-    next.* = self.free;
+    unsafe next.* = self.free;
     self.free = memory;
 }
 fn Pool::Release(&mut self) {
@@ -227,9 +231,11 @@ fn Stack::Allocate(&mut self, size: usize, align: usize) -> rawptr {
         return none;
     }
     let before = at as *mark;
-    before.used = used;
-    before.top = self.top;
-    before.last = self.last;
+    unsafe {
+        before.used = used;
+        before.top = self.top;
+        before.last = self.last;
+    }
     self.top = piece;
     self.last = at;
     return piece;
@@ -257,9 +263,11 @@ fn Stack::Free(&mut self, memory: rawptr) {
         panic "a stack's pieces are freed newest first";
     }
     let before = self.last as *mark;
-    self.arena.used = before.used;
-    self.top = before.top;
-    self.last = before.last;
+    unsafe {
+        self.arena.used = before.used;
+        self.top = before.top;
+        self.last = before.last;
+    }
 }
 fn Stack::Release(&mut self) {
     self.arena.Release();

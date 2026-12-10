@@ -535,7 +535,11 @@ impl Checker<'_, '_> {
                 // (`scope::prelude_shares`).
                 entry.hash_text(&module.ast.file, &mut hasher);
             }
-            Some(_) => unreachable!("a module's names stand for modules and declarations"),
+            // Its payload is the enum's face, which its reader reads apart.
+            Some(Symbol::Case { owner, place }) => (owner, place).hash(&mut hasher),
+            Some(_) => {
+                unreachable!("a name read stands for a module, a declaration or a case")
+            }
         }
         hasher.finish()
     }

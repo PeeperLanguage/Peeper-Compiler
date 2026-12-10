@@ -180,7 +180,8 @@ impl<'t> Dumper<'t> {
                         nested.extend(self.names("declared name", owner_parameters));
                         nested.extend(self.signature(Some(f.name), f.signature));
                         nested.extend(f.body.map(Item::Block));
-                        ("function declaration", None, span, nested)
+                        let marked = f.marked_unsafe.then_some("unsafe");
+                        ("function declaration", marked, span, nested)
                     }
                     Decl::Const {
                         metadata,
@@ -449,6 +450,7 @@ impl<'t> Dumper<'t> {
                 nested.extend(body.map(Item::Block));
                 ("for in statement", None, nested)
             }
+            Stmt::Unsafe(statement) => ("unsafe statement", None, vec![Item::Stmt(statement)]),
             Stmt::Break => ("break statement", None, vec![]),
             Stmt::Continue => ("continue statement", None, vec![]),
             Stmt::Block(_) | Stmt::Const(_) => {
@@ -467,10 +469,10 @@ impl<'t> Dumper<'t> {
         let (kind, nested) = match t.patterns[id] {
             Pattern::Wildcard => ("wildcard pattern", vec![]),
             Pattern::None => ("none pattern", vec![]),
-            Pattern::Case { case, inner } => {
-                let mut nested = vec![Item::Type(case)];
+            Pattern::Path { path, inner } => {
+                let mut nested = vec![Item::Type(path)];
                 nested.extend(inner.map(Item::Pattern));
-                ("case pattern", nested)
+                ("path pattern", nested)
             }
             Pattern::Binding => ("declared name", vec![]),
             Pattern::Struct(fields) => (
@@ -532,15 +534,24 @@ impl<'t> Dumper<'t> {
                 )
             }
             Expr::RawAddress(place) => ("address expression", None, one(place)),
-            Expr::StructLiteral { ty, fields } => {
-                let mut nested: Vec<Item> = ty.map(Item::Type).into_iter().collect();
-                nested.extend(t.children.lists.items(fields).map(Item::FieldValue));
-                ("struct literal", None, nested)
-            }
-            Expr::VariantLiteral { case, payload } => (
-                "variant literal",
+            Expr::StructLiteral { fields } => (
+                "struct literal",
                 None,
-                vec![Item::Type(case), Item::Expr(payload)],
+                t.children
+                    .lists
+                    .items(fields)
+                    .map(Item::FieldValue)
+                    .collect(),
+            ),
+            Expr::TypedLiteral { path, literal } => (
+                "typed literal",
+                None,
+                vec![Item::Type(path), Item::Expr(literal)],
+            ),
+            Expr::PathValue { path, value } => (
+                "path value",
+                None,
+                vec![Item::Type(path), Item::Expr(value)],
             ),
             Expr::Name => ("name reference", None, vec![]),
             Expr::Number => ("number literal", None, vec![]),

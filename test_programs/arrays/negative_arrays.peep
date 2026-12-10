@@ -14,5 +14,5 @@ fn main() {
     let f = number[0]; //~ error[T0004]: `i32` cannot be indexed
     let i: [2u8]i32 = [2]i32{1, 2}; //~ error[P0011]: an array length is a whole number without a suffix
     c[0] = 5; //~ error[T0007]: cannot assign to `c[0]` of immutable `c`
-    takes(c);
+    unsafe takes(c);
 }

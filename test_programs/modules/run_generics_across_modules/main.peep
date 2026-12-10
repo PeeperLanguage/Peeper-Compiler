@@ -24,7 +24,7 @@ fn main() {
     let mut pair = boxes::MakePair(8);
     let mut holder = boxes::Holder::{ pair = none, tag = 6 };
     pair.holder = @holder;
-    println("pair:", pair.value, pair.holder.*.tag);
+    unsafe println("pair:", pair.value, pair.holder.*.tag);
     println("constant:", Twice, Made);
     println("nested:", boxes::Nested(5).value.value, boxes::Times(3, 7));
     println("echo:", left::Echo(9000000000 as i64));

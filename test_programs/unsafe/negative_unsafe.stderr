@@ -1,0 +1,57 @@
+[T0045]: following a raw pointer is allowed only in `unsafe` code
+   --> src/main.peep:13:5
+   |
+12 | unsafe fn Set(place: *i32, value: i32) {
+13 |     place.* = value; //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+   |     ^^^^^
+
+[T0045]: following a raw pointer is allowed only in `unsafe` code
+   --> src/main.peep:18:12
+   |
+17 | fn Read<T>(place: *T) -> T {
+18 |     return place.*; //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+   |            ^^^^^
+
+[T0045]: following a raw pointer is allowed only in `unsafe` code
+   --> src/main.peep:25:13
+   |
+24 |     let moved = (p as rawptr + 0) as *i32; // making and moving a pointer is safe
+25 |     println(p.*); //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+   |             ^
+
+[T0045]: following a raw pointer is allowed only in `unsafe` code
+   --> src/main.peep:28:13
+   |
+27 |     // An `unsafe` statement ends where it ends.
+28 |     println(moved.*); //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+   |             ^^^^^
+
+[T0045]: calling `Set` is allowed only in `unsafe` code
+   --> src/main.peep:29:5
+   |
+28 |     println(moved.*); //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+29 |     Set(p, 2); //~ error[T0045]: calling `Set` is allowed only in `unsafe` code
+   |     ^^^
+
+[T0045]: calling `free` is allowed only in `unsafe` code
+   --> src/main.peep:30:5
+   |
+29 |     Set(p, 2); //~ error[T0045]: calling `Set` is allowed only in `unsafe` code
+30 |     free(none); //~ error[T0045]: calling `free` is allowed only in `unsafe` code
+   |     ^^^^
+
+[T0045]: following a raw pointer is allowed only in `unsafe` code
+   --> src/main.peep:33:13
+   |
+32 |     let at = @counter;
+33 |     println(at.count, at.Get()); //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+   |             ^^
+
+[T0045]: following a raw pointer is allowed only in `unsafe` code
+   --> src/main.peep:33:23
+   |
+32 |     let at = @counter;
+33 |     println(at.count, at.Get()); //~ error[T0045]: following a raw pointer is allowed only in `unsafe` code
+   |                       ^^
+
+Compilation failed with 8 error(s)

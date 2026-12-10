@@ -25,7 +25,6 @@ use crate::Checking;
 use crate::Finding;
 use crate::Frame;
 use crate::Use;
-use crate::concepts::structs;
 
 /// A copy of a declaration with type or `const` parameters (`Tables::copies`).
 /// How it was reached, its nesting, holds only for a copy made in this
@@ -131,7 +130,7 @@ impl Checker<'_, '_> {
     /// (`next_copy`). Invalid when the declaration's own check, or the
     /// copy's, has an error, or when a copy limit is reached, reported at
     /// `used_at`. A copy is made only
-    /// for known types: one given an open type is not (`open_struct`,
+    /// for known types: one given an open type is not (`open_type`,
     /// `Types::substitute`).
     pub fn copy_type(&mut self, copy: DeclarationCopy, used_at: Span) -> semantic_types::TypeId {
         let has_body = matches!(
@@ -281,14 +280,14 @@ impl Checker<'_, '_> {
         false
     }
 
-    /// `named`, the struct `definition` given the open `arguments`
+    /// `named`, the type declaration `definition` given the open `arguments`
     /// (`Types::is_open`), held by value at `span`. No copy is made: its
     /// size and checks need what each copy gives. Its own check is, and
-    /// what its fields hold given `arguments` (`field_types_given`), so a
-    /// struct that holds itself through them, as `Two` holds `Box<Two<[2]T>>`,
+    /// what its parts hold given `arguments` (`part_types_given`), so a
+    /// type that holds itself through them, as `Two` holds `Box<Two<[2]T>>`,
     /// is found once, in its own check, whatever `T` is. Invalid when either
     /// has an error, reported.
-    pub(crate) fn open_struct(
+    pub(crate) fn open_type(
         &mut self,
         named: semantic_types::TypeId,
         definition: DefId,
@@ -302,11 +301,47 @@ impl Checker<'_, '_> {
         if self.copy_type(own, span) == semantic_types::TypeId::INVALID {
             return semantic_types::TypeId::INVALID;
         }
-        let fields = structs::field_types_given(self, definition, arguments, span);
-        if fields.contains(&semantic_types::TypeId::INVALID) {
+        let parts = self.part_types_given(definition, arguments, span);
+        if parts.contains(&Some(semantic_types::TypeId::INVALID)) {
             return semantic_types::TypeId::INVALID;
         }
         named
+    }
+
+    /// The types of the parts of the type declaration `definition`, in
+    /// order, given `arguments`, asked for at `span` (`Tree::part_types`):
+    /// each as the declaration writes it, read again with them
+    /// (`resolve_value_type`), recording nothing, once for each `arguments`.
+    /// For a type given an open type, which has no copy to hold them.
+    pub(crate) fn part_types_given(
+        &mut self,
+        definition: DefId,
+        arguments: ConstArguments,
+        span: Span,
+    ) -> &[Option<semantic_types::TypeId>] {
+        let given = DeclarationCopy {
+            definition,
+            arguments,
+        };
+        if self.tables.open_part_types.contains_key(&given) {
+            return &self.tables.open_part_types[&given];
+        }
+        let frame = Frame {
+            definition,
+            arguments,
+            used_at: span,
+            records_facts: false,
+        };
+        let parts = self.in_frame(frame, |checker| {
+            let tree = &checker.module().ast;
+            let &ast::Decl::Type(written) = checker.declaration(definition) else {
+                unreachable!("only a type declaration is given type arguments");
+            };
+            (tree.part_types(written.ty).into_iter())
+                .map(|part| part.map(|part| checker.resolve_value_type(part)))
+                .collect()
+        });
+        self.tables.open_part_types.entry(given).or_insert(parts)
     }
 
     /// What the declaration `definition` is checked with outside any copy

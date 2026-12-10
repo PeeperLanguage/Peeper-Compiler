@@ -54,32 +54,32 @@
    |              ^^^^^^^
 
 [T0043]: raw pointers to structs holding references are not supported
-   --> src/main.peep:70:17
+   --> src/main.peep:70:24
    |
 69 | fn ReadBefore(pair: *Pair) {
-70 |     let value = pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
-   |                 ^^^^
+70 |     unsafe let value = pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
+   |                        ^^^^
 
 [T0043]: raw pointers to structs holding references are not supported
-   --> src/main.peep:82:17
+   --> src/main.peep:82:24
    |
 81 | fn ReadAfter(pair: *Pair) {
-82 |     let value = pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
-   |                 ^^^^
+82 |     unsafe let value = pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
+   |                        ^^^^
 
 [T0043]: raw pointers to structs holding references are not supported
-   --> src/main.peep:86:17
+   --> src/main.peep:86:24
    |
 85 | fn ReadField(view: View) {
-86 |     let value = view.pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
-   |                 ^^^^^^^^^
+86 |     unsafe let value = view.pair.*.value; //~ error[T0043]: raw pointers to structs holding references are not supported
+   |                        ^^^^^^^^^
 
 [T0043]: raw pointers to structs holding references are not supported
-   --> src/main.peep:95:16
+   --> src/main.peep:95:23
    |
 94 | fn ReadSelfish(selfish: *Selfish) {
-95 |     let next = selfish.*.next; //~ error[T0043]: raw pointers to structs holding references are not supported
-   |                ^^^^^^^
+95 |     unsafe let next = selfish.*.next; //~ error[T0043]: raw pointers to structs holding references are not supported
+   |                       ^^^^^^^
 
 [T0043]: raw pointers to structs holding references are not supported
     --> src/main.peep:100:19

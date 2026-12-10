@@ -84,6 +84,9 @@ pub enum Symbol {
     Local(Local),
     /// A built-in type, such as `i32`, which no declaration hides.
     Builtin(TypeId),
+    /// The case at `place`, in declaration order, of the enum declaration
+    /// `owner`: `Shape::Circle`.
+    Case { owner: DefId, place: u32 },
     /// A type parameter, `<T>` or `const T: type`, of the function being
     /// checked: the type its copy is given, invalid in the function's own
     /// check, and its name where declared. No type's name is one
@@ -99,7 +102,7 @@ impl Symbol {
             EntryKind::Constant => Symbol::Constant(definition),
             EntryKind::Struct { .. }
             | EntryKind::Interface { .. }
-            | EntryKind::Enum
+            | EntryKind::Enum { .. }
             | EntryKind::Alias => Symbol::Type(definition),
         }
     }
@@ -207,6 +210,25 @@ pub enum ExprKind {
     Field {
         value: Id<Expr>,
         index: u32,
+    },
+    /// A value of the enum type `ty` whose case is the one at `case`, in
+    /// declaration order, with `payload` when the case has one.
+    Variant {
+        case: u32,
+        payload: Option<Id<Expr>>,
+    },
+    /// Whether the enum value `value`, a place, is of the case at `case`: a
+    /// `bool`, read without moving the value.
+    IsCase {
+        value: Id<Expr>,
+        case: u32,
+    },
+    /// The payload of the enum value `value`, a place the checker has found
+    /// to be of the case at `case`: itself a place. Moving it moves the
+    /// whole value, as no enum is left with a part of it moved.
+    Payload {
+        value: Id<Expr>,
+        case: u32,
     },
     /// `array.len`, a `usize`. For a slice, its length, read when the
     /// program runs. For an array, or a reference or raw pointer to one, only
@@ -537,6 +559,8 @@ impl Body {
             ExprKind::Unary { value, .. }
             | ExprKind::Convert(value)
             | ExprKind::Field { value, .. }
+            | ExprKind::IsCase { value, .. }
+            | ExprKind::Payload { value, .. }
             | ExprKind::Length(value)
             | ExprKind::Dereference(value)
             | ExprKind::Borrow(value)
@@ -545,6 +569,7 @@ impl Body {
                 reference: value, ..
             }
             | ExprKind::Temporary { value, .. } => test(value),
+            ExprKind::Variant { payload, .. } => payload.is_some_and(test),
             ExprKind::Range {
                 start, end, step, ..
             } => test(start) || test(end) || test(step),
@@ -803,6 +828,23 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
             ExprKind::Dereference(reference) => {
                 self.write_expr(*reference);
                 self.out.push_str(".*");
+            }
+            ExprKind::Variant { case, payload } => {
+                _ = write!(self.out, "{}::[{case}]", self.types.text(*ty, self.name_of));
+                if let Some(payload) = payload {
+                    self.out.push_str("::(");
+                    self.write_expr(*payload);
+                    self.out.push(')');
+                }
+            }
+            ExprKind::IsCase { value, case } => {
+                self.out.push('(');
+                self.write_expr(*value);
+                _ = write!(self.out, " is [{case}])");
+            }
+            ExprKind::Payload { value, case } => {
+                self.write_expr(*value);
+                _ = write!(self.out, ".[{case}]");
             }
             ExprKind::Borrow(place) => {
                 let mutable = self.types[*ty].borrows() == Some(true);

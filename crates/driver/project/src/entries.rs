@@ -2,6 +2,7 @@
 //! (`model::entries::Entry`): what other modules and later phases read of
 //! it. Each concept builds its own; this only dispatches.
 
+mod enums;
 mod functions;
 mod interfaces;
 mod structs;
@@ -22,7 +23,7 @@ pub fn module_entries(tree: &Tree) -> Vec<entries::Entry> {
                 let kind = match tree.types[written.ty] {
                     ast::Type::Struct { fields } => structs::entry(tree, fields),
                     ast::Type::Interface { methods } => interfaces::entry(tree, methods),
-                    ast::Type::Enum { .. } => entries::EntryKind::Enum,
+                    ast::Type::Enum { variants } => enums::entry(tree, variants),
                     _ => unreachable!("only `struct`, `iface` and `enum` begin a type declaration"),
                 };
                 (kind, type_parameters(tree, written.type_parameters))

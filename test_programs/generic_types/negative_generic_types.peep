@@ -61,7 +61,7 @@ fn Sum<T>(items: T) -> i32 {
 }
 
 fn Make<T>() -> T {
-    let made: T = .{ x = 7 }; //~ error[P0007]: this struct literal needs its type: write `Type::{` in place of `.{`
+    let made: T = .{ x = 7 }; //~ error[T0001]: `i32` is not a struct
     return made;
 }
 

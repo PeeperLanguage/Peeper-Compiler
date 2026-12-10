@@ -40,7 +40,10 @@ pub enum EntryKind {
     Interface {
         methods: Box<[Ident]>,
     },
-    Enum,
+    /// An enum, with its cases' names in order.
+    Enum {
+        cases: Box<[Ident]>,
+    },
     Alias,
     Constant,
 }
@@ -59,6 +62,16 @@ pub struct FunctionEntry {
     pub owner_parameters: usize,
     /// How many `<T>` it declares, its owner's not counted.
     pub type_parameters: usize,
+    /// Written `unsafe fn`.
+    pub marked_unsafe: bool,
+}
+
+impl FunctionEntry {
+    /// Whether a call of it is `unsafe` code: it is an `unsafe fn`,
+    /// or C runs it.
+    pub fn unsafe_to_call(&self) -> bool {
+        self.marked_unsafe || matches!(self.runs, Runs::C { .. })
+    }
 }
 
 /// What a call gives one parameter of a function.
@@ -233,6 +246,14 @@ impl Entry {
         }
     }
 
+    /// An enum's cases' names, in order; `None` for any other declaration.
+    pub fn cases(&self) -> Option<&[Ident]> {
+        match &self.kind {
+            EntryKind::Enum { cases } => Some(cases),
+            _ => None,
+        }
+    }
+
     /// What it holds as a function.
     pub fn function(&self) -> &FunctionEntry {
         match &self.kind {
@@ -246,7 +267,7 @@ impl Entry {
     pub fn is_type(&self) -> bool {
         matches!(
             self.kind,
-            EntryKind::Struct { .. } | EntryKind::Interface { .. } | EntryKind::Enum
+            EntryKind::Struct { .. } | EntryKind::Interface { .. } | EntryKind::Enum { .. }
         )
     }
 
@@ -283,6 +304,7 @@ impl Entry {
                 parameters,
                 owner_parameters,
                 type_parameters,
+                marked_unsafe,
             }) => {
                 owner.map(|ident| ident.text(file)).hash(hasher);
                 std::mem::discriminant(runs).hash(hasher);
@@ -294,10 +316,12 @@ impl Entry {
                 parameters.hash(hasher);
                 owner_parameters.hash(hasher);
                 type_parameters.hash(hasher);
+                marked_unsafe.hash(hasher);
             }
             EntryKind::Struct { fields } => text(fields, hasher),
             EntryKind::Interface { methods } => text(methods, hasher),
-            EntryKind::Enum | EntryKind::Alias | EntryKind::Constant => {}
+            EntryKind::Enum { cases } => text(cases, hasher),
+            EntryKind::Alias | EntryKind::Constant => {}
         }
     }
 }

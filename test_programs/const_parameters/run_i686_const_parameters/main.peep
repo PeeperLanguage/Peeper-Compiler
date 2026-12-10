@@ -92,8 +92,8 @@ fn main() {
     // `memory::New` takes room for one value from an allocator.
     let mut arena = memory::Arena::New(16);
     let made = memory::New(Point, &mut arena);
-    made.x = 42;
-    println(made.x, made as rawptr != none);
+    unsafe made.x = 42;
+    unsafe println(made.x, made as rawptr != none);
     let more = memory::New([3]Point, &mut arena);
     println(more as rawptr == none);
     arena.Release();

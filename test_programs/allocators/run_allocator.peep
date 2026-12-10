@@ -10,8 +10,8 @@ fn main() {
     let mut heap = memory::Heap::{};
     let block = heap.Allocate(8, 4);
     let numbers = block as *i32;
-    numbers.* = 7;
-    println(numbers.*, 9);
+    unsafe numbers.* = 7;
+    unsafe println(numbers.*, 9);
     heap.Free(block);
     println("free", free(2));
 }

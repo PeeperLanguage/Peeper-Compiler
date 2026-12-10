@@ -1,0 +1,39 @@
+[T0034]: `a` is used after it was moved
+   --> src/main.peep:21:9
+   |
+15 |     match a {
+16 |         Shape::Box::(size) => {
+   |                      ---- `a` is moved here
+...
+20 |     }
+21 |     Use(a); //~ error[T0034]: `a` is used after it was moved
+   |         ^ `a` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `a` again before this use, or stop moving it
+
+[T0037]: `b` is changed while a `&mut` reference to it is still in use
+   --> src/main.peep:26:13
+   |
+23 |     let mut b = Shape::Box::{ width = 1, height = 2 };
+24 |     match &mut b {
+   |           ------ reference made here
+25 |         Shape::Box::(size) => {
+26 |             b = Shape::Empty; //~ error[T0037]: `b` is changed while a `&mut` reference to it is still in use
+   |             ^^^^^^^^^^^^^^^^^ changed here
+27 |             size.width = 2;
+   |             --------------- reference used later here
+
+[T0034]: `c` is used after it was moved
+   --> src/main.peep:34:13
+   |
+32 |     let c = Shape::Empty;
+33 |     Use(c);
+   |         - `c` is moved here
+34 |     println(c is Shape::Empty); //~ error[T0034]: `c` is used after it was moved
+   |             ^^^^^^^^^^^^^^^^^ `c` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `c` again before this use, or stop moving it
+
+Compilation failed with 3 error(s)

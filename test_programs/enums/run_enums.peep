@@ -1,0 +1,85 @@
+//@ run
+
+// An enum value is one of its cases; a case may carry a payload, which only
+// `match` reads.
+
+struct Size { width: i32, height: i32 }
+
+enum Shape {
+    Empty,
+    Circle: i32,
+    Box: Size,
+}
+
+enum Wrapped {
+    Nothing,
+    One: Shape,
+}
+
+enum Result<T> {
+    Ok: T,
+    Failed,
+}
+
+fn Area(shape: &Shape) -> i32 {
+    match shape {
+        Shape::Circle::(radius) => {
+            return 3 * radius.* * radius.*;
+        }
+        Shape::Box::(size) => {
+            return size.width * size.height;
+        }
+        Shape::Empty => {
+            return 0;
+        }
+    }
+}
+
+fn Half(n: i32) -> Result<i32> {
+    if n % 2 == 1 {
+        return Result::<i32>::Failed;
+    }
+    return Result::<i32>::Ok::(n / 2);
+}
+
+fn main() {
+    let shapes = [3]Shape{
+        Shape::Empty,
+        Shape::Circle::(2),
+        Shape::Box::{ width = 3, height = 4 },
+    };
+    for shape in &shapes {
+        println(Area(shape));
+    }
+    let circle = Shape::Circle::(5);
+    println(circle is Shape::Circle);
+    println(circle is Shape::Empty);
+
+    // A value matched by itself moves into the match.
+    let wrapped = Wrapped::One::(Shape::Box::{ width = 2, height = 2 });
+    match wrapped {
+        Wrapped::One::(Shape::Box::(size)) => {
+            println(size.width + size.height);
+        }
+        _ => {
+            println(0);
+        }
+    }
+
+    match Half(10) {
+        Result::<i32>::Ok::(half) => {
+            println(half);
+        }
+        Result::<i32>::Failed => {
+            println(-1);
+        }
+    }
+    match Half(3) {
+        Result::<i32>::Ok::(_) => {
+            println(1);
+        }
+        Result::<i32>::Failed => {
+            println(-1);
+        }
+    }
+}

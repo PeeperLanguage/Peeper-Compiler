@@ -20,7 +20,7 @@ fn scale(a: i32, b: i32) -> i32 {
 }
 
 fn main() -> i32 {
-    Write(Stdout, c"scaled\n", 7);
+    unsafe Write(Stdout, c"scaled\n", 7);
     let x = scale(1, 2);
     if x > 0 {
         {
