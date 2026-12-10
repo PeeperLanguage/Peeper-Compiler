@@ -33,6 +33,6 @@ Security-sensitive areas include:
 - bundled-library or generated-code defects with security impact.
 
 General bugs without security impact belong in the
-[public issue tracker](https://github.com/PeeperLanguage/compiler/issues).
+[public issue tracker](https://github.com/PeeperLanguage/peeper/issues).
 Vulnerabilities in Go, LLVM, Clang, Git, or another dependency should normally
 be reported upstream unless caused by Peeper's integration.

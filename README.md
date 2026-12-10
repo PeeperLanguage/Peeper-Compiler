@@ -20,7 +20,7 @@ today.
 - THIR and MIR lowering to LLVM IR and native executables through Clang.
 - Project manifests, `peeper init`, incremental checking, and an LSP server.
 
-See the [open roadmap](https://github.com/PeeperLanguage/compiler/issues) for
+See the [open roadmap](https://github.com/PeeperLanguage/peeper/issues) for
 unfinished language and runtime work.
 
 ## Learning the compiler
@@ -93,13 +93,13 @@ their previously cached names.
 Linux and macOS:
 
 ```
-curl -fsSL https://github.com/PeeperLanguage/compiler/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/PeeperLanguage/peeper/releases/latest/download/install.sh | sh
 ```
 
 Windows PowerShell:
 
 ```
-irm https://github.com/PeeperLanguage/compiler/releases/latest/download/install.ps1 | iex
+irm https://github.com/PeeperLanguage/peeper/releases/latest/download/install.ps1 | iex
 ```
 
 A release holds one archive per machine, Linux, macOS and Windows, each on
@@ -131,8 +131,8 @@ startup file (on Windows, your user PATH) once; open a new terminal to use
 ## Build from source
 
 ```bash
-git clone https://github.com/PeeperLanguage/compiler.git
-cd compiler
+git clone https://github.com/PeeperLanguage/peeper.git
+cd peeper
 bash scripts/setup.sh
 bash scripts/build.sh
 build/bin/peeper

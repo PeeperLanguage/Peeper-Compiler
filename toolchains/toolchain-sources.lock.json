@@ -50,7 +50,7 @@
     {
       "id": "llvm-darwin-amd64",
       "version": "23.1.5",
-      "url": "https://github.com/PeeperLanguage/compiler/releases/download/llvm-23.1.5-macos-x64/LLVM-23.1.5-macOS-X64.tar.xz",
+      "url": "https://github.com/PeeperLanguage/peeper/releases/download/llvm-23.1.5-macos-x64/LLVM-23.1.5-macOS-X64.tar.xz",
       "size": 58358912,
       "sha256": "4292e6a9d37ec65706bbb952460b2b76b40df56f9ceea082239a0bc884efa9b5",
       "license": "Apache-2.0 WITH LLVM-exception",
