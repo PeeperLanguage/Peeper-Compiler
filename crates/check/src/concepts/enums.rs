@@ -76,14 +76,6 @@ pub(crate) fn declare_enum_type(
         // As a struct's field: one that holds the enum, however deep, is a
         // cycle (`declare_struct_type`).
         let ty = checker.resolve_value_type(payload);
-        // shortcut: a payload holds no loan, as the loan check knows each
-        // holder by its place and cases share theirs; lift this when the
-        // loan check reads which case a value is.
-        if checker.tables.types.holds_loans(ty).is_some() {
-            let span = tree.types.span(payload);
-            checker.not_supported(span, "enum payloads that hold references");
-            invalid = true;
-        }
         invalid |= ty == semantic_types::TypeId::INVALID;
         payloads.push(Some(ty));
     }

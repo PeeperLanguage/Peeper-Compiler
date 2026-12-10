@@ -1,0 +1,127 @@
+[T0037]: `x` is changed while a reference to it is still in use
+   --> src/main.peep:36:5
+   |
+34 |     let mut x = 1;
+35 |     let r = Ref::Some::(&x);
+   |                         -- reference made here
+36 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+37 |     Use(&r);
+   |         -- reference used later here
+
+[T0037]: `x` is changed while a reference to it is still in use
+   --> src/main.peep:44:5
+   |
+41 |     let mut x = 1;
+42 |     let r = Ref::Some::(&x);
+   |                         -- reference made here
+43 |     let moved = r;
+44 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+45 |     Use(&moved);
+   |         ------ reference used later here
+
+[T0037]: `z` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:51:13
+   |
+49 |     let mut z = 1;
+50 |     let edit = Edit::Set::(&mut z);
+   |                            ------ reference made here
+51 |     println(z); //~ error[T0037]: `z` is read while a `&mut` reference to it is still in use
+   |             ^ read here
+52 |     match edit {
+53 |         Edit::Set::(target) => {
+   |                     ------ reference used later here
+
+[T0037]: `z` is borrowed as `&mut` while a `&mut` reference to it is still in use
+   --> src/main.peep:63:25
+   |
+61 |     let mut z = 1;
+62 |     let a = Edit::Set::(&mut z);
+   |                         ------ reference made here
+63 |     let b = Edit::Set::(&mut z); //~ error[T0037]: `z` is borrowed as `&mut` while a `&mut` reference to it is still in use
+   |                         ^^^^^^ borrowed as `&mut` here
+64 |     match a {
+65 |         Edit::Set::(target) => {
+   |                     ------ reference used later here
+
+[T0037]: `x` is changed while a reference to it is still in use
+   --> src/main.peep:79:13
+   |
+74 |     let mut items = [2]i32{ 1, 2 };
+75 |     let pair = Mixed::Pair::(.{ n = 0, r = &x });
+   |                                            -- reference made here
+...
+78 |         Mixed::Pair::(t) => {
+79 |             x = 5; //~ error[T0037]: `x` is changed while a reference to it is still in use
+   |             ^^^^^^ changed here
+80 |             println(t.r.*);
+   |                     ----- reference used later here
+
+[T0037]: `items` is changed while a slice of it is still in use
+   --> src/main.peep:85:5
+   |
+75 |     let pair = Mixed::Pair::(.{ n = 0, r = &x });
+76 |     let text = Mixed::Text::(&items);
+   |                              ------ slice made here
+...
+84 |     }
+85 |     items[0] = 3; //~ error[T0037]: `items` is changed while a slice of it is still in use
+   |     ^^^^^^^^^^^^^ changed here
+86 |     match text {
+87 |         Mixed::Text::(s) => {
+   |                       - slice used later here
+
+[T0037]: `x` is changed while a reference to it is still in use
+   --> src/main.peep:98:5
+   |
+96 |     let mut x = 1;
+97 |     let all = [2]Ref{ Ref::Some::(&x), Ref::Nothing };
+   |                                   -- reference made here
+98 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+99 |     Use(&all[0]);
+   |         ------- reference used later here
+
+[T0037]: `x` is changed while a reference to it is still in use
+    --> src/main.peep:105:5
+    |
+103 |     let mut x = 1;
+104 |     let maybe = Maybe::<&i32>::Some::(&x);
+    |                                       -- reference made here
+105 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+    |     ^^^^^^ changed here
+106 |     match maybe {
+107 |         Maybe::<&i32>::Some::(v) => {
+    |                               - reference used later here
+
+[T0037]: `x` is changed while a reference to it is still in use
+    --> src/main.peep:117:5
+    |
+115 |     let mut x = 1;
+116 |     let outer = Outer::Inner::(Ref::Some::(&x));
+    |                                            -- reference made here
+117 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+    |     ^^^^^^ changed here
+118 |     match outer {
+119 |         Outer::Inner::(inner) => {
+    |                        ----- reference used later here
+
+[T0037]: `p` is moved while a reference to it is still in use
+    --> src/main.peep:131:16
+    |
+129 |     let p = Pair::{ a = 1, b = 2 };
+130 |     let r = Ref::Some::(&p.a);
+    |                         ---- reference made here
+131 |     let gone = p; //~ error[T0037]: `p` is moved while a reference to it is still in use
+    |                ^ moved here
+132 |     Use(&r);
+    |         -- reference used later here
+
+[T0016]: a result holding references needs a parameter that holds one
+    --> src/main.peep:135:15
+    |
+135 | fn Local() -> Ref { //~ error[T0016]: a result holding references needs a parameter that holds one
+    |               ^^^
+
+Compilation failed with 11 error(s)

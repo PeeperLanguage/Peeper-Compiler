@@ -246,8 +246,10 @@ impl<'b> Holders<'b> {
 
     /// `held` after `width` bytes are written to `place` from the holders
     /// `sources`, each holder of the place given those of the source
-    /// holder at its position when `paired`, else all their loans; and
-    /// the loans `given` too: a parameter's, or what a call returns.
+    /// holder at its position when `paired` and both have as many, else all
+    /// their loans; and the loans `given` too: a parameter's, or what a call
+    /// returns. Holders may share bytes, so the same bytes read as a part
+    /// and as the whole may have different numbers of them.
     ///
     /// When the place names its holders exactly (`exactly_named_slot`), as a variable or a field
     /// does, the write replaces what each held, and ends each loan of a
@@ -284,7 +286,8 @@ impl<'b> Holders<'b> {
             }
             return;
         };
-        let shared = (!paired).then(all);
+        let count: usize = sources.iter().map(ExactSizeIterator::len).sum();
+        let shared = (!paired || count != targets.len()).then(all);
         let mut paired_sources = (sources.iter().cloned().flatten()).map(Id::from_index);
         for holder in holder_ids(targets) {
             let mut loans: Vec<Id<Loan>> = match (&shared, paired_sources.next()) {

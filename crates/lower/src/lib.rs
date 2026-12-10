@@ -707,7 +707,8 @@ impl<'t> Lowering<'t> {
     /// the words a message names each by: a reference, a slice, an
     /// interface reference or an owned interface (on the value it took) is
     /// one, at its start; a struct's fields' and an array's elements' are
-    /// each at theirs.
+    /// each at theirs, and each case's payload's are at the payload's, in
+    /// order of where they are, as the cases share those bytes.
     fn holders(&self, ty: semantic_types::TypeId) -> Vec<mir::Holder> {
         let mut holders = Vec::new();
         self.add_holders(ty, 0, &mut holders);
@@ -749,8 +750,17 @@ impl<'t> Lowering<'t> {
                     second: layout::SecondWord::Table,
                 },
             ) => &mir::REFERENCE_WORDS,
-            Some(layout::Representation::Variants { .. }) => {
-                unreachable!("an enum's payloads hold no loan")
+            Some(layout::Representation::Variants {
+                payloads,
+                payload_offset,
+                ..
+            }) => {
+                let first = holders.len();
+                for &payload in payloads.iter().flatten() {
+                    self.add_holders(payload, at + payload_offset, holders);
+                }
+                holders[first..].sort_by_key(|holder| holder.offset);
+                return;
             }
             Some(layout::Representation::Nothing) | None => {
                 unreachable!("a type with holders has values")

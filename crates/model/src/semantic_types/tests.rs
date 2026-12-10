@@ -674,6 +674,54 @@ fn arrays_hold_each_elements_holders() {
     assert_eq!(types.holders_in(huge), usize::MAX);
 }
 
+/// An enum holds each case's payload's holders, as its cases share the
+/// payload's bytes, and a loan is mutable when any case's is.
+#[test]
+fn enums_hold_each_cases_holders() {
+    let mut types = Types::new(Machine::named("x86_64-linux").unwrap());
+    let shared = types.intern(Type::Reference {
+        mutable: false,
+        target: TypeId::I32,
+    });
+    let mutable = types.intern(Type::Reference {
+        mutable: true,
+        target: TypeId::I32,
+    });
+    let named = |types: &mut Types, index| {
+        types.intern(Type::Named {
+            definition: DefId {
+                module: ModuleId::from_index(0),
+                index,
+            },
+            arguments: ConstArguments::NONE,
+        })
+    };
+    let pair = named(&mut types, 0);
+    let record = layout::record(&types, [TypeId::I64, shared].into());
+    types.define_struct(pair, record);
+    let mixed = named(&mut types, 1);
+    let variants = layout::variants(&types, [Some(shared), Some(pair), None].into());
+    types.define_enum(mixed, variants);
+    assert_eq!(
+        (types.holders_in(mixed), types.holds_loans(mixed)),
+        (2, Some(false))
+    );
+    let edit = named(&mut types, 2);
+    let variants = layout::variants(&types, [Some(mutable), Some(mixed)].into());
+    types.define_enum(edit, variants);
+    assert_eq!(
+        (types.holders_in(edit), types.holds_loans(edit)),
+        (3, Some(true))
+    );
+    let numbers = named(&mut types, 3);
+    let variants = layout::variants(&types, [Some(TypeId::I32), None].into());
+    types.define_enum(numbers, variants);
+    assert_eq!(
+        (types.holders_in(numbers), types.holds_loans(numbers)),
+        (0, None)
+    );
+}
+
 /// An implementation added again, as each compile that keeps the type table
 /// of the one before adds it, is the one already there: the table does not
 /// grow with every compile.

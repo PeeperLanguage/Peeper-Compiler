@@ -150,6 +150,10 @@ Shape: [tag: u8][payload: max(size of f64, size of Size)]
   aligned one; only the current case's payload is in it.
 - The value's alignment is the larger of the tag's and the slot's, and its
   size is rounded up to it, as a struct's is.
+- A payload that holds references is checked as a struct's field that holds
+  them. The loan check does not read the tag, so a value holds the loans of
+  the payload it was given until it is set again, whatever case it is
+  tested to be.
 
 This is a new shape in `model::layout::Representation`, beside `Record` and
 `Repeat`: the tag's class, the slot's offset, the size and alignment, and
@@ -195,8 +199,6 @@ two cases: one without a payload, written `none`, and one whose payload is a
 
 Each is refused with T0043 where it is written.
 
-- A payload that holds a reference (`Ref: &i32`): the loan check knows each
-  holder by its place, and cases share theirs.
 - A payload type written in place (`Rectangle: struct { width: f64, height: f64 }`):
   struct and enum types without a name are not supported anywhere yet. When
   they are, a named struct with the same fields is still another type: only

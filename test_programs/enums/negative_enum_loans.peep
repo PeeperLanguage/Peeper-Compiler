@@ -1,0 +1,140 @@
+// A loan held in an enum's payload is checked as one in a struct's field.
+
+struct Tagged { n: i64, r: &i32 }
+
+enum Ref {
+    Some: &i32,
+    Nothing,
+}
+
+enum Edit {
+    Set: &mut i32,
+    Skip,
+}
+
+enum Mixed {
+    Text: &[]i32,
+    Pair: Tagged,
+    Empty,
+}
+
+enum Maybe<T> {
+    Some: T,
+    None,
+}
+
+enum Outer {
+    Inner: Ref,
+    Done,
+}
+
+fn Use(r: &Ref) {}
+
+fn ChangedWhileHeld() {
+    let mut x = 1;
+    let r = Ref::Some::(&x);
+    x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+    Use(&r);
+}
+
+fn ChangedAfterMove() {
+    let mut x = 1;
+    let r = Ref::Some::(&x);
+    let moved = r;
+    x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+    Use(&moved);
+}
+
+fn ReadWhileMutable() {
+    let mut z = 1;
+    let edit = Edit::Set::(&mut z);
+    println(z); //~ error[T0037]: `z` is read while a `&mut` reference to it is still in use
+    match edit {
+        Edit::Set::(target) => {
+            target.* = 2;
+        }
+        Edit::Skip => {}
+    }
+}
+
+fn TwoMutable() {
+    let mut z = 1;
+    let a = Edit::Set::(&mut z);
+    let b = Edit::Set::(&mut z); //~ error[T0037]: `z` is borrowed as `&mut` while a `&mut` reference to it is still in use
+    match a {
+        Edit::Set::(target) => {
+            target.* = 2;
+        }
+        Edit::Skip => {}
+    }
+}
+
+fn SharedBytes() {
+    let mut x = 1;
+    let mut items = [2]i32{ 1, 2 };
+    let pair = Mixed::Pair::(.{ n = 0, r = &x });
+    let text = Mixed::Text::(&items);
+    match pair {
+        Mixed::Pair::(t) => {
+            x = 5; //~ error[T0037]: `x` is changed while a reference to it is still in use
+            println(t.r.*);
+        }
+        Mixed::Text::(_) => {}
+        Mixed::Empty => {}
+    }
+    items[0] = 3; //~ error[T0037]: `items` is changed while a slice of it is still in use
+    match text {
+        Mixed::Text::(s) => {
+            println(s[0]);
+        }
+        Mixed::Pair::(_) => {}
+        Mixed::Empty => {}
+    }
+}
+
+fn InArray() {
+    let mut x = 1;
+    let all = [2]Ref{ Ref::Some::(&x), Ref::Nothing };
+    x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+    Use(&all[0]);
+}
+
+fn Generic() {
+    let mut x = 1;
+    let maybe = Maybe::<&i32>::Some::(&x);
+    x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+    match maybe {
+        Maybe::<&i32>::Some::(v) => {
+            println(v.*);
+        }
+        Maybe::<&i32>::None => {}
+    }
+}
+
+fn Nested() {
+    let mut x = 1;
+    let outer = Outer::Inner::(Ref::Some::(&x));
+    x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
+    match outer {
+        Outer::Inner::(inner) => {
+            Use(&inner);
+        }
+        Outer::Done => {}
+    }
+}
+
+struct Pair { a: i32, b: i32 }
+
+fn MovedWhileHeld() {
+    let p = Pair::{ a = 1, b = 2 };
+    let r = Ref::Some::(&p.a);
+    let gone = p; //~ error[T0037]: `p` is moved while a reference to it is still in use
+    Use(&r);
+}
+
+fn Local() -> Ref { //~ error[T0016]: a result holding references needs a parameter that holds one
+    let x = 1;
+    return Ref::Some::(&x);
+}
+
+fn main() {}

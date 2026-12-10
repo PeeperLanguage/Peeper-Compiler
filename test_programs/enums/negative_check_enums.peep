@@ -15,10 +15,6 @@ enum Other { Leaf }
 
 struct Point { x: i32 }
 
-enum Loan {
-    Ref: &i32, //~ error[T0043]: enum payloads that hold references are not supported
-}
-
 #[extern("take")]
 fn take(shape: Shape); //~ error[T0043]: enums in `extern` functions are not supported
 
