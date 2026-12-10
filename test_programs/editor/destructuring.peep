@@ -1,0 +1,24 @@
+// A pattern's field names lead to the fields, and the names it gives to
+// what they hold.
+struct Size { width: i32, height: i32 }
+
+enum Shape {
+    Empty,
+    Box: Size,
+}
+
+fn main() {
+    let size = Size::{ width = 1, height = 2 };
+    let .{ width, height as tall } = size;
+    //     ^ hover
+    //     ^ definition
+    //                      ^ hover
+    let sum = width + tall;
+    //                ^ hover
+    //                ^ definition
+    match Shape::Box::(size) {
+        Shape::Box::{ width as w, .. } => {}
+        //            ^ hover
+        Shape::Empty => {}
+    }
+}

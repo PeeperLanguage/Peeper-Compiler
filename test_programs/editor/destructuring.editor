@@ -1,0 +1,36 @@
+== main.peep:12:12 hover
+```peeper
+width: i32
+```
+
+---
+
+*in* `destructuring:main` *· line 3*
+== main.peep:12:12 definition
+src/main.peep:3:15
+== main.peep:12:29 hover
+```peeper
+tall: i32
+```
+
+---
+
+*in* `destructuring:main` *· line 12*
+== main.peep:16:23 hover
+```peeper
+tall: i32
+```
+
+---
+
+*in* `destructuring:main` *· line 12*
+== main.peep:16:23 definition
+src/main.peep:12:29
+== main.peep:20:23 hover
+```peeper
+width: i32
+```
+
+---
+
+*in* `destructuring:main` *· line 3*

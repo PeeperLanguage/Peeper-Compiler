@@ -113,7 +113,7 @@ impl Checker<'_, '_> {
             // `let` there may hide a parameter, as an inner block's may hide
             // an outer name.
             builder.block_start = builder.names.len();
-            let statements = builder.check_statements(None, tree.blocks[block].statements);
+            let statements = builder.check_statements(&[], tree.blocks[block].statements);
             builder.body.blocks[outermost].statements = statements;
             true
         });
@@ -249,17 +249,13 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// after an `if` its constants decided that always leaves the block are
     /// not checked: they may be wrong for those constants, as `n - 1` past
     /// `if n == 0 { return 0; }` for an unsigned `n` of 0.
-    fn check_statements(
-        &mut self,
-        first: Option<Id<Stmt>>,
-        statements: List<ast::Stmt>,
-    ) -> List<Stmt> {
-        let mut checked: Vec<NonZeroU32> = Vec::with_capacity(statements.len() + 1);
-        checked.extend(first.map(NonZeroU32::from));
+    fn check_statements(&mut self, first: &[Id<Stmt>], statements: List<ast::Stmt>) -> List<Stmt> {
+        let mut checked: Vec<NonZeroU32> = Vec::with_capacity(first.len() + statements.len());
+        checked.extend(first.iter().map(|&statement| NonZeroU32::from(statement)));
         // A copy's constants may rule out code.
         let in_copy = self.checker.in_copy();
         for written in self.checker.module().ast.children.lists.items(statements) {
-            if let Some(statement) = self.check_statement(written) {
+            if let Some(statement) = self.check_statement(written, &mut checked) {
                 checked.push(statement.into());
                 // A decided `if` is checked as the one way it takes; code
                 // after a written `return` is checked, as in any function.
@@ -300,7 +296,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// before the blocks inside it.
     fn check_block(&mut self, block: Id<ast::Block>) -> Id<Block> {
         let enclosing = self.open_block(block);
-        self.close_block(block, enclosing, None)
+        self.close_block(block, enclosing, &[])
     }
 
     /// A block inside the current one, made for the code at `span`, of the
@@ -346,7 +342,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         &mut self,
         block: Id<ast::Block>,
         enclosing: (Id<Block>, usize),
-        first: Option<Id<Stmt>>,
+        first: &[Id<Stmt>],
     ) -> Id<Block> {
         let statements =
             self.check_statements(first, self.checker.module().ast.blocks[block].statements);
@@ -463,12 +459,18 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     }
 
     /// The THIR of `statement`; `None` for a `const`, which only declares a
-    /// name, and for a statement with an error.
+    /// name, and for a statement with an error. A destructuring `let` is a
+    /// `let` for each name it gives: those before the last are added to
+    /// `checked`, the current block's statements.
     #[deny(
         clippy::wildcard_enum_match_arm,
         clippy::match_wildcard_for_single_variants
     )]
-    fn check_statement(&mut self, statement: Id<ast::Stmt>) -> Option<Id<Stmt>> {
+    fn check_statement(
+        &mut self,
+        statement: Id<ast::Stmt>,
+        checked: &mut Vec<NonZeroU32>,
+    ) -> Option<Id<Stmt>> {
         // Blocks in blocks and long `else if` chains are a deep recursion.
         source::grow_stack(|| {
             let tree = &self.checker.module().ast;
@@ -478,14 +480,14 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 let cut_short = value.is_some_and(|value| tree.ends_in_hole(value));
                 (!cut_short).then_some(span.end)
             };
-            let checked = match tree.stmts[statement] {
+            let checked_statement = match tree.stmts[statement] {
                 ast::Stmt::Block(block) => Stmt::Block(self.check_block(block)),
                 // The statement itself, so a name it declares stays visible.
                 ast::Stmt::Unsafe(inner) => {
                     let enclosing = std::mem::replace(&mut self.in_unsafe, true);
-                    let checked = self.check_statement(inner);
+                    let last = self.check_statement(inner, checked);
                     self.in_unsafe = enclosing;
-                    return checked;
+                    return last;
                 }
                 ast::Stmt::Let {
                     mutable,
@@ -537,12 +539,15 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     match chosen {
                         Some(true) => Stmt::Block(self.check_block(then?)),
                         Some(false) => {
-                            return otherwise.and_then(|otherwise| self.check_statement(otherwise));
+                            return otherwise
+                                .and_then(|otherwise| self.check_statement(otherwise, checked));
                         }
                         None => {
                             let then = self.check_block(then?); // missing after a syntax error
-                            let otherwise =
-                                otherwise.and_then(|otherwise| self.check_statement(otherwise));
+                            // A block or an `if`, which adds nothing before it.
+                            let otherwise = otherwise.and_then(|otherwise| {
+                                self.check_statement(otherwise, &mut Vec::new())
+                            });
                             Stmt::If {
                                 condition,
                                 then,
@@ -551,29 +556,22 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                         }
                     }
                 }
-                ast::Stmt::Destructure { pattern, .. } => {
-                    self.checker.not_supported(span, "destructuring `let`s");
-                    // Its names are still declared, so their uses report nothing
-                    // more.
-                    let ast::Pattern::Struct(fields) = tree.patterns[pattern] else {
-                        return None; // the parser reported it
+                // `let .{ a, b } = value;`: a `let` for each name, in this
+                // block, so the names stay visible after it.
+                ast::Stmt::Destructure { pattern, value } => {
+                    let value = self.add_expr(value, None);
+                    let subject = crate::pattern::subject(self, value, checked);
+                    let place = subject.place(self, span);
+                    let binds = crate::pattern::Binds {
+                        lends: subject.lends,
+                        visible_from: span.end,
                     };
-                    for field in tree.children.lists.items(fields) {
-                        if let ast::Pattern::Field { field, binding } = tree.patterns[field] {
-                            let name = binding.unwrap_or(field);
-                            let unknown = Variable {
-                                ty: TypeId::INVALID,
-                                mutable: true,
-                                initialized: true,
-                                scope: self.block,
-                                visible_from: None,
-                                name: Some(name.text(&self.checker.module().ast.file).into()),
-                            };
-                            let variable = self.body.add(unknown, name.span);
-                            self.declare(name, Local::Variable(variable), Some(span.end));
-                        }
-                    }
-                    return None;
+                    let pattern = crate::pattern::check_pattern(self, place, pattern, binds)?;
+                    let bindings =
+                        crate::pattern::with_whole_moved(self, subject, pattern.bindings);
+                    let (&last, before) = bindings.split_last()?;
+                    checked.extend(before.iter().map(|&binding| NonZeroU32::from(binding)));
+                    return Some(last);
                 }
                 ast::Stmt::Loop { control, body } => 'checked: {
                     let mut condition = None;
@@ -589,7 +587,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     }
                     let body = body.map(|body| {
                         let enclosing = self.open_block(body);
-                        self.check_loop_body(body, enclosing, None)
+                        self.check_loop_body(body, enclosing, &[])
                     });
                     Stmt::Loop {
                         condition,
@@ -635,7 +633,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 ast::Stmt::Break => Stmt::Break,
                 ast::Stmt::Continue => Stmt::Continue,
             };
-            Some(self.body.add(checked, span))
+            Some(self.body.add(checked_statement, span))
         })
     }
 

@@ -10,9 +10,9 @@ use crate::Parser;
 use crate::is_name;
 
 impl Parser {
-    /// Reads `.{ a, b as c, _ }`, or `::{ ... }` after a path: fields to
-    /// bind, each by its own name or by the name after `as`, and a `_` for the
-    /// fields left out, which must come last.
+    /// Reads `.{ a, b as c, .. }`, or `::{ ... }` after a path: fields to
+    /// bind, each by its own name or by the name after `as`, and a `..` for
+    /// the fields left out, which must come last.
     /// A `=` written for `as` is read as `as`.
     pub(crate) fn struct_pattern(&mut self) -> Id<Pattern> {
         let start = self.next().span.start; // `.` or `::`
@@ -20,10 +20,10 @@ impl Parser {
             TokenKind::LeftBrace,
             TokenKind::RightBrace,
             false,
-            |kind| is_name(kind) || kind == TokenKind::Underscore,
+            |kind| is_name(kind) || kind == TokenKind::DotDot,
             |p| {
                 let field_token = p.tok();
-                if field_token.kind == TokenKind::Underscore {
+                if field_token.kind == TokenKind::DotDot {
                     p.next();
                     return p.add(field_token.span.start, Pattern::Rest);
                 }
@@ -56,7 +56,7 @@ impl Parser {
                 self.repair(
                     Diagnostic::new(
                         diagnostics::EXPECTED_TOKEN,
-                        "`_` must be the last destructure item",
+                        "`..` must be the last destructure item",
                     )
                     .label(&self.tree.file, span, ""),
                 );

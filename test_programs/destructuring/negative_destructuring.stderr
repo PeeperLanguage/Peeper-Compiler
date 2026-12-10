@@ -1,0 +1,133 @@
+[T0029]: missing field `x` in `Point`
+   --> src/main.peep:20:9
+   |
+19 |     let p = Point::{ x = 1, y = 2 };
+20 |     let .{ z, y } = p; //~ error[T0010]: `Point` has no field `z`
+   |         ^^^^^^^^^
+   |
+   = help: name each, or end the pattern with `..`
+
+[T0010]: `Point` has no field `z`
+   --> src/main.peep:20:12
+   |
+19 |     let p = Point::{ x = 1, y = 2 };
+20 |     let .{ z, y } = p; //~ error[T0010]: `Point` has no field `z`
+   |            ^
+
+[T0040]: field `x` is named twice
+   --> src/main.peep:22:15
+   |
+21 |     //~ error[T0029]: missing field `x` in `Point`
+22 |     let .{ x, x as again, .. } = p; //~ error[T0040]: field `x` is named twice
+   |            -  ^
+   |            |
+   |            - first named here
+
+[T0029]: missing field `y` in `Point`
+   --> src/main.peep:23:9
+   |
+22 |     let .{ x, x as again, .. } = p; //~ error[T0040]: field `x` is named twice
+23 |     let .{ x as only } = p; //~ error[T0029]: missing field `y` in `Point`
+   |         ^^^^^^^^^^^^^^
+   |
+   = help: name each, or end the pattern with `..`
+
+[T0001]: `i32` is not a struct
+   --> src/main.peep:25:9
+   |
+24 |     //~ help: name each, or end the pattern with `..`
+25 |     let .{ a } = 5; //~ error[T0001]: `i32` is not a struct
+   |         ^^^^^^
+
+[T0034]: `owner` is used after it was moved
+   --> src/main.peep:31:13
+   |
+29 |     let owner = Owner::{ name = .{ first = 1, last = 2 }, age = 3 };
+30 |     let .{ name, .. } = owner;
+   |            ---- `owner` is moved here
+31 |     println(owner.age); //~ error[T0034]: `owner` is used after it was moved
+   |             ^^^^^^^^^ `owner` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `owner` again before this use, or stop moving it
+
+[T0035]: cannot move a field out of its struct
+   --> src/main.peep:35:12
+   |
+34 | fn OutOfAPlace(wrapper: Wrapper) {
+35 |     let .{ name, .. } = wrapper.owner; //~ error[T0035]: cannot move a field out of its struct
+   |            ^^^^ this value's type moves
+   |
+   = help: move the whole struct, or read only parts that copy
+
+[T0007]: cannot assign to `x.*` through shared reference `x`
+   --> src/main.peep:45:5
+   |
+43 |     let copied = Point::{ x = 1, y = 2 };
+44 |     let .{ x, .. } = &copied;
+   |            - declared as a shared reference here
+45 |     x.* = 3; //~ error[T0007]: cannot assign to `x.*` through shared reference `x`
+   |     ^^^
+   |
+   = help: make `x` a `&mut` reference
+
+[T0035]: cannot move a field out of its struct
+   --> src/main.peep:56:22
+   |
+55 |     match drawing.shape {
+56 |         Shape::Box::(point) => {} //~ error[T0035]: cannot move a field out of its struct
+   |                      ^^^^^ this value's type moves
+   |
+   = help: move the whole struct, or read only parts that copy
+
+[T0037]: `v` is changed while a reference to it is still in use
+   --> src/main.peep:65:5
+   |
+62 |     let mut v = 1;
+63 |     let held = Ref::{ r = &v };
+   |                           -- reference made here
+64 |     let .{ r } = held;
+65 |     v = 2; //~ error[T0037]: `v` is changed while a reference to it is still in use
+   |     ^^^^^^ changed here
+66 |     println(r.*);
+   |             --- reference used later here
+
+[T0037]: `q` is read while a `&mut` reference to it is still in use
+   --> src/main.peep:72:13
+   |
+70 |     let mut q = Point::{ x = 1, y = 2 };
+71 |     let .{ x, .. } = &mut q;
+   |                      ------ reference made here
+72 |     println(q.y); //~ error[T0037]: `q` is read while a `&mut` reference to it is still in use
+   |             ^^^ read here
+73 |     x.* = 3;
+   |     -------- reference used later here
+
+[T0001]: `i32` is not a struct
+   --> src/main.peep:78:9
+   |
+77 | fn Generic<T>(value: T) {
+78 |     let .{ a } = value; //~ error[T0001]: `i32` is not a struct
+   |         ^^^^^^
+...
+88 | fn main() {
+89 |     Generic::<i32>(1);
+   |     ----------------- in `Generic<i32>`, the copy made here
+
+[T0029]: missing field `y` in `Point`
+   --> src/main.peep:83:19
+   |
+82 |     match shape {
+83 |         Shape::Box::{ x } => {} //~ error[T0029]: missing field `y` in `Point`
+   |                   ^^^^^^^
+   |
+   = help: name each, or end the pattern with `..`
+
+[T0001]: `Shape::Dot` has no payload to match
+   --> src/main.peep:84:19
+   |
+83 |         Shape::Box::{ x } => {} //~ error[T0029]: missing field `y` in `Point`
+84 |         Shape::Dot::{ x } => {} //~ error[T0001]: `Shape::Dot` has no payload to match
+   |                   ^^^^^^^
+
+Compilation failed with 14 error(s)

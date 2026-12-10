@@ -151,7 +151,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     slice
                 }
                 ExprKind::Dereference(reference) => reference,
-                ExprKind::Field { value, .. } | ExprKind::Index { array: value, .. } => {
+                ExprKind::Field { value, .. }
+                | ExprKind::Part { value, .. }
+                | ExprKind::Index { array: value, .. } => {
                     root = value;
                     continue;
                 }

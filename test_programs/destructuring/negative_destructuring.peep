@@ -1,0 +1,90 @@
+// What a destructuring `let` and a struct pattern refuse.
+
+struct Point { x: i32, y: i32 }
+
+struct Name { first: i32, last: i32 }
+
+struct Owner { name: Name, age: i32 }
+
+struct Wrapper { owner: Owner }
+
+struct Ref { r: &i32 }
+
+enum Shape {
+    Dot,
+    Box: Point,
+}
+
+fn Fields() {
+    let p = Point::{ x = 1, y = 2 };
+    let .{ z, y } = p; //~ error[T0010]: `Point` has no field `z`
+    //~ error[T0029]: missing field `x` in `Point`
+    let .{ x, x as again, .. } = p; //~ error[T0040]: field `x` is named twice
+    let .{ x as only } = p; //~ error[T0029]: missing field `y` in `Point`
+    //~ help: name each, or end the pattern with `..`
+    let .{ a } = 5; //~ error[T0001]: `i32` is not a struct
+}
+
+fn Moves() {
+    let owner = Owner::{ name = .{ first = 1, last = 2 }, age = 3 };
+    let .{ name, .. } = owner;
+    println(owner.age); //~ error[T0034]: `owner` is used after it was moved
+}
+
+fn OutOfAPlace(wrapper: Wrapper) {
+    let .{ name, .. } = wrapper.owner; //~ error[T0035]: cannot move a field out of its struct
+    //~ help: move the whole struct, or read only parts that copy
+    let .{ age, .. } = wrapper.owner;
+}
+
+fn OutOfAReference(owner: &Owner) {
+    let o = owner;
+    let .{ age, .. } = o;
+    let copied = Point::{ x = 1, y = 2 };
+    let .{ x, .. } = &copied;
+    x.* = 3; //~ error[T0007]: cannot assign to `x.*` through shared reference `x`
+}
+
+struct Drawing { shape: Shape }
+
+fn MatchAField(drawing: Drawing) {
+    match drawing.shape {
+        Shape::Box::{ x, .. } => {}
+        Shape::Dot => {}
+    }
+    match drawing.shape {
+        Shape::Box::(point) => {} //~ error[T0035]: cannot move a field out of its struct
+        Shape::Dot => {}
+    }
+}
+
+fn Loans() {
+    let mut v = 1;
+    let held = Ref::{ r = &v };
+    let .{ r } = held;
+    v = 2; //~ error[T0037]: `v` is changed while a reference to it is still in use
+    println(r.*);
+}
+
+fn MutableLoans() {
+    let mut q = Point::{ x = 1, y = 2 };
+    let .{ x, .. } = &mut q;
+    println(q.y); //~ error[T0037]: `q` is read while a `&mut` reference to it is still in use
+    x.* = 3;
+}
+
+// Each copy decides what its `T` has, as for `value.a`.
+fn Generic<T>(value: T) {
+    let .{ a } = value; //~ error[T0001]: `i32` is not a struct
+}
+
+fn Cases(shape: Shape) {
+    match shape {
+        Shape::Box::{ x } => {} //~ error[T0029]: missing field `y` in `Point`
+        Shape::Dot::{ x } => {} //~ error[T0001]: `Shape::Dot` has no payload to match
+    }
+}
+
+fn main() {
+    Generic::<i32>(1);
+}
