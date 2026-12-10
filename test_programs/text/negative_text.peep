@@ -1,7 +1,7 @@
 // What a `&str` cannot do: compare, index, add, pass to C, or stand in
 // for a `&cstr` or a `&[]u8`; and no type is named `string`.
 #[extern("puts")]
-fn puts(text: &str) -> i32; //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+fn puts(text: &str) -> i32; //~ error[T0043]: `&str` parameters and results of `extern` functions are not supported
 
 fn main() {
     let s = "ab";

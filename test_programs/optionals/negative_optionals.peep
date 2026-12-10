@@ -25,6 +25,10 @@ fn WriteThroughShared(a: &?Owner) {
     held.id = 2; //~ error[T0007]: cannot assign to `held.id` through shared reference `held`
 }
 
+// C has no optional: only a value in one register passes to C.
+#[extern("abs")]
+fn Abs(n: ?i32) -> i32; //~ error[T0043]: `?i32` parameters and results of `extern` functions are not supported
+
 fn Unwrapped(a: ?i32) -> i32 {
     return a; //~ error[T0001]: mismatched types: expected `i32`, found `?i32`
 }

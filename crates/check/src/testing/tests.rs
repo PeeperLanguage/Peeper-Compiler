@@ -64,7 +64,7 @@ fn errors_are_located() {
         ("T0043", "default parameters are not supported", "1"),
         (
             "T0043",
-            "struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported",
+            "`P` parameters and results of `extern` functions are not supported",
             "P",
         ),
         ("T0021", "`a` is a value, not a type", "a"),
@@ -122,7 +122,7 @@ fn a_malformed_extern_is_reported() {
         ("P0005", shape, "#[extern(\"d\")]"),
         (
             "T0043",
-            "struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported",
+            "`P` parameters and results of `extern` functions are not supported",
             "P",
         ),
     ]);

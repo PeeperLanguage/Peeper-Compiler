@@ -1,8 +1,8 @@
-[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+[T0043]: `range[i32]` parameters and results of `extern` functions are not supported
   --> src/main.peep:6:12
   |
 5 | #[extern("walk")]
-6 | fn walk(r: range[i32]); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+6 | fn walk(r: range[i32]); //~ error[T0043]: `range[i32]` parameters and results of `extern` functions are not supported
   |            ^^^^^^^^^^
 
 [P0011]: a range's values must be integers, found `f32`

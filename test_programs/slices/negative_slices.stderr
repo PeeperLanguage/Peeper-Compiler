@@ -1,8 +1,8 @@
-[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+[T0043]: `&[]i32` parameters and results of `extern` functions are not supported
   --> src/main.peep:7:18
   |
 6 | #[extern("takes")]
-7 | fn takes(values: &[]i32); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+7 | fn takes(values: &[]i32); //~ error[T0043]: `&[]i32` parameters and results of `extern` functions are not supported
   |                  ^^^^^^
 
 [T0007]: cannot assign to `view[0]` through shared slice `view`

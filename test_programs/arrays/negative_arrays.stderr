@@ -1,8 +1,8 @@
-[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+[T0043]: `[2]i32` parameters and results of `extern` functions are not supported
   --> src/main.peep:3:18
   |
 2 | #[extern("takes")]
-3 | fn takes(values: [2]i32); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+3 | fn takes(values: [2]i32); //~ error[T0043]: `[2]i32` parameters and results of `extern` functions are not supported
   |                  ^^^^^^
 
 [T0001]: `[3]i32` needs 3 values, found 2

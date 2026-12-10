@@ -1,8 +1,8 @@
-[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+[T0043]: `&str` parameters and results of `extern` functions are not supported
   --> src/main.peep:4:15
   |
 3 | #[extern("puts")]
-4 | fn puts(text: &str) -> i32; //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+4 | fn puts(text: &str) -> i32; //~ error[T0043]: `&str` parameters and results of `extern` functions are not supported
   |               ^^^^
 
 [T0004]: operator `==` cannot be applied to `&str`

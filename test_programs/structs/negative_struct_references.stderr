@@ -87,11 +87,11 @@
 51 | fn takes(p: &Pair); //~ error[T0043]: references to structs holding references in `extern` functions are not supported
    |             ^^^^^
 
-[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+[T0043]: `Pair` parameters and results of `extern` functions are not supported
    --> src/main.peep:54:13
    |
 53 | #[extern("gives")]
-54 | fn gives(p: Pair); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+54 | fn gives(p: Pair); //~ error[T0043]: `Pair` parameters and results of `extern` functions are not supported
    |             ^^^^
 
 [T0016]: a `&mut` result cannot borrow from `p`, which holds only shared references

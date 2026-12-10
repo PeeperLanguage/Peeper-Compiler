@@ -43,64 +43,71 @@
    |
    = help: make `held` a `&mut` reference
 
-[T0001]: mismatched types: expected `i32`, found `?i32`
-   --> src/main.peep:29:12
+[T0043]: `?i32` parameters and results of `extern` functions are not supported
+   --> src/main.peep:30:11
    |
-28 | fn Unwrapped(a: ?i32) -> i32 {
-29 |     return a; //~ error[T0001]: mismatched types: expected `i32`, found `?i32`
+29 | #[extern("abs")]
+30 | fn Abs(n: ?i32) -> i32; //~ error[T0043]: `?i32` parameters and results of `extern` functions are not supported
+   |           ^^^^
+
+[T0001]: mismatched types: expected `i32`, found `?i32`
+   --> src/main.peep:33:12
+   |
+32 | fn Unwrapped(a: ?i32) -> i32 {
+33 |     return a; //~ error[T0001]: mismatched types: expected `i32`, found `?i32`
    |            ^
 
 [L0003]: literal `300` does not fit `u8`
-   --> src/main.peep:33:22
+   --> src/main.peep:37:22
    |
-32 | fn TooBig() {
-33 |     let small: ?u8 = 300; //~ error[L0003]: literal `300` does not fit `u8`
+36 | fn TooBig() {
+37 |     let small: ?u8 = 300; //~ error[L0003]: literal `300` does not fit `u8`
    |                      ^^^
 
 [P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
-   --> src/main.peep:37:19
+   --> src/main.peep:41:19
    |
-36 | fn NoType() {
-37 |     let nothing = none; //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
+40 | fn NoType() {
+41 |     let nothing = none; //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
    |                   ^^^^
 
 [T0001]: `match` takes an enum or an optional value, found `i32`
-   --> src/main.peep:43:11
+   --> src/main.peep:47:11
    |
-42 | fn NotOptional(b: i32) {
-43 |     match b { //~ error[T0001]: `match` takes an enum or an optional value, found `i32`
+46 | fn NotOptional(b: i32) {
+47 |     match b { //~ error[T0001]: `match` takes an enum or an optional value, found `i32`
    |           ^
 
 [T0001]: `none` and `?pattern` match an optional value, found `i32`
-   --> src/main.peep:51:21
+   --> src/main.peep:55:21
    |
-50 |     match w {
-51 |         Wrap::Num::(?n) => {} //~ error[T0001]: `none` and `?pattern` match an optional value, found `i32`
+54 |     match w {
+55 |         Wrap::Num::(?n) => {} //~ error[T0001]: `none` and `?pattern` match an optional value, found `i32`
    |                     ^^
 
 [T0046]: `match` does not handle `none`
-   --> src/main.peep:57:11
+   --> src/main.peep:61:11
    |
-56 | fn MissingNone(a: ?i32) {
-57 |     match a { //~ error[T0046]: `match` does not handle `none`
+60 | fn MissingNone(a: ?i32) {
+61 |     match a { //~ error[T0046]: `match` does not handle `none`
    |           ^
    |
    = help: add an arm for each, or a last `_` arm
 
 [T0046]: `match` does not handle all of `?_`
-   --> src/main.peep:63:11
+   --> src/main.peep:67:11
    |
-62 | fn MissingInner(a: ??i32) {
-63 |     match a { //~ error[T0046]: `match` does not handle all of `?_`
+66 | fn MissingInner(a: ??i32) {
+67 |     match a { //~ error[T0046]: `match` does not handle all of `?_`
    |           ^
    |
    = help: add an arm for each, or a last `_` arm
 
 [T0047]: this arm never runs: the arms before it match all it matches
-   --> src/main.peep:73:9
+   --> src/main.peep:77:9
    |
-72 |         none => {}
-73 |         ?m => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+76 |         none => {}
+77 |         ?m => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
    |         ^^
 
-Compilation failed with 13 error(s)
+Compilation failed with 14 error(s)

@@ -3,7 +3,7 @@
 // has no length the checker can count in runtime code unless it is known,
 // and a range does not print.
 #[extern("walk")]
-fn walk(r: range[i32]); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+fn walk(r: range[i32]); //~ error[T0043]: `range[i32]` parameters and results of `extern` functions are not supported
 
 fn floats(r: range[f32]) {} //~ error[P0011]: a range's values must be integers, found `f32`
 

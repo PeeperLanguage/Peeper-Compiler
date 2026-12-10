@@ -7,9 +7,9 @@ struct Point {
 type Place = Point;
 
 #[extern("take")]
-fn take(point: Point); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+fn take(point: Point); //~ error[T0043]: `Point` parameters and results of `extern` functions are not supported
 
 #[extern("give")]
-fn give() -> Place; //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+fn give() -> Place; //~ error[T0043]: `Place (aka Point)` parameters and results of `extern` functions are not supported
 
 fn main() {}

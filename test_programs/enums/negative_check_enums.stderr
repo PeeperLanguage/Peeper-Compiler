@@ -7,11 +7,11 @@
 11 |     A, //~ error[T0003]: `A` is already declared in this enum
    |     ^ declared again here
 
-[T0043]: enums in `extern` functions are not supported
+[T0043]: `Shape` parameters and results of `extern` functions are not supported
    --> src/main.peep:31:16
    |
 30 | #[extern("take")]
-31 | fn take(shape: Shape); //~ error[T0043]: enums in `extern` functions are not supported
+31 | fn take(shape: Shape); //~ error[T0043]: `Shape` parameters and results of `extern` functions are not supported
    |                ^^^^^
 
 [T0001]: `Shape::Circle` takes a payload: write `Shape::Circle::(value)`
