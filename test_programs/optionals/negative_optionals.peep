@@ -44,15 +44,15 @@ fn NoType() {
 enum Wrap { Num: i32, Empty }
 
 fn NotOptional(b: i32) {
-    match b { //~ error[T0001]: `match` takes an enum or an optional value, found `i32`
-        none => {}
+    match b {
+        none => {} //~ error[T0001]: mismatched types: expected `i32`, found `none`
         _ => {}
     }
 }
 
 fn NotOptionalPayload(w: Wrap) {
     match w {
-        Wrap::Num::(?n) => {} //~ error[T0001]: `none` and `?pattern` match an optional value, found `i32`
+        Wrap::Num::(?n) => {} //~ error[T0001]: `?pattern` matches an optional value, found `i32`
         _ => {}
     }
 }

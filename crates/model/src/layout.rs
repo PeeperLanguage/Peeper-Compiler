@@ -63,6 +63,12 @@ pub enum SecondWord {
     Table,
 }
 
+/// The place of an optional's case `none`, which holds nothing.
+pub const OPTIONAL_NONE: u32 = 0;
+
+/// The place of an optional's case that holds a value.
+pub const OPTIONAL_HOLDS: u32 = 1;
+
 /// The representation of a value of `ty`, made from its parts' when it is
 /// added (`Types::intern`); `None` for a type no value has until a copy or a
 /// check decides it: a declared name not defined yet, a type parameter, an
@@ -100,6 +106,7 @@ pub(crate) fn represent(types: &Types, ty: &Type) -> Option<Representation> {
                 count: count.map(|(inner, length)| inner.saturating_mul(length)),
             }
         }
+        // Cases at `OPTIONAL_NONE`, then `OPTIONAL_HOLDS`.
         Type::Optional { value } => {
             types.representation(*value)?;
             variants(types, [None, Some(types.real(*value))].into())

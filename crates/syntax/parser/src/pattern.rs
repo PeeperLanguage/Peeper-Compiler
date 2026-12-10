@@ -8,6 +8,7 @@ use token::TokenKind;
 
 use crate::Parser;
 use crate::is_name;
+use tree::operators::Precedence;
 
 impl Parser {
     /// Reads `.{ a, b as c, .. }`, or `::{ ... }` after a path: fields to
@@ -76,7 +77,7 @@ impl Parser {
             (true, TokenKind::LeftParen) => {
                 self.next();
                 let open = self.next();
-                let inner = self.payload_pattern();
+                let inner = self.pattern();
                 self.close(TokenKind::RightParen, open);
                 Some(inner)
             }
@@ -85,9 +86,10 @@ impl Parser {
         self.add(start, Pattern::Path { path, inner })
     }
 
-    /// Reads the pattern of a payload, or of what an optional holds: `none`,
-    /// `_`, a name to bind, `.{ fields }`, `?pattern`, or a case.
-    pub(crate) fn payload_pattern(&mut self) -> Id<Pattern> {
+    /// Reads a pattern, of a `match` arm, a payload or what an optional
+    /// holds: `_`, a name, a literal value, `.{ fields }`, `none`,
+    /// `?pattern`, or a path to a case or a `const`.
+    pub(crate) fn pattern(&mut self) -> Id<Pattern> {
         // Patterns in patterns, `A::B::(C::D::(...))` or `???x`, are a deep
         // recursion.
         source::grow_stack(|| {
@@ -95,7 +97,7 @@ impl Parser {
             match t.kind {
                 TokenKind::Question | TokenKind::QuestionQuestion => {
                     self.next();
-                    let inner = self.payload_pattern();
+                    let inner = self.pattern();
                     // `??` is one token holding two markers: an optional
                     // holding one.
                     let inner = if t.kind == TokenKind::QuestionQuestion {
@@ -121,15 +123,19 @@ impl Parser {
                     self.tree.add(Pattern::Binding, name.span)
                 }
                 TokenKind::Ident => self.path_pattern(),
+                kind if starts_value(kind) => {
+                    let value = self.expr(Precedence::Prefix);
+                    self.add(t.span.start, Pattern::Value(value))
+                }
                 _ => {
                     self.fail(
                         Diagnostic::new(
                             diagnostics::EXPECTED_TOKEN,
-                            "expected the pattern of a payload",
+                            "expected a pattern",
                         )
                         .label(&self.tree.file, t.span, "")
                         .help(
-                            "write `none`, `_`, a name, `.{ field }`, `?pattern`, or a case of the payload's enum",
+                            "write `_`, a name, a literal, `.{ field }`, `none`, `?pattern`, or a case",
                             Vec::new(),
                         ),
                     );
@@ -138,4 +144,35 @@ impl Parser {
             }
         })
     }
+}
+
+/// Whether a token of the kind `kind` starts a pattern `Parser::pattern`
+/// reads.
+pub(crate) const fn starts_pattern(kind: TokenKind) -> bool {
+    starts_value(kind)
+        || matches!(
+            kind,
+            TokenKind::Question
+                | TokenKind::QuestionQuestion
+                | TokenKind::None
+                | TokenKind::Underscore
+                | TokenKind::Dot
+                | TokenKind::Ident
+        )
+}
+
+/// Whether a token of the kind `kind` starts a literal value a pattern
+/// matches: `1`, `-1`, `'a'`, `b'a'`, `"text"`, `c"text"`, `true`, `false`.
+const fn starts_value(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::Number
+            | TokenKind::Minus
+            | TokenKind::Char
+            | TokenKind::ByteChar
+            | TokenKind::String
+            | TokenKind::CString
+            | TokenKind::True
+            | TokenKind::False
+    )
 }

@@ -71,18 +71,18 @@
 41 |     let nothing = none; //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
    |                   ^^^^
 
-[T0001]: `match` takes an enum or an optional value, found `i32`
-   --> src/main.peep:47:11
+[T0001]: mismatched types: expected `i32`, found `none`
+   --> src/main.peep:48:9
    |
-46 | fn NotOptional(b: i32) {
-47 |     match b { //~ error[T0001]: `match` takes an enum or an optional value, found `i32`
-   |           ^
+47 |     match b {
+48 |         none => {} //~ error[T0001]: mismatched types: expected `i32`, found `none`
+   |         ^^^^
 
-[T0001]: `none` and `?pattern` match an optional value, found `i32`
+[T0001]: `?pattern` matches an optional value, found `i32`
    --> src/main.peep:55:21
    |
 54 |     match w {
-55 |         Wrap::Num::(?n) => {} //~ error[T0001]: `none` and `?pattern` match an optional value, found `i32`
+55 |         Wrap::Num::(?n) => {} //~ error[T0001]: `?pattern` matches an optional value, found `i32`
    |                     ^^
 
 [T0046]: `match` does not handle `none`

@@ -1,0 +1,93 @@
+[T0046]: `match` does not handle every `i32`
+   --> src/main.peep:14:11
+   |
+13 | fn Unlisted(n: i32) {
+14 |     match n { //~ error[T0046]: `match` does not handle every `i32`
+   |           ^
+   |
+   = help: add an arm for each, or a last `_` arm
+
+[T0046]: `match` does not handle every `bool`
+   --> src/main.peep:20:11
+   |
+19 | fn HalfBool(b: bool) {
+20 |     match b { //~ error[T0046]: `match` does not handle every `bool`
+   |           ^
+   |
+   = help: add an arm for each, or a last `_` arm
+
+[T0047]: this arm never runs: the arms before it match all it matches
+   --> src/main.peep:28:9
+   |
+27 |         1 => {}
+28 |         1 => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ^
+
+[T0047]: this arm never runs: the arms before it match all it matches
+   --> src/main.peep:37:9
+   |
+36 |         false => {}
+37 |         _ => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ^
+
+[T0004]: operator `==` cannot be applied to `&str`
+   --> src/main.peep:43:9
+   |
+42 |     match s {
+43 |         "x" => {} //~ error[T0004]: operator `==` cannot be applied to `&str`
+   |         ^^^
+
+[T0001]: mismatched types: expected `Point`, found `i32`
+   --> src/main.peep:50:9
+   |
+49 |     match p {
+50 |         1 => {} //~ error[T0001]: mismatched types: expected `Point`, found `i32`
+   |         ^
+
+[T0046]: `match` does not handle all of `Shape::Size`
+   --> src/main.peep:56:11
+   |
+55 | fn PartPayload(s: Shape) {
+56 |     match s { //~ error[T0046]: `match` does not handle all of `Shape::Size`
+   |           ^
+   |
+   = help: add an arm for each, or a last `_` arm
+
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:64:9
+   |
+63 |     match n {
+64 |         300 => {} //~ error[L0003]: literal `300` does not fit `u8`
+   |         ^^^
+
+[T0002]: unknown name `Nope` in type `Shape`
+   --> src/main.peep:74:16
+   |
+73 |     match s {
+74 |         Shape::Nope::(Limit) => { //~ error[T0002]: unknown name `Nope` in type `Shape`
+   |                ^^^^
+
+[T0001]: mismatched types: expected `bool`, found `i32`
+   --> src/main.peep:75:27
+   |
+74 |         Shape::Nope::(Limit) => { //~ error[T0002]: unknown name `Nope` in type `Shape`
+75 |             let b: bool = Limit; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+   |                           ^^^^^
+
+[T0046]: `match` does not handle `Shape::Size`
+   --> src/main.peep:85:11
+   |
+84 | fn ThroughAlias(s: Form) {
+85 |     match s { //~ error[T0046]: `match` does not handle `Shape::Size`
+   |           ^
+   |
+   = help: add an arm for each, or a last `_` arm
+
+[T0047]: this arm never runs: the arms before it match all it matches
+   --> src/main.peep:94:9
+   |
+93 |         0.0 => {}
+94 |         -0.0 => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ^^^^
+
+Compilation failed with 12 error(s)

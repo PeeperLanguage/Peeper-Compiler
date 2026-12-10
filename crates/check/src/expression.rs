@@ -4,7 +4,7 @@
 mod borrows;
 mod literals;
 mod names;
-mod operators;
+pub(crate) mod operators;
 mod places;
 
 use arena::Id;
@@ -73,22 +73,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
         expression: Id<ast::Expr>,
         to: TypeId,
     ) -> Result<Expr, Diagnostic> {
-        if expr.ty == TypeId::INVALID || to == TypeId::INVALID {
-            return Ok(Expr::INVALID);
-        }
-        if expr.ty == to {
-            return Ok(expr); // most values already have the type: skip the lookup
-        }
         let span = self.checker.module().ast.exprs.span(expression);
-        let found = expr.ty;
-        let conversion = self.checker.tables.types.conversion(found, to);
-        if !matches!(conversion, Conversion::NeedsCast(_))
-            && let Some(converted) = self.convert(expr, span, to, conversion)
-        {
-            return Ok(converted);
-        }
-        let (expected, actual) = self.checker.type_texts(to, found);
-        let message = format!("mismatched types: expected `{expected}`, found `{actual}`");
+        let found = match self.convert_implicitly(expr, span, to) {
+            Ok(converted) => return Ok(converted),
+            Err(found) => found,
+        };
+        let message = self.mismatch_message(to, found);
         let types = &self.checker.tables.types;
         Err(self.type_error(
             diagnostics::TYPE_MISMATCH,
@@ -103,6 +93,39 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 )
             },
         ))
+    }
+
+    /// `expr`, written at `span`, as a value of the type `to`, which its
+    /// type converts to without `as` (`Types::conversion`); else `Err` with
+    /// its type, which does not. An error already reported on either side
+    /// gives an invalid expression.
+    pub(crate) fn convert_implicitly(
+        &mut self,
+        expr: Expr,
+        span: Span,
+        to: TypeId,
+    ) -> Result<Expr, TypeId> {
+        if expr.ty == TypeId::INVALID || to == TypeId::INVALID {
+            return Ok(Expr::INVALID);
+        }
+        if expr.ty == to {
+            return Ok(expr); // most values already have the type: skip the lookup
+        }
+        let found = expr.ty;
+        let conversion = self.checker.tables.types.conversion(found, to);
+        if !matches!(conversion, Conversion::NeedsCast(_))
+            && let Some(converted) = self.convert(expr, span, to, conversion)
+        {
+            return Ok(converted);
+        }
+        Err(found)
+    }
+
+    /// The message for a value of the type `found` where one of `expected`
+    /// is needed.
+    pub(crate) fn mismatch_message(&self, expected: TypeId, found: TypeId) -> String {
+        let (expected, found) = self.checker.type_texts(expected, found);
+        format!("mismatched types: expected `{expected}`, found `{found}`")
     }
 
     /// `mismatch`, made by `coerce` for `expression` of the type `found`,
@@ -163,7 +186,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let held = self.checker.tables.types.conversion(expr.ty, value);
                 let held = self.convert(expr, span, value, held)?;
                 ExprKind::Variant {
-                    case: crate::concepts::optionals::HOLDS,
+                    case: model::layout::OPTIONAL_HOLDS,
                     payload: Some(self.body.add(held, span)),
                 }
             }

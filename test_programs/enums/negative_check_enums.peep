@@ -65,10 +65,6 @@ fn main() {
     // One mistake in an arm is one error: no case is then said to be missing.
     match d {
         Shape::Empty => {}
-        circle => {} //~ error[T0002]: unknown name `circle`
-    }
-    match d {
-        Shape::Empty => {}
         Shape::Circel::(r) => {} //~ error[T0002]: unknown name `Circel` in type `Shape`
     }
     match d {

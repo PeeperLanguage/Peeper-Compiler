@@ -242,28 +242,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // `rawptr + usize` is the address that many bytes further on.
         let pointer_offset =
             op == BinaryOp::Add && matches!(left_type, Type::RawPointer { target: None });
-        let fits = |ty: &Type| match op {
-            BinaryOp::Add => ty.is_number() || matches!(ty, Type::RawPointer { target: None }),
-            BinaryOp::Subtract
-            | BinaryOp::Multiply
-            | BinaryOp::Divide
-            | BinaryOp::Remainder
-            | BinaryOp::LessThan
-            | BinaryOp::LessOrEqual
-            | BinaryOp::GreaterThan
-            | BinaryOp::GreaterOrEqual => ty.is_number(),
-            BinaryOp::ShiftLeft
-            | BinaryOp::ShiftRight
-            | BinaryOp::BitAnd
-            | BinaryOp::BitOr
-            | BinaryOp::BitXor => matches!(ty, Type::Integer(_)),
-            BinaryOp::EqualTo | BinaryOp::NotEqualTo => {
-                ty.is_number() || matches!(ty, Type::Bool | Type::RawPointer { .. })
-            }
-            BinaryOp::LogicalAnd | BinaryOp::LogicalOr => *ty == Type::Bool,
-        };
-        // On a type each copy decides, each copy decides whether it applies.
-        let left_fits = left_type.is_decided_per_copy() || fits(&left_type);
+        let fits = |ty: &Type| operator_takes(op, ty);
+        let left_fits = fits(&left_type);
         // Matching the right operand to a left one the operator rejects would
         // blame the right one.
         let right = if shift || !left_fits {
@@ -350,10 +330,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
         span: Span,
         fits: impl Fn(&Type) -> bool,
     ) -> Expr {
-        let message = format!(
-            "operator `{op}` cannot be applied to `{}`",
-            self.checker.type_text(ty)
-        );
+        let message = self.invalid_operand_message(op, ty);
         let types = &self.checker.tables.types;
         let diagnostic = self.type_error(
             diagnostics::INVALID_OPERATION,
@@ -365,6 +342,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
         );
         self.checker.report(diagnostic);
         Expr::INVALID
+    }
+
+    /// The message for the operator `op` used on a value of the type `ty`,
+    /// which it does not apply to.
+    pub(crate) fn invalid_operand_message(&self, op: &str, ty: TypeId) -> String {
+        format!(
+            "operator `{op}` cannot be applied to `{}`",
+            self.checker.type_text(ty)
+        )
     }
 
     /// `value as ty`, written at `span`: `value` as a value of the type
@@ -412,5 +398,34 @@ fn takes_type(literal: &literal::numeric::Literal, ty: &Type) -> bool {
         Type::Integer(_) => !literal.is_float(),
         Type::Float(_) => literal.base == 10,
         _ => false,
+    }
+}
+
+/// Whether the binary operator `op` applies to a left operand of the type
+/// `ty`: `==` and a `match` pattern's value compare alike. On a type each
+/// copy decides, each copy decides whether it applies.
+pub(crate) fn operator_takes(op: BinaryOp, ty: &Type) -> bool {
+    if ty.is_decided_per_copy() {
+        return true;
+    }
+    match op {
+        BinaryOp::Add => ty.is_number() || matches!(ty, Type::RawPointer { target: None }),
+        BinaryOp::Subtract
+        | BinaryOp::Multiply
+        | BinaryOp::Divide
+        | BinaryOp::Remainder
+        | BinaryOp::LessThan
+        | BinaryOp::LessOrEqual
+        | BinaryOp::GreaterThan
+        | BinaryOp::GreaterOrEqual => ty.is_number(),
+        BinaryOp::ShiftLeft
+        | BinaryOp::ShiftRight
+        | BinaryOp::BitAnd
+        | BinaryOp::BitOr
+        | BinaryOp::BitXor => matches!(ty, Type::Integer(_)),
+        BinaryOp::EqualTo | BinaryOp::NotEqualTo => {
+            ty.is_number() || matches!(ty, Type::Bool | Type::RawPointer { .. })
+        }
+        BinaryOp::LogicalAnd | BinaryOp::LogicalOr => *ty == Type::Bool,
     }
 }

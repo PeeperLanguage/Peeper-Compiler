@@ -472,15 +472,19 @@ pub enum Pattern {
     /// `?inner`: an optional that holds a value, matched with `inner`; `??`
     /// is two, one inside the other
     Present(Id<Pattern>),
-    /// `Path`, `Path::(pattern)` or `Path::{ fields }`: what `path` names, an
-    /// enum case, matched with `inner`, a `None`, a `Wildcard`, a `Binding`,
-    /// a `Struct` or a `Path`
+    /// `Path`, `Path::(pattern)` or `Path::{ fields }`: what `path` names, a
+    /// case or a `const`, as the checker finds, with `inner` matching a
+    /// case's payload
     Path {
         path: Id<Type>,
         inner: Option<Id<Pattern>>,
     },
-    /// a name to bind; its text is its span
+    /// a name: a `const`'s, whose value it matches, else a new name to bind
+    /// the value to, as the checker finds; its text is its span
     Binding,
+    /// a value written as a literal, `1`, `-1`, `'a'`, `"text"` or `true`:
+    /// what equals it
+    Value(Id<Expr>),
     /// `.{ a, b as c, .. }`: `Field`s, then perhaps a `Rest`
     Struct(List<Pattern>),
     /// `a`, or `a as b`; without a binding, the field's own name is bound

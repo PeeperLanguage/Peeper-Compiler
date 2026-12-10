@@ -1,18 +1,22 @@
-//! `match`: the arms that take apart a value with cases, an enum or an
-//! optional, tried in order, and whether together they match every value.
-//! How many cases a value has, how each is written, and its patterns,
-//! `pattern` asks each kind of value.
+//! `match`: the arms that test and take apart a value of any type, tried
+//! in order, and whether together they match every value. What a pattern
+//! matches, how many cases or values a type has and how a case is written,
+//! `pattern` and the type itself say; `match` names no type.
 
 use std::num;
+
+use rustc_hash::FxHashSet;
 
 use arena::Id;
 use arena::List;
 use diagnostics::Diagnostic;
+use mir::constant;
 use model::semantic_types;
 use model::thir;
 use source::Span;
 use tree::ast;
 
+use crate::Checker;
 use crate::base::builder;
 use crate::pattern;
 
@@ -20,6 +24,8 @@ use crate::pattern;
 #[derive(Clone)]
 enum Matched {
     Nothing,
+    /// Some of its values, each matched by an arm of its own.
+    Values(FxHashSet<constant::Value>),
     /// Some of its values: what each case's arms match of its payload, in
     /// case order.
     Cases(Vec<Matched>),
@@ -30,15 +36,18 @@ impl Matched {
     /// Marks matched the values a pattern `matches`. Gives whether any was
     /// not matched before.
     fn cover(&mut self, matches: &pattern::Matches) -> bool {
-        let pattern::Matches::Case {
-            place,
-            cases,
-            payload,
-        } = matches
-        else {
-            let new = !matches!(self, Matched::All);
-            *self = Matched::All;
-            return new;
+        let (place, cases, payload) = match matches {
+            pattern::Matches::Every => {
+                let new = !matches!(self, Matched::All);
+                *self = Matched::All;
+                return new;
+            }
+            pattern::Matches::Value { value, of } => return self.cover_value(value, *of),
+            pattern::Matches::Case {
+                place,
+                cases,
+                payload,
+            } => (place, cases, payload),
         };
         if let Matched::Nothing = self {
             *self = Matched::Cases(vec![Matched::Nothing; *cases]);
@@ -48,6 +57,32 @@ impl Matched {
         };
         let new = cases[*place as usize].cover(payload);
         if cases.iter().all(|case| matches!(case, Matched::All)) {
+            *self = Matched::All;
+        }
+        new
+    }
+}
+
+impl Matched {
+    /// Marks matched `value`, one of `of` values when they can be listed:
+    /// all of them matched one by one match every value. Gives whether it
+    /// was not matched before.
+    fn cover_value(&mut self, value: &constant::Value, of: Option<u128>) -> bool {
+        if let Matched::Nothing = self {
+            *self = Matched::Values(FxHashSet::default());
+        }
+        let Matched::Values(values) = self else {
+            return false; // all matched before
+        };
+        // Kept as `==` tells values apart: `-0.0` equals `0.0`.
+        let value = match *value {
+            constant::Value::Float(bits) if f64::from_bits(bits) == 0.0 => {
+                constant::Value::Float(0)
+            }
+            _ => value.clone(),
+        };
+        let new = values.insert(value);
+        if of.is_some_and(|of| values.len() as u128 == of) {
             *self = Matched::All;
         }
         new
@@ -73,10 +108,11 @@ struct Arm {
 /// element or what a reference refers to is lent, `&subject`, so a payload
 /// is read where it is; any other value is moved into the unnamed variable.
 /// `match &x` and `match &mut x` give each name a reference into the
-/// payload. The subject is a value with cases, an enum or an optional.
-/// Every case must be matched by an arm, or by a last `_`; an arm
-/// that matches nothing new is an error. The last arm needs no test, as
-/// nothing else is left.
+/// value. The subject may be of any type. Every value must be matched: by a
+/// last `_` or name, or arm by arm, every case of a type with cases or
+/// every value of one whose values can be listed. An arm that matches
+/// nothing new is an error. The last arm needs no test, as nothing else is
+/// left.
 pub(crate) fn check_match(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     subject: Id<ast::Expr>,
@@ -96,20 +132,8 @@ pub(crate) fn check_match(
     let outer = std::mem::replace(&mut builder.block, holder);
     let mut statements: Vec<num::NonZeroU32> = Vec::new();
     let subject = pattern::subject(builder, checked, &mut statements);
-    let subject = Some(subject).filter(|subject| {
-        pattern::case_count(builder.checker, subject.value_type, subject_span).is_some()
-    });
-    // An invalid or open one is reported, or each copy decides it.
-    let types = &builder.checker.tables.types;
-    if subject.is_none() && ty != semantic_types::TypeId::INVALID && !types.is_open(ty) {
-        let message = format!(
-            "`match` takes an enum or an optional value, found `{}`",
-            builder.checker.type_text(ty)
-        );
-        builder
-            .checker
-            .error(diagnostics::TYPE_MISMATCH, message, subject_span);
-    }
+    // An invalid one was reported.
+    let subject = (ty != semantic_types::TypeId::INVALID).then_some(subject);
     let checked_arms = check_arms(builder, subject, subject_span, arms);
     // From the last arm to the first, each `else` the arms after it.
     let mut otherwise: Option<Id<thir::Stmt>> = None;
@@ -146,9 +170,6 @@ fn check_arms(
     let mut matched = Matched::Nothing;
     let mut pattern_failed = false;
     let mut checked = Vec::with_capacity(arms.len());
-    let cases = subject.map_or(0, |subject| {
-        pattern::case_count(builder.checker, subject.value_type, subject_span).unwrap_or(0)
-    });
     for arm in tree.children.lists.items(arms) {
         let ast::MatchArm { pattern, body } = tree.children.match_arms[arm];
         let pattern_span = tree.patterns.span(pattern);
@@ -188,7 +209,7 @@ fn check_arms(
     let Some(subject) = subject.filter(|_| !pattern_failed) else {
         return checked;
     };
-    let missing = missing_cases(builder, subject.value_type, &matched, cases);
+    let missing = missing_cases(builder.checker, subject.value_type, &matched);
     if !missing.is_empty() {
         let message = format!("`match` does not handle {}", missing.join(", "));
         builder.checker.report(
@@ -202,28 +223,43 @@ fn check_arms(
     checked
 }
 
-/// The cases of `ty`, with `count` cases, that `matched` leaves out, as
-/// text: a case whose payload is matched in part says so.
+/// What of the values of `ty` `matched` leaves out, as text: every value,
+/// when no arm matched a case of it or it has none; else each case left
+/// out, or matched only in part, by the name its type gives it.
 fn missing_cases(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    checker: &Checker<'_, '_>,
     ty: semantic_types::TypeId,
     matched: &Matched,
-    count: usize,
 ) -> Vec<String> {
-    let parts: Vec<Matched> = match matched {
+    let parts = match matched {
         Matched::All => return Vec::new(),
-        Matched::Nothing => vec![Matched::Nothing; count],
-        Matched::Cases(cases) => cases.clone(),
+        Matched::Nothing | Matched::Values(_) => {
+            return vec![format!("every `{}`", checker.type_text(ty))];
+        }
+        Matched::Cases(parts) => parts,
     };
-    (0..)
-        .zip(parts)
-        .filter_map(|(place, part)| {
-            let text = pattern::case_text(builder, ty, place);
-            match part {
-                Matched::All => None,
-                Matched::Nothing => Some(format!("`{text}`")),
-                Matched::Cases(_) => Some(format!("all of `{text}`")),
-            }
+    // Named by the type, not an alias of it, as the user writes a case.
+    let types = &checker.tables.types;
+    let ty = types.real(ty);
+    let names: Vec<String> = if let Some(definition) = types[ty].definition() {
+        let type_text = checker.type_text(ty);
+        let file = &checker.modules[definition.module.index()].ast.file;
+        let entry = model::program::entry(checker.modules, definition);
+        let cases = entry.cases().expect("a type matched by case has cases");
+        (cases.iter())
+            .map(|case| format!("{type_text}::{}", case.text(file)))
+            .collect()
+    } else {
+        let cases = types
+            .builtin_cases(ty)
+            .expect("a type matched by case has cases");
+        cases.iter().map(ToString::to_string).collect()
+    };
+    (names.into_iter().zip(parts))
+        .filter_map(|(name, part)| match part {
+            Matched::All => None,
+            Matched::Nothing => Some(format!("`{name}`")),
+            Matched::Values(_) | Matched::Cases(_) => Some(format!("all of `{name}`")),
         })
         .collect()
 }

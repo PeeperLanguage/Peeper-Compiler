@@ -6,6 +6,7 @@ use crate::Checker;
 use crate::base::builder;
 use crate::pattern;
 use arena::Id;
+use model::layout;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -140,7 +141,7 @@ fn read_held(
         ty: semantic_types::TypeId::BOOL,
         kind: thir::ExprKind::IsCase {
             value: tested,
-            case: HOLDS,
+            case: layout::OPTIONAL_HOLDS,
         },
     };
     let holds = builder.body.add(holds, span);
@@ -148,7 +149,7 @@ fn read_held(
         ty: held,
         kind: thir::ExprKind::Part {
             value: read,
-            place: HOLDS,
+            place: layout::OPTIONAL_HOLDS,
         },
     };
     let mut value = builder.body.add(payload, span);
@@ -162,23 +163,10 @@ fn read_held(
     (holds, value)
 }
 
-/// The place of the case `none`, as `layout` orders an optional's cases.
-pub(crate) const NONE: u32 = 0;
-
-/// The place of the case that holds a value, after `none`.
-pub(crate) const HOLDS: u32 = 1;
-
-/// How many cases an optional has: `none`, then one holding a value.
-pub(crate) const CASES: usize = 2;
-
-/// The case at `place` of an optional, as a message writes it.
-pub(crate) fn case_text(place: u32) -> &'static str {
-    if place == NONE { "none" } else { "?_" }
-}
-
 /// `none`, or `?inner` when `inner` is given, written at `span`, of
 /// `value`, a place: whether the optional holds nothing, or holds a value
-/// `inner` matches.
+/// `inner` matches. Of a value of another type, `none` is the value `none`
+/// of that type, as `==` compares it, such as a raw pointer's null.
 pub(crate) fn check_optional_pattern(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
@@ -188,12 +176,14 @@ pub(crate) fn check_optional_pattern(
 ) -> Option<pattern::CheckedPattern> {
     let ty = builder.body.exprs[value].ty;
     let semantic_types::Type::Optional { value: held } = builder.checker.tables.types[ty] else {
-        if let Some(inner) = inner {
-            pattern::declare_unknown_names(builder, inner, binds.visible_from);
-        }
+        let Some(inner) = inner else {
+            let none = builder.check_none(span, Some(ty));
+            return pattern::check_value(builder, value, none, span);
+        };
+        pattern::declare_unknown_names(builder, inner, binds.visible_from);
         if ty != semantic_types::TypeId::INVALID {
             let message = format!(
-                "`none` and `?pattern` match an optional value, found `{}`",
+                "`?pattern` matches an optional value, found `{}`",
                 builder.checker.type_text(ty)
             );
             builder
@@ -202,9 +192,17 @@ pub(crate) fn check_optional_pattern(
         }
         return None;
     };
-    let place = if inner.is_some() { HOLDS } else { NONE };
+    let place = match inner {
+        Some(_) => layout::OPTIONAL_HOLDS,
+        None => layout::OPTIONAL_NONE,
+    };
     let inner = inner.map(|inner| (inner, held));
-    pattern::check_case(builder, value, place, CASES, inner, binds, span)
+    let types = &builder.checker.tables.types;
+    let cases = types
+        .builtin_cases(ty)
+        .expect("an optional has cases")
+        .len();
+    pattern::check_case(builder, value, place, cases, inner, binds, span)
 }
 
 #[cfg(test)]
@@ -250,12 +248,14 @@ mod tests {
         );
     }
 
-    /// `none` and `?p` are matched only against an optional, and every
-    /// optional `match` handles both.
+    /// `?p` matches only an optional; `none` against another type is that
+    /// type's `none`, which an `i32` has not. Every optional `match` handles
+    /// both cases.
     #[test]
     fn pattern_errors() {
         let text = "enum W { Num: i32, Empty }\n\
                     fn f(a: ?i32, b: W) {\n\
+                    match b { W::Num::(?n) => {} _ => {} }\n\
                     match b { W::Num::(none) => {} _ => {} }\n\
                     match a { ?n => {} }\n\
                     }";
@@ -264,7 +264,8 @@ mod tests {
         assert_eq!(
             messages,
             [
-                "`none` and `?pattern` match an optional value, found `i32`",
+                "`?pattern` matches an optional value, found `i32`",
+                "mismatched types: expected `i32`, found `none`",
                 "`match` does not handle `none`",
             ]
         );

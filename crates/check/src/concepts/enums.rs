@@ -117,30 +117,40 @@ fn payloads_of<'c>(
     }
 }
 
-/// How many cases the enum type `ty` has, asked for at `span`; `None` for a
-/// type that is no enum.
-pub(crate) fn case_count(
-    checker: &mut Checker<'_, '_>,
-    ty: semantic_types::TypeId,
-    span: Span,
-) -> Option<usize> {
-    payloads_of(checker, ty, span).map(<[_]>::len)
-}
-
 /// An enum case a path names: its enum's type, its place among the enum's
-/// cases, and its payload's type, if it has one.
+/// cases, its payload's type, if it has one, and where the path is written,
+/// which messages quote.
 #[derive(Clone, Copy)]
 struct Case {
     enum_type: semantic_types::TypeId,
     place: u32,
     payload: Option<semantic_types::TypeId>,
+    written: Span,
+}
+
+impl Case {
+    /// The case as its path is written, which messages quote.
+    fn text<'m>(&self, checker: &'m Checker<'_, '_>) -> &'m str {
+        checker.module().ast.file.slice(self.written)
+    }
 }
 
 /// The case the path `path` names; `None` after reporting one that names no
 /// case, or when its enum has an error.
 fn case_named(builder: &mut builder::ThirBuilder<'_, '_, '_>, path: Id<ast::Type>) -> Option<Case> {
+    let resolved = builder.checker.resolve_value_path(path);
+    case_resolved(builder, resolved, path)
+}
+
+/// The case `resolved`, what the path `path` names, is; `None` after
+/// reporting one that names no case, or when its enum has an error.
+fn case_resolved(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    resolved: Option<(thir::Symbol, Option<semantic_types::TypeId>)>,
+    path: Id<ast::Type>,
+) -> Option<Case> {
     let span = builder.checker.module().ast.types.span(path);
-    let (symbol, owner) = builder.checker.resolve_value_path(path)?;
+    let (symbol, owner) = resolved?;
     let thir::Symbol::Case { place, .. } = symbol else {
         let text = builder.checker.module().ast.file.slice(span);
         let message = format!("`{text}` is not an enum case");
@@ -176,22 +186,8 @@ fn case_of(
         enum_type,
         place,
         payload,
+        written: span,
     })
-}
-
-/// The text of the case at `place` of the enum type `ty`: `Shape::Circle`.
-pub(crate) fn case_text(
-    builder: &builder::ThirBuilder<'_, '_, '_>,
-    ty: semantic_types::TypeId,
-    place: u32,
-) -> String {
-    let definition = (builder.checker.tables.types[ty].definition()).expect("an enum is declared");
-    let modules = builder.checker.modules;
-    let entry = model::program::entry(modules, definition);
-    let file = &modules[definition.module.index()].ast.file;
-    let cases = entry.cases().expect("an enum has cases");
-    let name = cases[place as usize].text(file);
-    format!("{}::{name}", builder.checker.type_text(ty))
 }
 
 /// A value of the enum `case` belongs to, of that case, with `payload`.
@@ -217,7 +213,7 @@ pub(crate) fn check_case_value(
         return thir::Expr::INVALID;
     };
     if case.payload.is_some() {
-        let text = case_text(builder, case.enum_type, case.place);
+        let text = case.text(builder.checker);
         let message = format!("`{text}` takes a payload: write `{text}::(value)`");
         builder
             .checker
@@ -266,7 +262,7 @@ fn check_payload(
         return thir::Expr::INVALID;
     };
     let Some(payload_type) = case.payload else {
-        let text = case_text(builder, case.enum_type, case.place);
+        let text = case.text(builder.checker);
         let message = format!("`{text}` has no payload: write `{text}`");
         builder
             .checker
@@ -303,24 +299,23 @@ fn enum_place(
     Some((builder.body.add(read, span), target, Some(mutable)))
 }
 
-/// Reports `case`, written at `span`, unless it is a case of `enum_type`.
+/// Reports `case` unless it is a case of `enum_type`.
 fn of_enum(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     case: Case,
     enum_type: semantic_types::TypeId,
-    span: Span,
 ) -> bool {
     if builder.checker.tables.types.same(case.enum_type, enum_type) {
         return true;
     }
-    let (text, found) = (
-        case_text(builder, case.enum_type, case.place),
-        builder.checker.type_text(enum_type),
+    let message = format!(
+        "`{}` is not a case of `{}`",
+        case.text(builder.checker),
+        builder.checker.type_text(enum_type)
     );
-    let message = format!("`{text}` is not a case of `{found}`");
     builder
         .checker
-        .error(diagnostics::TYPE_MISMATCH, message, span);
+        .error(diagnostics::TYPE_MISMATCH, message, case.written);
     false
 }
 
@@ -348,8 +343,7 @@ pub(crate) fn check_case_test(
         }
         return thir::Expr::INVALID;
     };
-    let case_span = builder.checker.module().ast.types.span(case);
-    let Some(named) = named.filter(|&named| of_enum(builder, named, enum_type, case_span)) else {
+    let Some(named) = named.filter(|&named| of_enum(builder, named, enum_type)) else {
         return thir::Expr::INVALID;
     };
     thir::Expr {
@@ -367,6 +361,7 @@ pub(crate) fn check_case_test(
 pub(crate) fn check_case_pattern(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
+    resolved: Option<(thir::Symbol, Option<semantic_types::TypeId>)>,
     case: Id<ast::Type>,
     inner: Option<Id<ast::Pattern>>,
     binds: pattern::Binds,
@@ -374,20 +369,19 @@ pub(crate) fn check_case_pattern(
 ) -> Option<pattern::CheckedPattern> {
     let tree = &builder.checker.module().ast;
     let enum_type = builder.body.exprs[value].ty;
-    let named = case_named(builder, case);
-    let case_span = tree.types.span(case);
-    let Some(named) = named.filter(|&named| of_enum(builder, named, enum_type, case_span)) else {
+    let named = case_resolved(builder, resolved, case);
+    let Some(named) = named.filter(|&named| of_enum(builder, named, enum_type)) else {
         if let Some(inner) = inner {
             pattern::declare_unknown_names(builder, inner, binds.visible_from);
         }
         return None;
     };
-    let cases = case_count(builder.checker, enum_type, span).unwrap_or(0);
+    let cases = payloads_of(builder.checker, enum_type, named.written).map_or(0, <[_]>::len);
     let inner = match (inner, named.payload) {
         (None, _) => None,
         (Some(inner), Some(payload_type)) => Some((inner, payload_type)),
         (Some(inner), None) => {
-            let text = case_text(builder, named.enum_type, named.place);
+            let text = named.text(builder.checker);
             let message = format!("`{text}` has no payload to match");
             let inner_span = tree.patterns.span(inner);
             builder

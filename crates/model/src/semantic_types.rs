@@ -633,6 +633,28 @@ impl Types {
         )
     }
 
+    /// The cases of the built-in type `id`, in case order, as a pattern
+    /// writes each; `None` for a type without cases of its own (a declared
+    /// type's cases are named in its declaration).
+    pub fn builtin_cases(&self, id: TypeId) -> Option<&'static [&'static str]> {
+        match self[id] {
+            // At `layout::OPTIONAL_NONE`, then `layout::OPTIONAL_HOLDS`.
+            Type::Optional { .. } => Some(&["none", "?_"]),
+            _ => None,
+        }
+    }
+
+    /// How many values a value of the type `id` can be, when they can be
+    /// listed one by one: `bool`'s two, an integer's every bit pattern.
+    /// `None` for any other type, whose values only `_` or a name covers.
+    pub fn value_count(&self, id: TypeId) -> Option<u128> {
+        match self[id] {
+            Type::Bool => Some(2),
+            Type::Integer(integer) if integer.bits < 128 => Some(1 << integer.bits),
+            _ => None,
+        }
+    }
+
     /// Whether a value of the type `id` copies when used by value: numbers,
     /// `bool`, `&cstr`, shared references and slices, raw pointers, ranges, and arrays of values
     /// that copy. Any other value moves, and the variable it moved from is

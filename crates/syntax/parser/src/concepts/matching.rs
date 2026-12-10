@@ -12,6 +12,7 @@ use token::TokenKind;
 
 use crate::Parser;
 use crate::Rules;
+use crate::pattern;
 
 /// Adds the rule that reads `match` to `rules`.
 pub(crate) const fn rows(rules: &mut Rules) {
@@ -27,16 +28,9 @@ fn match_statement(p: &mut Parser) -> Id<ast::Stmt> {
     let mut arms = List::EMPTY;
     if let Some(open) = p.expect(TokenKind::LeftBrace) {
         let mut read: Vec<num::NonZeroU32> = Vec::new();
-        // Every arm begins with one of these and reads at least it, so the
-        // loop always moves on.
-        while matches!(
-            p.tok().kind,
-            TokenKind::Underscore
-                | TokenKind::Ident
-                | TokenKind::None
-                | TokenKind::Question
-                | TokenKind::QuestionQuestion
-        ) {
+        // Every arm begins with a token that starts a pattern, which the
+        // pattern reads, so the loop always moves on.
+        while pattern::starts_pattern(p.tok().kind) {
             let arm_start = p.tok().span.start;
             let (pattern, body) = match_arm(p);
             read.push(p.add(arm_start, ast::MatchArm { pattern, body }).into());
@@ -60,14 +54,7 @@ fn match_statement(p: &mut Parser) -> Id<ast::Stmt> {
 /// Reads one arm's pattern, its `=>` and its block. A missing `=>` before
 /// the block is read as if it were there.
 fn match_arm(p: &mut Parser) -> (Id<ast::Pattern>, Id<ast::Block>) {
-    let t = p.tok();
-    let pattern = match t.kind {
-        TokenKind::Underscore
-        | TokenKind::None
-        | TokenKind::Question
-        | TokenKind::QuestionQuestion => p.payload_pattern(),
-        _ => p.path_pattern(),
-    };
+    let pattern = p.pattern();
     if p.at(TokenKind::LeftBrace) {
         let at = p.here();
         let fix = p.fix(at, " =>");
@@ -111,13 +98,16 @@ mod tests {
                 format!("bind {}", tree.file.slice(tree.patterns.span(pattern)))
             }
             ast::Pattern::Struct(fields) => format!("struct of {}", fields.len()),
+            ast::Pattern::Value(value) => {
+                format!("value {}", tree.file.slice(tree.exprs.span(value)))
+            }
             other => panic!("not a match pattern: {other:?}"),
         }
     }
 
-    /// An arm is `_`, a case, a case with the pattern of its payload, `none`
-    /// or `?pattern`: `none`, `_`, a name, a struct pattern, `?pattern` or
-    /// another case. `??` is two `?`.
+    /// An arm and a payload take the same patterns: `_`, a name, a literal,
+    /// a struct pattern, `none`, `?pattern` and a path, a case perhaps with
+    /// the pattern of its payload. `??` is two `?`.
     #[test]
     fn parses_matches() {
         let (tree, errors) = testing::parse_text(
@@ -135,6 +125,14 @@ mod tests {
                 ?.{ x } => { }
                 ??_ => { }
                 ?Inner::Leaf => { }
+                1 => { }
+                -2 => { }
+                'a' => { }
+                \"text\" => { }
+                true => { }
+                Shape::Size::(3) => { }
+                .{ x, .. } => { }
+                n => { }
                 _ => { }
             }
         }",
@@ -164,13 +162,21 @@ mod tests {
                 "?struct of 1",
                 "??_",
                 "?Inner::Leaf",
+                "value 1",
+                "value -2",
+                "value 'a'",
+                "value \"text\"",
+                "value true",
+                "Shape::Size(value 3)",
+                "struct of 2",
+                "bind n",
                 "_"
             ]
         );
     }
 
-    /// Each mistake is one error. A path of one name is no mistake here:
-    /// whether it names a case, the checker finds.
+    /// Each mistake is one error. A name is no mistake here: whether it
+    /// names a `const`, the checker finds.
     #[test]
     fn errors() {
         assert!(testing::messages("fn f() { match x { a => {} } }").is_empty());
@@ -180,10 +186,7 @@ mod tests {
                 "match x { A::B => {}, _ => {} }",
                 "match arms do not use commas",
             ),
-            (
-                "match x { A::B::() => {} }",
-                "expected the pattern of a payload",
-            ),
+            ("match x { A::B::() => {} }", "expected a pattern"),
         ] {
             assert_eq!(
                 testing::messages(&format!("fn f() {{ {text} }}")),

@@ -79,7 +79,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
 
     /// `none`, written at `span`: the null raw pointer of the type
     /// `expected`, which must be a raw pointer type.
-    pub(super) fn check_none(&mut self, span: Span, expected: Option<TypeId>) -> Expr {
+    pub(crate) fn check_none(&mut self, span: Span, expected: Option<TypeId>) -> Expr {
         match expected.map(|ty| (ty, &self.checker.tables.types[ty])) {
             Some((ty, Type::RawPointer { .. })) => Expr {
                 ty,
@@ -88,7 +88,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Some((ty, Type::Optional { .. })) => Expr {
                 ty,
                 kind: ExprKind::Variant {
-                    case: crate::concepts::optionals::NONE,
+                    case: model::layout::OPTIONAL_NONE,
                     payload: None,
                 },
             },
