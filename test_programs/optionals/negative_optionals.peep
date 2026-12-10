@@ -14,6 +14,17 @@ fn StaysInBlock(a: ?i32) -> i32 {
     return a orelse { }; //~ error[T0001]: an `orelse` block must leave: end it with `return`, `break`, `continue` or `panic`
 }
 
+fn ValueForReference(a: &?i32) -> &i32 {
+    return a orelse 5; //~ error[T0001]: mismatched types: expected `&i32`, found `i32`
+}
+
+fn WriteThroughShared(a: &?Owner) {
+    let held = a orelse {
+        return;
+    };
+    held.id = 2; //~ error[T0007]: cannot assign to `held.id` through shared reference `held`
+}
+
 fn Unwrapped(a: ?i32) -> i32 {
     return a; //~ error[T0001]: mismatched types: expected `i32`, found `?i32`
 }

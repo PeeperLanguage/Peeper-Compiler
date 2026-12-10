@@ -1,0 +1,67 @@
+[T0037]: `maybe` is changed while a reference to it is still in use
+   --> src/main.peep:21:5
+   |
+17 |     let mut maybe = Find(1);
+18 |     let held = &maybe orelse {
+   |                ------ reference made here
+...
+20 |     };
+21 |     maybe = none; //~ error[T0037]: `maybe` is changed while a reference to it is still in use
+   |     ^^^^^^^^^^^^^ changed here
+22 |     println(held.first);
+   |             ---------- reference used later here
+
+[T0037]: `maybe` is borrowed while a `&mut` reference to it is still in use
+   --> src/main.peep:30:16
+   |
+26 |     let mut maybe = Find(1);
+27 |     let edit = &mut maybe orelse {
+   |                ---------- reference made here
+...
+29 |     };
+30 |     let look = &maybe orelse { //~ error[T0037]: `maybe` is borrowed while a `&mut` reference to it is still in use
+   |                ^^^^^^ borrowed here
+...
+32 |     };
+33 |     edit.first = 3;
+   |     --------------- reference used later here
+
+[T0037]: `lent` is borrowed as `&mut` while a `&mut` reference to it is still in use
+   --> src/main.peep:43:10
+   |
+39 |     let lent = &mut maybe;
+40 |     let held = lent orelse {
+   |                ---- reference made here
+...
+42 |     };
+43 |     Bump(lent); //~ error[T0037]: `lent` is borrowed as `&mut` while a `&mut` reference to it is still in use
+   |          ^^^^ borrowed as `&mut` here
+44 |     held.first = 4;
+   |     --------------- reference used later here
+
+[T0037]: `maybe` is moved while a reference to it is still in use
+   --> src/main.peep:52:17
+   |
+48 |     let maybe = Find(1);
+49 |     let held = &maybe orelse {
+   |                ------ reference made here
+...
+51 |     };
+52 |     let moved = maybe; //~ error[T0037]: `maybe` is moved while a reference to it is still in use
+   |                 ^^^^^ moved here
+53 |     println(held.first);
+   |             ---------- reference used later here
+
+[T0034]: `maybe` is used after it was moved
+   --> src/main.peep:59:17
+   |
+57 |     let maybe = Find(1);
+58 |     let first = maybe orelse Name::{ first = 0 };
+   |                 ----- `maybe` is moved here
+59 |     let again = maybe orelse Name::{ first = 0 }; //~ error[T0034]: `maybe` is used after it was moved
+   |                 ^^^^^ `maybe` is used here
+   |
+   = note: a value moves when used by value, unless its type copies
+   = help: set `maybe` again before this use, or stop moving it
+
+Compilation failed with 5 error(s)

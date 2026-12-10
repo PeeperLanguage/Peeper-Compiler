@@ -85,9 +85,11 @@ impl Lowering<'_> {
                     Value::Register(self.emit(compare, span))
                 }
                 thir::ExprKind::Length(value) => self.lower_length(*value, span)?,
-                thir::ExprKind::OrElse { value, fallback } => {
-                    self.lower_or_else(*value, *fallback, ty, span)?
-                }
+                thir::ExprKind::OrElse {
+                    holds,
+                    value,
+                    fallback,
+                } => self.lower_or_else(*holds, *value, *fallback, ty, span)?,
                 thir::ExprKind::Binary {
                     op: op @ (operators::BinaryOp::LogicalAnd | operators::BinaryOp::LogicalOr),
                     left,
@@ -1302,49 +1304,36 @@ impl Lowering<'_> {
         self.store(self.usize, length_place, length, span);
     }
 
-    /// `left && right` or `left || right`: `right` runs only when `left`
-    /// does not decide the result, and a hidden byte holds the result where
-    /// both meet.
-    /// `value orelse fallback`, of the type `ty`: what the optional `value`
-    /// holds, or else `fallback`, run only when it holds nothing. The
-    /// optional moves into a temporary, which nothing reads again, so what
-    /// it holds is read from there without moving it twice.
+    /// `value orelse fallback`, of the type `ty`: `holds`, then `value` when
+    /// it is true, or else `fallback`, run only then.
     fn lower_or_else(
         &mut self,
+        holds: Id<thir::Expr>,
         value: Id<thir::Expr>,
         fallback: Id<thir::Expr>,
         ty: semantic_types::TypeId,
         span: Span,
     ) -> Option<Value> {
-        let (value_span, fallback_span) =
-            (self.thir.exprs.span(value), self.thir.exprs.span(fallback));
-        let optional_type = self.types.real(self.thir.exprs[value].ty);
-        let (tag, payload_offset) = layout::enum_placed(self.types, optional_type);
-        let class = self.class(tag).expect("a tag is an integer");
-        let whole = self.lower_expr(value)?;
-        let optional = mir::Place::whole(self.temporary(optional_type, value_span));
-        self.put(optional.clone(), whole, optional_type, value_span);
+        let (holds_span, value_span, fallback_span) = (
+            self.thir.exprs.span(holds),
+            self.thir.exprs.span(value),
+            self.thir.exprs.span(fallback),
+        );
+        // What `holds` stores in its temporary, `value` reads again.
+        let holds = self.lower_expr(holds)?.register();
         let result = mir::Place::whole(self.temporary(ty, span));
-        let read = self.load(class, optional.clone(), value_span);
-        let compare = mir::InstructionKind::Compare {
-            comparison: mir::Comparison::Equal,
-            class,
-            left: read,
-            right: mir::Operand::integer(class, 1),
-        };
-        let holds = self.emit(compare, value_span);
         let held_block = self.new_block(value_span);
         let fallback_block = self.new_block(fallback_span);
         let join = self.new_block(span);
         self.finish(mir::Terminator::Branch {
             condition: holds,
-            span: value_span,
+            span: holds_span,
             then: held_block,
             otherwise: fallback_block,
         });
         self.block = held_block;
-        let held = self.read(optional.then(mir::Step::Offset(payload_offset)), ty, span);
-        self.put(result.clone(), held, ty, span);
+        let held = self.lower_expr(value)?;
+        self.put(result.clone(), held, ty, value_span);
         self.finish(mir::Terminator::Jump(join));
         self.block = fallback_block;
         // The fallback's temporaries end with it, as it may not run.
@@ -1360,6 +1349,9 @@ impl Lowering<'_> {
         Some(self.read(result, ty, span))
     }
 
+    /// `left && right` or `left || right`: `right` runs only when `left`
+    /// does not decide the result, and a hidden byte holds the result where
+    /// both meet.
     fn lower_short_circuit(
         &mut self,
         op: operators::BinaryOp,

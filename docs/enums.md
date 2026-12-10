@@ -191,7 +191,10 @@ two cases: one without a payload, written `none`, and one whose payload is a
   `let small: ?u8 = 200;` and `let p: ?Point = .{ x = 1, y = 2 };` work.
 - `value orelse fallback` reads the payload or gives the fallback, a value or
   a block that leaves. The fallback runs only when needed. `orelse` groups to
-  the right: `a orelse b orelse 0` is `a orelse (b orelse 0)`.
+  the right: `a orelse b orelse 0` is `a orelse (b orelse 0)`. Through a
+  reference, `&maybe orelse ...` or `&mut maybe orelse ...`, the optional
+  stays where it is and the result is a reference to what it holds, so the
+  fallback is a reference too.
 - `??T` is an optional of an optional, so `none` of the outer one and `none`
   of the inner one stay apart; a generic `fn First<T>(items: &[]T) -> ?T`
   given optionals can still tell an empty list from a missing first item.

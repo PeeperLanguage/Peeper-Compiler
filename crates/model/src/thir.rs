@@ -232,10 +232,11 @@ pub enum ExprKind {
         value: Id<Expr>,
         place: u32,
     },
-    /// `value orelse fallback`: what `value`, an optional, holds, or else
-    /// `fallback`, computed only when it holds nothing: a value of `ty`, or
-    /// a `Block` that always leaves.
+    /// `value orelse fallback`: `holds`, a `bool` computed first, then
+    /// `value` when it is true, or else `fallback`: a value of `ty`, or a
+    /// `Block` that always leaves.
     OrElse {
+        holds: Id<Expr>,
         value: Id<Expr>,
         fallback: Id<Expr>,
     },
@@ -564,11 +565,12 @@ impl Body {
             | ExprKind::Index {
                 array: left,
                 index: right,
-            }
-            | ExprKind::OrElse {
-                value: left,
-                fallback: right,
             } => test(left) || test(right),
+            ExprKind::OrElse {
+                holds,
+                value,
+                fallback,
+            } => test(holds) || test(value) || test(fallback),
             ExprKind::Unary { value, .. }
             | ExprKind::Convert(value)
             | ExprKind::Field { value, .. }
@@ -859,8 +861,14 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.write_expr(*value);
                 _ = write!(self.out, ".[{place}]");
             }
-            ExprKind::OrElse { value, fallback } => {
+            ExprKind::OrElse {
+                holds,
+                value,
+                fallback,
+            } => {
                 self.out.push('(');
+                self.write_expr(*holds);
+                self.out.push_str(" then ");
                 self.write_expr(*value);
                 self.out.push_str(" orelse ");
                 self.write_expr(*fallback);

@@ -88,7 +88,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Some((ty, Type::Optional { .. })) => Expr {
                 ty,
                 kind: ExprKind::Variant {
-                    case: 0,
+                    case: crate::concepts::optionals::NONE,
                     payload: None,
                 },
             },

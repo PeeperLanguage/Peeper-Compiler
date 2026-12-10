@@ -1,0 +1,62 @@
+// A reference `orelse` gives into an optional is a loan of the optional.
+
+struct Name { first: i32 }
+
+fn Find(n: i32) -> ?Name {
+    return Name::{ first = n };
+}
+
+fn Bump(maybe: &mut ?Name) {
+    let held = maybe orelse {
+        return;
+    };
+    held.first += 1;
+}
+
+fn ChangedWhileLent() {
+    let mut maybe = Find(1);
+    let held = &maybe orelse {
+        return;
+    };
+    maybe = none; //~ error[T0037]: `maybe` is changed while a reference to it is still in use
+    println(held.first);
+}
+
+fn SharedWhileMutable() {
+    let mut maybe = Find(1);
+    let edit = &mut maybe orelse {
+        return;
+    };
+    let look = &maybe orelse { //~ error[T0037]: `maybe` is borrowed while a `&mut` reference to it is still in use
+        return;
+    };
+    edit.first = 3;
+    println(look.first);
+}
+
+fn LentAgainWhileHeld() {
+    let mut maybe = Find(1);
+    let lent = &mut maybe;
+    let held = lent orelse {
+        return;
+    };
+    Bump(lent); //~ error[T0037]: `lent` is borrowed as `&mut` while a `&mut` reference to it is still in use
+    held.first = 4;
+}
+
+fn MovedWhileLent() {
+    let maybe = Find(1);
+    let held = &maybe orelse {
+        return;
+    };
+    let moved = maybe; //~ error[T0037]: `maybe` is moved while a reference to it is still in use
+    println(held.first);
+}
+
+fn MovedTwice() {
+    let maybe = Find(1);
+    let first = maybe orelse Name::{ first = 0 };
+    let again = maybe orelse Name::{ first = 0 }; //~ error[T0034]: `maybe` is used after it was moved
+}
+
+fn main() {}

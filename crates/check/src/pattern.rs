@@ -315,6 +315,19 @@ impl Subject {
     }
 }
 
+/// The value a value of the type `ty` gives to take apart, and
+/// `Some(mutable)` when it is reached through a reference, which then lends
+/// its parts instead of giving them.
+pub(crate) fn reached(
+    types: &semantic_types::Types,
+    ty: semantic_types::TypeId,
+) -> (semantic_types::TypeId, Option<bool>) {
+    match types[ty] {
+        semantic_types::Type::Reference { target, mutable } => (target, Some(mutable)),
+        _ => (ty, None),
+    }
+}
+
 /// The value `checked` as a pattern reads it, with the statement that sets
 /// its unnamed variable added to `statements` when it needs one: a variable
 /// and fields of one are read where they are, a reference's target through
@@ -327,10 +340,7 @@ pub(crate) fn subject(
 ) -> Subject {
     let span = builder.body.exprs.span(checked);
     let ty = builder.body.exprs[checked].ty;
-    let (value_type, written_through) = match builder.checker.tables.types[ty] {
-        semantic_types::Type::Reference { target, mutable } => (target, Some(mutable)),
-        _ => (ty, None),
-    };
+    let (value_type, written_through) = reached(&builder.checker.tables.types, ty);
     let mut root = checked;
     while let thir::ExprKind::Field { value, .. } = builder.body.exprs[root].kind {
         root = value;

@@ -23,16 +23,22 @@ pub(crate) fn resolve_optional_type(
     (checker.tables.types).intern(semantic_types::Type::Optional { value })
 }
 
-/// `value orelse fallback`: what the optional `value` holds, or
-/// else `fallback`, a value of that type or a block that always leaves.
+/// `value orelse fallback`: what the optional `value` holds, or else
+/// `fallback`, a value of that type or a block that always leaves. The
+/// optional is read as a pattern reads it, with the case test and payload
+/// read of `?held`, kept in an unnamed variable so it is computed once.
+/// Reached through a reference, `&maybe orelse ...`, it stays where it is
+/// and the result is a reference to what it holds.
 pub(crate) fn check_or_else(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<ast::Expr>,
     fallback: ast::OrElseFallback,
 ) -> thir::Expr {
     let value = builder.add_expr(value, None);
+    let span = builder.body.exprs.span(value);
     let ty = builder.body.exprs[value].ty;
-    let held = match builder.checker.tables.types[ty] {
+    let (optional, through) = pattern::reached(&builder.checker.tables.types, ty);
+    let held = match builder.checker.tables.types[optional] {
         semantic_types::Type::Optional { value } => value,
         semantic_types::Type::Invalid => semantic_types::TypeId::INVALID,
         _ => {
@@ -40,15 +46,22 @@ pub(crate) fn check_or_else(
                 "`orelse` takes an optional value, found `{}`",
                 builder.checker.type_text(ty)
             );
-            let value_span = builder.body.exprs.span(value);
             builder
                 .checker
-                .error(diagnostics::TYPE_MISMATCH, message, value_span);
+                .error(diagnostics::TYPE_MISMATCH, message, span);
             semantic_types::TypeId::INVALID
         }
     };
+    let result = match through {
+        Some(mutable) if held != semantic_types::TypeId::INVALID => (builder.checker.tables.types)
+            .intern(semantic_types::Type::Reference {
+                mutable,
+                target: held,
+            }),
+        _ => held,
+    };
     let fallback = match fallback {
-        ast::OrElseFallback::Value(fallback) => builder.add_required(fallback, held),
+        ast::OrElseFallback::Value(fallback) => builder.add_required(fallback, result),
         ast::OrElseFallback::Block(block) => {
             let block = builder.check_block(block);
             let block_span = builder.body.blocks.span(block);
@@ -68,18 +81,99 @@ pub(crate) fn check_or_else(
     if held == semantic_types::TypeId::INVALID {
         return thir::Expr::INVALID;
     }
+    let (holds, value) = read_held(builder, value, through, optional, held, result);
     thir::Expr {
-        ty: held,
-        kind: thir::ExprKind::OrElse { value, fallback },
+        ty: result,
+        kind: thir::ExprKind::OrElse {
+            holds,
+            value,
+            fallback,
+        },
     }
 }
+
+/// The test of whether `value` holds a value, and the read of what it
+/// holds: `value` is the `optional`, or a reference to it when reached
+/// `through` one; what it holds is a `held`, and the read a `result`, a
+/// reference into it when reached through one. Both read one unnamed
+/// variable, which the test sets, so `value` is computed once.
+fn read_held(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    value: Id<thir::Expr>,
+    through: Option<bool>,
+    optional: semantic_types::TypeId,
+    held: semantic_types::TypeId,
+    result: semantic_types::TypeId,
+) -> (Id<thir::Expr>, Id<thir::Expr>) {
+    let span = builder.body.exprs.span(value);
+    let ty = builder.body.exprs[value].ty;
+    // A `&mut` in a variable is lent again, not moved into the unnamed one.
+    builder.reborrow_in_place(value);
+    let variable = builder.add_hidden_variable(ty, false, span);
+    let stored = thir::Expr {
+        ty,
+        kind: thir::ExprKind::Temporary {
+            variable,
+            value,
+            kept_by: None,
+        },
+    };
+    let stored = builder.body.add(stored, span);
+    let read_again = thir::Expr {
+        ty,
+        kind: thir::ExprKind::Variable(variable),
+    };
+    let read_again = builder.body.add(read_again, span);
+    // The optional itself: behind the reference when reached through one.
+    let mut optional_at = |held_by: Id<thir::Expr>| {
+        if through.is_none() {
+            return held_by;
+        }
+        let target = thir::Expr {
+            ty: optional,
+            kind: thir::ExprKind::Dereference(held_by),
+        };
+        builder.body.add(target, span)
+    };
+    let (tested, read) = (optional_at(stored), optional_at(read_again));
+    let holds = thir::Expr {
+        ty: semantic_types::TypeId::BOOL,
+        kind: thir::ExprKind::IsCase {
+            value: tested,
+            case: HOLDS,
+        },
+    };
+    let holds = builder.body.add(holds, span);
+    let payload = thir::Expr {
+        ty: held,
+        kind: thir::ExprKind::Part {
+            value: read,
+            place: HOLDS,
+        },
+    };
+    let mut value = builder.body.add(payload, span);
+    if through.is_some() {
+        let lent = thir::Expr {
+            ty: result,
+            kind: thir::ExprKind::Borrow(value),
+        };
+        value = builder.body.add(lent, span);
+    }
+    (holds, value)
+}
+
+/// The place of the case `none`, as `layout` orders an optional's cases.
+pub(crate) const NONE: u32 = 0;
+
+/// The place of the case that holds a value, after `none`.
+pub(crate) const HOLDS: u32 = 1;
 
 /// How many cases an optional has: `none`, then one holding a value.
 pub(crate) const CASES: usize = 2;
 
 /// The case at `place` of an optional, as a message writes it.
 pub(crate) fn case_text(place: u32) -> &'static str {
-    if place == 0 { "none" } else { "?_" }
+    if place == NONE { "none" } else { "?_" }
 }
 
 /// `none`, or `?inner` when `inner` is given, written at `span`, of
@@ -108,7 +202,7 @@ pub(crate) fn check_optional_pattern(
         }
         return None;
     };
-    let place = u32::from(inner.is_some());
+    let place = if inner.is_some() { HOLDS } else { NONE };
     let inner = inner.map(|inner| (inner, held));
     pattern::check_case(builder, value, place, CASES, inner, binds, span)
 }

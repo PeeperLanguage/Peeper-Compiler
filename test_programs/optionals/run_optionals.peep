@@ -68,6 +68,22 @@ fn Seek(items: &[]i32, wanted: i32) -> usize {
     return at;
 }
 
+// Through a reference, `orelse` leaves the optional in place and gives a
+// reference to what it holds.
+fn XOf(corner: &?Point) -> i32 {
+    let at = corner orelse {
+        return -1;
+    };
+    return at.x;
+}
+
+fn MoveRight(corner: &mut ?Point) {
+    let at = corner orelse {
+        return;
+    };
+    at.x += 10;
+}
+
 fn main() {
     let numbers = [3]i32{4, 8, 9};
     let at = Find(&numbers, 8) orelse 0;
@@ -122,6 +138,23 @@ fn main() {
     let empty: ??i32 = none;
     println(Depth(5), Depth(wrapped), Depth(empty));
     println(First(Half(8), 1), First::<bool>(none, true));
+
+    // A reference to the value, or to the fallback.
+    let mut corner = Corner(true);
+    let nowhere = Corner(false);
+    MoveRight(&mut corner);
+    let lent = &mut corner;
+    MoveRight(lent);
+    MoveRight(lent);
+    println(XOf(&corner), XOf(&nowhere));
+    let spare = Point::{ x = 7, y = 8 };
+    println((&nowhere orelse &spare).y);
+    let edit = &mut corner orelse {
+        return;
+    };
+    edit.y = 100;
+    let moved = corner orelse spare;
+    println(moved.x, moved.y);
 
     // A block fallback can go to the next pass.
     for i in 0..4 {

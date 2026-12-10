@@ -23,64 +23,84 @@
 14 |     return a orelse { }; //~ error[T0001]: an `orelse` block must leave: end it with `return`, `break`, `continue` or `panic`
    |                     ^^^
 
-[T0001]: mismatched types: expected `i32`, found `?i32`
-   --> src/main.peep:18:12
+[T0001]: mismatched types: expected `&i32`, found `i32`
+   --> src/main.peep:18:21
    |
-17 | fn Unwrapped(a: ?i32) -> i32 {
-18 |     return a; //~ error[T0001]: mismatched types: expected `i32`, found `?i32`
+17 | fn ValueForReference(a: &?i32) -> &i32 {
+18 |     return a orelse 5; //~ error[T0001]: mismatched types: expected `&i32`, found `i32`
+   |                     ^
+
+[T0007]: cannot assign to `held.id` through shared reference `held`
+   --> src/main.peep:25:5
+   |
+21 | fn WriteThroughShared(a: &?Owner) {
+22 |     let held = a orelse {
+   |         ---- declared as a shared reference here
+...
+24 |     };
+25 |     held.id = 2; //~ error[T0007]: cannot assign to `held.id` through shared reference `held`
+   |     ^^^^^^^
+   |
+   = help: make `held` a `&mut` reference
+
+[T0001]: mismatched types: expected `i32`, found `?i32`
+   --> src/main.peep:29:12
+   |
+28 | fn Unwrapped(a: ?i32) -> i32 {
+29 |     return a; //~ error[T0001]: mismatched types: expected `i32`, found `?i32`
    |            ^
 
 [L0003]: literal `300` does not fit `u8`
-   --> src/main.peep:22:22
+   --> src/main.peep:33:22
    |
-21 | fn TooBig() {
-22 |     let small: ?u8 = 300; //~ error[L0003]: literal `300` does not fit `u8`
+32 | fn TooBig() {
+33 |     let small: ?u8 = 300; //~ error[L0003]: literal `300` does not fit `u8`
    |                      ^^^
 
 [P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
-   --> src/main.peep:26:19
+   --> src/main.peep:37:19
    |
-25 | fn NoType() {
-26 |     let nothing = none; //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
+36 | fn NoType() {
+37 |     let nothing = none; //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
    |                   ^^^^
 
 [T0001]: `match` takes an enum or an optional value, found `i32`
-   --> src/main.peep:32:11
+   --> src/main.peep:43:11
    |
-31 | fn NotOptional(b: i32) {
-32 |     match b { //~ error[T0001]: `match` takes an enum or an optional value, found `i32`
+42 | fn NotOptional(b: i32) {
+43 |     match b { //~ error[T0001]: `match` takes an enum or an optional value, found `i32`
    |           ^
 
 [T0001]: `none` and `?pattern` match an optional value, found `i32`
-   --> src/main.peep:40:21
+   --> src/main.peep:51:21
    |
-39 |     match w {
-40 |         Wrap::Num::(?n) => {} //~ error[T0001]: `none` and `?pattern` match an optional value, found `i32`
+50 |     match w {
+51 |         Wrap::Num::(?n) => {} //~ error[T0001]: `none` and `?pattern` match an optional value, found `i32`
    |                     ^^
 
 [T0046]: `match` does not handle `none`
-   --> src/main.peep:46:11
+   --> src/main.peep:57:11
    |
-45 | fn MissingNone(a: ?i32) {
-46 |     match a { //~ error[T0046]: `match` does not handle `none`
+56 | fn MissingNone(a: ?i32) {
+57 |     match a { //~ error[T0046]: `match` does not handle `none`
    |           ^
    |
    = help: add an arm for each, or a last `_` arm
 
 [T0046]: `match` does not handle all of `?_`
-   --> src/main.peep:52:11
+   --> src/main.peep:63:11
    |
-51 | fn MissingInner(a: ??i32) {
-52 |     match a { //~ error[T0046]: `match` does not handle all of `?_`
+62 | fn MissingInner(a: ??i32) {
+63 |     match a { //~ error[T0046]: `match` does not handle all of `?_`
    |           ^
    |
    = help: add an arm for each, or a last `_` arm
 
 [T0047]: this arm never runs: the arms before it match all it matches
-   --> src/main.peep:62:9
+   --> src/main.peep:73:9
    |
-61 |         none => {}
-62 |         ?m => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+72 |         none => {}
+73 |         ?m => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
    |         ^^
 
-Compilation failed with 11 error(s)
+Compilation failed with 13 error(s)

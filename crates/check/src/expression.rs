@@ -163,7 +163,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 let held = self.checker.tables.types.conversion(expr.ty, value);
                 let held = self.convert(expr, span, value, held)?;
                 ExprKind::Variant {
-                    case: 1,
+                    case: crate::concepts::optionals::HOLDS,
                     payload: Some(self.body.add(held, span)),
                 }
             }
