@@ -2,7 +2,8 @@
 // `println` adds a newline. They take numbers, `bool`, `&cstr` (a C string,
 // `c"..."`), plain string literals, raw pointers, and references to
 // those. `Write` from the core library writes bytes to a file
-// descriptor: `Stdout` or `Stderr`.
+// descriptor, `Stdout` or `Stderr`; as a C function, it is called in
+// `unsafe` code.
 // Run: peeper run examples/14_printing.peep
 const Name: &cstr = c"peeper";
 
@@ -19,6 +20,8 @@ fn main() {
     print(" then one");
     println();
 
-    Write(Stdout, c"written to stdout\n", 18);
-    Write(Stderr, c"written to stderr\n", 18);
+    unsafe {
+        Write(Stdout, c"written to stdout\n", 18);
+        Write(Stderr, c"written to stderr\n", 18);
+    }
 }
