@@ -231,7 +231,8 @@ impl Lowering<'_> {
     ) {
         match value {
             constant::Value::Aggregate(parts)
-                if let semantic_types::Type::Enum { .. } = self.types[ty] =>
+                if let Some(layout::Representation::Variants { .. }) =
+                    self.types.representation(ty) =>
             {
                 let (tag, payload_offset) = layout::enum_placed(self.types, ty);
                 let [case, payload @ ..] = &parts[..] else {

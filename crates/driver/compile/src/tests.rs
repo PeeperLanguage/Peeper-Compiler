@@ -1324,6 +1324,46 @@ fn a_struct_field_edit_checks_its_importers() {
     assert_eq!(checked, ["app:main"], "a field's name");
 }
 
+/// A `match` over an imported enum is checked again when a case is added,
+/// as it no longer handles every case, and when cases change order, as
+/// each case's number does.
+#[test]
+fn an_enum_case_edit_checks_its_importers() {
+    let main = (
+        "app:main",
+        "import \"app:utils\";
+fn Number(shape: utils::Shape) -> i32 {
+    match shape {
+        utils::Shape::Empty => {
+            return 0;
+        }
+        utils::Shape::Circle::(radius) => {
+            return radius;
+        }
+    }
+}",
+    );
+    let start = ("app:utils", "enum Shape { Empty, Circle: i32 }");
+    let added = (
+        "app:utils",
+        "enum Shape { Empty, Circle: i32, Square: i32 }",
+    );
+    let reordered = ("app:utils", "enum Shape { Circle: i32, Empty }");
+    let (first, _) = recompile(&[start, main], Results::reusable());
+    let (second, checked) = recompile(&[added, main], first);
+    assert_eq!(checked, ["app:main"], "a case added");
+    let fresh = recompile(&[added, main], Results::reusable()).0;
+    let program = load(&[added, main]);
+    assert_eq!(messages(&program, &second), messages(&program, &fresh));
+    assert_eq!(
+        messages(&program, &second),
+        ["`match` does not handle `Shape::Square`"]
+    );
+    let (third, checked) = recompile(&[reordered, main], second);
+    assert_eq!(checked, ["app:main"], "cases reordered");
+    assert!(messages(&load(&[reordered, main]), &third).is_empty());
+}
+
 /// `main` names `utils` nowhere, but holds its struct through `other`'s, so
 /// a field's edit reaches it; an edit of a body does not.
 #[test]

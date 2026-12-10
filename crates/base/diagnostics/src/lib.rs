@@ -98,7 +98,6 @@ pub const UNREACHABLE_ARM: Code = error("T0047");
 pub const UNREACHABLE_CODE: Code = warning("W0001");
 pub const HIDDEN_MUTABLE: Code = warning("W0018");
 pub const REDUNDANT_PRELUDE_IMPORT: Code = info("S0004");
-pub const REDUNDANT_STRUCT_KEYWORD: Code = info("S0005");
 
 /// One message about the source.
 #[derive(Clone, Debug)]

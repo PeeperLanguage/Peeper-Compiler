@@ -21,10 +21,12 @@ same problem with two kinds.
 ## Declaration
 
 ```peeper
+struct Size { width: f64, height: f64 }
+
 enum Shape {
     Empty,
     Circle: f64,
-    Rectangle: { width: f64, height: f64 },
+    Rectangle: Size,
 }
 
 enum Result<T> {
@@ -35,17 +37,6 @@ enum Result<T> {
 
 - Each case has a name and at most one payload, of any type: a struct for
   several values.
-- `{ width: f64, height: f64 }` is a struct type. In any type position,
-  `{ fields }` is read as a struct type, so the `struct` keyword is not
-  needed there; it belongs only before the name of a struct declaration
-  (`struct Size { ... }`). This is a change to every type position, not to
-  enums alone, and it is made in the parser: a type that starts with `{`
-  reads the same fields `struct {` reads today
-  (`crates/syntax/parser/src/concepts/structs.rs`).
-- `struct { ... }` written in a type position is still valid and means the
-  same struct type. It is a matter of convention: Peeper gives an `info`
-  note, not an error, with a fix that deletes `struct`, as it notes an
-  import of the prelude that is not needed (S0004).
 - Cases are in written order. That order is the order `match` checks
   coverage in, and nothing else depends on it.
 - An enum takes type and `const` parameters as a struct does, with the same
@@ -93,8 +84,8 @@ fn Area(shape: Shape) -> f64 {
         Shape::Circle::(radius) => {
             return 3.14 * radius * radius;
         }
-        Shape::Rectangle::{ width, height } => {
-            return width * height;
+        Shape::Rectangle::(size) => {
+            return size.width * size.height;
         }
         Shape::Empty => {
             return 0.0;
@@ -169,7 +160,7 @@ the type is made, and the walks over values read the shape, not the kind.
 
 | Phase | Work |
 |---|---|
-| Parser | a type that starts with `{` is a struct type, and `struct {` there gets an `info` note with a fix; `Path::( )` and `Path::{ }` as values and patterns, kept with their path, which the checker resolves to a type or a case; no `with` keyword |
+| Parser | `Path::( )` and `Path::{ }` as values and patterns, kept with their path, which the checker resolves to a type or a case; no `with` keyword |
 | Checker | the enum type and its cases; the three expressions; `match` coverage and patterns |
 | THIR | a variant literal, a case test, and the payload of a case as a place, like a field; a `match` becomes tests and blocks |
 | Lowering | write the tag and the payload; read the tag; reach the payload at its offset, typed as the case's payload; moving a payload out copies it and marks the whole enum moved, the outermost one when payloads nest |
@@ -206,7 +197,7 @@ Each is refused with T0043 where it is written.
 
 - A payload that holds a reference (`Ref: &i32`): the loan check knows each
   holder by its place, and cases share theirs.
-- A payload type written in place (`Rectangle: { width: f64, height: f64 }`):
+- A payload type written in place (`Rectangle: struct { width: f64, height: f64 }`):
   struct and enum types without a name are not supported anywhere yet. When
   they are, a named struct with the same fields is still another type: only
   `.{ }` builds such a payload.

@@ -106,13 +106,13 @@ pub(crate) fn declare_enum_type(
 
 /// The payload type of each case of the enum type `ty`, in case order, asked
 /// for at `span`; `None` for a type that is no enum.
-fn payloads_of(
-    checker: &mut Checker<'_, '_>,
+fn payloads_of<'c>(
+    checker: &'c mut Checker<'_, '_>,
     ty: semantic_types::TypeId,
     span: Span,
-) -> Option<Box<[Option<semantic_types::TypeId>]>> {
+) -> Option<&'c [Option<semantic_types::TypeId>]> {
     match checker.tables.types[ty] {
-        semantic_types::Type::Enum { .. } => checker.tables.types.payloads(ty).map(Box::from),
+        semantic_types::Type::Enum { .. } => checker.tables.types.payloads(ty),
         semantic_types::Type::Named {
             definition,
             arguments,
@@ -120,7 +120,7 @@ fn payloads_of(
             .cases()
             .is_some() =>
         {
-            Some(checker.part_types_given(definition, arguments, span).into())
+            Some(checker.part_types_given(definition, arguments, span))
         }
         _ => None,
     }
@@ -161,11 +161,11 @@ fn case_of(
     span: Span,
 ) -> Option<Case> {
     let enum_type = checker.value_type_at(owner, span);
-    let payloads = payloads_of(checker, enum_type, span)?;
+    let payload = payloads_of(checker, enum_type, span)?[place as usize];
     Some(Case {
         enum_type,
         place,
-        payload: payloads[place as usize],
+        payload,
     })
 }
 

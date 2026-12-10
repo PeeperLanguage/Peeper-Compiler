@@ -1,4 +1,4 @@
-//! Structs: `{ name: Type, ... }` and `Type::{ name = value, ... }`.
+//! Structs: `struct { name: Type, ... }` and `Type::{ name = value, ... }`.
 //! The tree holds a struct type (`ast::Type::Struct`) and a struct literal
 //! (`ast::Expr::StructLiteral`, inside `ast::Expr::TypedLiteral` when a
 //! path is written before it), with `ast::Field` and `ast::FieldValue`.
@@ -7,10 +7,7 @@
 use crate::declaration;
 use crate::is_name;
 use arena::Id;
-use arena::List;
 use diagnostics::Diagnostic;
-use source::Span;
-use token::Token;
 use token::TokenKind;
 use tree::ast;
 use tree::operators;
@@ -23,53 +20,26 @@ use crate::Rules;
 pub(crate) const fn rows(rules: &mut Rules) {
     rules.declaration(TokenKind::Struct, declaration::type_decl);
     rules.type_start(TokenKind::Struct, struct_type);
-    rules.type_start(TokenKind::LeftBrace, braced_struct_type);
     rules.prefix(TokenKind::Dot, anonymous_literal);
     rules.after_path(TokenKind::ColonColon, TokenKind::LeftBrace, typed_literal);
 }
 
 /// Reads `{ name: Type, ... }`, the fields of a struct type that starts at
-/// `start`, after `struct`: a declaration's body, or a type where `struct`
-/// is not needed, which is noted with a fix that deletes it.
-fn struct_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
-    // In a declaration the name comes between `struct` and its fields.
-    let keyword = p.tokens[p.pos - 1];
-    if keyword.kind == TokenKind::Struct {
-        let fix = p.fix(Span::new(start as usize, p.tok().span.start as usize), "");
-        p.repair(
-            Diagnostic::new(
-                diagnostics::REDUNDANT_STRUCT_KEYWORD,
-                "`struct` is not needed before a struct type",
-            )
-            .label(&p.tree.file, keyword.span, "")
-            .help("remove `struct`", vec![fix]),
-        );
-    }
-    let open = p.expect(TokenKind::LeftBrace);
-    struct_fields(p, open, start)
-}
-
-/// Reads `name: Type, ... }`, after the `{` of a struct type that starts at
 /// `start`.
-fn braced_struct_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
-    let open = p.tokens[p.pos - 1];
-    struct_fields(p, Some(open), start)
-}
-
-/// Reads the fields of a struct type that starts at `start` and their `}`,
-/// after `open`, its `{`; with no `{` the type has no fields.
-fn struct_fields(p: &mut Parser, open: Option<Token>, start: u32) -> Id<ast::Type> {
-    let mut fields = List::EMPTY;
-    if let Some(open) = open {
-        fields = p.items(TokenKind::RightBrace, true, is_name, |p| {
+fn struct_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
+    let fields = p.delimited(
+        TokenKind::LeftBrace,
+        TokenKind::RightBrace,
+        true,
+        is_name,
+        |p| {
             let start = p.tok().span.start;
             let name = p.name();
             p.expect(TokenKind::Colon);
             let ty = p.type_expr();
             p.add(start, ast::Field { name, ty })
-        });
-        p.close(TokenKind::RightBrace, open);
-    }
+        },
+    );
     p.add(start, ast::Type::Struct { fields })
 }
 
@@ -202,7 +172,7 @@ mod tests {
     /// be too; a `;` after its `}` is allowed.
     #[test]
     fn parses_declarations() {
-        let text = "struct Pair<T> {\n    first: T,\n    second: { flag: bool },\n};\n";
+        let text = "struct Pair<T> {\n    first: T,\n    second: struct { flag: bool },\n};\n";
         let (tree, errors) = testing::parse_text(text);
         assert!(errors.is_empty(), "{errors:?}");
         let declarations: Vec<_> = tree.declarations().collect();
@@ -214,23 +184,10 @@ mod tests {
         assert_eq!(declared.type_parameters.len(), 1);
         let found = fields(&tree, declared.ty);
         let names: Vec<_> = found.iter().map(|(field, _)| field.as_str()).collect();
-        assert_eq!(names, ["first: T", "second: { flag: bool }"]);
+        assert_eq!(names, ["first: T", "second: struct { flag: bool }"]);
         let nested = fields(&tree, found[1].1);
         assert_eq!(nested[0].0, "flag: bool");
         assert_eq!(nested.len(), 1);
-    }
-
-    /// `struct` before a struct type that is not a declaration's is noted,
-    /// not an error, with a fix that deletes it; the type is the same.
-    #[test]
-    fn notes_struct_before_a_struct_type() {
-        let text = "fn f(p: struct { a: i32 }) {}";
-        let (tree, notes) = testing::parse_text(text);
-        assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(!notes[0].is_error());
-        assert_eq!(fixed(text, &notes[0]), "fn f(p: { a: i32 }) {}");
-        let ty = (tree.types.ids()).find(|&ty| matches!(tree.types[ty], ast::Type::Struct { .. }));
-        assert_eq!(fields(&tree, ty.unwrap())[0].0, "a: i32");
     }
 
     #[test]
