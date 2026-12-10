@@ -28,7 +28,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
-      - run: curl -fsSL https://github.com/PeeperLanguage/compiler/releases/latest/download/install.sh | sh
+      - run: curl -fsSL https://github.com/PeeperLanguage/peeper/releases/latest/download/install.sh | sh
       # Interactive, so the shell reads the startup file install.sh wrote.
       - run: |
           mkdir "$RUNNER_TEMP/demo"
@@ -50,7 +50,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - run: irm https://github.com/PeeperLanguage/compiler/releases/latest/download/install.ps1 | iex
+      - run: irm https://github.com/PeeperLanguage/peeper/releases/latest/download/install.ps1 | iex
       # A step starts with the runner's PATH; a new terminal reads the saved one.
       - run: |
           $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
