@@ -15,6 +15,18 @@ enum Other { Leaf }
 
 struct Point { x: i32 }
 
+enum Maybe<T> {
+    Some: T,
+    None,
+}
+
+type IntMaybe = Maybe<i32>;
+
+// Inside its own copy, `Maybe<T>` is named with its argument as anywhere.
+fn Maybe<T>::Empty() -> Maybe<T> {
+    return Maybe::<T>::None;
+}
+
 #[extern("take")]
 fn take(shape: Shape); //~ error[T0043]: enums in `extern` functions are not supported
 
@@ -67,4 +79,15 @@ fn main() {
         Shape::Empty => {}
         Shape::Circle::(.{ radius }) => {} //~ error[T0043]: struct patterns are not supported
     }
+    // A generic enum's case is named with the enum's type arguments, as
+    // its type is; an alias gives them.
+    let m = Maybe::Some::(1); //~ error[T0006]: `Maybe` takes 1 type argument, but 0 were given
+    let n = Maybe::<i32>::None;
+    let o = n is Maybe::None; //~ error[T0006]: `Maybe` takes 1 type argument, but 0 were given
+    match n {
+        Maybe::Some::(v) => {} //~ error[T0006]: `Maybe` takes 1 type argument, but 0 were given
+        Maybe::<i32>::None => {}
+    }
+    let p = IntMaybe::Some::(3);
+    let q = Maybe::<i32>::Empty();
 }
