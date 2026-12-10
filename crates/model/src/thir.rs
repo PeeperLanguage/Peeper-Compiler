@@ -223,12 +223,14 @@ pub enum ExprKind {
         value: Id<Expr>,
         case: u32,
     },
-    /// The payload of the enum value `value`, a place the checker has found
-    /// to be of the case at `case`: itself a place. Moving it moves the
-    /// whole value, as no enum is left with a part of it moved.
-    Payload {
+    /// The part at `place` of `value`, a place, read by a pattern: a
+    /// struct's field, or the payload of the enum case at `place` when the
+    /// checker has found `value` to be of that case. Itself a place, read
+    /// without moving it: what holds the pattern moves the whole value once
+    /// the pattern's names are set, as no value is left with a part moved.
+    Part {
         value: Id<Expr>,
-        case: u32,
+        place: u32,
     },
     /// `array.len`, a `usize`. For a slice, its length, read when the
     /// program runs. For an array, or a reference or raw pointer to one, only
@@ -560,7 +562,7 @@ impl Body {
             | ExprKind::Convert(value)
             | ExprKind::Field { value, .. }
             | ExprKind::IsCase { value, .. }
-            | ExprKind::Payload { value, .. }
+            | ExprKind::Part { value, .. }
             | ExprKind::Length(value)
             | ExprKind::Dereference(value)
             | ExprKind::Borrow(value)
@@ -842,9 +844,9 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.write_expr(*value);
                 _ = write!(self.out, " is [{case}])");
             }
-            ExprKind::Payload { value, case } => {
+            ExprKind::Part { value, place } => {
                 self.write_expr(*value);
-                _ = write!(self.out, ".[{case}]");
+                _ = write!(self.out, ".[{place}]");
             }
             ExprKind::Borrow(place) => {
                 let mutable = self.types[*ty].borrows() == Some(true);

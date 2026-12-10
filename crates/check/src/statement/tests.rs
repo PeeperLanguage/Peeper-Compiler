@@ -340,9 +340,9 @@ fn errors_are_located() {
         ),
         ("T0002", "unknown name `alloc`", "alloc"),
         (
-            "T0043",
-            "destructuring `let`s are not supported",
-            "let .{ first, second as renamed } = 1;",
+            "T0001",
+            "`i32` is not a struct",
+            ".{ first, second as renamed }",
         ),
         ("T0016", "`return` needs a value of type `i32`", "return;"),
         (

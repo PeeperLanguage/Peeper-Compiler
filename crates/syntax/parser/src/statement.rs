@@ -340,7 +340,7 @@ mod tests {
     fn parses_statements() {
         let text = "fn f() {
     let mut n: i32 = 0;
-    let .{ x, y as z, _ } = point;
+    let .{ x, y as z, .. } = point;
     const limit = 10;
     n = n + 1;
     n += 1 * 2;
@@ -369,7 +369,7 @@ mod tests {
           field pattern
             field name y
             declared name z
-          rest pattern _
+          rest pattern ..
         name reference point
       const declaration
         declared name limit
@@ -466,8 +466,8 @@ mod tests {
                 Some("let .{ a as b } = v;"),
             ),
             (
-                "let .{ _, a } = v;",
-                "`_` must be the last destructure item",
+                "let .{ .., a } = v;",
+                "`..` must be the last destructure item",
                 None,
             ),
         ] {

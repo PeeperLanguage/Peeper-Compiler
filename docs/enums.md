@@ -100,14 +100,15 @@ A pattern is written as the value it matches is built:
 |---|---|---|
 | `Case` | the case | nothing |
 | `Case::(name)` | the case | `name`: the payload |
-| `Case::{ a, b as c, _ }` | the case | a local per listed field of a struct payload |
+| `Case::{ a, b as c, .. }` | the case | a local per listed field of a struct payload |
 | `Case::(_)` | the case | nothing |
 | `Case::(Inner::Case ...)` | the case, whose payload is that case of its enum | as the inner pattern |
 | `Case::(none)` | the case, whose payload is a `?T` holding nothing | nothing |
 | `_` | whatever no arm before it matched | nothing |
 
-`Case::{ ... }` lists fields as the destructure statement does
-(`let .{ a, b as c, _ } = value;`).
+`Case::{ ... }` and `Case::(.{ ... })` list fields as the destructure
+statement does (`let .{ a, b as c, .. } = value;`): each field once, and
+`..` last for the fields left out.
 
 **Coverage.** Every case must be matched, or a last `_` arm takes the rest.
 A missing case is an error naming it, so adding a case to an enum points at
@@ -117,8 +118,9 @@ one arm without a deeper pattern, or by arms whose deeper patterns together
 cover its payload.
 
 **Names are locals.** `Case::(name)` moves or copies the payload into a new
-local, as `let` would. Moving a payload that does not copy moves the whole
-subject: after the arm, the subject is moved, as after passing it to a call.
+local, as `let` would. When a name takes a value that does not copy, the
+whole subject moves, once its names are set: after the arm, the subject is
+moved, as after passing it to a call.
 `match &shape` and `match &mut shape` match through a reference: each name is
 then a `&` or `&mut` reference into the payload, and the subject stays where
 it is, under the usual loan rules.
@@ -203,11 +205,11 @@ Each is refused with T0043 where it is written.
   struct and enum types without a name are not supported anywhere yet. When
   they are, a named struct with the same fields is still another type: only
   `.{ }` builds such a payload.
-- A struct pattern of a payload (`Case::{ a, b }`, `Case::(.{ a, _ })`), and
-  `Case::(none)`.
+- `Case::(none)`.
 
 Moving a payload that does not copy out of a field (`match holder.shape`) is
-refused as a move through a reference; `match &holder.shape` lends it.
+refused, as moving any field out of its struct is; `match &holder.shape`
+lends it.
 
 ## Open points
 

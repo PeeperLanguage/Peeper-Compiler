@@ -1,8 +1,9 @@
-//! Structs: checking `struct { name: Type, ... }` declarations and
-//! `Type::{ name = value, ... }` literals, and reading a field, as in
-//! `point.x`. The checker gives a `Type::Struct`, an `ExprKind::StructLiteral`
-//! and an `ExprKind::Field`, so the phases after it know nothing of this
-//! file. Which values have fields, the dispatch decides
+//! Structs: checking `struct { name: Type, ... }` declarations,
+//! `Type::{ name = value, ... }` literals, `.{ name, ... }` patterns, and
+//! reading a field, as in `point.x`. The checker gives a `Type::Struct`, an
+//! `ExprKind::StructLiteral`, an `ExprKind::Field` and, for a pattern, an
+//! `ExprKind::Part` for each field, so the phases after it know nothing of
+//! this file. Which values have fields, the dispatch decides
 //! (`expression/places.rs`).
 
 use crate::base::builder;
@@ -22,6 +23,7 @@ use tree::ast;
 use tree::ast::Ident;
 
 use crate::Checker;
+use crate::pattern;
 
 /// The type a struct type written at `span` names: none yet, as only a
 /// declared struct is checked.
@@ -105,31 +107,13 @@ pub(crate) fn check_struct_literal(
     expected: Option<semantic_types::TypeId>,
 ) -> thir::Expr {
     let tree = &builder.checker.module().ast;
-    let ty = match expected {
-        // A struct, one given an open type (`open_type`), one each copy
-        // decides, or one reported where it was written.
-        Some(expected)
-            if has_fields(builder.checker, expected)
-                || expected == semantic_types::TypeId::INVALID
-                || builder.checker.tables.types[expected].is_decided_per_copy() =>
-        {
-            expected
-        }
-        Some(expected) => {
-            let message = format!("`{}` is not a struct", builder.checker.type_text(expected));
-            builder
-                .checker
-                .error(diagnostics::TYPE_MISMATCH, message, span)
-        }
-        None => {
-            let message = "this struct literal needs its type: write `Type::{` in place of `.{`";
-            builder
-                .checker
-                .error(diagnostics::MISSING_TYPE, message, span)
-        }
-    };
-    let definition = builder.checker.tables.types[ty].definition();
-    let Some(definition) = definition.filter(|_| has_fields(builder.checker, ty)) else {
+    let ty = expected.unwrap_or_else(|| {
+        let message = "this struct literal needs its type: write `Type::{` in place of `.{`";
+        builder
+            .checker
+            .error(diagnostics::MISSING_TYPE, message, span)
+    });
+    let Some(definition) = struct_definition(builder, ty, span) else {
         let open = builder.checker.tables.types[ty].is_decided_per_copy();
         // For their own errors; what each field's type is, is not known.
         for field in tree.children.lists.items(fields) {
@@ -152,19 +136,7 @@ pub(crate) fn check_struct_literal(
             continue;
         };
         if let Some(first) = set[index] {
-            let text = name.text(&tree.file);
-            builder.checker.report(
-                Diagnostic::new(
-                    diagnostics::DUPLICATE_FIELD,
-                    format!("field `{text}` is set twice"),
-                )
-                .label(builder.checker.current_declaration(), name.span, "")
-                .label(
-                    builder.checker.current_declaration(),
-                    first,
-                    "first set here",
-                ),
-            );
+            report_named_twice(builder, name, first, "set");
             builder.add_expr(value, None);
             continue;
         }
@@ -178,22 +150,7 @@ pub(crate) fn check_struct_literal(
                 .into(),
         );
     }
-    let missing: Vec<String> = model::program::field_names(builder.checker.modules, definition)
-        .zip(&set)
-        .filter(|(_, set)| set.is_none())
-        .map(|(name, _)| format!("`{name}`"))
-        .collect();
-    if !missing.is_empty() {
-        let fields = if missing.len() == 1 {
-            "field"
-        } else {
-            "fields"
-        };
-        let message = format!(
-            "missing {fields} {} in `{}`",
-            missing.join(", "),
-            builder.checker.type_text(ty)
-        );
+    if let Some(message) = missing_fields(builder, definition, ty, &set) {
         builder
             .checker
             .error(diagnostics::MISSING_FIELD, message, span);
@@ -203,6 +160,157 @@ pub(crate) fn check_struct_literal(
         ty,
         kind: thir::ExprKind::StructLiteral(builder.body.children.lists.add(&checked)),
     }
+}
+
+/// `.{ name, name as other, .. }`, the struct pattern `pattern`, written at
+/// `span`, taking apart `value`, a place of a struct: each field it names
+/// is bound, read as a part of `value`, as `binds` says. A field that is
+/// unknown or named twice is reported, and so are the fields left out
+/// without a last `..`. `None` after an error, with each name declared.
+pub(crate) fn check_struct_pattern(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    value: Id<thir::Expr>,
+    pattern: Id<ast::Pattern>,
+    binds: pattern::Binds,
+    span: Span,
+) -> Option<pattern::CheckedPattern> {
+    let tree = &builder.checker.module().ast;
+    let ast::Pattern::Struct(items) = tree.patterns[pattern] else {
+        unreachable!("only a struct pattern is checked here")
+    };
+    let ty = builder.body.exprs[value].ty;
+    let Some(definition) = struct_definition(builder, ty, span) else {
+        pattern::declare_unknown_names(builder, pattern, binds.visible_from);
+        return None;
+    };
+    // Where each field is named, by its index.
+    let count = model::program::field_names(builder.checker.modules, definition).count();
+    let mut named: Vec<Option<Span>> = vec![None; count];
+    let mut rest = false;
+    let mut failed = false;
+    let mut bindings = Vec::with_capacity(items.len());
+    for item in tree.children.lists.items(items) {
+        let (field, binding) = match tree.patterns[item] {
+            ast::Pattern::Field { field, binding } => (field, binding),
+            ast::Pattern::Rest => {
+                rest = true;
+                continue;
+            }
+            // The parser reported it.
+            _ => {
+                failed = true;
+                continue;
+            }
+        };
+        let name = binding.unwrap_or(field);
+        let Some((index, field_type)) = field_index(builder, ty, field) else {
+            let unknown = semantic_types::TypeId::INVALID;
+            builder.declare_block_variable(unknown, name, binds.visible_from);
+            failed = true;
+            continue;
+        };
+        if let Some(first) = named[index] {
+            report_named_twice(builder, field, first, "named");
+            let unknown = semantic_types::TypeId::INVALID;
+            builder.declare_block_variable(unknown, name, binds.visible_from);
+            failed = true;
+            continue;
+        }
+        named[index] = Some(field.span);
+        let part = thir::Expr {
+            ty: field_type,
+            kind: thir::ExprKind::Part {
+                value,
+                place: index as u32,
+            },
+        };
+        let part = builder.body.add(part, field.span);
+        bindings.push(pattern::bind(builder, part, binds, name));
+    }
+    if !rest && let Some(message) = missing_fields(builder, definition, ty, &named) {
+        builder.checker.report(
+            Diagnostic::new(diagnostics::MISSING_FIELD, message)
+                .label(builder.checker.current_declaration(), span, "")
+                .help("name each, or end the pattern with `..`", Vec::new()),
+        );
+        failed = true;
+    }
+    (!failed).then_some(pattern::CheckedPattern {
+        test: None,
+        bindings,
+        matches: pattern::Matches::Every,
+    })
+}
+
+/// The declaration of `ty`, the struct type a literal or a pattern written
+/// at `span` lists the fields of. `None` for a type with no fields:
+/// reported, unless it was reported where it was written, or each copy
+/// decides it, as `T` in a generic function, whose own check reads no
+/// fields.
+fn struct_definition(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    ty: semantic_types::TypeId,
+    span: Span,
+) -> Option<DefId> {
+    let types = &builder.checker.tables.types;
+    if has_fields(builder.checker, ty) {
+        return types[ty].definition();
+    }
+    if ty != semantic_types::TypeId::INVALID && !types[ty].is_decided_per_copy() {
+        let message = format!("`{}` is not a struct", builder.checker.type_text(ty));
+        builder
+            .checker
+            .error(diagnostics::TYPE_MISMATCH, message, span);
+    }
+    None
+}
+
+/// Reports `field`, already `done` at `first` in the same literal or
+/// pattern: "set" or "named".
+fn report_named_twice(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    field: Ident,
+    first: Span,
+    done: &str,
+) {
+    let text = field.text(&builder.checker.module().ast.file);
+    let owner = builder.checker.current_declaration();
+    builder.checker.report(
+        Diagnostic::new(
+            diagnostics::DUPLICATE_FIELD,
+            format!("field `{text}` is {done} twice"),
+        )
+        .label(owner, field.span, "")
+        .label(owner, first, format!("first {done} here")),
+    );
+}
+
+/// The error for the fields of `definition`, the struct type `ty`, that
+/// `given`, by field index, leaves out; `None` when it leaves out none.
+fn missing_fields(
+    builder: &builder::ThirBuilder<'_, '_, '_>,
+    definition: DefId,
+    ty: semantic_types::TypeId,
+    given: &[Option<Span>],
+) -> Option<String> {
+    let missing: Vec<String> = model::program::field_names(builder.checker.modules, definition)
+        .zip(given)
+        .filter(|(_, given)| given.is_none())
+        .map(|(name, _)| format!("`{name}`"))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let fields = if missing.len() == 1 {
+        "field"
+    } else {
+        "fields"
+    };
+    Some(format!(
+        "missing {fields} {} in `{}`",
+        missing.join(", "),
+        builder.checker.type_text(ty)
+    ))
 }
 
 /// Whether a value of `ty` has fields: a struct, a copy or one given an

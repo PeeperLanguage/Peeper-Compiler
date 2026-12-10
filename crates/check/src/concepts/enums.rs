@@ -1,7 +1,7 @@
 //! Enums: checking `enum { A, B: Payload }` declarations, case values
 //! (`Enum::Case`, `Enum::Case::(payload)`, `Enum::Case::{ fields }`), `is`
 //! tests and `match`. The checker gives a `Type::Enum`, an
-//! `ExprKind::Variant`, an `ExprKind::IsCase` and an `ExprKind::Payload`, and
+//! `ExprKind::Variant`, an `ExprKind::IsCase` and an `ExprKind::Part`, and
 //! a `match` becomes tests and blocks, so the phases after it know nothing
 //! of `match`.
 
@@ -442,7 +442,9 @@ pub(crate) fn check_match(
     );
     let outer = std::mem::replace(&mut builder.block, holder);
     let mut statements: Vec<num::NonZeroU32> = Vec::new();
-    let subject = subject_place(builder, checked, &mut statements);
+    let subject = pattern::subject(builder, checked, &mut statements);
+    let subject = Some(subject)
+        .filter(|subject| payloads_of(builder.checker, subject.value_type, subject_span).is_some());
     if subject.is_none() {
         report_not_enum(builder, ty, "`match`", subject_span);
     }
@@ -467,111 +469,6 @@ pub(crate) fn check_match(
     thir::Stmt::Block(holder)
 }
 
-/// The subject of a `match`, as `check_match` reads it: a way to make a
-/// place of its enum value again for each test, with the enum's type and
-/// how the subject is reached through a reference. `None` for a value of no
-/// enum.
-#[derive(Clone, Copy)]
-struct Subject {
-    variable: Id<thir::Variable>,
-    /// `Some(mutable)` when the variable holds a reference to the value.
-    through: Option<bool>,
-    /// `Some(mutable)` when names are given references into the payload: a
-    /// subject written `&value` or `&mut value` (`pattern::check_pattern`).
-    lends: Option<bool>,
-    enum_type: semantic_types::TypeId,
-}
-
-impl Subject {
-    /// The subject's enum value, a place, for the code at `span`.
-    fn place(self, builder: &mut builder::ThirBuilder<'_, '_, '_>, span: Span) -> Id<thir::Expr> {
-        let ty = builder.body.variables[self.variable].ty;
-        let read = thir::Expr {
-            ty,
-            kind: thir::ExprKind::Variable(self.variable),
-        };
-        let read = builder.body.add(read, span);
-        if self.through.is_none() {
-            return read;
-        }
-        let value = thir::Expr {
-            ty: self.enum_type,
-            kind: thir::ExprKind::Dereference(read),
-        };
-        builder.body.add(value, span)
-    }
-}
-
-/// The subject `checked` of a `match` as `check_match` tests it, with the
-/// statement that sets its unnamed variable added to `statements` when it
-/// needs one; `None` for a value of no enum.
-fn subject_place(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    checked: Id<thir::Expr>,
-    statements: &mut Vec<num::NonZeroU32>,
-) -> Option<Subject> {
-    let span = builder.body.exprs.span(checked);
-    let ty = builder.body.exprs[checked].ty;
-    let (enum_type, written_through) = match builder.checker.tables.types[ty] {
-        semantic_types::Type::Reference { target, mutable } => (target, Some(mutable)),
-        _ => (ty, None),
-    };
-    payloads_of(builder.checker, enum_type, span)?;
-    if let (thir::ExprKind::Variable(variable), None) =
-        (&builder.body.exprs[checked].kind, written_through)
-    {
-        return Some(Subject {
-            variable: *variable,
-            through: None,
-            lends: None,
-            enum_type,
-        });
-    }
-    // A part of a place is lent, not moved out of it.
-    let lent = written_through.is_none()
-        && matches!(
-            builder.body.exprs[checked].kind,
-            thir::ExprKind::Field { .. }
-                | thir::ExprKind::Index { .. }
-                | thir::ExprKind::Dereference(_)
-        );
-    let (value, through) = if lent {
-        let reference = builder
-            .checker
-            .tables
-            .types
-            .intern(semantic_types::Type::Reference {
-                mutable: false,
-                target: enum_type,
-            });
-        let borrow = thir::Expr {
-            ty: reference,
-            kind: thir::ExprKind::Borrow(checked),
-        };
-        (builder.body.add(borrow, span), Some(false))
-    } else {
-        builder.reborrow_in_place(checked);
-        (checked, written_through)
-    };
-    let value_type = builder.body.exprs[value].ty;
-    let variable = builder.add_hidden_variable(value_type, false, span);
-    builder.body.keep_temporaries(value, variable);
-    let set = builder.body.add(
-        thir::Stmt::Let {
-            variable,
-            value: Some(value),
-        },
-        span,
-    );
-    statements.push(set.into());
-    Some(Subject {
-        variable,
-        through,
-        lends: written_through,
-        enum_type,
-    })
-}
-
 /// The arms `arms` of a `match` of `subject`, written at `subject_span`,
 /// checked in order, with what they match reported: an arm that matches
 /// nothing new, and the cases no arm matches, unless an arm's pattern has
@@ -579,7 +476,7 @@ fn subject_place(
 /// subject, the arms' blocks are still checked.
 fn check_arms(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    subject: Option<Subject>,
+    subject: Option<pattern::Subject>,
     subject_span: Span,
     arms: List<ast::MatchArm>,
 ) -> Vec<Arm> {
@@ -588,21 +485,26 @@ fn check_arms(
     let mut pattern_failed = false;
     let mut checked = Vec::with_capacity(arms.len());
     let cases = subject.map_or(0, |subject| {
-        payloads_of(builder.checker, subject.enum_type, subject_span)
+        payloads_of(builder.checker, subject.value_type, subject_span)
             .map_or(0, |payloads| payloads.len())
     });
     for arm in tree.children.lists.items(arms) {
         let ast::MatchArm { pattern, body } = tree.children.match_arms[arm];
         let pattern_span = tree.patterns.span(pattern);
         let enclosing = builder.open_block(body);
+        let visible_from = builder.body.blocks.span(builder.block).start;
         let Some(subject) = subject else {
-            pattern::declare_unknown_names(builder, pattern);
-            let block = builder.close_block(body, enclosing, None);
+            pattern::declare_unknown_names(builder, pattern, visible_from);
+            let block = builder.close_block(body, enclosing, &[]);
             checked.push(Arm { test: None, block });
             continue;
         };
         let place = subject.place(builder, pattern_span);
-        let pattern = pattern::check_pattern(builder, place, pattern, subject.lends);
+        let binds = pattern::Binds {
+            lends: subject.lends,
+            visible_from,
+        };
+        let pattern = pattern::check_pattern(builder, place, pattern, binds);
         pattern_failed |= pattern.is_none();
         // One that failed is reported, and what it matches is not known.
         let new = (pattern.as_ref()).is_none_or(|pattern| matched.cover(&pattern.matches));
@@ -612,17 +514,20 @@ fn check_arms(
                 .checker
                 .error(diagnostics::UNREACHABLE_ARM, message, pattern_span);
         }
-        let binding = pattern.as_ref().and_then(|pattern| pattern.binding);
-        let block = builder.close_block(body, enclosing, binding);
-        checked.push(Arm {
-            test: pattern.and_then(|pattern| pattern.test),
-            block,
-        });
+        let (test, bindings) = match pattern {
+            Some(pattern) => (
+                pattern.test,
+                pattern::with_whole_moved(builder, subject, pattern.bindings),
+            ),
+            None => (None, Vec::new()),
+        };
+        let block = builder.close_block(body, enclosing, &bindings);
+        checked.push(Arm { test, block });
     }
     let Some(subject) = subject.filter(|_| !pattern_failed) else {
         return checked;
     };
-    let missing = missing_cases(builder, subject.enum_type, &matched, cases);
+    let missing = missing_cases(builder, subject.value_type, &matched, cases);
     if !missing.is_empty() {
         let message = format!("`match` does not handle {}", missing.join(", "));
         builder.checker.report(
@@ -670,7 +575,7 @@ pub(crate) fn check_case_pattern(
     value: Id<thir::Expr>,
     case: Id<ast::Type>,
     inner: Option<Id<ast::Pattern>>,
-    lends: Option<bool>,
+    binds: pattern::Binds,
     span: Span,
 ) -> Option<pattern::CheckedPattern> {
     let tree = &builder.checker.module().ast;
@@ -679,7 +584,7 @@ pub(crate) fn check_case_pattern(
     let case_span = tree.types.span(case);
     let Some(named) = named.filter(|&named| of_enum(builder, named, enum_type, case_span)) else {
         if let Some(inner) = inner {
-            pattern::declare_unknown_names(builder, inner);
+            pattern::declare_unknown_names(builder, inner, binds.visible_from);
         }
         return None;
     };
@@ -702,7 +607,7 @@ pub(crate) fn check_case_pattern(
     let Some(inner) = inner else {
         return Some(pattern::CheckedPattern {
             test: Some(test),
-            binding: None,
+            bindings: Vec::new(),
             matches: matched(pattern::Matches::Every),
         });
     };
@@ -713,18 +618,18 @@ pub(crate) fn check_case_pattern(
         builder
             .checker
             .error(diagnostics::TYPE_MISMATCH, message, inner_span);
-        pattern::declare_unknown_names(builder, inner);
+        pattern::declare_unknown_names(builder, inner, binds.visible_from);
         return None;
     };
     let payload = thir::Expr {
         ty: payload_type,
-        kind: thir::ExprKind::Payload {
+        kind: thir::ExprKind::Part {
             value,
-            case: named.place,
+            place: named.place,
         },
     };
     let payload = builder.body.add(payload, inner_span);
-    let inner = pattern::check_pattern(builder, payload, inner, lends)?;
+    let inner = pattern::check_pattern(builder, payload, inner, binds)?;
     let test = match inner.test {
         None => test,
         Some(inner_test) => {
@@ -741,7 +646,7 @@ pub(crate) fn check_case_pattern(
     };
     Some(pattern::CheckedPattern {
         test: Some(test),
-        binding: inner.binding,
+        bindings: inner.bindings,
         matches: matched(inner.matches),
     })
 }

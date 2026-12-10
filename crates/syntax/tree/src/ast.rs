@@ -478,14 +478,14 @@ pub enum Pattern {
     },
     /// a name to bind; its text is its span
     Binding,
-    /// `.{ a, b as c, _ }`: `Field`s, then perhaps a `Rest`
+    /// `.{ a, b as c, .. }`: `Field`s, then perhaps a `Rest`
     Struct(List<Pattern>),
     /// `a`, or `a as b`; without a binding, the field's own name is bound
     Field {
         field: Ident,
         binding: Option<Ident>,
     },
-    /// the `_` that ends a struct pattern
+    /// the `..` that ends a struct pattern
     Rest,
     /// a pattern that could not be parsed
     Invalid,

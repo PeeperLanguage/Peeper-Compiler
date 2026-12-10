@@ -284,7 +284,7 @@ mod tests {
                 Shape::Maybe::(none) => { }
                 Shape::Wrap::(Inner::Leaf::(value)) => { }
                 Shape::Any::(_) => { }
-                Shape::Pair::(.{ first, _ }) => { }
+                Shape::Pair::(.{ first, .. }) => { }
                 Result::<i32>::Ok => { }
                 _ => { }
             }

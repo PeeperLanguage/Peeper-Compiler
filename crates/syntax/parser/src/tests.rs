@@ -109,7 +109,7 @@ fn recovers_after_a_missing_semicolon() {
 fn underscore_binds_nothing() {
     let text = "fn f(_: i32) {
     for _, v in xs {}
-    let .{ b, _ } = s;
+    let .{ b, .. } = s;
 }";
     assert_eq!(testing::messages(text), Vec::<String>::new());
     let dump = dump_of(text);

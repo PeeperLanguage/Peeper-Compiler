@@ -1,7 +1,8 @@
 // Structs: `struct` names a group of fields. `Name::{ field = value }` makes
 // one, with the fields in any order, and `.{ ... }` takes the type from
 // where it goes. A struct moves when assigned or passed: the old variable
-// is then unset, until a `mut` one is set again.
+// is then unset, until a `mut` one is set again. `let .{ x, y } = value;`
+// takes one apart, a local per field.
 // Run: peeper run examples/09_structs.peep
 struct Point { x: i32, y: i32 }
 struct Line { start: Point, end: Point, weight: f32 }
@@ -25,4 +26,8 @@ fn main() {
     point = Point::{ x = taken.y, y = 5 };   // set again, so usable
     println("again:", point.x, point.y, taken.x, taken.y);
     let empty = Empty::{};           // a struct may have no fields
+
+    let .{ x, y as height } = point;        // a local per field
+    let .{ x as across, .. } = &point;      // `..` leaves the rest out; through
+    println("apart:", x, height, across.*); // `&`, each is a reference
 }

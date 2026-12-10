@@ -143,11 +143,11 @@
 76 |         Point::(x) => {} //~ error[T0004]: `Point` is not an enum case
    |         ^^^^^
 
-[T0043]: struct patterns are not supported
+[T0001]: `i32` is not a struct
    --> src/main.peep:80:25
    |
 79 |         Shape::Empty => {}
-80 |         Shape::Circle::(.{ radius }) => {} //~ error[T0043]: struct patterns are not supported
+80 |         Shape::Circle::(.{ radius }) => {} //~ error[T0001]: `i32` is not a struct
    |                         ^^^^^^^^^^^
 
 [T0006]: `Maybe` takes 1 type argument, but 0 were given

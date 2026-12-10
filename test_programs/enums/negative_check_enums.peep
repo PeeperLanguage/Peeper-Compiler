@@ -77,7 +77,7 @@ fn main() {
     }
     match d {
         Shape::Empty => {}
-        Shape::Circle::(.{ radius }) => {} //~ error[T0043]: struct patterns are not supported
+        Shape::Circle::(.{ radius }) => {} //~ error[T0001]: `i32` is not a struct
     }
     // A generic enum's case is named with the enum's type arguments, as
     // its type is; an alias gives them.

@@ -224,14 +224,23 @@ pub fn layout(types: &Types, ty: TypeId) -> (u64, u64) {
     }
 }
 
-/// Field `index` of a record or of two words, of the type `ty`: where it is
-/// from the value's start, in bytes, and its type. The second of two words
-/// is a `usize` length or a table's address.
-pub fn field_placed(types: &Types, ty: TypeId, index: usize) -> (u64, TypeId) {
+/// Part `index` of a value of the type `ty`: a record's field, one of two
+/// words, or the payload of an enum's case `index`; where it is from the
+/// value's start, in bytes, and its type. The second of two words is a
+/// `usize` length or a table's address.
+pub fn part_placed(types: &Types, ty: TypeId, index: usize) -> (u64, TypeId) {
     match types.representation(ty) {
         Some(Representation::Record {
             fields, offsets, ..
         }) => (offsets[index], fields[index]),
+        Some(Representation::Variants {
+            payloads,
+            payload_offset,
+            ..
+        }) => (
+            *payload_offset,
+            payloads[index].expect("a case read for its payload has one"),
+        ),
         Some(&Representation::TwoWords { second }) => {
             let second = match second {
                 SecondWord::Length => types.usize,
@@ -241,12 +250,9 @@ pub fn field_placed(types: &Types, ty: TypeId, index: usize) -> (u64, TypeId) {
             [(0, TypeId::RAWPTR), (pointer_bytes, second)][index]
         }
         Some(
-            Representation::Register(_)
-            | Representation::Repeat { .. }
-            | Representation::Variants { .. }
-            | Representation::Nothing,
+            Representation::Register(_) | Representation::Repeat { .. } | Representation::Nothing,
         )
-        | None => unreachable!("only a record and two words have fields"),
+        | None => unreachable!("only a record, two words and an enum have parts"),
     }
 }
 
