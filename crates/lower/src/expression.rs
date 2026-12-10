@@ -168,7 +168,7 @@ impl Lowering<'_> {
         let copy = mir::Place::whole(self.temporary(ty, span));
         self.put(copy.clone(), Value::Memory(payload), ty, span);
         self.mark_moved(whole, outermost_type, span);
-        Some(Value::Memory(copy))
+        Some(self.read(copy, ty, span))
     }
 
     /// The value of `expression`, of the type `ty`, built in a new

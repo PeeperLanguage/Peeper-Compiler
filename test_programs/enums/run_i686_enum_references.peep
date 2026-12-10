@@ -1,0 +1,55 @@
+//@ run
+//@ target: i686-linux
+
+// Built for 32-bit x86, where a reference is 4 bytes and a slice 8: the
+// cases' references and slices share the payload's bytes at the offsets
+// of this target.
+
+struct Tagged { n: i64, r: &i32 }
+
+enum Mixed {
+    Text: &[]i32,
+    Pair: Tagged,
+    One: &i32,
+    Empty,
+}
+
+fn Sum(m: &Mixed) -> i32 {
+    match m {
+        Mixed::Text::(items) => {
+            return items.*[0] + items.*[1];
+        }
+        Mixed::Pair::(pair) => {
+            return pair.r.*;
+        }
+        Mixed::One::(one) => {
+            return one.*.*;
+        }
+        Mixed::Empty => {
+            return -1;
+        }
+    }
+}
+
+fn main() {
+    let x = 5;
+    let y = 7;
+    let items = [2]i32{ 1, 2 };
+    let all = [4]Mixed{
+        Mixed::Text::(&items),
+        Mixed::Pair::(.{ n = 9, r = &y }),
+        Mixed::One::(&x),
+        Mixed::Empty,
+    };
+    for m in &all {
+        println(Sum(m));
+    }
+
+    // Set to a case with no reference, the old loan ends: `w` may change.
+    let mut w = 2;
+    let mut slot = Mixed::One::(&w);
+    println(Sum(&slot));
+    slot = Mixed::Empty;
+    w = 3;
+    println(w, Sum(&slot));
+}

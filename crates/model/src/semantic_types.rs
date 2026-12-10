@@ -553,7 +553,8 @@ impl Types {
 
     /// `Some(whether one is mutable)` for a type whose values hold loans: a
     /// reference, a slice, an owned interface (on the value it took), or a
-    /// struct or array with one in a field or element, however deep.
+    /// struct, array or enum with one in a field, element or payload,
+    /// however deep.
     pub fn holds_loans(&self, id: TypeId) -> Option<bool> {
         match self.representation(id) {
             Some(&layout::Representation::Record {
@@ -562,8 +563,10 @@ impl Types {
                 ..
             }) => (holders > 0).then_some(mutable_holder),
             Some(&layout::Representation::Repeat { base, .. }) => self.holds_loans(base),
-            // An enum's payloads hold none (`declare_enum_type`).
-            Some(layout::Representation::Variants { .. }) => None,
+            Some(layout::Representation::Variants { payloads, .. }) => (payloads.iter())
+                .flatten()
+                .filter_map(|&payload| self.holds_loans(payload))
+                .reduce(|a, b| a || b),
             Some(
                 layout::Representation::Register(_)
                 | layout::Representation::TwoWords { .. }
@@ -575,8 +578,8 @@ impl Types {
 
     /// How many references, slices, interface references and owned
     /// interfaces a value of the type `id` is: one for each, its fields' for
-    /// a struct, its elements' for an array, as no other type holds one. Not
-    /// past `usize`.
+    /// a struct, its elements' for an array, each case's payload's for an
+    /// enum, as no other type holds one. Not past `usize`.
     pub fn holders_in(&self, id: TypeId) -> usize {
         match self.representation(id) {
             Some(&layout::Representation::Record { holders, .. }) => holders,
@@ -586,7 +589,10 @@ impl Types {
                     .unwrap_or(usize::MAX)
                     .saturating_mul(self.holders_in(base))
             }
-            Some(layout::Representation::Variants { .. }) => 0,
+            Some(layout::Representation::Variants { payloads, .. }) => (payloads.iter())
+                .flatten()
+                .map(|&payload| self.holders_in(payload))
+                .fold(0, usize::saturating_add),
             Some(
                 layout::Representation::Register(_)
                 | layout::Representation::TwoWords { .. }

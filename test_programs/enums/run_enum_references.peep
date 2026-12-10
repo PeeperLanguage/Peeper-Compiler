@@ -1,0 +1,145 @@
+//@ run
+
+// Enum payloads that hold references, slices and structs holding them:
+// each works as it does in a struct's field.
+
+struct Tagged { n: i64, r: &i32 }
+
+enum Ref {
+    Some: &i32,
+    Nothing,
+}
+
+enum Edit {
+    Set: &mut i32,
+    Skip,
+}
+
+// The cases put different holders in the same bytes: a slice, a struct
+// whose reference is its second word, and a reference.
+enum Mixed {
+    Text: &[]i32,
+    Pair: Tagged,
+    One: &i32,
+    Empty,
+}
+
+enum Maybe<T> {
+    Some: T,
+    None,
+}
+
+struct Holder { shape: Ref }
+
+enum Outer {
+    Inner: Ref,
+    Done,
+}
+
+fn Read(r: &Ref) -> i32 {
+    match r {
+        Ref::Some::(v) => {
+            return v.*.*;
+        }
+        Ref::Nothing => {
+            return 0;
+        }
+    }
+}
+
+fn Wrap(x: &i32) -> Ref {
+    return Ref::Some::(x);
+}
+
+fn Apply(edit: Edit) {
+    match edit {
+        Edit::Set::(target) => {
+            target.* = target.* + 100;
+        }
+        Edit::Skip => {}
+    }
+}
+
+fn Sum(m: &Mixed) -> i32 {
+    match m {
+        Mixed::Text::(items) => {
+            let mut total = 0;
+            for item in items.* {
+                total = total + item.*;
+            }
+            return total;
+        }
+        Mixed::Pair::(pair) => {
+            return pair.r.*;
+        }
+        Mixed::One::(one) => {
+            return one.*.*;
+        }
+        Mixed::Empty => {
+            return -1;
+        }
+    }
+}
+
+fn main() {
+    let x = 5;
+    let y = 7;
+    let mut z = 1;
+
+    // A shared reference, read in a function and by `is`.
+    let r = Ref::Some::(&x);
+    println(Read(&r), r is Ref::Some);
+    println(Read(&Wrap(&y)), Read(&Ref::Nothing));
+
+    // A `&mut` reference changes what it points to.
+    Apply(Edit::Set::(&mut z));
+    Apply(Edit::Skip);
+    println(z);
+
+    // Each case of one enum, the bytes shared.
+    let items = [3]i32{ 1, 2, 3 };
+    let all = [4]Mixed{
+        Mixed::Text::(&items),
+        Mixed::Pair::(.{ n = 9, r = &y }),
+        Mixed::One::(&x),
+        Mixed::Empty,
+    };
+    for m in &all {
+        println(Sum(m));
+    }
+
+    // Each element holds its own loans: `v` may change, as only the
+    // element holding `&x` is still used.
+    let mut v = 1;
+    let refs = [2]Ref{ Ref::Some::(&v), Ref::Some::(&x) };
+    v = 2;
+    println(Read(&refs[1]), v);
+
+    // A generic enum given a reference.
+    let maybe = Maybe::<&i32>::Some::(&y);
+    match maybe {
+        Maybe::<&i32>::Some::(v) => {
+            println(v.*);
+        }
+        Maybe::<&i32>::None => {}
+    }
+
+    // In a struct's field and in another enum's payload.
+    let held = Holder::{ shape = Ref::Some::(&x) };
+    let outer = Outer::Inner::(Ref::Some::(&y));
+    match outer {
+        Outer::Inner::(Ref::Some::(v)) => {
+            println(Read(&held.shape), v.*);
+        }
+        Outer::Inner::(Ref::Nothing) => {}
+        Outer::Done => {}
+    }
+
+    // Set to a case with no reference, the old loan ends: `w` may change.
+    let mut w = 2;
+    let mut slot = Ref::Some::(&w);
+    println(Read(&slot));
+    slot = Ref::Nothing;
+    w = 3;
+    println(w, Read(&slot));
+}
