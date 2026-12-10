@@ -1,0 +1,57 @@
+== main.peep:13:21 completion
+width Field width: i32
+height Field height: i32
+== main.peep:15:38 completion
+width Field width: i32
+height Field height: i32
+== main.peep:15:20 completion
+Empty EnumMember Empty
+Box EnumMember Box: Size
+== main.peep:18:23 completion
+width Field width: i32
+height Field height: i32
+== main.peep:20:29 completion
+c Variable c: Size
+b Variable b: Shape
+a Variable a: Size
+bool Struct
+i8 Struct
+i16 Struct
+i32 Struct
+i64 Struct
+i128 Struct
+u8 Struct
+u16 Struct
+u32 Struct
+u64 Struct
+u128 Struct
+f32 Struct
+f64 Struct
+cstr Struct
+str Struct
+isize Struct
+usize Struct
+Shape Enum enum Shape
+Size Struct struct Size
+main Function fn main()
+align_of Function fn align_of(const T: type) -> usize
+Stderr Constant const Stderr: i32
+Flush Function fn Flush()
+Write Function fn Write(fd: i32, buf: &cstr, n: i32) -> i32
+PrintText Function fn PrintText(text: &cstr)
+PrintBytes Function fn PrintBytes(bytes: rawptr, length: usize)
+is_float Function fn is_float(const T: type) -> bool
+is_int Function fn is_int(const T: type) -> bool
+is_pointer Function fn is_pointer(const T: type) -> bool
+PrintFloat Function fn PrintFloat(value: f64, bits: i32)
+is_bool Function fn is_bool(const T: type) -> bool
+Stdout Constant const Stdout: i32
+Stdin Constant const Stdin: i32
+bits_of Function fn bits_of(const T: type) -> usize
+is_text Function fn is_text(const T: type) -> bool
+PrintPointer Function fn PrintPointer(pointer: rawptr)
+is_signed Function fn is_signed(const T: type) -> bool
+Exit Function fn Exit(code: i32)
+PrintInt Function fn PrintInt(signed: i32, limbs: i32, number: rawptr)
+Read Function fn Read(fd: i32, buf: *u8, n: i32) -> i32
+size_of Function fn size_of(const T: type) -> usize

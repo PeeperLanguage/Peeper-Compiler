@@ -78,7 +78,9 @@ impl<'p> Found<'p> {
         };
         let named = |(name, symbol)| (name, Some(editor_facts::FactKind::named(symbol)));
         let receiver = before.is_some_and(|token| token.kind == TokenKind::Dot);
+        let field_names = self.literal_field_names(word);
         let (names, owner_type, separator) = match before.map(|token| (token.kind, token.span)) {
+            _ if let Some(names) = field_names => (names, None, None),
             Some((TokenKind::Dot, dot)) => {
                 let exprs = &self.body.exprs;
                 let ending = exprs
@@ -139,6 +141,49 @@ impl<'p> Found<'p> {
             .map(|(name, stands_for)| self.described(name, stands_for, site))
             .collect();
         Some(Completions { file, word, items })
+    }
+
+    /// The fields of the struct literal that holds `word` where a field's
+    /// name is written, not in a field's value, each with what it stands
+    /// for: of the type the literal's check found, whatever its fields are.
+    fn literal_field_names(
+        &self,
+        word: Span,
+    ) -> Option<Vec<(&'p str, Option<editor_facts::FactKind>)>> {
+        let tree = &self.module().ast;
+        let within = |outer: Span| outer.start <= word.start && word.end <= outer.end;
+        let literal = (tree.exprs.ids()).find(|&expr| {
+            let ast::Expr::StructLiteral { fields } = tree.exprs[expr] else {
+                return false;
+            };
+            let span = tree.exprs.span(expr);
+            let text = tree.file.slice(span);
+            // Between its `{` and its `}`, which one being typed may lack: a
+            // path before it, `Shape::Box::{`, is no field.
+            let Some(open) = text.find('{') else {
+                return false;
+            };
+            let braces = Span {
+                start: span.start + open as u32 + 1,
+                end: span.end - u32::from(text.ends_with('}')),
+            };
+            let in_value = (tree.children.lists.items(fields))
+                .any(|field| within(tree.exprs.span(tree.children.field_values[field].value)));
+            within(braces) && !in_value
+        })?;
+        let span = tree.exprs.span(literal);
+        let exprs = &self.body.exprs;
+        let checked = (exprs.ids()).find(|&expr| {
+            exprs.span(expr) == span && matches!(exprs[expr].kind, thir::ExprKind::StructLiteral(_))
+        })?;
+        let owner = self.tables.types[exprs[checked].ty].definition()?;
+        let modules = self.program.modules.as_slice();
+        let fields = model::program::field_names(modules, owner).enumerate();
+        let named = |(place, name)| {
+            let place = place as u32;
+            (name, Some(editor_facts::FactKind::Member { owner, place }))
+        };
+        Some(fields.map(named).collect())
     }
 
     /// The name `name` that completion offers, with what it is and how it
