@@ -275,26 +275,29 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
     /// `return`, `panic`, `break` or `continue`, or by a block or `if`
     /// whose every way through does.
     fn leaves(&self, statement: Id<Stmt>) -> bool {
-        let block_leaves = |block: Id<Block>| {
-            let statements = self.body.blocks[block].statements;
-            let last = self.body.children.lists.items(statements).last();
-            last.is_some_and(|last| self.leaves(last))
-        };
         match self.body.stmts[statement] {
             Stmt::Return(_) | Stmt::Panic(_) | Stmt::Break | Stmt::Continue => true,
-            Stmt::Block(block) => block_leaves(block),
+            Stmt::Block(block) => self.block_leaves(block),
             Stmt::If {
                 then,
                 otherwise: Some(otherwise),
                 ..
-            } => block_leaves(then) && self.leaves(otherwise),
+            } => self.block_leaves(then) && self.leaves(otherwise),
             _ => false,
         }
     }
 
+    /// Whether the checked `block`'s last statement always leaves it
+    /// (`leaves`).
+    pub(crate) fn block_leaves(&self, block: Id<Block>) -> bool {
+        let statements = self.body.blocks[block].statements;
+        let last = self.body.children.lists.items(statements).last();
+        last.is_some_and(|last| self.leaves(last))
+    }
+
     /// The THIR of `block`; the names it declares end with it. It is added
     /// before the blocks inside it.
-    fn check_block(&mut self, block: Id<ast::Block>) -> Id<Block> {
+    pub(crate) fn check_block(&mut self, block: Id<ast::Block>) -> Id<Block> {
         let enclosing = self.open_block(block);
         self.close_block(block, enclosing, &[])
     }
@@ -517,7 +520,7 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 ast::Stmt::Return(value) => Stmt::Return(self.check_return_value(span, value)),
                 ast::Stmt::Panic(message) => self.check_panic(message)?,
                 ast::Stmt::Match { subject, arms } => {
-                    crate::concepts::enums::check_match(self, subject, arms, span)
+                    crate::concepts::matching::check_match(self, subject, arms, span)
                 }
                 ast::Stmt::Expression(value) => Stmt::Expression(self.add_expr(value, None)),
                 ast::Stmt::Assign { target, op, value } => self.assign(target, op, value, span)?,

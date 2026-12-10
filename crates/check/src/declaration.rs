@@ -675,8 +675,8 @@ impl Checker<'_, '_> {
                 ast::Type::Interface { .. } => {
                     return crate::concepts::interfaces::resolve_interface_type(self, span);
                 }
-                ast::Type::Optional(_) => {
-                    return crate::concepts::optionals::resolve_optional_type(self, span);
+                ast::Type::Optional(value) => {
+                    return crate::concepts::optionals::resolve_optional_type(self, value);
                 }
                 ast::Type::Pointer { target } => {
                     return crate::concepts::raw_pointers::resolve_pointer_type(self, target, span);

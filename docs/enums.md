@@ -1,7 +1,7 @@
 # Enums, and `?T` on top of them
 
-Status: enums are built as this page describes, except what "Not yet"
-lists. `?T` on top of them is still a proposal.
+Status: enums and `?T` on top of them are built as this page describes,
+except what "Not yet" lists.
 
 ## Programs that need them
 
@@ -104,6 +104,7 @@ A pattern is written as the value it matches is built:
 | `Case::(_)` | the case | nothing |
 | `Case::(Inner::Case ...)` | the case, whose payload is that case of its enum | as the inner pattern |
 | `Case::(none)` | the case, whose payload is a `?T` holding nothing | nothing |
+| `Case::(?inner)` | the case, whose payload is a `?T` holding a value `inner` matches | what `inner` names |
 | `_` | whatever no arm before it matched | nothing |
 
 `Case::{ ... }` and `Case::(.{ ... })` list fields as the destructure
@@ -186,13 +187,19 @@ two cases: one without a payload, written `none`, and one whose payload is a
 - `none` is a `?T` for any `T` the context asks for.
 - A `T` is a `?T` where a `?T` is expected: `return index;` in a function that
   returns `?usize`.
+- Where a `?T` is expected, any value but `none` is checked as a `T`, so
+  `let small: ?u8 = 200;` and `let p: ?Point = .{ x = 1, y = 2 };` work.
 - `value orelse fallback` reads the payload or gives the fallback, a value or
-  a block that leaves. The fallback runs only when needed.
+  a block that leaves. The fallback runs only when needed. `orelse` groups to
+  the right: `a orelse b orelse 0` is `a orelse (b orelse 0)`.
 - `??T` is an optional of an optional, so `none` of the outer one and `none`
   of the inner one stay apart; a generic `fn First<T>(items: &[]T) -> ?T`
   given optionals can still tell an empty list from a missing first item.
-  The parser's comment that `??T` changes nothing is changed with this.
 - `?T` is laid out by the enum rule: a tag and a slot for the `T`.
+- `match` takes a `?T` apart with two patterns: `none`, and `?pattern` for
+  the payload (`?n`, `?_`, `?.{ x, y }`, `??n` for a `??T`). The coverage
+  rule is the enum's: an arm for each, or a last `_`. A payload that is a
+  `?T` is matched the same way: `Case::(none)`, `Case::(?n)`.
 - Methods on `?T`, such as helpers, come later: a method's type must be
   declared in its module, so they need the rule that `core:global` holds the
   built-in types and declares their methods.
@@ -205,7 +212,6 @@ Each is refused with T0043 where it is written.
   struct and enum types without a name are not supported anywhere yet. When
   they are, a named struct with the same fields is still another type: only
   `.{ }` builds such a payload.
-- `Case::(none)`.
 
 Moving a payload that does not copy out of a field (`match holder.shape`) is
 refused, as moving any field out of its struct is; `match &holder.shape`
@@ -213,11 +219,8 @@ lends it.
 
 ## Open points
 
-1. **Matching a `?T`.** `orelse` covers reading one. A `match` over a `?T`
-   needs an arm for the payload case, which has no name: perhaps
-   `none => { }` and `value => { }`, where a plain name binds the payload.
-2. **A shorter case form** inferred from the expected type,
+1. **A shorter case form** inferred from the expected type,
    `.Circle::(2.0)`, as `.{ }` is for structs.
-3. **`?&T` as one pointer**, with null for `none` and no tag. The shape is
+2. **`?&T` as one pointer**, with null for `none` and no tag. The shape is
    chosen per type, so this can be added without changing any program.
-4. **Equality** on enums whose payloads all have it.
+3. **Equality** on enums whose payloads all have it.

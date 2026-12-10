@@ -469,6 +469,7 @@ impl<'t> Dumper<'t> {
         let (kind, nested) = match t.patterns[id] {
             Pattern::Wildcard => ("wildcard pattern", vec![]),
             Pattern::None => ("none pattern", vec![]),
+            Pattern::Present(inner) => ("present pattern", vec![Item::Pattern(inner)]),
             Pattern::Path { path, inner } => {
                 let mut nested = vec![Item::Type(path)];
                 nested.extend(inner.map(Item::Pattern));

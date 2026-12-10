@@ -467,8 +467,11 @@ pub struct MatchArm {
 pub enum Pattern {
     /// `_`: a match arm's or a payload's pattern that binds nothing
     Wildcard,
-    /// `none`
+    /// `none`: an optional that holds nothing
     None,
+    /// `?inner`: an optional that holds a value, matched with `inner`; `??`
+    /// is two, one inside the other
+    Present(Id<Pattern>),
     /// `Path`, `Path::(pattern)` or `Path::{ fields }`: what `path` names, an
     /// enum case, matched with `inner`, a `None`, a `Wildcard`, a `Binding`,
     /// a `Struct` or a `Path`

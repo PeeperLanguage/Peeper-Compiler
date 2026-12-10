@@ -67,10 +67,10 @@
 22 | fn none_number() { let x: i32 = none; } //~ error[T0001]: mismatched types: expected `i32`, found `none`
    |                                 ^^^^
 
-[P0007]: `none` needs its type from where it is used: write `let p: *T = none`
+[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
    --> src/main.peep:24:29
    |
-24 | fn untyped_none() { let p = none; } //~ error[P0007]: `none` needs its type from where it is used: write `let p: *T = none`
+24 | fn untyped_none() { let p = none; } //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
    |                             ^^^^
 
 [T0043]: raw pointers to references are not supported

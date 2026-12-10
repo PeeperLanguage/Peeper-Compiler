@@ -232,6 +232,13 @@ pub enum ExprKind {
         value: Id<Expr>,
         place: u32,
     },
+    /// `value orelse fallback`: what `value`, an optional, holds, or else
+    /// `fallback`, computed only when it holds nothing: a value of `ty`, or
+    /// a `Block` that always leaves.
+    OrElse {
+        value: Id<Expr>,
+        fallback: Id<Expr>,
+    },
     /// `array.len`, a `usize`. For a slice, its length, read when the
     /// program runs. For an array, or a reference or raw pointer to one, only
     /// where computing `array` runs something (a call, a run-time index, a
@@ -557,6 +564,10 @@ impl Body {
             | ExprKind::Index {
                 array: left,
                 index: right,
+            }
+            | ExprKind::OrElse {
+                value: left,
+                fallback: right,
             } => test(left) || test(right),
             ExprKind::Unary { value, .. }
             | ExprKind::Convert(value)
@@ -848,6 +859,13 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.write_expr(*value);
                 _ = write!(self.out, ".[{place}]");
             }
+            ExprKind::OrElse { value, fallback } => {
+                self.out.push('(');
+                self.write_expr(*value);
+                self.out.push_str(" orelse ");
+                self.write_expr(*fallback);
+                self.out.push(')');
+            }
             ExprKind::Borrow(place) => {
                 let mutable = self.types[*ty].borrows() == Some(true);
                 self.out.push_str(if mutable { "&mut " } else { "&" });
@@ -913,8 +931,17 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.out.push_str(" by ");
                 self.write_expr(*step);
             }
-            ExprKind::Block(_) => {
-                unreachable!("a block gives no value, so only a statement holds it")
+            // Only an `orelse` fallback holds one in an expression: on one
+            // line, as it is short.
+            ExprKind::Block(block) => {
+                self.out.push('{');
+                let statements = self.body.blocks[*block].statements;
+                for statement in self.body.children.lists.items(statements) {
+                    self.out.push(' ');
+                    self.write_statement(statement, 0);
+                    self.out.push(';');
+                }
+                self.out.push_str(" }");
             }
             ExprKind::Undecided => self.out.push_str("undecided"),
             ExprKind::Invalid => self.out.push_str("invalid"),

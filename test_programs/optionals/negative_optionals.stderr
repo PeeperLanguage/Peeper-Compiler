@@ -1,0 +1,86 @@
+[T0001]: `orelse` takes an optional value, found `i32`
+  --> src/main.peep:6:12
+  |
+5 | fn OrElseNotOptional(b: i32) -> i32 {
+6 |     return b orelse 1; //~ error[T0001]: `orelse` takes an optional value, found `i32`
+  |            ^
+
+[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:10:21
+   |
+ 9 | fn WrongFallback(a: ?i32) -> i32 {
+10 |     return a orelse true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                     ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+10 |     return a orelse true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+
+[T0001]: an `orelse` block must leave: end it with `return`, `break`, `continue` or `panic`
+   --> src/main.peep:14:21
+   |
+13 | fn StaysInBlock(a: ?i32) -> i32 {
+14 |     return a orelse { }; //~ error[T0001]: an `orelse` block must leave: end it with `return`, `break`, `continue` or `panic`
+   |                     ^^^
+
+[T0001]: mismatched types: expected `i32`, found `?i32`
+   --> src/main.peep:18:12
+   |
+17 | fn Unwrapped(a: ?i32) -> i32 {
+18 |     return a; //~ error[T0001]: mismatched types: expected `i32`, found `?i32`
+   |            ^
+
+[L0003]: literal `300` does not fit `u8`
+   --> src/main.peep:22:22
+   |
+21 | fn TooBig() {
+22 |     let small: ?u8 = 300; //~ error[L0003]: literal `300` does not fit `u8`
+   |                      ^^^
+
+[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
+   --> src/main.peep:26:19
+   |
+25 | fn NoType() {
+26 |     let nothing = none; //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
+   |                   ^^^^
+
+[T0001]: `match` takes an enum or an optional value, found `i32`
+   --> src/main.peep:32:11
+   |
+31 | fn NotOptional(b: i32) {
+32 |     match b { //~ error[T0001]: `match` takes an enum or an optional value, found `i32`
+   |           ^
+
+[T0001]: `none` and `?pattern` match an optional value, found `i32`
+   --> src/main.peep:40:21
+   |
+39 |     match w {
+40 |         Wrap::Num::(?n) => {} //~ error[T0001]: `none` and `?pattern` match an optional value, found `i32`
+   |                     ^^
+
+[T0046]: `match` does not handle `none`
+   --> src/main.peep:46:11
+   |
+45 | fn MissingNone(a: ?i32) {
+46 |     match a { //~ error[T0046]: `match` does not handle `none`
+   |           ^
+   |
+   = help: add an arm for each, or a last `_` arm
+
+[T0046]: `match` does not handle all of `?_`
+   --> src/main.peep:52:11
+   |
+51 | fn MissingInner(a: ??i32) {
+52 |     match a { //~ error[T0046]: `match` does not handle all of `?_`
+   |           ^
+   |
+   = help: add an arm for each, or a last `_` arm
+
+[T0047]: this arm never runs: the arms before it match all it matches
+   --> src/main.peep:62:9
+   |
+61 |         none => {}
+62 |         ?m => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ^^
+
+Compilation failed with 11 error(s)

@@ -1,5 +1,5 @@
-//! Optional types and `orelse`: the parser reads `?T` and `value orelse
-//! fallback`. The checker refuses both until optional values exist.
+//! Optionals: the parser reads `?T` and `value orelse fallback`; the
+//! parser's `pattern` reads `?inner`.
 
 use arena::Id;
 use token::TokenKind;
@@ -22,9 +22,8 @@ fn optional_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
     p.add(start, ast::Type::Optional(inner))
 }
 
-/// Reads the type after a `??`, one token holding two markers. The second
-/// changes nothing (`??T` is `?T`); it is kept in the tree as written and
-/// left to a lint to report.
+/// Reads the type after a `??`, one token holding two markers: an optional
+/// of an optional.
 fn doubled_optional_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
     let inner = optional_type(p, start + 1);
     p.add(start, ast::Type::Optional(inner))

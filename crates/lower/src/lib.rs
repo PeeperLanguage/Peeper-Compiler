@@ -910,6 +910,16 @@ impl<'t> Lowering<'t> {
                         .collect();
                 return self.debug_struct(ty, &name, &fields, depth);
             }
+            // As an enum's: its tag, then its value at the payload's place.
+            &semantic_types::Type::Optional { value } => {
+                let name = model::program::type_text(self.modules, self.types, ty);
+                let (tag, payload_offset) = layout::enum_placed(self.types, ty);
+                let fields = [
+                    ("case".to_string(), 0, tag),
+                    ("value".to_string(), payload_offset, value),
+                ];
+                return self.debug_struct(ty, &name, &fields, depth);
+            }
             semantic_types::Type::Range { element } => {
                 let semantic_types::Type::Integer(integer) = self.types[*element] else {
                     unreachable!("a range is of integers")

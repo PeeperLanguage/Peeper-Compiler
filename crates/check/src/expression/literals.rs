@@ -85,6 +85,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 ty,
                 kind: ExprKind::Constant(constant::Value::Null),
             },
+            Some((ty, Type::Optional { .. })) => Expr {
+                ty,
+                kind: ExprKind::Variant {
+                    case: 0,
+                    payload: None,
+                },
+            },
             Some((_, Type::Invalid)) => Expr::INVALID,
             Some((ty, _)) => {
                 let message = format!(
@@ -97,7 +104,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
             None => {
                 let message =
-                    "`none` needs its type from where it is used: write `let p: *T = none`";
+                    "`none` needs its type from where it is used: write `let p: ?T = none`";
                 self.checker.error(diagnostics::MISSING_TYPE, message, span);
                 Expr::INVALID
             }

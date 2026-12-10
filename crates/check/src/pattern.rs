@@ -11,9 +11,12 @@ use model::semantic_types;
 use model::thir;
 use source::Span;
 use tree::ast;
+use tree::operators;
 
+use crate::Checker;
 use crate::base::builder;
 use crate::concepts::enums;
+use crate::concepts::optionals;
 use crate::concepts::structs;
 
 /// What a pattern matches of its value: every value, or one case of an enum
@@ -46,6 +49,31 @@ pub(crate) struct Binds {
     pub(crate) visible_from: u32,
 }
 
+/// How many cases a value of `ty` is one of, asked for at `span`; `None`
+/// for a type without cases.
+pub(crate) fn case_count(
+    checker: &mut Checker<'_, '_>,
+    ty: semantic_types::TypeId,
+    span: Span,
+) -> Option<usize> {
+    match checker.tables.types[ty] {
+        semantic_types::Type::Optional { .. } => Some(optionals::CASES),
+        _ => enums::case_count(checker, ty, span),
+    }
+}
+
+/// The case at `place` of `ty`, as a message writes it.
+pub(crate) fn case_text(
+    builder: &builder::ThirBuilder<'_, '_, '_>,
+    ty: semantic_types::TypeId,
+    place: u32,
+) -> String {
+    match builder.checker.tables.types[ty] {
+        semantic_types::Type::Optional { .. } => optionals::case_text(place).to_string(),
+        _ => enums::case_text(builder, ty, place),
+    }
+}
+
 /// The pattern `pattern` of the value `value`, a place, its names bound as
 /// `binds` says. `None` after an error, with each name it gives declared of
 /// no known type.
@@ -74,14 +102,71 @@ pub(crate) fn check_pattern(
         ast::Pattern::Struct(_) => {
             structs::check_struct_pattern(builder, value, pattern, binds, span)
         }
-        ast::Pattern::None => {
-            builder.checker.not_supported(span, "`none` patterns");
-            None
+        ast::Pattern::None => optionals::check_optional_pattern(builder, value, None, binds, span),
+        ast::Pattern::Present(inner) => {
+            optionals::check_optional_pattern(builder, value, Some(inner), binds, span)
         }
         // A field and a rest are read only in a struct pattern; an invalid
         // one is reported.
         ast::Pattern::Field { .. } | ast::Pattern::Rest | ast::Pattern::Invalid => None,
     }
+}
+
+/// That `value`, a place of a value with `cases` cases, is of the case at
+/// `place`, written at `span`, with `inner` matched against its payload of
+/// the type given with it: the test, then the payload's own test.
+pub(crate) fn check_case(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    value: Id<thir::Expr>,
+    place: u32,
+    cases: usize,
+    inner: Option<(Id<ast::Pattern>, semantic_types::TypeId)>,
+    binds: Binds,
+    span: Span,
+) -> Option<CheckedPattern> {
+    let test = thir::Expr {
+        ty: semantic_types::TypeId::BOOL,
+        kind: thir::ExprKind::IsCase { value, case: place },
+    };
+    let test = builder.body.add(test, span);
+    let matched = |payload| Matches::Case {
+        place,
+        cases,
+        payload: Box::new(payload),
+    };
+    let Some((inner, payload_type)) = inner else {
+        return Some(CheckedPattern {
+            test: Some(test),
+            bindings: Vec::new(),
+            matches: matched(Matches::Every),
+        });
+    };
+    let inner_span = builder.checker.module().ast.patterns.span(inner);
+    let payload = thir::Expr {
+        ty: payload_type,
+        kind: thir::ExprKind::Part { value, place },
+    };
+    let payload = builder.body.add(payload, inner_span);
+    let inner = check_pattern(builder, payload, inner, binds)?;
+    let test = match inner.test {
+        None => test,
+        Some(inner_test) => {
+            let both = thir::Expr {
+                ty: semantic_types::TypeId::BOOL,
+                kind: thir::ExprKind::Binary {
+                    op: operators::BinaryOp::LogicalAnd,
+                    left: test,
+                    right: inner_test,
+                },
+            };
+            builder.body.add(both, span)
+        }
+    };
+    Some(CheckedPattern {
+        test: Some(test),
+        bindings: inner.bindings,
+        matches: matched(inner.matches),
+    })
 }
 
 /// The statement that declares `name` in the current block and sets it to
@@ -133,7 +218,8 @@ pub(crate) fn declare_unknown_names(
         }
         ast::Pattern::Path {
             inner: Some(inner), ..
-        } => declare_unknown_names(builder, inner, visible_from),
+        }
+        | ast::Pattern::Present(inner) => declare_unknown_names(builder, inner, visible_from),
         ast::Pattern::Struct(fields) => {
             for field in tree.children.lists.items(fields) {
                 if let ast::Pattern::Field { field, binding } = tree.patterns[field] {

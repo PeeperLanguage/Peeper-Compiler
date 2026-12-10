@@ -156,6 +156,17 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Conversion::Undecided => ExprKind::Convert(self.body.add(expr, span)),
             Conversion::Reborrow => return Some(self.reborrow(expr, span, to)),
             Conversion::ToInterface => return Some(self.interface_conversion(expr, span, to)),
+            Conversion::ToOptional => {
+                let Type::Optional { value } = self.checker.tables.types[to] else {
+                    unreachable!("a value is held only by an optional")
+                };
+                let held = self.checker.tables.types.conversion(expr.ty, value);
+                let held = self.convert(expr, span, value, held)?;
+                ExprKind::Variant {
+                    case: 1,
+                    payload: Some(self.body.add(held, span)),
+                }
+            }
             Conversion::Never => return None,
         };
         Some(Expr { ty: to, kind })
@@ -262,6 +273,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
         source::grow_stack(|| {
             let tree = &self.checker.module().ast;
             let span = tree.exprs.span(expression);
+            // Where a `?T` is expected, a value is a `T`, made one by
+            // `Conversion::ToOptional`; only `none` is the optional itself.
+            let mut expected = expected;
+            if !matches!(
+                tree.exprs[expression],
+                ast::Expr::None | ast::Expr::Parentheses(_)
+            ) {
+                while let Some(Type::Optional { value }) =
+                    expected.map(|ty| &self.checker.tables.types[ty])
+                {
+                    expected = Some(*value);
+                }
+            }
             match tree.exprs[expression] {
                 ast::Expr::ArrayLiteral { ty, entries } => {
                     crate::concepts::arrays::check_array_literal(self, ty, entries, span)
@@ -270,7 +294,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     crate::concepts::enums::check_case_test(self, value, case)
                 }
                 ast::Expr::Char { .. } => crate::concepts::chars::check_char_literal(self, span),
-                ast::Expr::OrElse { .. } => crate::concepts::optionals::check_or_else(self, span),
+                ast::Expr::OrElse { value, fallback } => {
+                    crate::concepts::optionals::check_or_else(self, value, fallback)
+                }
                 ast::Expr::Pipe { value, target } => {
                     crate::concepts::pipes::check_pipe(self, value, target, span)
                 }

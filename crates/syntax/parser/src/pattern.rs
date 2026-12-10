@@ -1,4 +1,4 @@
-//! The pattern of `let .{ }`.
+//! Patterns: what a `match` arm, a payload and `let .{ }` take apart.
 
 use arena::Id;
 use diagnostics::Diagnostic;
@@ -63,5 +63,79 @@ impl Parser {
             }
         }
         self.add(start, Pattern::Struct(fields))
+    }
+
+    /// Reads a path written as in an expression, perhaps followed by an
+    /// inner pattern, `::(pattern)` or `::{ fields }`; what the path names,
+    /// an enum case, the checker finds.
+    pub(crate) fn path_pattern(&mut self) -> Id<Pattern> {
+        let start = self.tok().span.start;
+        let path = self.expression_path();
+        let inner = match (self.at(TokenKind::ColonColon), self.ahead(1).kind) {
+            (true, TokenKind::LeftBrace) => Some(self.struct_pattern()),
+            (true, TokenKind::LeftParen) => {
+                self.next();
+                let open = self.next();
+                let inner = self.payload_pattern();
+                self.close(TokenKind::RightParen, open);
+                Some(inner)
+            }
+            _ => None,
+        };
+        self.add(start, Pattern::Path { path, inner })
+    }
+
+    /// Reads the pattern of a payload, or of what an optional holds: `none`,
+    /// `_`, a name to bind, `.{ fields }`, `?pattern`, or a case.
+    pub(crate) fn payload_pattern(&mut self) -> Id<Pattern> {
+        // Patterns in patterns, `A::B::(C::D::(...))` or `???x`, are a deep
+        // recursion.
+        source::grow_stack(|| {
+            let t = self.tok();
+            match t.kind {
+                TokenKind::Question | TokenKind::QuestionQuestion => {
+                    self.next();
+                    let inner = self.payload_pattern();
+                    // `??` is one token holding two markers: an optional
+                    // holding one.
+                    let inner = if t.kind == TokenKind::QuestionQuestion {
+                        self.add(t.span.start + 1, Pattern::Present(inner))
+                    } else {
+                        inner
+                    };
+                    self.add(t.span.start, Pattern::Present(inner))
+                }
+                TokenKind::None => {
+                    self.next();
+                    self.add(t.span.start, Pattern::None)
+                }
+                TokenKind::Underscore => {
+                    self.next();
+                    self.add(t.span.start, Pattern::Wildcard)
+                }
+                TokenKind::Dot => self.struct_pattern(),
+                TokenKind::Ident
+                    if !matches!(self.ahead(1).kind, TokenKind::ColonColon | TokenKind::Less) =>
+                {
+                    let name = self.name();
+                    self.tree.add(Pattern::Binding, name.span)
+                }
+                TokenKind::Ident => self.path_pattern(),
+                _ => {
+                    self.fail(
+                        Diagnostic::new(
+                            diagnostics::EXPECTED_TOKEN,
+                            "expected the pattern of a payload",
+                        )
+                        .label(&self.tree.file, t.span, "")
+                        .help(
+                            "write `none`, `_`, a name, `.{ field }`, `?pattern`, or a case of the payload's enum",
+                            Vec::new(),
+                        ),
+                    );
+                    self.add(self.here().start, Pattern::Invalid)
+                }
+            }
+        })
     }
 }

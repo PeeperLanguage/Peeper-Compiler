@@ -131,6 +131,15 @@ impl Types {
             (Type::RawPointer { .. }, Type::RawPointer { .. }) => {
                 Conversion::NeedsCast(mir::Cast::PointerCast)
             }
+            (_, &Type::Optional { value }) => match self.conversion(from, value) {
+                Conversion::Never | Conversion::NeedsCast(_) => Conversion::Never,
+                Conversion::Undecided => Conversion::Undecided,
+                Conversion::Same
+                | Conversion::Implicit(_)
+                | Conversion::Reborrow
+                | Conversion::ToInterface
+                | Conversion::ToOptional => Conversion::ToOptional,
+            },
             _ => Conversion::Never,
         }
     }

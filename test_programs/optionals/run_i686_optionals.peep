@@ -1,0 +1,26 @@
+//@ run
+//@ target: i686-linux
+
+// Built for 32-bit x86, where a `u64` is aligned to 4 bytes and a `usize`
+// is 4 bytes wide: what an optional holds is placed for this target.
+
+fn Big(on: bool) -> ?u64 {
+    if on {
+        return 18446744073709551615;
+    }
+    return none;
+}
+
+fn Index(on: bool) -> ?usize {
+    if on {
+        return 4294967295;
+    }
+    return none;
+}
+
+fn main() {
+    println(Big(true) orelse 0, Big(false) orelse 1);
+    println(Index(true) orelse 0, Index(false) orelse 2);
+    let values = [2]?u64{Big(true), none};
+    println(values[0] orelse 0, values[1] orelse 3);
+}

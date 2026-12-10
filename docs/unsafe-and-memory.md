@@ -1,7 +1,7 @@
 # Unsafe code, optionals and run-time memory
 
 Status: PROPOSAL, for the owner's review. Built: `unsafe` statements and
-`unsafe fn` (error T0045).
+`unsafe fn` (error T0045), and optionals (`docs/enums.md`, "`?T` on top").
 
 ## The problems
 
@@ -105,7 +105,7 @@ fn Exit(code: i32) {
 
 `?T` is a `T` or `none`. Its value is used only through `orelse`, whose right
 side is a value or a block that leaves (`return`, `break`, `continue`,
-`panic`). Leaving out the fallback does not compile.
+`panic`), or through `match` with `none` and `?pattern` arms.
 
 ```peeper
 fn Find(items: &[]i32, wanted: i32) -> ?usize {

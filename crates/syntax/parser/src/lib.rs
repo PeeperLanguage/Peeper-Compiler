@@ -145,6 +145,7 @@ static RULES: Rules = {
     concepts::chars::rows(&mut rules);
     concepts::enums::rows(&mut rules);
     concepts::interfaces::rows(&mut rules);
+    concepts::matching::rows(&mut rules);
     concepts::optionals::rows(&mut rules);
     concepts::pipes::rows(&mut rules);
     concepts::printing::rows(&mut rules);

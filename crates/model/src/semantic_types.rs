@@ -130,6 +130,12 @@ pub enum Type {
         definition: DefId,
         arguments: ConstArguments,
     },
+    /// `?value`: `none`, or a `value`. Laid out as an enum of two cases,
+    /// `none` without a payload and then one whose payload is the `value`
+    /// (`Types::payloads`), so it is tested, read and moved as one.
+    Optional {
+        value: TypeId,
+    },
     /// `[length]element`: `length` values of the `element` type, one after
     /// another.
     Array {
@@ -245,6 +251,7 @@ impl Type {
             | Type::Named { .. }
             | Type::Struct { .. }
             | Type::Enum { .. }
+            | Type::Optional { .. }
             | Type::Array { .. }
             | Type::Range { .. }
             | Type::Interface { .. }
@@ -329,6 +336,9 @@ pub enum Conversion {
     /// from `bool` to an integer, and between raw pointers of other types
     /// (the same address).
     NeedsCast(mir::Cast),
+    /// A value used as a `?T` of its type, or of a type it converts to
+    /// without `as`: converted so, then held.
+    ToOptional,
     /// One type is open (`Types::is_open`): whether and how it converts,
     /// each copy decides.
     Undecided,
@@ -650,6 +660,7 @@ impl Types {
                 };
                 self.is_copy(base)
             }
+            Type::Optional { value } => self.is_copy(value),
             Type::Struct { .. } | Type::Enum { .. } | Type::Interface { .. } => false,
             // No value of these is moved: an error, nothing, not yet a value,
             // or one each copy decides for.
@@ -775,6 +786,10 @@ impl Types {
             Type::RawPointer { target: Some(_) } => {
                 let target = Some(next());
                 self.intern(Type::RawPointer { target })
+            }
+            Type::Optional { .. } => {
+                let value = next();
+                self.intern(Type::Optional { value })
             }
             Type::Invalid
             | Type::Void
@@ -968,7 +983,8 @@ impl Types {
             | Type::InterfaceReference {
                 interface: part, ..
             }
-            | Type::RawPointer { target: Some(part) } => (Some(*part), &[], &[]),
+            | Type::RawPointer { target: Some(part) }
+            | Type::Optional { value: part } => (Some(*part), &[], &[]),
         };
         let types = arguments.iter().filter_map(|argument| match argument {
             ConstArgument::Type(part) => Some(*part),
@@ -1135,6 +1151,10 @@ impl Types {
                 out.push(']');
             }
             // References, slices and pointers nest as deep as the source does.
+            Type::Optional { value } => {
+                out.push('?');
+                self.write_real_text(out, *value, name_of);
+            }
             Type::Reference { mutable, target }
             | Type::InterfaceReference {
                 mutable,

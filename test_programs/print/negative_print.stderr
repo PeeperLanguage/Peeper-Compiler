@@ -5,11 +5,11 @@
 8 |     println(nothing()); //~ error[T0004]: `void` cannot be printed
   |             ^^^^^^^^^
 
-[P0007]: `none` needs its type from where it is used: write `let p: *T = none`
+[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
   --> src/main.peep:9:13
   |
 8 |     println(nothing()); //~ error[T0004]: `void` cannot be printed
-9 |     println(none); //~ error[P0007]: `none` needs its type from where it is used: write `let p: *T = none`
+9 |     println(none); //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
   |             ^^^^
 
 [T0004]: `Point` cannot be printed
