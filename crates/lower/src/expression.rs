@@ -126,7 +126,7 @@ impl Lowering<'_> {
                 }
                 thir::ExprKind::ToInterface { .. }
                 | thir::ExprKind::Variant { .. }
-                | thir::ExprKind::StructLiteral(_)
+                | thir::ExprKind::RecordLiteral(_)
                 | thir::ExprKind::ArrayLiteral(_)
                 | thir::ExprKind::Range { .. }
                 | thir::ExprKind::Borrow(_)
@@ -956,7 +956,7 @@ impl Lowering<'_> {
             let ty = self.types.real(*ty);
             match kind {
                 _ if ty == semantic_types::TypeId::INVALID => None,
-                thir::ExprKind::StructLiteral(fields) => {
+                thir::ExprKind::RecordLiteral(fields) => {
                     self.lower_struct_literal(*fields, ty, place)
                 }
                 thir::ExprKind::Variant { case, payload } => {

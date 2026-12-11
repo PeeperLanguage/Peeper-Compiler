@@ -920,6 +920,17 @@ impl<'t> Lowering<'t> {
                 ];
                 return self.debug_struct(ty, &name, &fields, depth);
             }
+            // Its parts named as `t.0` reads them.
+            semantic_types::Type::Tuple { parts } => {
+                let name = model::program::type_text(self.modules, self.types, ty);
+                let fields: Vec<(String, u64, semantic_types::TypeId)> = (0..parts.len())
+                    .map(|index| {
+                        let (offset, part) = layout::part_placed(self.types, ty, index);
+                        (index.to_string(), offset, part)
+                    })
+                    .collect();
+                return self.debug_struct(ty, &name, &fields, depth);
+            }
             semantic_types::Type::Range { element } => {
                 let semantic_types::Type::Integer(integer) = self.types[*element] else {
                     unreachable!("a range is of integers")

@@ -196,11 +196,12 @@ pub(crate) fn check_element(
     thir::Expr { ty: element, kind }
 }
 
-/// `[a, _, ...]`, the array pattern `pattern`, written at `span`, taking
-/// apart `value`, a place of an array: each element it names, in order, is
-/// bound, read as a part of `value` (`ExprKind::Part`), as `binds` says.
-/// Without a last `...` it names every element; with one, at most as many
-/// as there are. `None` after an error, with each name declared.
+/// `[a, 1, ...]`, the array pattern `pattern`, written at `span`, taking
+/// apart `value`, a place of an array: each element, read as a part of
+/// `value` (`ExprKind::Part`), is matched by its own pattern, in order
+/// (`pattern::check_part`). Without a last `...` it has a pattern for every
+/// element; with one, at most as many. `None` after an error, with each
+/// name declared.
 pub(crate) fn check_array_pattern(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
@@ -229,55 +230,23 @@ pub(crate) fn check_array_pattern(
         return None;
     };
     let items: Vec<Id<ast::Pattern>> = tree.children.lists.items(items).collect();
-    let rest = matches!(
-        items.last().map(|&item| &tree.patterns[item]),
-        Some(ast::Pattern::Rest)
-    );
-    let named = (items.len() - usize::from(rest)) as u64;
-    // A length each copy decides is checked in each copy.
     let length = types[ty].elements().and_then(|(_, length)| length);
-    if let Some(length) = length
-        && (named > length || !rest && named < length)
-    {
-        let message = format!(
-            "`{}` has {length} elements, and this pattern names {named}",
-            builder.checker.type_text(ty)
-        );
-        let help = if rest {
-            "name fewer"
-        } else {
-            "name each, or end the pattern with `...`"
-        };
-        builder.checker.report(
-            diagnostics::Diagnostic::new(diagnostics::TYPE_MISMATCH, message)
-                .label(builder.checker.current_declaration(), span, "")
-                .help(help, Vec::new()),
-        );
+    let Some(named) = pattern::named_parts(builder, &items, ty, length, "elements", span) else {
         pattern::declare_unknown_names(builder, pattern, binds.visible_from);
         return None;
-    }
-    let mut bindings = Vec::with_capacity(items.len());
-    for (position, &item) in items.iter().enumerate() {
-        let ast::Pattern::Binding = tree.patterns[item] else {
-            continue; // `_` and `...` read nothing
-        };
-        let item_span = tree.patterns.span(item);
-        let element = thir::Expr {
-            ty: element,
-            kind: thir::ExprKind::Part {
-                value,
-                place: position as u32,
-            },
-        };
-        let element = builder.body.add(element, item_span);
-        let name = ast::Ident { span: item_span };
-        bindings.push(pattern::bind(builder, element, binds, name));
-    }
-    Some(pattern::CheckedPattern {
+    };
+    let mut checked = pattern::CheckedPattern {
         test: None,
-        bindings,
+        bindings: Vec::new(),
         matches: pattern::Matches::Every,
-    })
+    };
+    let mut failed = false;
+    // Each element is checked after an error, for its own errors and names.
+    for (place, &item) in items[..named].iter().enumerate() {
+        let part = (place as u32, element);
+        failed |= !pattern::check_part(builder, value, part, item, binds, &mut checked);
+    }
+    (!failed).then_some(checked)
 }
 
 #[cfg(test)]

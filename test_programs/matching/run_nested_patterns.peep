@@ -1,0 +1,45 @@
+//@ run
+
+// Each part of a pattern is any pattern: a tuple, an array, a struct, a
+// case, a value, `?` or `none` inside any other, however deep, in `match`
+// and in `let` alike. A struct field takes one after `as`.
+
+struct Point { x: i32, y: i32 }
+struct Line { start: Point, ends: (i32, i32), tags: [2]u8, shape: Shape }
+enum Shape { Empty, Dot: Point, Pair: (i32, [2]i32) }
+
+fn Mixed(t: (Point, [2]i32, Shape, ?i32)) -> i32 {
+    match t {
+        (.{ x, y }, [a, 9], Shape::Empty, ?v) => {
+            return x + y + a + v;
+        }
+        (_, [a, _], Shape::Dot::(.{ x as 7, y }), none) => {
+            return a + y;
+        }
+        (_, _, Shape::Pair::((n, [_, last])), _) => {
+            return n + last;
+        }
+        _ => {
+            return 0;
+        }
+    }
+}
+
+fn main() {
+    let m: ?i32 = 5;
+    println(Mixed((Point::{ x = 1, y = 2 }, [3, 9], Shape::Empty, m)));
+    println(Mixed((Point::{ x = 1, y = 2 }, [3, 4], Shape::Dot::(.{ x = 7, y = 8 }), none)));
+    println(Mixed((Point::{ x = 1, y = 2 }, [3, 4], Shape::Pair::(10, [0, 20]), none)));
+    let pairs = [(1, 2), (3, 4)];
+    let [(a1, b1), (_, b2)] = pairs;
+    println(a1 + b1 + b2);
+    match pairs {
+        [(0, _), ...] => {}
+        [(first, _), ...] => {
+            println(first);
+        }
+    }
+    let line = Line::{ start = .{ x = 1, y = 2 }, ends = (3, 4), tags = [5, 6], shape = Shape::Empty };
+    let .{ ends as (e1, e2), tags as [t1, _], start as .{ x as sx, .. }, shape as _ } = line;
+    println(e1 + e2, t1, sx);
+}

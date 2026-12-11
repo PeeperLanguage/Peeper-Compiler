@@ -174,7 +174,7 @@ impl<'p> Found<'p> {
         let span = tree.exprs.span(literal);
         let exprs = &self.body.exprs;
         let checked = (exprs.ids()).find(|&expr| {
-            exprs.span(expr) == span && matches!(exprs[expr].kind, thir::ExprKind::StructLiteral(_))
+            exprs.span(expr) == span && matches!(exprs[expr].kind, thir::ExprKind::RecordLiteral(_))
         })?;
         let owner = self.tables.types[exprs[checked].ty].definition()?;
         let modules = self.program.modules.as_slice();

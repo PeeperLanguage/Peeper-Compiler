@@ -115,12 +115,7 @@ fn underscore_binds_nothing() {
     let dump = dump_of(text);
     assert!(dump.contains("rest pattern"), "{dump}");
     assert!(!dump.contains("declared name _"), "{dump}");
-    for text in [
-        "fn f() { let _ = 1; }",
-        "const _: i32 = 2;",
-        "fn _() {}",
-        "fn f() { let .{ a as _ } = s; }",
-    ] {
+    for text in ["fn f() { let _ = 1; }", "const _: i32 = 2;", "fn _() {}"] {
         one_error(text, "expected `identifier`, found `_`", None);
     }
     for text in ["fn f() { let x = _; }", "fn f() { _ = 1; }"] {
@@ -187,6 +182,10 @@ const BROKEN_INPUTS: &[&str] = &[
     "fn f() { a as ; }",
     "fn f() { [1, 2; }",
     "fn f() { let [a, 1] = b; }",
+    "fn f() { (1, ; }",
+    "fn f() { let (a, = b; }",
+    "fn f(a: (i32, ) {",
+    "fn f() { a.; b.0.; }",
     "fn f() { Box::<T>::; }",
     "fn f() { &mut ; }",
     "fn f() { a < b > c; }",
@@ -543,4 +542,87 @@ fn dumps_each_concept_node() {
 "#;
     assert!(testing::messages(text).is_empty());
     assert_eq!(dump_of(text), want);
+}
+
+/// `( )` around one item only groups it; around two or more it makes a
+/// tuple: of values, of types, of patterns, and as a case's payload. After
+/// `.`, a number names a part, so `a.1.0` reads two of them.
+#[test]
+fn parentheses_group_one_item_and_make_tuples_of_more() {
+    let dump = dump_of(
+        "fn f(a: (i32, (u8, bool))) -> (i32) {
+            let (x, (_, ...), (...)) = ((1), (2, 3), (4, 5));
+            let y = a.1.0;
+            g(Case::(1, 2), Case::(3));
+        }",
+    );
+    let want = "module
+  function declaration
+    declared name f
+    parameter
+      declared name a
+      tuple type
+        type name i32
+        tuple type
+          type name u8
+          type name bool
+    type name i32
+    block
+      destructure statement
+        tuple pattern
+          declared name x
+          tuple pattern
+            wildcard pattern _
+            rest pattern ...
+          tuple pattern
+            rest pattern ...
+        tuple
+          parentheses
+            number literal 1
+          tuple
+            number literal 2
+            number literal 3
+          tuple
+            number literal 4
+            number literal 5
+      let statement
+        declared name y
+        selector expression
+          selector expression
+            name reference a
+            field name 1
+          field name 0
+      expression statement
+        call expression
+          name reference g
+          path value
+            type name Case
+            tuple
+              number literal 1
+              number literal 2
+          path value
+            type name Case
+            number literal 3
+";
+    assert_eq!(dump, want);
+}
+
+/// A tuple has two or more parts: a `,` after one item is reported, with a
+/// fix that removes it, in a value, a type and a pattern alike; a `...` in a
+/// tuple pattern must come last.
+#[test]
+fn tuple_errors() {
+    let one_part = "a tuple has two or more parts";
+    one_error("fn f() { g((1,)); }", one_part, Some("fn f() { g((1)); }"));
+    one_error("fn f(a: (i32, )) {}", one_part, Some("fn f(a: (i32 )) {}"));
+    one_error(
+        "fn f() { let (a,) = b; }",
+        one_part,
+        Some("fn f() { let (a) = b; }"),
+    );
+    one_error(
+        "fn f() { let (..., a) = b; }",
+        "`...` must be the last destructure item",
+        None,
+    );
 }

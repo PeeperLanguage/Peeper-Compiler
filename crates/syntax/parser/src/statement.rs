@@ -153,6 +153,7 @@ fn let_statement(p: &mut Parser) -> Id<Stmt> {
     let pattern = match p.tok().kind {
         TokenKind::Dot => Some(p.struct_pattern()),
         TokenKind::LeftBracket => Some(p.array_pattern()),
+        TokenKind::LeftParen => Some(p.parenthesized_pattern()),
         _ => None,
     };
     if let Some(pattern) = pattern {

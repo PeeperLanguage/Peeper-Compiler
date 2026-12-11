@@ -1,133 +1,149 @@
 [T0001]: mismatched types: expected `i32`, found `bool`
-  --> src/main.peep:8:21
-  |
-7 | fn Literals(s: &[]i32) {
-8 |     let mixed = [1, true]; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
-  |                     ^^^^
-  |
-  = help: add `as i32` to convert, which can change the value
-  |
-8 |     let mixed = [1, true as i32]; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   --> src/main.peep:10:21
+   |
+ 9 | fn Literals(s: &[]i32) {
+10 |     let mixed = [1, true]; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+   |                     ^^^^
+   |
+   = help: add `as i32` to convert, which can change the value
+   |
+10 |     let mixed = [1, true as i32]; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 
 [P0007]: `[]` has no values to give its type: write the type it is given, as `let values: [0]i32 = [];`
-  --> src/main.peep:9:17
-  |
-8 |     let mixed = [1, true]; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
-9 |     let empty = []; //~ error[P0007]: `[]` has no values to give its type: write the type it is given, as `let values: [0]i32 = [];`
-  |                 ^^
+   --> src/main.peep:11:17
+   |
+10 |     let mixed = [1, true]; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+11 |     let empty = []; //~ error[P0007]: `[]` has no values to give its type: write the type it is given, as `let values: [0]i32 = [];`
+   |                 ^^
 
 [T0001]: `[2]i32` needs 2 values, found 3
-   --> src/main.peep:10:24
+   --> src/main.peep:12:24
    |
- 9 |     let empty = []; //~ error[P0007]: `[]` has no values to give its type: write the type it is given, as `let values: [0]i32 = [];`
-10 |     let over: [2]i32 = [1, 2, 3]; //~ error[T0001]: `[2]i32` needs 2 values, found 3
+11 |     let empty = []; //~ error[P0007]: `[]` has no values to give its type: write the type it is given, as `let values: [0]i32 = [];`
+12 |     let over: [2]i32 = [1, 2, 3]; //~ error[T0001]: `[2]i32` needs 2 values, found 3
    |                        ^^^^^^^^^
 
 [T0001]: a slice has a length known only when the program runs; give the array a type with its length
-   --> src/main.peep:11:20
+   --> src/main.peep:13:20
    |
-10 |     let over: [2]i32 = [1, 2, 3]; //~ error[T0001]: `[2]i32` needs 2 values, found 3
-11 |     let counted = [s...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+12 |     let over: [2]i32 = [1, 2, 3]; //~ error[T0001]: `[2]i32` needs 2 values, found 3
+13 |     let counted = [s...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
    |                    ^^^^
 
 [T0001]: `...` here spreads a range, an array or a slice, found `i32`
-   --> src/main.peep:12:19
+   --> src/main.peep:14:19
    |
-11 |     let counted = [s...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
-12 |     let number = [5...]; //~ error[T0001]: `...` here spreads a range, an array or a slice, found `i32`
+13 |     let counted = [s...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+14 |     let number = [5...]; //~ error[T0001]: `...` here spreads a range, an array or a slice, found `i32`
    |                   ^
 
 [P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
-   --> src/main.peep:13:20
+   --> src/main.peep:15:20
    |
-12 |     let number = [5...]; //~ error[T0001]: `...` here spreads a range, an array or a slice, found `i32`
-13 |     let unknown = [none]; //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
+14 |     let number = [5...]; //~ error[T0001]: `...` here spreads a range, an array or a slice, found `i32`
+15 |     let unknown = [none]; //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
    |                    ^^^^
 
-[T0001]: `[3]i32` has 3 elements, and this pattern names 2
-   --> src/main.peep:18:9
+[T0004]: this expression has no value to hold
+   --> src/main.peep:16:17
    |
-17 |     let numbers = [1, 2, 3];
-18 |     let [a, b] = numbers; //~ error[T0001]: `[3]i32` has 3 elements, and this pattern names 2
+15 |     let unknown = [none]; //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
+16 |     let held = [Nothing(), Nothing()]; //~ error[T0004]: this expression has no value to hold
+   |                 ^^^^^^^^^
+
+[T0001]: `[3]i32` has 3 elements, and this pattern names 2
+   --> src/main.peep:21:9
+   |
+20 |     let numbers = [1, 2, 3];
+21 |     let [a, b] = numbers; //~ error[T0001]: `[3]i32` has 3 elements, and this pattern names 2
    |         ^^^^^^
    |
    = help: name each, or end the pattern with `...`
 
 [T0001]: `[3]i32` has 3 elements, and this pattern names 4
-   --> src/main.peep:20:9
+   --> src/main.peep:23:9
    |
-19 |     //~ help: name each, or end the pattern with `...`
-20 |     let [p, q, r, t, ...] = numbers; //~ error[T0001]: `[3]i32` has 3 elements, and this pattern names 4
+22 |     //~ help: name each, or end the pattern with `...`
+23 |     let [p, q, r, t, ...] = numbers; //~ error[T0001]: `[3]i32` has 3 elements, and this pattern names 4
    |         ^^^^^^^^^^^^^^^^^
    |
    = help: name fewer
 
-[T0001]: `[ ]` takes apart an array, found `i32`
-   --> src/main.peep:22:9
+[T0001]: `[3]i32` has 3 elements, and this pattern names 4
+   --> src/main.peep:25:9
    |
-21 |     //~ help: name fewer
-22 |     let [k] = 5; //~ error[T0001]: `[ ]` takes apart an array, found `i32`
+24 |     //~ help: name fewer
+25 |     let [p2, q2, r2, t2] = numbers; //~ error[T0001]: `[3]i32` has 3 elements, and this pattern names 4
+   |         ^^^^^^^^^^^^^^^^
+   |
+   = help: name fewer
+
+[T0001]: `[ ]` takes apart an array, found `i32`
+   --> src/main.peep:27:9
+   |
+26 |     //~ help: name fewer
+27 |     let [k] = 5; //~ error[T0001]: `[ ]` takes apart an array, found `i32`
    |         ^^^
 
 [T0001]: `[ ]` takes apart an array, found `&[]i32`
-   --> src/main.peep:23:9
+   --> src/main.peep:28:9
    |
-22 |     let [k] = 5; //~ error[T0001]: `[ ]` takes apart an array, found `i32`
-23 |     let [w] = &numbers[..]; //~ error[T0001]: `[ ]` takes apart an array, found `&[]i32`
+27 |     let [k] = 5; //~ error[T0001]: `[ ]` takes apart an array, found `i32`
+28 |     let [w] = &numbers[..]; //~ error[T0001]: `[ ]` takes apart an array, found `&[]i32`
    |         ^^^
 
 [T0034]: `points` is used after it was moved
-   --> src/main.peep:29:13
+   --> src/main.peep:34:13
    |
-27 |     let points = [Point::{ x = 1, y = 2 }, .{ x = 3, y = 4 }];
-28 |     let [first, ...] = points;
+32 |     let points = [Point::{ x = 1, y = 2 }, .{ x = 3, y = 4 }];
+33 |     let [first, ...] = points;
    |          ----- `points` is moved here
-29 |     println(points[1].x); //~ error[T0034]: `points` is used after it was moved
+34 |     println(points[1].x); //~ error[T0034]: `points` is used after it was moved
    |             ^^^^^^^^^^^ `points` is used here
    |
    = note: a value moves when used by value, unless its type copies
    = help: set `points` again before this use, or stop moving it
 
-[T0035]: cannot move a field out of its struct
-   --> src/main.peep:33:10
+[T0035]: cannot move a field out of its struct or tuple
+   --> src/main.peep:38:10
    |
-32 | fn OutOfAPlace(holder: Holder) {
-33 |     let [first, ...] = holder.points; //~ error[T0035]: cannot move a field out of its struct
+37 | fn OutOfAPlace(holder: Holder) {
+38 |     let [first, ...] = holder.points; //~ error[T0035]: cannot move a field out of its struct or tuple
    |          ^^^^^ this value's type moves
    |
-   = help: move the whole struct, or read only parts that copy
+   = help: move the whole struct or tuple, or read only parts that copy
 
 [T0007]: cannot assign to `first.x` through shared reference `first`
-   --> src/main.peep:38:5
+   --> src/main.peep:43:5
    |
-36 | fn OutOfAReference(points: &[2]Point) {
-37 |     let [first, ...] = points;
+41 | fn OutOfAReference(points: &[2]Point) {
+42 |     let [first, ...] = points;
    |          ----- declared as a shared reference here
-38 |     first.x = 5; //~ error[T0007]: cannot assign to `first.x` through shared reference `first`
+43 |     first.x = 5; //~ error[T0007]: cannot assign to `first.x` through shared reference `first`
    |     ^^^^^^^
    |
    = help: make `first` a `&mut` reference
 
 [T0037]: `numbers` is read while a `&mut` reference to it is still in use
-   --> src/main.peep:44:13
+   --> src/main.peep:49:13
    |
-42 |     let mut numbers = [1, 2];
-43 |     let [a, ...] = &mut numbers;
+47 |     let mut numbers = [1, 2];
+48 |     let [a, ...] = &mut numbers;
    |                    ------------ reference made here
-44 |     println(numbers[1]); //~ error[T0037]: `numbers` is read while a `&mut` reference to it is still in use
+49 |     println(numbers[1]); //~ error[T0037]: `numbers` is read while a `&mut` reference to it is still in use
    |             ^^^^^^^^^^ read here
-45 |     a.* = 3;
+50 |     a.* = 3;
    |     -------- reference used later here
 
 [T0001]: `[ ]` takes apart an array, found `i32`
-   --> src/main.peep:50:9
+   --> src/main.peep:55:9
    |
-49 | fn Generic<T>(value: T) {
-50 |     let [a] = value; //~ error[T0001]: `[ ]` takes apart an array, found `i32`
+54 | fn Generic<T>(value: T) {
+55 |     let [a] = value; //~ error[T0001]: `[ ]` takes apart an array, found `i32`
    |         ^^^
 ...
-53 | fn main() {
-54 |     Generic::<i32>(1);
+58 | fn main() {
+59 |     Generic::<i32>(1);
    |     ----------------- in `Generic<i32>`, the copy made here
 
-Compilation failed with 15 error(s)
+Compilation failed with 17 error(s)

@@ -27,6 +27,7 @@ pub(crate) const fn starts_type_expr_arm(kind: TokenKind) -> bool {
             | TokenKind::AndAnd
             | TokenKind::Fn
             | TokenKind::Type
+            | TokenKind::LeftParen
     )
 }
 
@@ -61,6 +62,9 @@ impl Parser {
                     self.add(t.span.start, Type::Reference { mutable, target })
                 }
                 TokenKind::Fn => self.function_type(),
+                TokenKind::LeftParen => {
+                    self.parenthesized(starts_type, |p| p.type_expr(), Type::Tuple)
+                }
                 // Read wherever a type is written: the checker says where
                 // `type` belongs, once, for every place.
                 TokenKind::Type => {

@@ -51,14 +51,14 @@
    = note: a value moves when used by value, unless its type copies
    = help: set `owner` again before this use, or stop moving it
 
-[T0035]: cannot move a field out of its struct
+[T0035]: cannot move a field out of its struct or tuple
    --> src/main.peep:35:12
    |
 34 | fn OutOfAPlace(wrapper: Wrapper) {
-35 |     let .{ name, .. } = wrapper.owner; //~ error[T0035]: cannot move a field out of its struct
+35 |     let .{ name, .. } = wrapper.owner; //~ error[T0035]: cannot move a field out of its struct or tuple
    |            ^^^^ this value's type moves
    |
-   = help: move the whole struct, or read only parts that copy
+   = help: move the whole struct or tuple, or read only parts that copy
 
 [T0007]: cannot assign to `x.*` through shared reference `x`
    --> src/main.peep:45:5
@@ -71,14 +71,14 @@
    |
    = help: make `x` a `&mut` reference
 
-[T0035]: cannot move a field out of its struct
+[T0035]: cannot move a field out of its struct or tuple
    --> src/main.peep:56:22
    |
 55 |     match drawing.shape {
-56 |         Shape::Box::(point) => {} //~ error[T0035]: cannot move a field out of its struct
+56 |         Shape::Box::(point) => {} //~ error[T0035]: cannot move a field out of its struct or tuple
    |                      ^^^^^ this value's type moves
    |
-   = help: move the whole struct, or read only parts that copy
+   = help: move the whole struct or tuple, or read only parts that copy
 
 [T0037]: `v` is changed while a reference to it is still in use
    --> src/main.peep:65:5

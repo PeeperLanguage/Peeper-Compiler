@@ -24,7 +24,8 @@ use crate::pattern;
 #[derive(Clone)]
 enum Matched {
     Nothing,
-    /// Some of its values, each matched by an arm of its own.
+    /// Some of its values: those an arm matched one by one, and perhaps
+    /// others no arm listed (`Matches::Unlisted`).
     Values(FxHashSet<constant::Value>),
     /// Some of its values: what each case's arms match of its payload, in
     /// case order.
@@ -43,6 +44,15 @@ impl Matched {
                 return new;
             }
             pattern::Matches::Value { value, of } => return self.cover_value(value, *of),
+            // Some values are matched, so the type is no longer left out
+            // whole, but which ones are not known.
+            pattern::Matches::Unlisted => {
+                let new = !matches!(self, Matched::All);
+                if let Matched::Nothing = self {
+                    *self = Matched::Values(FxHashSet::default());
+                }
+                return new;
+            }
             pattern::Matches::Case {
                 place,
                 cases,

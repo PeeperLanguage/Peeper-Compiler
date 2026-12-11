@@ -351,6 +351,11 @@ impl<'t> Dumper<'t> {
                 t.children.lists.items(fields).map(Item::Field).collect(),
             ),
             Type::Name => ("type name", None, vec![]),
+            Type::Tuple(parts) => (
+                "tuple type",
+                None,
+                t.children.lists.items(parts).map(Item::Type).collect(),
+            ),
             Type::Path(segments) => (
                 "path",
                 None,
@@ -489,9 +494,13 @@ impl<'t> Dumper<'t> {
                     .map(Item::Pattern)
                     .collect(),
             ),
-            Pattern::Field { field, binding } => {
+            Pattern::Tuple(parts) => (
+                "tuple pattern",
+                t.children.lists.items(parts).map(Item::Pattern).collect(),
+            ),
+            Pattern::Field { field, pattern } => {
                 let mut nested = vec![Item::Leaf("field name", field.span)];
-                nested.extend(binding.map(declared));
+                nested.extend(pattern.map(Item::Pattern));
                 ("field pattern", nested)
             }
             Pattern::Rest => ("rest pattern", vec![]),
@@ -512,6 +521,10 @@ impl<'t> Dumper<'t> {
             Expr::ArrayLiteral(entries) => {
                 let nested = t.children.lists.items(entries).map(Item::Expr).collect();
                 ("array literal", None, nested)
+            }
+            Expr::Tuple(parts) => {
+                let nested = t.children.lists.items(parts).map(Item::Expr).collect();
+                ("tuple", None, nested)
             }
             Expr::CaseTest { value, case } => ("case test", None, two(value, Item::Type(case))),
             Expr::Char { .. } => ("char literal", None, vec![]),

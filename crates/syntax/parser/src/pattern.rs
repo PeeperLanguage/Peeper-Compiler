@@ -12,8 +12,8 @@ use tree::operators::Precedence;
 
 impl Parser {
     /// Reads `.{ a, b as c, .. }`, or `::{ ... }` after a path: fields to
-    /// bind, each by its own name or by the name after `as`, and a `..` for
-    /// the fields left out, which must come last.
+    /// take apart, each bound by its own name or matched by the pattern
+    /// after `as`, and a `..` for the fields left out, which must come last.
     /// A `=` written for `as` is read as `as`.
     pub(crate) fn struct_pattern(&mut self) -> Id<Pattern> {
         let start = self.next().span.start; // `.` or `::`
@@ -29,7 +29,7 @@ impl Parser {
                     return p.add(field_token.span.start, Pattern::Rest);
                 }
                 let field = p.name();
-                let mut binding = None;
+                let mut pattern = None;
                 let t = p.tok();
                 if t.kind == TokenKind::As || t.kind == TokenKind::Assign {
                     p.next();
@@ -45,37 +45,55 @@ impl Parser {
                             .help(help, vec![fix]),
                         );
                     }
-                    binding = Some(p.name());
+                    pattern = Some(p.pattern());
                 }
-                p.add(field_token.span.start, Pattern::Field { field, binding })
+                p.add(field_token.span.start, Pattern::Field { field, pattern })
             },
         );
         self.report_rest_not_last(fields, "..");
         self.add(start, Pattern::Struct(fields))
     }
 
-    /// Reads `[a, _, ...]`: a name to bind or `_` for each element of an
-    /// array, in order, and a `...` for the elements left out, which must
-    /// come last.
+    /// Reads `[a, 1, ...]`: a pattern for each element of an array, in
+    /// order, and a `...` for the elements left out, which must come last.
     pub(crate) fn array_pattern(&mut self) -> Id<Pattern> {
         let start = self.tok().span.start;
         let elements = self.delimited(
             TokenKind::LeftBracket,
             TokenKind::RightBracket,
             false,
-            |kind| is_name(kind) || matches!(kind, TokenKind::Underscore | TokenKind::Ellipsis),
-            |p| {
-                let t = p.next();
-                let element = match t.kind {
-                    TokenKind::Ellipsis => Pattern::Rest,
-                    TokenKind::Underscore => Pattern::Wildcard,
-                    _ => Pattern::Binding,
-                };
-                p.add(t.span.start, element)
-            },
+            starts_part,
+            Self::part_pattern,
         );
         self.report_rest_not_last(elements, "...");
         self.add(start, Pattern::Array(elements))
+    }
+
+    /// Reads `(pattern)`, which is the pattern, or `(a, 1, ...)`: a pattern
+    /// for each part of a tuple, in order, and a `...` for the parts left
+    /// out, which must come last. `(...)` alone names no part of a tuple.
+    pub(crate) fn parenthesized_pattern(&mut self) -> Id<Pattern> {
+        let start = self.tok().span.start;
+        let pattern = self.parenthesized(starts_part, Self::part_pattern, Pattern::Tuple);
+        match self.tree.patterns[pattern] {
+            Pattern::Tuple(parts) => self.report_rest_not_last(parts, "..."),
+            Pattern::Rest => {
+                let parts = self.tree.children.lists.add(&[pattern.into()]);
+                return self.add(start, Pattern::Tuple(parts));
+            }
+            _ => {}
+        }
+        pattern
+    }
+
+    /// Reads an item of an array or tuple pattern: a pattern, or the `...`
+    /// for the parts left out.
+    fn part_pattern(&mut self) -> Id<Pattern> {
+        if self.at(TokenKind::Ellipsis) {
+            let start = self.next().span.start;
+            return self.add(start, Pattern::Rest);
+        }
+        self.pattern()
     }
 
     /// Reports each `rest`, the `Rest` of `items`, that is not the last.
@@ -104,10 +122,7 @@ impl Parser {
             (true, TokenKind::LeftBrace) => Some(self.struct_pattern()),
             (true, TokenKind::LeftParen) => {
                 self.next();
-                let open = self.next();
-                let inner = self.pattern();
-                self.close(TokenKind::RightParen, open);
-                Some(inner)
+                Some(self.parenthesized_pattern())
             }
             _ => None,
         };
@@ -145,6 +160,7 @@ impl Parser {
                 }
                 TokenKind::Dot => self.struct_pattern(),
                 TokenKind::LeftBracket => self.array_pattern(),
+                TokenKind::LeftParen => self.parenthesized_pattern(),
                 TokenKind::Ident
                     if !matches!(self.ahead(1).kind, TokenKind::ColonColon | TokenKind::Less) =>
                 {
@@ -175,6 +191,12 @@ impl Parser {
     }
 }
 
+/// Whether a token of the kind `kind` starts an item `Parser::part_pattern`
+/// reads.
+fn starts_part(kind: TokenKind) -> bool {
+    starts_pattern(kind) || kind == TokenKind::Ellipsis
+}
+
 /// Whether a token of the kind `kind` starts a pattern `Parser::pattern`
 /// reads.
 pub(crate) const fn starts_pattern(kind: TokenKind) -> bool {
@@ -187,6 +209,7 @@ pub(crate) const fn starts_pattern(kind: TokenKind) -> bool {
                 | TokenKind::Underscore
                 | TokenKind::Dot
                 | TokenKind::LeftBracket
+                | TokenKind::LeftParen
                 | TokenKind::Ident
         )
 }

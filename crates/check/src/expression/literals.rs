@@ -154,6 +154,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 checked
             } else {
                 let value = self.add_expr(entry, hint);
+                // The first value decides the element type: it must be one.
+                if element.is_none() && self.reports_no_value(value, "hold") {
+                    element = Some(TypeId::INVALID);
+                    total = None;
+                    continue;
+                }
                 let found = self.body.exprs[value].ty;
                 let element = *element.get_or_insert(found);
                 if found != element {

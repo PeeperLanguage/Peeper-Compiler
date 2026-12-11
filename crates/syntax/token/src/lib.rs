@@ -248,7 +248,7 @@ tokens! {
         ///
         /// A last parameter `values: ...T` is a `&[]T`, and `values: ...mut T` a `&mut []T`. A call `f(1, 2, a...)` passes a slice of a new array of those values, as `f(&[1, 2, a...])` would, so each value moves or copies into it, and a write through `...mut T` reaches that array only. `f(s...)` with a slice passes the slice itself, so writes through it reach what it views, and `f(&mut a...)` lends the array, so writes reach `a`; a slice or a reference spread must then be the only argument for the parameter. `f()` passes an empty slice.
         ///
-        /// As the last item of an array pattern, `...` leaves out the elements not named: `let [first, ...] = a;`.
+        /// As the last item of an array or tuple pattern, `...` leaves out the elements or parts not named: `let [first, ...] = a;`.
         ///
         /// ```peeper
         /// let a = [1, 2];
@@ -288,7 +288,7 @@ tokens! {
         DotDot = "..",
         /// Reaches into the value on its left.
         ///
-        /// `p.x` is the field `x` of the struct `p`, or of the struct a reference `p` refers to, and `a.len` is the length of the array `a`, a `usize`. `r.*` is the value the reference or pointer `r` refers to. Before `{`, as in `.{x = 1}`, it starts a struct literal whose type its place gives. `p.sum()` calls the function `sum` of `p`'s type, with `p` as its `self`.
+        /// `p.x` is the field `x` of the struct `p`, or of the struct a reference `p` refers to; `t.0` is the first part of the tuple `t`; and `a.len` is the length of the array `a`, a `usize`. `r.*` is the value the reference or pointer `r` refers to. Before `{`, as in `.{x = 1}`, it starts a struct literal whose type its place gives. `p.sum()` calls the function `sum` of `p`'s type, with `p` as its `self`.
         ///
         /// ```peeper
         /// let p: Point = .{x = 3, y = 4};
@@ -313,6 +313,16 @@ tokens! {
         Comma = ",",
         Hash = "#",
         Semicolon = ";",
+        /// Groups, makes a tuple, takes one apart, or writes a tuple type.
+        ///
+        /// `(a + b) * c` computes `a + b` first. `(1, true)` is a tuple: two or more values, each of its own type, of the tuple type it is given, else of each value's own type. `t.0` is its first part. `let (a, _) = t;` binds each part named, in order, and in a `match` arm each part takes any pattern: `(0, _)`. In a type, `(A, B)` is a tuple of an `A` and a `B`. A tuple copies when every part does.
+        ///
+        /// ```peeper
+        /// let pair = (7, true);  // a (i32, bool)
+        /// let typed: (u8, i64) = (1, 2);
+        /// let first = pair.0;    // 7
+        /// let (n, flag) = pair;
+        /// ```
         LeftParen = "(",
         RightParen = ")",
         LeftBrace = "{",

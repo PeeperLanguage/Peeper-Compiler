@@ -196,17 +196,19 @@ pub enum ExprKind {
     /// The number or `bool` converted to the type `ty`, without `as` or with
     /// it (`Types::conversion`).
     Convert(Id<Expr>),
-    /// A value of the struct type `ty`, each field set once, in the order
-    /// written, which is the order the values are computed in.
-    StructLiteral(List<FieldValue>),
+    /// A value of the struct or tuple type `ty`, each field (a tuple's part)
+    /// set once, in the order written, which is the order the values are
+    /// computed in.
+    RecordLiteral(List<FieldValue>),
     /// A value of the array type `ty` from its parts, in order, which give
     /// exactly its length of elements: a part of the element type is one
     /// element, and any other a spread, an array or a slice of elements or
     /// a range of them, giving each element or value, as `Stmt::ForRange`
     /// counts a range's.
     ArrayLiteral(List<Expr>),
-    /// The field at `index`, in declaration order, of a struct value; of a
-    /// `&str`, its bytes' address (0) or its length (1).
+    /// The field at `index`, in declaration order, of a struct value; the
+    /// part at `index` of a tuple; of a `&str`, its bytes' address (0) or
+    /// its length (1).
     Field {
         value: Id<Expr>,
         index: u32,
@@ -224,7 +226,7 @@ pub enum ExprKind {
         case: u32,
     },
     /// The part at `place` of `value`, a place, read by a pattern: a
-    /// struct's field, an array's element, or the payload of the enum case
+    /// struct's field, a tuple's part, an array's element, or the payload of the enum case
     /// at `place` when the checker has found `value` to be of that case. Itself a place, read
     /// without moving it: what holds the pattern moves the whole value once
     /// the pattern's names are set, as no value is left with a part moved.
@@ -319,8 +321,8 @@ pub enum ExprKind {
     Invalid,
 }
 
-/// `name = value` in a struct literal: the field by its index in declaration
-/// order.
+/// `name = value` in a struct literal, the field by its index in declaration
+/// order, or a tuple literal's part by its place.
 #[derive(Clone, Copy, Debug)]
 pub struct FieldValue {
     pub index: u32,
@@ -591,7 +593,7 @@ impl Body {
             ExprKind::Slice {
                 array, start, end, ..
             } => test(array) || [start, end].into_iter().flatten().any(test),
-            ExprKind::StructLiteral(fields) => (self.children.lists.items(fields))
+            ExprKind::RecordLiteral(fields) => (self.children.lists.items(fields))
                 .any(|field| test(self.children.field_values[field].value)),
             ExprKind::Call {
                 arguments: parts, ..
@@ -799,7 +801,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.write_exprs(*arguments);
                 _ = write!(self.out, "):{}", self.types.text(*ty, self.name_of));
             }
-            ExprKind::StructLiteral(fields) => {
+            ExprKind::RecordLiteral(fields) => {
                 _ = write!(self.out, "{}.{{", self.types.text(*ty, self.name_of));
                 for (position, field) in self.body.children.lists.items(*fields).enumerate() {
                     let FieldValue { index, value } = self.body.children.field_values[field];

@@ -498,6 +498,40 @@ impl Parser {
         items
     }
 
+    /// Reads `( item )`, which gives the item, or `( item, item, ... )`, the
+    /// items of a tuple, which `tuple` makes one node of. A tuple has two or
+    /// more parts: a `,` after a lone item is reported, and `( )` reads one
+    /// item, which reports it missing.
+    pub(crate) fn parenthesized<T: Node<Container = Tree>>(
+        &mut self,
+        starts_item: fn(TokenKind) -> bool,
+        mut item: impl FnMut(&mut Self) -> Id<T>,
+        tuple: fn(List<T>) -> T,
+    ) -> Id<T> {
+        let open = self.next();
+        if !starts_item(self.tok().kind) {
+            let missing = item(self);
+            self.close(TokenKind::RightParen, open);
+            return missing;
+        }
+        let items = self.items(TokenKind::RightParen, false, starts_item, &mut item);
+        let last = self.tokens[self.pos - 1];
+        self.close(TokenKind::RightParen, open);
+        if items.len() > 1 {
+            return self.add(open.span.start, tuple(items));
+        }
+        let only = (self.tree.children.lists.items(items).next()).expect("an item starts here");
+        if last.kind == TokenKind::Comma {
+            let fix = self.fix(last.span, "");
+            self.repair(
+                Diagnostic::new(diagnostics::EXPECTED_TOKEN, "a tuple has two or more parts")
+                    .label(&self.tree.file, last.span, "")
+                    .help("remove the `,`", vec![fix]),
+            );
+        }
+        only
+    }
+
     /// Moves the ids that `list_items` holds from `mark` on into a list.
     fn finish_list<T>(&mut self, mark: usize) -> List<T> {
         let list = self.tree.children.lists.add(&self.list_items[mark..]);

@@ -143,6 +143,11 @@ pub enum Type {
         /// A `usize` constant.
         length: CheckedConstant,
     },
+    /// `(A, B, ...)`: two or more values of the `parts` types, in order, laid
+    /// out as a struct's fields are. Its parts are its identity.
+    Tuple {
+        parts: Box<[TypeId]>,
+    },
     /// `range[element]`: the integers from a start toward an end, a step
     /// apart, up or down; its fields are `Types::range_fields`, its step's
     /// type `Types::range_step`.
@@ -235,7 +240,7 @@ impl Type {
             Type::Reference { mutable, .. }
             | Type::Slice { mutable, .. }
             | Type::InterfaceReference { mutable, .. } => Some(mutable),
-            // A struct, an array or an owned interface may hold loans without
+            // A struct, an array, a tuple or an owned interface may hold loans without
             // being one (`Types::holds_loans`). An open type's copies decide.
             Type::Invalid
             | Type::Parameter { .. }
@@ -253,6 +258,7 @@ impl Type {
             | Type::Enum { .. }
             | Type::Optional { .. }
             | Type::Array { .. }
+            | Type::Tuple { .. }
             | Type::Range { .. }
             | Type::Interface { .. }
             | Type::RawPointer { .. } => None,
@@ -656,8 +662,8 @@ impl Types {
     }
 
     /// Whether a value of the type `id` copies when used by value: numbers,
-    /// `bool`, `&cstr`, shared references and slices, raw pointers, ranges, and arrays of values
-    /// that copy. Any other value moves, and the variable it moved from is
+    /// `bool`, `&cstr`, shared references and slices, raw pointers, ranges, and arrays and tuples
+    /// of values that copy. Any other value moves, and the variable it moved from is
     /// unusable until set again.
     #[deny(
         clippy::wildcard_enum_match_arm,
@@ -683,6 +689,7 @@ impl Types {
                 self.is_copy(base)
             }
             Type::Optional { value } => self.is_copy(value),
+            Type::Tuple { .. } => self.parts(&self[id]).all(|part| self.is_copy(part)),
             Type::Struct { .. } | Type::Enum { .. } | Type::Interface { .. } => false,
             // No value of these is moved: an error, nothing, not yet a value,
             // or one each copy decides for.
@@ -812,6 +819,10 @@ impl Types {
             Type::Optional { .. } => {
                 let value = next();
                 self.intern(Type::Optional { value })
+            }
+            Type::Tuple { parts } => {
+                let parts = parts.iter().map(|_| next()).collect();
+                self.intern(Type::Tuple { parts })
             }
             Type::Invalid
             | Type::Void
@@ -997,6 +1008,7 @@ impl Types {
             | Type::Struct { arguments, .. }
             | Type::Enum { arguments, .. } => (None, &[], self.arguments(*arguments)),
             Type::Interface { methods, .. } => (None, methods, &[]),
+            Type::Tuple { parts } => (None, parts, &[]),
             Type::Alias { real: part, .. }
             | Type::Array { element: part, .. }
             | Type::Range { element: part }
@@ -1166,6 +1178,16 @@ impl Types {
                     base = *element;
                 }
                 self.write_real_text(out, base, name_of);
+            }
+            Type::Tuple { parts } => {
+                out.push('(');
+                for (index, &part) in parts.iter().enumerate() {
+                    if index > 0 {
+                        out.push_str(", ");
+                    }
+                    source::grow_stack(|| self.write_real_text(out, part, name_of));
+                }
+                out.push(')');
             }
             Type::Range { element, .. } => {
                 _ = write!(out, "{}[", builtin::RANGE);

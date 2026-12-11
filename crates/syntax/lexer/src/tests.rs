@@ -67,6 +67,12 @@ fn tokens_and_errors() {
             &["invalid number literal 1e", "invalid number literal 0x"],
         ),
         (
+            "tuple parts",
+            "t.0.1 t.1e5",
+            "identifier:t .:. number:0 .:. number:1 identifier:t .:. number:1 identifier:e5",
+            &[],
+        ),
+        (
             "unclosed block comment",
             "x /* y",
             "identifier:x",

@@ -1,12 +1,13 @@
 //! Patterns: what a pattern tests of a value of any type, the names it
 //! gives, and what it matches, for a `match` to cover. Each kind of pattern
 //! that tests or takes apart a value belongs to its concept: `Case::(inner)`
-//! to enums, `.{ fields }` to structs, `[elements]` to arrays. A pattern
-//! reads a part of its value with `ExprKind::Part`.
+//! to enums, `.{ fields }` to structs, `[elements]` to arrays, `(parts)` to
+//! tuples. A pattern reads a part of its value with `ExprKind::Part`.
 
 use std::num;
 
 use arena::Id;
+use diagnostics::Diagnostic;
 use mir::constant;
 use model::semantic_types;
 use model::thir;
@@ -19,13 +20,15 @@ use crate::concepts::arrays;
 use crate::concepts::enums;
 use crate::concepts::optionals;
 use crate::concepts::structs;
+use crate::concepts::tuples;
 
 /// What a pattern matches of its value: every value; one value of a type
-/// with `of` values, if they can be listed (`Types::value_count`); or one
+/// with `of` values, if they can be listed (`Types::value_count`); one
 /// case of a type with `cases` cases, and what the inner pattern matches of
-/// its payload.
+/// its payload; or some values it does not list.
 pub(crate) enum Matches {
     Every,
+    Unlisted,
     Value {
         value: constant::Value,
         of: Option<u128>,
@@ -103,6 +106,7 @@ pub(crate) fn check_pattern(
             structs::check_struct_pattern(builder, value, pattern, binds, span)
         }
         ast::Pattern::Array(_) => arrays::check_array_pattern(builder, value, pattern, binds, span),
+        ast::Pattern::Tuple(_) => tuples::check_tuple_pattern(builder, value, pattern, binds, span),
         ast::Pattern::None => optionals::check_optional_pattern(builder, value, None, binds, span),
         ast::Pattern::Present(inner) => {
             optionals::check_optional_pattern(builder, value, Some(inner), binds, span)
@@ -219,25 +223,105 @@ pub(crate) fn check_case(
     };
     let payload = builder.body.add(payload, inner_span);
     let inner = check_pattern(builder, payload, inner, binds)?;
-    let test = match inner.test {
-        None => test,
-        Some(inner_test) => {
-            let both = thir::Expr {
-                ty: semantic_types::TypeId::BOOL,
-                kind: thir::ExprKind::Binary {
-                    op: operators::BinaryOp::LogicalAnd,
-                    left: test,
-                    right: inner_test,
-                },
-            };
-            builder.body.add(both, span)
-        }
-    };
     Some(CheckedPattern {
-        test: Some(test),
+        test: both_tests(builder, Some(test), inner.test, span),
         bindings: inner.bindings,
         matches: matched(inner.matches),
     })
+}
+
+/// How many parts `items`, the items of an array or tuple pattern written
+/// at `span`, name: all but a last `...`. Without one they name each of the
+/// `count` parts (`what`: "elements") of a value of the type `ty`; with one,
+/// at most as many. `None` after reporting that they do not; a count each
+/// copy decides (`None`) is checked in each copy.
+pub(crate) fn named_parts(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    items: &[Id<ast::Pattern>],
+    ty: semantic_types::TypeId,
+    count: Option<u64>,
+    what: &str,
+    span: Span,
+) -> Option<usize> {
+    let tree = &builder.checker.module().ast;
+    let rest = matches!(
+        items.last().map(|&item| &tree.patterns[item]),
+        Some(ast::Pattern::Rest)
+    );
+    let named = items.len() - usize::from(rest);
+    let Some(count) = count else {
+        return Some(named);
+    };
+    if named as u64 == count || rest && (named as u64) < count {
+        return Some(named);
+    }
+    let message = format!(
+        "`{}` has {count} {what}, and this pattern names {named}",
+        builder.checker.type_text(ty)
+    );
+    let help = if named as u64 > count {
+        "name fewer"
+    } else {
+        "name each, or end the pattern with `...`"
+    };
+    builder.checker.report(
+        Diagnostic::new(diagnostics::TYPE_MISMATCH, message)
+            .label(builder.checker.current_declaration(), span, "")
+            .help(help, Vec::new()),
+    );
+    None
+}
+
+/// Adds to `checked` what `item` gives, matched against the part of
+/// `value`, a place, at `place`, of the type `ty` (`ExprKind::Part`): its
+/// test, after the ones before; its names; and, unless it matches every
+/// value, that `checked` matches only some, which it does not list. `false`
+/// after an error in it, with each name it gives declared.
+pub(crate) fn check_part(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    value: Id<thir::Expr>,
+    (place, ty): (u32, semantic_types::TypeId),
+    item: Id<ast::Pattern>,
+    binds: Binds,
+    checked: &mut CheckedPattern,
+) -> bool {
+    let span = builder.checker.module().ast.patterns.span(item);
+    let part = thir::Expr {
+        ty,
+        kind: thir::ExprKind::Part { value, place },
+    };
+    let part = builder.body.add(part, span);
+    let Some(part) = check_pattern(builder, part, item, binds) else {
+        return false;
+    };
+    if !matches!(part.matches, Matches::Every) {
+        checked.matches = Matches::Unlisted;
+    }
+    checked.bindings.extend(part.bindings);
+    checked.test = both_tests(builder, checked.test, part.test, span);
+    true
+}
+
+/// The test that passes when `first` and then `second` do, of a pattern
+/// written at `span`; a missing one passes every value.
+pub(crate) fn both_tests(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    first: Option<Id<thir::Expr>>,
+    second: Option<Id<thir::Expr>>,
+    span: Span,
+) -> Option<Id<thir::Expr>> {
+    let (Some(left), Some(right)) = (first, second) else {
+        return first.or(second);
+    };
+    let both = thir::Expr {
+        ty: semantic_types::TypeId::BOOL,
+        kind: thir::ExprKind::Binary {
+            op: operators::BinaryOp::LogicalAnd,
+            left,
+            right,
+        },
+    };
+    Some(builder.body.add(both, span))
 }
 
 /// The statement that declares `name` in the current block and sets it to
@@ -291,29 +375,27 @@ pub(crate) fn declare_unknown_names(
             inner: Some(inner), ..
         }
         | ast::Pattern::Present(inner) => declare_unknown_names(builder, inner, visible_from),
-        // Each name in an array pattern binds, as a struct field's does.
-        ast::Pattern::Array(elements) => {
-            for element in tree.children.lists.items(elements) {
-                if let ast::Pattern::Binding = tree.patterns[element] {
-                    let span = tree.patterns.span(element);
-                    builder.declare_block_variable(unknown, ast::Ident { span }, visible_from);
-                }
+        ast::Pattern::Array(parts) | ast::Pattern::Tuple(parts) | ast::Pattern::Struct(parts) => {
+            for part in tree.children.lists.items(parts) {
+                declare_unknown_names(builder, part, visible_from);
             }
         }
-        ast::Pattern::Struct(fields) => {
-            for field in tree.children.lists.items(fields) {
-                if let ast::Pattern::Field { field, binding } = tree.patterns[field] {
-                    let name = binding.unwrap_or(field);
-                    builder.declare_block_variable(unknown, name, visible_from);
-                }
-            }
+        ast::Pattern::Field {
+            pattern: Some(pattern),
+            ..
+        } => declare_unknown_names(builder, pattern, visible_from),
+        // Without a pattern, the field's own name is bound.
+        ast::Pattern::Field {
+            field,
+            pattern: None,
+        } => {
+            builder.declare_block_variable(unknown, field, visible_from);
         }
         ast::Pattern::Wildcard
         | ast::Pattern::Binding
         | ast::Pattern::None
         | ast::Pattern::Value(_)
         | ast::Pattern::Path { inner: None, .. }
-        | ast::Pattern::Field { .. }
         | ast::Pattern::Rest
         | ast::Pattern::Invalid => {}
     }

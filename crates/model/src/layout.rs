@@ -106,6 +106,15 @@ pub(crate) fn represent(types: &Types, ty: &Type) -> Option<Representation> {
                 count: count.map(|(inner, length)| inner.saturating_mul(length)),
             }
         }
+        // An open one is laid out in each copy, where its parts are known.
+        Type::Tuple { parts } => {
+            if (parts.iter())
+                .any(|&part| types.is_open(part) || types.representation(part).is_none())
+            {
+                return None;
+            }
+            record(types, parts.clone())
+        }
         // Cases at `OPTIONAL_NONE`, then `OPTIONAL_HOLDS`.
         Type::Optional { value } => {
             types.representation(*value)?;

@@ -1,5 +1,5 @@
 // A pattern's field names lead to the fields, and the names it gives, an
-// array pattern's too, to what they hold.
+// array or tuple pattern's too, to what they hold.
 struct Size { width: i32, height: i32 }
 
 enum Shape {
@@ -21,6 +21,14 @@ fn main() {
     let doubled = first + first;
     //            ^ hover
     //            ^ definition
+    let pair = (first, 2i64);
+    //  ^ hover
+    let (left, (_, right)) = (pair, pair);
+    //    ^ hover
+    //             ^ hover
+    let part = pair.1 + right;
+    //              ^ hover
+    //                  ^ definition
     match Shape::Box::(size) {
         Shape::Box::{ width as w, .. } => {}
         //            ^ hover

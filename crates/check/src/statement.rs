@@ -569,7 +569,17 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                         lends: subject.lends,
                         visible_from: span.end,
                     };
+                    let pattern_span = self.checker.module().ast.patterns.span(pattern);
                     let pattern = crate::pattern::check_pattern(self, place, pattern, binds)?;
+                    if !matches!(pattern.matches, crate::pattern::Matches::Every) {
+                        let message = "`let` takes apart every value, and this pattern \
+                                       does not match every one";
+                        self.checker.report(
+                            Diagnostic::new(diagnostics::MISSING_CASE, message)
+                                .label(self.checker.current_declaration(), pattern_span, "")
+                                .help("use `match`, with an arm for the others", Vec::new()),
+                        );
+                    }
                     let bindings =
                         crate::pattern::with_whole_moved(self, subject, pattern.bindings);
                     let (&last, before) = bindings.split_last()?;

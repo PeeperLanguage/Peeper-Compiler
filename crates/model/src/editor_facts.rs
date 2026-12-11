@@ -23,6 +23,9 @@ pub enum FactKind {
     Literal(TypeId),
     /// A qualified path's explicit owner, including its type arguments.
     PathType(TypeId),
+    /// A tuple's part where it is read, the `0` of `t.0`: the part's type.
+    /// No declaration names it, so it is no name.
+    Part(TypeId),
     /// The name of a function with type or `const` parameters, where it is
     /// called: the copy the call made, and that copy's function type.
     Copy {

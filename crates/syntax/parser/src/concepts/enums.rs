@@ -3,6 +3,7 @@
 //! (`x is Enum::Case`). What a path names, the checker finds.
 
 use crate::declaration;
+use crate::expression;
 use crate::is_name;
 use tree::ast;
 use tree::operators;
@@ -43,13 +44,15 @@ fn enum_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
     p.add(start, ast::Type::Enum { variants })
 }
 
-/// Reads `::(value)` after `path`; what the path names, an enum case, the
-/// checker finds.
+/// Reads `::(value)` or `::(a, b, ...)`, a tuple, after `path`; what the
+/// path names, an enum case, the checker finds.
 fn path_value(p: &mut Parser, path: Id<ast::Type>) -> Id<ast::Expr> {
     p.next(); // `::`
-    let open = p.next();
-    let value = p.expr(operators::Precedence::Lowest);
-    p.close(TokenKind::RightParen, open);
+    let value = p.parenthesized(
+        expression::starts_expression,
+        |p| p.expr(operators::Precedence::Lowest),
+        ast::Expr::Tuple,
+    );
     let start = p.tree.types.span(path).start;
     p.add(start, ast::Expr::PathValue { path, value })
 }

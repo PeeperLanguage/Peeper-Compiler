@@ -375,6 +375,8 @@ pub enum Type {
     Type,
     /// `[length]element`; `length` is the written number
     Array { length: Span, element: Id<Type> },
+    /// `(A, B, ...)`: two or more types
+    Tuple(List<Type>),
     /// `enum { variants }`
     Enum { variants: List<Variant> },
     /// `iface { methods }`: `Decl::Function`s without bodies
@@ -426,8 +428,10 @@ pub enum Stmt {
         op: Option<BinaryOp>,
         value: Id<Expr>,
     },
-    /// `let .{ a, b as c } = value;` or `let [a, b, ...] = value;`; the
-    /// pattern is a `Pattern::Struct` or a `Pattern::Array`
+    /// `let .{ a, b as c } = value;`, `let [a, b, ...] = value;` or
+    /// `let (a, b) = value;`; the pattern is a `Pattern::Struct`, a
+    /// `Pattern::Array`, or what `( )` holds: a `Pattern::Tuple` or one
+    /// pattern
     Destructure {
         pattern: Id<Pattern>,
         value: Id<Expr>,
@@ -488,16 +492,20 @@ pub enum Pattern {
     Value(Id<Expr>),
     /// `.{ a, b as c, .. }`: `Field`s, then perhaps a `Rest`
     Struct(List<Pattern>),
-    /// `[a, _, ...]`: each element of an array in order, by a `Binding` or
-    /// a `Wildcard`, and a last `Rest` for the elements left out
+    /// `[a, 1, ...]`: each element of an array in order, by any pattern, and
+    /// a last `Rest` for the elements left out
     Array(List<Pattern>),
-    /// `a`, or `a as b`; without a binding, the field's own name is bound
+    /// `(a, 1, ...)`: each part of a tuple in order, by any pattern, and a
+    /// last `Rest` for the parts left out
+    Tuple(List<Pattern>),
+    /// `a`, or `a as pattern`; without a pattern, the field's own name is
+    /// bound
     Field {
         field: Ident,
-        binding: Option<Ident>,
+        pattern: Option<Id<Pattern>>,
     },
     /// the `..` that ends a struct pattern, or the `...` that ends an array
-    /// pattern: the parts left out
+    /// or tuple pattern: the parts left out
     Rest,
     /// a pattern that could not be parsed
     Invalid,
@@ -538,7 +546,7 @@ pub enum Expr {
         type_arguments: List<Type>,
         arguments: List<Expr>,
     },
-    /// `x.name`
+    /// `x.name`, or `x.0`, a tuple's part, whose number is the field's text
     Selector { value: Id<Expr>, field: Ident },
     /// `x.*`: the value a reference refers to
     Dereference(Id<Expr>),
@@ -556,6 +564,8 @@ pub enum Expr {
     /// `[entries]`, each a value or a `values...` spread: an array of the
     /// values they give
     ArrayLiteral(List<Expr>),
+    /// `(a, b, ...)`: a tuple of two or more values
+    Tuple(List<Expr>),
     /// `value is Enum::Variant`
     CaseTest { value: Id<Expr>, case: Id<Type> },
     /// `'x'`, or `b'x'` when `byte`
@@ -612,6 +622,7 @@ impl Expr {
             | Expr::Parentheses(_)
             | Expr::Type(_)
             | Expr::ArrayLiteral { .. }
+            | Expr::Tuple(_)
             | Expr::Char { .. }
             | Expr::Print { .. }
             | Expr::StructLiteral { .. }

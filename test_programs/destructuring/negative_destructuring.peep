@@ -32,8 +32,8 @@ fn Moves() {
 }
 
 fn OutOfAPlace(wrapper: Wrapper) {
-    let .{ name, .. } = wrapper.owner; //~ error[T0035]: cannot move a field out of its struct
-    //~ help: move the whole struct, or read only parts that copy
+    let .{ name, .. } = wrapper.owner; //~ error[T0035]: cannot move a field out of its struct or tuple
+    //~ help: move the whole struct or tuple, or read only parts that copy
     let .{ age, .. } = wrapper.owner;
 }
 
@@ -53,7 +53,7 @@ fn MatchAField(drawing: Drawing) {
         Shape::Dot => {}
     }
     match drawing.shape {
-        Shape::Box::(point) => {} //~ error[T0035]: cannot move a field out of its struct
+        Shape::Box::(point) => {} //~ error[T0035]: cannot move a field out of its struct or tuple
         Shape::Dot => {}
     }
 }

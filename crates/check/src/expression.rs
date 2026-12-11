@@ -56,6 +56,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
             .add(checked, self.checker.module().ast.exprs.span(expression))
     }
 
+    /// Whether `value` gives no value, as a call of a function without a
+    /// result does, after reporting that it has none to `purpose`.
+    pub(crate) fn reports_no_value(&mut self, value: Id<Expr>, purpose: &str) -> bool {
+        if self.body.exprs[value].ty != TypeId::VOID {
+            return false;
+        }
+        let span = self.body.exprs.span(value);
+        let message = format!("this expression has no value to {purpose}");
+        self.checker
+            .error(diagnostics::INVALID_OPERATION, message, span);
+        true
+    }
+
     /// `expression` (`check_required`), added to the body.
     pub(crate) fn add_required(&mut self, expression: Id<ast::Expr>, ty: TypeId) -> Id<Expr> {
         let checked = self.check_required(expression, ty);
@@ -312,6 +325,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             match tree.exprs[expression] {
                 ast::Expr::ArrayLiteral(entries) => {
                     crate::concepts::arrays::check_array_literal(self, entries, expected, span)
+                }
+                ast::Expr::Tuple(parts) => {
+                    crate::concepts::tuples::check_tuple_literal(self, parts, expected, span)
                 }
                 ast::Expr::CaseTest { value, case } => {
                     crate::concepts::enums::check_case_test(self, value, case)

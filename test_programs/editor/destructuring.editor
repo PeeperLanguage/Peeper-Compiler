@@ -44,7 +44,37 @@ first: u8
 *in* `destructuring:main` *· line 19*
 == main.peep:21:19 definition
 src/main.peep:19:10
-== main.peep:25:23 hover
+== main.peep:24:9 hover
+```peeper
+pair: (u8, i64)
+```
+
+---
+
+*in* `destructuring:main` *· line 24*
+== main.peep:26:11 hover
+```peeper
+left: (u8, i64)
+```
+
+---
+
+*in* `destructuring:main` *· line 26*
+== main.peep:26:20 hover
+```peeper
+right: i64
+```
+
+---
+
+*in* `destructuring:main` *· line 26*
+== main.peep:29:21 hover
+```peeper
+1: i64
+```
+== main.peep:29:25 definition
+src/main.peep:26:20
+== main.peep:33:23 hover
 ```peeper
 width: i32
 ```

@@ -11,6 +11,7 @@ use diagnostics::Diagnostic;
 use source::Span;
 use token::TokenKind;
 use tree::ast::Expr;
+use tree::ast::Ident;
 use tree::ast::Type;
 use tree::operators::BinaryOp;
 use tree::operators::Precedence;
@@ -195,10 +196,17 @@ fn cast(p: &mut Parser, value: Id<Expr>) -> Id<Expr> {
 
 /// Reads `( expression )`.
 fn parentheses(p: &mut Parser) -> Id<Expr> {
-    let open = p.next();
-    let inner = p.expr(Precedence::Lowest);
-    p.close(TokenKind::RightParen, open);
-    p.add(open.span.start, Expr::Parentheses(inner))
+    let start = p.tok().span.start;
+    let inner = p.parenthesized(
+        starts_expression,
+        |p| p.expr(Precedence::Lowest),
+        Expr::Tuple,
+    );
+    // A tuple's parentheses are its own, not a group's.
+    if let Expr::Tuple(_) = p.tree.exprs[inner] {
+        return inner;
+    }
+    p.add(start, Expr::Parentheses(inner))
 }
 
 /// Reads a binary operator and its right side. The right side takes only
@@ -323,14 +331,20 @@ fn index(p: &mut Parser, value: Id<Expr>) -> Id<Expr> {
     p.add(p.start_of(value), Expr::Index { value, index })
 }
 
-/// Reads `.name` or `.*` after `value`.
+/// Reads `.name`, `.0` or `.*` after `value`.
 fn selector(p: &mut Parser, value: Id<Expr>) -> Id<Expr> {
     p.next();
     if p.at(TokenKind::Asterisk) {
         p.next();
         return p.add(p.start_of(value), Expr::Dereference(value));
     }
-    let field = p.name();
+    let field = if p.at(TokenKind::Number) {
+        Ident {
+            span: p.next().span,
+        }
+    } else {
+        p.name()
+    };
     p.add(p.start_of(value), Expr::Selector { value, field })
 }
 

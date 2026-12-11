@@ -143,6 +143,7 @@ impl Checker<'_, '_> {
             | ast::Type::Owner
             | ast::Type::Type
             | ast::Type::Array { .. }
+            | ast::Type::Tuple(_)
             | ast::Type::Optional(_)
             | ast::Type::Pointer { .. }
             | ast::Type::Invalid => {
@@ -683,6 +684,9 @@ impl Checker<'_, '_> {
                 }
                 ast::Type::Struct { .. } => {
                     return crate::concepts::structs::resolve_struct_type(self, span);
+                }
+                ast::Type::Tuple(parts) => {
+                    return crate::concepts::tuples::resolve_tuple_type(self, parts, span);
                 }
                 // `self`'s type: the owner of the function being checked, which
                 // has one (`check_function`). An owner that is not a struct

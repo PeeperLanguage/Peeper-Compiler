@@ -1,7 +1,7 @@
 //! Structs: checking `struct { name: Type, ... }` declarations,
 //! `Type::{ name = value, ... }` literals, `.{ name, ... }` patterns, and
 //! reading a field, as in `point.x`. The checker gives a `Type::Struct`, an
-//! `ExprKind::StructLiteral`, an `ExprKind::Field` and, for a pattern, an
+//! `ExprKind::RecordLiteral`, an `ExprKind::Field` and, for a pattern, an
 //! `ExprKind::Part` for each field, so the phases after it know nothing of
 //! this file. Which values have fields, the dispatch decides
 //! (`expression/places.rs`).
@@ -158,15 +158,17 @@ pub(crate) fn check_struct_literal(
 
     thir::Expr {
         ty,
-        kind: thir::ExprKind::StructLiteral(builder.body.children.lists.add(&checked)),
+        kind: thir::ExprKind::RecordLiteral(builder.body.children.lists.add(&checked)),
     }
 }
 
-/// `.{ name, name as other, .. }`, the struct pattern `pattern`, written at
-/// `span`, taking apart `value`, a place of a struct: each field it names
-/// is bound, read as a part of `value`, as `binds` says. A field that is
-/// unknown or named twice is reported, and so are the fields left out
-/// without a last `..`. `None` after an error, with each name declared.
+/// `.{ name, name as pattern, .. }`, the struct pattern `pattern`, written
+/// at `span`, taking apart `value`, a place of a struct: each field it
+/// names, read as a part of `value`, is bound by its own name, as `binds`
+/// says, or matched by the pattern after `as` (`pattern::check_part`). A
+/// field that is unknown or named twice is reported, and so are the fields
+/// left out without a last `..`. `None` after an error, with each name
+/// declared.
 pub(crate) fn check_struct_pattern(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
@@ -188,10 +190,14 @@ pub(crate) fn check_struct_pattern(
     let mut named: Vec<Option<Span>> = vec![None; count];
     let mut rest = false;
     let mut failed = false;
-    let mut bindings = Vec::with_capacity(items.len());
+    let mut checked = pattern::CheckedPattern {
+        test: None,
+        bindings: Vec::new(),
+        matches: pattern::Matches::Every,
+    };
     for item in tree.children.lists.items(items) {
-        let (field, binding) = match tree.patterns[item] {
-            ast::Pattern::Field { field, binding } => (field, binding),
+        let (field, inner) = match tree.patterns[item] {
+            ast::Pattern::Field { field, pattern } => (field, pattern),
             ast::Pattern::Rest => {
                 rest = true;
                 continue;
@@ -202,21 +208,23 @@ pub(crate) fn check_struct_pattern(
                 continue;
             }
         };
-        let name = binding.unwrap_or(field);
         let Some((index, field_type)) = field_index(builder, ty, field) else {
-            let unknown = semantic_types::TypeId::INVALID;
-            builder.declare_block_variable(unknown, name, binds.visible_from);
+            pattern::declare_unknown_names(builder, item, binds.visible_from);
             failed = true;
             continue;
         };
         if let Some(first) = named[index] {
             report_named_twice(builder, field, first, "named");
-            let unknown = semantic_types::TypeId::INVALID;
-            builder.declare_block_variable(unknown, name, binds.visible_from);
+            pattern::declare_unknown_names(builder, item, binds.visible_from);
             failed = true;
             continue;
         }
         named[index] = Some(field.span);
+        if let Some(inner) = inner {
+            let part = (index as u32, field_type);
+            failed |= !pattern::check_part(builder, value, part, inner, binds, &mut checked);
+            continue;
+        }
         let part = thir::Expr {
             ty: field_type,
             kind: thir::ExprKind::Part {
@@ -225,7 +233,7 @@ pub(crate) fn check_struct_pattern(
             },
         };
         let part = builder.body.add(part, field.span);
-        bindings.push(pattern::bind(builder, part, binds, name));
+        (checked.bindings).push(pattern::bind(builder, part, binds, field));
     }
     if !rest && let Some(message) = missing_fields(builder, definition, ty, &named) {
         builder.checker.report(
@@ -235,11 +243,7 @@ pub(crate) fn check_struct_pattern(
         );
         failed = true;
     }
-    (!failed).then_some(pattern::CheckedPattern {
-        test: None,
-        bindings,
-        matches: pattern::Matches::Every,
-    })
+    (!failed).then_some(checked)
 }
 
 /// The declaration of `ty`, the struct type a literal or a pattern written

@@ -1,0 +1,62 @@
+// What a tuple, its parts and its patterns refuse.
+
+struct Point { x: i32, y: i32 }
+
+fn Nothing() {}
+
+#[extern("abs")]
+fn Abs(pair: (i32, i32)) -> i32; //~ error[T0043]: `(i32, i32)` parameters and results of `extern` functions are not supported
+
+fn Values() {
+    let t = (1, true);
+    let far = t.2; //~ error[T0010]: `(i32, bool)` has no part `2`
+    //~ help: its parts are `.0` to `.1`
+    let padded = t.01; //~ error[T0010]: `(i32, bool)` has no part `01`
+    let named = t.x; //~ error[T0010]: `(i32, bool)` has no part `x`
+    let wrong: (i32, i32) = (1, 2, 3); //~ error[T0001]: mismatched types: expected `(i32, i32)`, found `(i32, i32, i32)`
+    let held = (Nothing(), 1); //~ error[T0004]: this expression has no value to hold
+    let same = t == t; //~ error[T0004]: operator `==` cannot be applied to `(i32, bool)`
+    println(t); //~ error[T0004]: `(i32, bool)` cannot be printed
+}
+
+fn Patterns() {
+    let t = (1, true);
+    let (a, b, c) = t; //~ error[T0001]: `(i32, bool)` has 2 parts, and this pattern names 3
+    //~ help: name fewer
+    let (h, ...) = t;
+    let (i, j, ...) = t;
+    let (d) = 5;
+    let (e, f) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
+    let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
+    let (0, g) = (1, 2); //~ error[T0046]: `let` takes apart every value, and this pattern does not match every one
+    //~ help: use `match`, with an arm for the others
+    match t {
+        (true, _) => {} //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+        _ => {}
+    }
+    match t {
+        (_, _) => {}
+        (1, _) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+    }
+    match t { //~ error[T0046]: `match` does not handle every `(i32, bool)`
+        (n, true) => {}
+        (n, false) => {}
+    }
+}
+
+fn Moves() {
+    let moving = (Point::{ x = 1, y = 2 }, 3);
+    let point = moving.0; //~ error[T0035]: cannot move a field out of its struct or tuple
+    let pair = (Point::{ x = 1, y = 2 }, 3);
+    let (p, n) = pair;
+    let again = pair.1; //~ error[T0034]: `pair` is used after it was moved
+    let copies = (1, true);
+    let copied = copies;
+    let still = copies.0;
+}
+
+fn main() {
+    Values();
+    Patterns();
+    Moves();
+}

@@ -91,7 +91,7 @@ fn held() -> Holder { //~ error[T0016]: a result holding references needs a para
 
 fn field_moved_out() {
     let h = Holder::{ shape = Square::{ side = 1 } };
-    println(h.shape.retire()); //~ error[T0035]: cannot move a field out of its struct
+    println(h.shape.retire()); //~ error[T0035]: cannot move a field out of its struct or tuple
 }
 
 fn element_moved_out() {

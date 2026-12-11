@@ -245,6 +245,11 @@ impl Scanner<'_> {
             return;
         }
         self.digits(u8::is_ascii_digit);
+        // After `.` it names a tuple's part: `t.0.1` reads `0`, then `.1`.
+        if self.tokens.last().is_some_and(|t| t.kind == TokenKind::Dot) {
+            self.emit(TokenKind::Number, start);
+            return;
+        }
         if self.at(0) == b'.' && self.at(1).is_ascii_digit() {
             self.pos += 1;
             self.digits(u8::is_ascii_digit);
