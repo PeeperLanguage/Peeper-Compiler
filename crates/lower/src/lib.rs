@@ -568,11 +568,13 @@ impl<'t> Lowering<'t> {
     /// it does not copy, and it is not in one of lowering's temporaries,
     /// which nothing reads again.
     fn moves_out(&self, place: &mir::Place, ty: semantic_types::TypeId) -> bool {
-        let temporary = matches!(
-            place.root,
-            mir::Root::Slot(slot) if slot.index() >= self.variable_slots
-        );
-        !self.types.is_copy(ty) && !temporary
+        !self.types.is_copy(ty) && !self.in_temporary_slot(place)
+    }
+
+    /// Whether `place` is in one of lowering's temporaries, which nothing
+    /// but the expression that made it reads.
+    fn in_temporary_slot(&self, place: &mir::Place) -> bool {
+        matches!(place.root, mir::Root::Slot(slot) if slot.index() >= self.variable_slots)
     }
 
     /// `Moved` for the value of the type `ty`, which moves, just read at

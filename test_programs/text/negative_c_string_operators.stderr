@@ -4,6 +4,8 @@
 1 | fn main() {
 2 |     let same = c"a" == c"b"; //~ error[T0004]: operator `==` cannot be applied to `&cstr`
   |                ^^^^^^^^^^^^
+  |
+  = note: `&cstr` does not define `==`
 
 [T0004]: operator `-` cannot be applied to `&cstr`
   --> src/main.peep:3:19

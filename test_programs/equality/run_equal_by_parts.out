@@ -1,0 +1,12 @@
+tuples: true false true
+typed by the left: true
+arrays: true true
+empty: true
+optionals: true true false false
+both none: true true
+nested: true false true
+nan: false true
+left first: false 2
+generic: true false true
+constant: true 0 1
+held: 5 0 1 7 9

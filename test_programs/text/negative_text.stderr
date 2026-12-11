@@ -11,6 +11,8 @@
 7 |     let s = "ab";
 8 |     let same = s == "ab"; //~ error[T0004]: operator `==` cannot be applied to `&str`
   |                ^^^^^^^^^
+  |
+  = note: `&str` does not define `==`
 
 [T0004]: `&str` cannot be indexed
   --> src/main.peep:9:17

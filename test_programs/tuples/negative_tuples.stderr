@@ -46,98 +46,91 @@
 17 |     let held = (Nothing(), 1); //~ error[T0004]: this expression has no value to hold
    |                 ^^^^^^^^^
 
-[T0004]: operator `==` cannot be applied to `(i32, bool)`
-   --> src/main.peep:18:16
+[T0004]: `(i32, bool)` cannot be printed
+   --> src/main.peep:18:13
    |
 17 |     let held = (Nothing(), 1); //~ error[T0004]: this expression has no value to hold
-18 |     let same = t == t; //~ error[T0004]: operator `==` cannot be applied to `(i32, bool)`
-   |                ^^^^^^
-
-[T0004]: `(i32, bool)` cannot be printed
-   --> src/main.peep:19:13
-   |
-18 |     let same = t == t; //~ error[T0004]: operator `==` cannot be applied to `(i32, bool)`
-19 |     println(t); //~ error[T0004]: `(i32, bool)` cannot be printed
+18 |     println(t); //~ error[T0004]: `(i32, bool)` cannot be printed
    |             ^
 
 [T0001]: `(i32, bool)` has 2 parts, and this pattern names 3
-   --> src/main.peep:24:9
+   --> src/main.peep:23:9
    |
-23 |     let t = (1, true);
-24 |     let (a, b, c) = t; //~ error[T0001]: `(i32, bool)` has 2 parts, and this pattern names 3
+22 |     let t = (1, true);
+23 |     let (a, b, c) = t; //~ error[T0001]: `(i32, bool)` has 2 parts, and this pattern names 3
    |         ^^^^^^^^^
    |
    = help: name fewer
 
 [T0001]: `( )` takes apart a tuple, found `i32`
-   --> src/main.peep:29:9
+   --> src/main.peep:28:9
    |
-28 |     let (d) = 5;
-29 |     let (e, f) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
+27 |     let (d) = 5;
+28 |     let (e, f) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
    |         ^^^^^^
 
 [T0001]: `( )` takes apart a tuple, found `i32`
-   --> src/main.peep:30:9
+   --> src/main.peep:29:9
    |
-29 |     let (e, f) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
-30 |     let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
+28 |     let (e, f) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
+29 |     let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
    |         ^^^^^
 
 [T0046]: `let` takes apart every value, and this pattern does not match every one
-   --> src/main.peep:31:9
+   --> src/main.peep:30:9
    |
-30 |     let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
-31 |     let (0, g) = (1, 2); //~ error[T0046]: `let` takes apart every value, and this pattern does not match every one
+29 |     let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
+30 |     let (0, g) = (1, 2); //~ error[T0046]: `let` takes apart every value, and this pattern does not match every one
    |         ^^^^^^
    |
    = help: use `match`, with an arm for the others
 
 [T0001]: mismatched types: expected `i32`, found `bool`
-   --> src/main.peep:34:10
+   --> src/main.peep:33:10
    |
-33 |     match t {
-34 |         (true, _) => {} //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+32 |     match t {
+33 |         (true, _) => {} //~ error[T0001]: mismatched types: expected `i32`, found `bool`
    |          ^^^^
    |
    = help: add `as i32` to convert, which can change the value
    |
-34 |         (true as i32, _) => {} //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+33 |         (true as i32, _) => {} //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 
 [T0047]: this arm never runs: the arms before it match all it matches
-   --> src/main.peep:39:9
+   --> src/main.peep:38:9
    |
-38 |         (_, _) => {}
-39 |         (1, _) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+37 |         (_, _) => {}
+38 |         (1, _) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
    |         ^^^^^^
 
 [T0046]: `match` does not handle every `(i32, bool)`
-   --> src/main.peep:41:11
+   --> src/main.peep:40:11
    |
-40 |     }
-41 |     match t { //~ error[T0046]: `match` does not handle every `(i32, bool)`
+39 |     }
+40 |     match t { //~ error[T0046]: `match` does not handle every `(i32, bool)`
    |           ^
    |
    = help: add an arm for each, or a last `_` arm
 
 [T0035]: cannot move a field out of its struct or tuple
-   --> src/main.peep:49:17
+   --> src/main.peep:48:17
    |
-48 |     let moving = (Point::{ x = 1, y = 2 }, 3);
-49 |     let point = moving.0; //~ error[T0035]: cannot move a field out of its struct or tuple
+47 |     let moving = (Point::{ x = 1, y = 2 }, 3);
+48 |     let point = moving.0; //~ error[T0035]: cannot move a field out of its struct or tuple
    |                 ^^^^^^^^ this value's type moves
    |
    = help: move the whole struct or tuple, or read only parts that copy
 
 [T0034]: `pair` is used after it was moved
-   --> src/main.peep:52:17
+   --> src/main.peep:51:17
    |
-50 |     let pair = (Point::{ x = 1, y = 2 }, 3);
-51 |     let (p, n) = pair;
+49 |     let pair = (Point::{ x = 1, y = 2 }, 3);
+50 |     let (p, n) = pair;
    |          - `pair` is moved here
-52 |     let again = pair.1; //~ error[T0034]: `pair` is used after it was moved
+51 |     let again = pair.1; //~ error[T0034]: `pair` is used after it was moved
    |                 ^^^^^^ `pair` is used here
    |
    = note: a value moves when used by value, unless its type copies
    = help: set `pair` again before this use, or stop moving it
 
-Compilation failed with 17 error(s)
+Compilation failed with 16 error(s)

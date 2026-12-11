@@ -36,6 +36,8 @@
 42 |     match s {
 43 |         "x" => {} //~ error[T0004]: operator `==` cannot be applied to `&str`
    |         ^^^
+   |
+   = note: `&str` does not define `==`
 
 [T0001]: mismatched types: expected `Point`, found `i32`
    --> src/main.peep:50:9

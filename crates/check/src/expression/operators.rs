@@ -1,14 +1,18 @@
 //! Checking operators: number literals, `as`, unary and binary operators,
 //! folded when their operands are constants.
 
+use std::fmt;
+
 use arena::Id;
 use bigint::Limbs;
+use diagnostics::Diagnostic;
 use mir::constant;
 use model::editor_facts::FactKind;
 use model::semantic_types::Conversion;
 use model::semantic_types::Float;
 use model::semantic_types::Type;
 use model::semantic_types::TypeId;
+use model::semantic_types::Types;
 use model::thir::Expr;
 use model::thir::ExprKind;
 use source::Span;
@@ -112,14 +116,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return Expr::INVALID;
         }
         let ty = self.checker.tables.types[checked.ty].clone();
-        let fits = |ty: &Type| match op {
-            UnaryOp::Negate => ty.is_number(),
-            UnaryOp::LogicalNot => *ty == Type::Bool,
-            UnaryOp::BitNot => matches!(ty, Type::Integer(_)),
+        let fits = |types: &Types, ty: TypeId| match op {
+            UnaryOp::Negate => types[ty].is_number(),
+            UnaryOp::LogicalNot => types[ty] == Type::Bool,
+            UnaryOp::BitNot => matches!(types[ty], Type::Integer(_)),
         };
         // On a type each copy decides, each copy decides whether it applies.
-        if !ty.is_decided_per_copy() && !fits(&ty) {
-            return self.report_invalid_operand(op.symbol(), checked.ty, operand, span, fits);
+        if !ty.is_decided_per_copy() && !fits(&self.checker.tables.types, checked.ty) {
+            let diagnostic = self.invalid_operand(op.symbol(), checked.ty, operand, span, fits);
+            self.checker.report(diagnostic);
+            return Expr::INVALID;
         }
         let result = if op == UnaryOp::LogicalNot {
             TypeId::BOOL
@@ -199,10 +205,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return left;
         }
         let ty = if comparison { TypeId::BOOL } else { left.ty };
-        // An offset of `none` is an address, which cannot be folded.
+        // An offset of `none` is an address, which cannot be folded. Values
+        // made of parts are compared when the program runs, part by part, as
+        // `==` compares each part's type: a float part is not equal to itself
+        // when it is NaN, which equal constants would not show.
         if let (ExprKind::Constant(left_value), ExprKind::Constant(right_value)) =
             (&left.kind, &right.kind)
             && !matches!((op, left_value), (BinaryOp::Add, constant::Value::Null))
+            && !matches!(left_value, constant::Value::Aggregate(_))
         {
             let folded = crate::fold::operators::binary(
                 op,
@@ -242,11 +252,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // `rawptr + usize` is the address that many bytes further on.
         let pointer_offset =
             op == BinaryOp::Add && matches!(left_type, Type::RawPointer { target: None });
-        let fits = |ty: &Type| operator_takes(op, ty);
-        let left_fits = fits(&left_type);
-        // Matching the right operand to a left one the operator rejects would
-        // blame the right one.
-        let right = if shift || !left_fits {
+        let fits = |types: &Types, ty: TypeId| operator_takes(types, op, ty);
+        let left_fits = fits(&self.checker.tables.types, left);
+        // `==` compares two values of one type, so its right operand is
+        // matched to the left one even when that type does not define `==`.
+        // Matching another operator's to a left one it rejects would blame
+        // the right one.
+        let equality = matches!(op, BinaryOp::EqualTo | BinaryOp::NotEqualTo);
+        let right = if shift || !left_fits && !equality {
             // Beside a left operand of no known type, the right one's is
             // not known either: a `none` there needs none.
             let unknown = (left == TypeId::INVALID).then_some(TypeId::INVALID);
@@ -285,11 +298,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
             }
         };
-        if left == TypeId::INVALID || right.ty == TypeId::INVALID {
+        if left == TypeId::INVALID {
             return None;
         }
+        // An error in the right operand does not make the left one fit.
         if !left_fits {
-            self.report_invalid_operand(op.symbol(), left, left_operand, span, fits);
+            let mut diagnostic = self.invalid_operand(op.symbol(), left, left_operand, span, fits);
+            if equality {
+                diagnostic = self.explain_uncompared(diagnostic, left);
+            }
+            self.checker.report(diagnostic);
+            return None;
+        }
+        if right.ty == TypeId::INVALID {
             return None;
         }
         let right_span = self.checker.module().ast.exprs.span(right_operand);
@@ -320,28 +341,43 @@ impl builder::ThirBuilder<'_, '_, '_> {
         Some(right)
     }
 
-    /// Reports `op` in the expression at `span` applied to `operand` of the
-    /// type `ty`, which `fits` rejects.
-    pub(super) fn report_invalid_operand(
-        &mut self,
+    /// The error for `op` in the expression at `span` applied to `operand`
+    /// of the type `ty`, which `fits` rejects.
+    fn invalid_operand(
+        &self,
         op: &str,
         ty: TypeId,
         operand: Id<ast::Expr>,
         span: Span,
-        fits: impl Fn(&Type) -> bool,
-    ) -> Expr {
+        fits: impl Fn(&Types, TypeId) -> bool,
+    ) -> Diagnostic {
         let message = self.invalid_operand_message(op, ty);
         let types = &self.checker.tables.types;
-        let diagnostic = self.type_error(
+        self.type_error(
             diagnostics::INVALID_OPERATION,
             message,
             span,
             operand,
             ty,
-            |ty| fits(&types[ty]),
-        );
-        self.checker.report(diagnostic);
-        Expr::INVALID
+            |ty| fits(types, ty),
+        )
+    }
+
+    /// `diagnostic`, which says `==` cannot compare a value of the type
+    /// `ty`, with why: the part that does not define `==`, and the path that
+    /// reaches it in the value. The note stays true once a type can define
+    /// `==`; only the help would change.
+    pub(crate) fn explain_uncompared(&self, diagnostic: Diagnostic, ty: TypeId) -> Diagnostic {
+        let Some((path, part)) = uncompared_part(&self.checker.tables.types, ty) else {
+            return diagnostic;
+        };
+        let part = self.checker.type_text(part);
+        if path.is_empty() {
+            return diagnostic.note(format!("`{part}` does not define `==`"));
+        }
+        let note = format!("its part `{path}` is of the type `{part}`, which does not define `==`");
+        let help = "compare the parts that can be compared, one by one";
+        diagnostic.note(note).help(help, Vec::new())
     }
 
     /// The message for the operator `op` used on a value of the type `ty`,
@@ -404,12 +440,15 @@ fn takes_type(literal: &literal::numeric::Literal, ty: &Type) -> bool {
 /// Whether the binary operator `op` applies to a left operand of the type
 /// `ty`: `==` and a `match` pattern's value compare alike. On a type each
 /// copy decides, each copy decides whether it applies.
-pub(crate) fn operator_takes(op: BinaryOp, ty: &Type) -> bool {
-    if ty.is_decided_per_copy() {
+pub(crate) fn operator_takes(types: &Types, op: BinaryOp, ty: TypeId) -> bool {
+    let operand = &types[ty];
+    if operand.is_decided_per_copy() {
         return true;
     }
     match op {
-        BinaryOp::Add => ty.is_number() || matches!(ty, Type::RawPointer { target: None }),
+        BinaryOp::Add => {
+            operand.is_number() || matches!(operand, Type::RawPointer { target: None })
+        }
         BinaryOp::Subtract
         | BinaryOp::Multiply
         | BinaryOp::Divide
@@ -417,15 +456,102 @@ pub(crate) fn operator_takes(op: BinaryOp, ty: &Type) -> bool {
         | BinaryOp::LessThan
         | BinaryOp::LessOrEqual
         | BinaryOp::GreaterThan
-        | BinaryOp::GreaterOrEqual => ty.is_number(),
+        | BinaryOp::GreaterOrEqual => operand.is_number(),
         BinaryOp::ShiftLeft
         | BinaryOp::ShiftRight
         | BinaryOp::BitAnd
         | BinaryOp::BitOr
-        | BinaryOp::BitXor => matches!(ty, Type::Integer(_)),
-        BinaryOp::EqualTo | BinaryOp::NotEqualTo => {
-            ty.is_number() || matches!(ty, Type::Bool | Type::RawPointer { .. })
+        | BinaryOp::BitXor => matches!(operand, Type::Integer(_)),
+        BinaryOp::EqualTo | BinaryOp::NotEqualTo => uncompared_part(types, ty).is_none(),
+        BinaryOp::LogicalAnd | BinaryOp::LogicalOr => *operand == Type::Bool,
+    }
+}
+
+/// The first part of a value of the type `ty` that `==` cannot compare,
+/// with the path that reaches it (`.0`, `[_]`, `?`, joined), or the type
+/// itself with an empty path: `None` when `==` compares the type. A tuple,
+/// an array or an optional compares when every part does; a number, `bool`
+/// or raw pointer compares; another type does not define `==`. A type each
+/// copy decides, each copy decides.
+fn uncompared_part(types: &Types, ty: TypeId) -> Option<(String, TypeId)> {
+    // A step becomes text only on the way back from a part that does not
+    // compare, so a type that compares, the common case, builds none.
+    let within = |step: &dyn fmt::Display, part: TypeId| {
+        uncompared_part(types, part).map(|(path, found)| (format!("{step}{path}"), found))
+    };
+    match &types[ty] {
+        Type::Tuple { parts } => (parts.iter().enumerate())
+            .find_map(|(place, &part)| within(&format_args!(".{place}"), part)),
+        &Type::Array { element, .. } => within(&"[_]", element),
+        &Type::Optional { value } => within(&"?", value),
+        found
+            if found.is_decided_per_copy()
+                || found.is_number()
+                || matches!(found, Type::Bool | Type::RawPointer { .. }) =>
+        {
+            None
         }
-        BinaryOp::LogicalAnd | BinaryOp::LogicalOr => *ty == Type::Bool,
+        _ => Some((String::new(), types.real(ty))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! `==` on values made of parts.
+
+    use crate::testing;
+
+    /// A tuple, an array and an optional compare when every part does, at
+    /// any depth, beside `none` too.
+    #[test]
+    fn parts_that_compare() {
+        let text = "fn f(a: (i32, [2]?bool), b: ?(u8, *i32)) -> bool {\n\
+                    let empty: ?(u8, *i32) = none;\n\
+                    return a == a && a != a && b == none && b == empty && none != b;\n\
+                    }";
+        let (_, reported) = testing::bodies(text);
+        assert_eq!(reported, []);
+    }
+
+    /// One part that does not define `==`, at any depth, refuses the whole
+    /// type, left of a `none` or of a right operand with its own error too.
+    #[test]
+    fn a_part_that_does_not_compare() {
+        let text = "struct P { x: i32 }\n\
+                    fn f(p: P, maybe: ?P, rows: [1](i32, P)) {\n\
+                    let a = maybe == none;\n\
+                    let b = rows != rows;\n\
+                    let c = (p, 1) == (p, true);\n\
+                    let d = (1, 2) < (1, 2);\n\
+                    }";
+        let (_, reported) = testing::bodies(text);
+        let expected = testing::reported(&[
+            (
+                "T0004",
+                "operator `==` cannot be applied to `?P`",
+                "maybe == none",
+            ),
+            (
+                "T0004",
+                "operator `!=` cannot be applied to `[1](i32, P)`",
+                "rows != rows",
+            ),
+            (
+                "T0001",
+                "mismatched types: expected `i32`, found `bool`",
+                "true",
+            ),
+            (
+                "T0004",
+                "operator `==` cannot be applied to `(P, i32)`",
+                "(p, 1) == (p, true)",
+            ),
+            (
+                "T0004",
+                "operator `<` cannot be applied to `(i32, i32)`",
+                "(1, 2) < (1, 2)",
+            ),
+        ]);
+        assert_eq!(reported, expected);
     }
 }

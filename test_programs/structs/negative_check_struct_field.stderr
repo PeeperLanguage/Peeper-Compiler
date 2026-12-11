@@ -29,5 +29,7 @@
 14 |     let c = number.x; //~ error[T0004]: `i32` has no fields
 15 |     let same = p == p; //~ error[T0004]: operator `==` cannot be applied to `Point`
    |                ^^^^^^
+   |
+   = note: `Point` does not define `==`
 
 Compilation failed with 4 error(s)

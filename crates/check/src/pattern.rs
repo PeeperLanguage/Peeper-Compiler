@@ -153,24 +153,47 @@ pub(crate) fn check_value(
     };
     let equal = operators::BinaryOp::EqualTo;
     let takes = crate::expression::operators::operator_takes;
-    if !takes(equal, &builder.checker.tables.types[ty]) {
+    if !takes(&builder.checker.tables.types, equal, ty) {
         let message = builder.invalid_operand_message(equal.symbol(), ty);
-        builder
-            .checker
-            .error(diagnostics::INVALID_OPERATION, message, span);
+        let declaration = builder.checker.current_declaration();
+        let diagnostic =
+            Diagnostic::new(diagnostics::INVALID_OPERATION, message).label(declaration, span, "");
+        let diagnostic = builder.explain_uncompared(diagnostic, ty);
+        builder.checker.report(diagnostic);
         return None;
     }
-    let thir::ExprKind::Constant(constant) = &checked.kind else {
+    // A value where an optional is matched is held by it (`5` for a `?i32`)
+    // and matches what `?5` does: the case that holds, then the value.
+    let types = &builder.checker.tables.types;
+    let mut held = &checked;
+    let mut layers = Vec::new();
+    while let thir::ExprKind::Variant {
+        case,
+        payload: Some(payload),
+    } = held.kind
+        && let Some(cases) = types.builtin_cases(held.ty)
+    {
+        layers.push((case, cases.len()));
+        held = &builder.body.exprs[payload];
+    }
+    let thir::ExprKind::Constant(constant) = &held.kind else {
         let message = "a pattern's value must be known when compiling: a literal or a `const`";
         builder
             .checker
             .error(diagnostics::INVALID_OPERATION, message, span);
         return None;
     };
-    let matches = Matches::Value {
+    let mut matches = Matches::Value {
         value: constant.clone(),
-        of: builder.checker.tables.types.value_count(ty),
+        of: types.value_count(held.ty),
     };
+    for (place, cases) in layers.into_iter().rev() {
+        matches = Matches::Case {
+            place,
+            cases,
+            payload: Box::new(matches),
+        };
+    }
     let right = builder.body.add(checked, span);
     let test = thir::Expr {
         ty: semantic_types::TypeId::BOOL,

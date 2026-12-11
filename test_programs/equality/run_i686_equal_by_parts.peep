@@ -1,0 +1,16 @@
+//@ run
+//@ target: i686-linux
+
+// `==` on tuples, arrays and optionals of target-sized parts, where a
+// part's offset and an array's index are 32 bits wide.
+
+fn main() {
+    let sizes: (usize, isize) = (4000000000, -1);
+    println("tuple:", sizes == (4000000000, -1), sizes != (4000000000, 1));
+    let rows: [3](u8, usize) = [(1, 2), (3, 4), (5, 6)];
+    let other: [3](u8, usize) = [(1, 2), (3, 4), (5, 7)];
+    println("array:", rows == rows, rows == other);
+    let maybe: ?(u8, i64) = (1, 2);
+    let empty: ?(u8, i64) = none;
+    println("optional:", maybe == (1, 2), maybe == empty, empty == none);
+}

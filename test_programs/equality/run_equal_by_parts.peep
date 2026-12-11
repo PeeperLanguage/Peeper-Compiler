@@ -1,0 +1,92 @@
+//@ run
+
+// `==` and `!=` on tuples, arrays and optionals, part by part, whenever
+// every part compares: nested, with `none`, through generics and in
+// constants and `match` arms.
+
+const ORIGIN: (i32, i32) = (0, 0);
+const SAME: bool = (1, [2, 3]) == (1, [2, 3]);
+
+fn Same<T>(a: T, b: T) -> bool {
+    return a == b;
+}
+
+fn Bump(n: &mut (i32, i32)) -> (i32, i32) {
+    n.0 = n.0 + 1;
+    return n.*;
+}
+
+fn Where(point: (i32, i32)) -> i32 {
+    match point {
+        ORIGIN => {
+            return 0;
+        }
+        _ => {
+            return 1;
+        }
+    }
+}
+
+// A value arm of an optional matches what `?value` does.
+fn Held(o: ?i32) -> i32 {
+    match o {
+        5 => {
+            return 5;
+        }
+        none => {
+            return 0;
+        }
+        _ => {
+            return 1;
+        }
+    }
+}
+
+fn Twice(o: ??i32, pair: (?i32, i32)) -> i32 {
+    match o {
+        7 => {
+            return 7;
+        }
+        _ => {}
+    }
+    match pair {
+        (3, b) => {
+            return b;
+        }
+        _ => {
+            return 0;
+        }
+    }
+}
+
+fn main() {
+    let a = (1, true);
+    println("tuples:", a == (1, true), a == (1, false), a != (2, true));
+
+    let wide: (u8, i64) = (1, 2);
+    println("typed by the left:", wide == (1, 2));
+
+    println("arrays:", [1, 2, 3] == [1, 2, 3], [1, 2, 3] != [1, 2, 4]);
+    let empty: [0]i32 = [];
+    println("empty:", empty == empty);
+
+    let none_one: ?i32 = none;
+    let five: ?i32 = 5;
+    println("optionals:", none_one == none, five == 5, five == none, none_one == five);
+    println("both none:", none_one == none_one, five != 6);
+
+    let mixed: ([2]?(i32, f64), bool) = ([(1, 2.5), none], true);
+    let other: ([2]?(i32, f64), bool) = ([(1, 2.5), none], true);
+    let empties: [2]?(i32, f64) = [none, none];
+    println("nested:", mixed == other, mixed.0 == empties, mixed.0[1] == empties[0]);
+
+    let nan = 0.0 / 0.0;
+    println("nan:", (1, nan) == (1, nan), (1, 2.0) == (1, 2.0));
+
+    let mut n = (1, 1);
+    println("left first:", n == Bump(&mut n), n.0);
+
+    println("generic:", Same((1, 2), (1, 2)), Same([1u8], [2u8]), Same(5, 5));
+    println("constant:", SAME, Where((0, 0)), Where((0, 1)));
+    println("held:", Held(5), Held(none), Held(6), Twice(7, (none, 1)), Twice(none, (3, 9)));
+}
