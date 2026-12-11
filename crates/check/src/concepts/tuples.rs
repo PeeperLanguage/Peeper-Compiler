@@ -7,7 +7,7 @@
 
 use crate::Checker;
 use crate::base::builder;
-use crate::pattern;
+use crate::destructure;
 use arena::Id;
 use arena::List;
 use model::editor_facts;
@@ -136,22 +136,18 @@ pub(crate) fn check_tuple_part(
     }
 }
 
-/// `(a, 1, ...)`, the tuple pattern `pattern`, written at `span`, taking
-/// apart `value`, a place of a tuple: each part, read as a part of `value`
-/// (`ExprKind::Part`), is matched by its own pattern, in order. Without a
-/// last `...` it has a pattern for every part; with one, at most as many.
-/// It matches every value when each of those patterns does; else some it
-/// does not list. `None` after an error, with each name declared.
-pub(crate) fn check_tuple_pattern(
+/// `(a, b, ...)`, the tuple pattern `pattern`, taking apart `value`, a
+/// place of a tuple: each part it names, read from `value`, with the
+/// pattern written for it (`destructure::placed_parts`).
+pub(crate) fn tuple_parts(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
     pattern: Id<ast::Pattern>,
-    binds: pattern::Binds,
-    span: Span,
-) -> Option<pattern::CheckedPattern> {
+) -> destructure::ShapeParts {
     let tree = &builder.checker.module().ast;
+    let span = tree.patterns.span(pattern);
     let ast::Pattern::Tuple(items) = tree.patterns[pattern] else {
-        unreachable!("only a tuple pattern is checked here")
+        unreachable!("only a tuple pattern is taken apart here")
     };
     let ty = builder.body.exprs[value].ty;
     let types = &builder.checker.tables.types;
@@ -166,26 +162,35 @@ pub(crate) fn check_tuple_pattern(
                 .checker
                 .error(diagnostics::TYPE_MISMATCH, message, span);
         }
-        pattern::declare_unknown_names(builder, pattern, binds.visible_from);
-        return None;
+        return destructure::ShapeParts {
+            placed: Vec::new(),
+            unplaced: vec![pattern],
+            complete: false,
+        };
     };
     let parts = parts.clone();
     let items: Vec<Id<ast::Pattern>> = tree.children.lists.items(items).collect();
     let count = Some(parts.len() as u64);
-    let Some(named) = pattern::named_parts(builder, &items, ty, count, "parts", span) else {
-        pattern::declare_unknown_names(builder, pattern, binds.visible_from);
-        return None;
+    let Some(placed) = destructure::placed_parts(builder, &items, ty, count, "parts", span) else {
+        return destructure::ShapeParts {
+            placed: Vec::new(),
+            unplaced: vec![pattern],
+            complete: false,
+        };
     };
-    let mut checked = pattern::CheckedPattern {
-        test: None,
-        bindings: Vec::new(),
-        matches: pattern::Matches::Every,
-    };
-    let mut failed = false;
-    // Each part is checked after an error, for its own errors and names.
-    for (place, &item) in items[..named].iter().enumerate() {
-        let part = (place as u32, parts[place]);
-        failed |= !pattern::check_part(builder, value, part, item, binds, &mut checked);
+    let placed = (placed.into_iter())
+        .map(|(place, item)| {
+            let item_span = tree.patterns.span(item);
+            let ty = parts[place as usize];
+            (
+                destructure::read_part(builder, value, place, ty, item_span),
+                item,
+            )
+        })
+        .collect();
+    destructure::ShapeParts {
+        placed,
+        unplaced: Vec::new(),
+        complete: true,
     }
-    (!failed).then_some(checked)
 }

@@ -6,6 +6,7 @@ mod base;
 mod concepts;
 mod conformance;
 mod declaration;
+mod destructure;
 mod expression;
 pub mod fold;
 mod functions;

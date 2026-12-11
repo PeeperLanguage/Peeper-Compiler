@@ -31,7 +31,7 @@ fn main() {
     //              ^ completion
     //                  ^ definition
     match Shape::Box::(size) {
-        Shape::Box::{ width as w, .. } => {}
+        Shape::Box::{ width as w, ... } => {}
         //            ^ hover
         Shape::Empty => {}
     }

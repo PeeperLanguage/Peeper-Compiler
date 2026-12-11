@@ -1,60 +1,51 @@
-[T0046]: `let` takes apart every value, and this pattern does not match every one
-  --> src/main.peep:9:9
+[P0003]: `let` only takes values apart
+  --> src/main.peep:7:10
   |
-8 |     let numbers = [1, 2];
-9 |     let [1, b] = numbers; //~ error[T0046]: `let` takes apart every value, and this pattern does not match every one
-  |         ^^^^^^
+6 |     let numbers = [1, 2];
+7 |     let [1, b] = numbers; //~ error[P0003]: `let` only takes values apart
+  |          ^
   |
-  = help: use `match`, with an arm for the others
+  = help: to test a value, use `match`
 
-[T0046]: `let` takes apart every value, and this pattern does not match every one
-   --> src/main.peep:11:9
+[P0003]: `let` only takes values apart
+   --> src/main.peep:10:17
    |
-10 |     //~ help: use `match`, with an arm for the others
-11 |     let [LIMIT, c] = numbers; //~ error[T0046]: `let` takes apart every value, and this pattern does not match every one
-   |         ^^^^^^^^^^
+ 9 |     let point = Point::{ x = 1, y = 2 };
+10 |     let .{ x as 0, ... } = point; //~ error[P0003]: `let` only takes values apart
+   |                 ^
    |
-   = help: use `match`, with an arm for the others
-
-[T0046]: `let` takes apart every value, and this pattern does not match every one
-   --> src/main.peep:13:9
-   |
-12 |     let point = Point::{ x = 1, y = 2 };
-13 |     let .{ x as 0, .. } = point; //~ error[T0046]: `let` takes apart every value, and this pattern does not match every one
-   |         ^^^^^^^^^^^^^^^
-   |
-   = help: use `match`, with an arm for the others
+   = help: to test a value, use `match`
 
 [T0001]: `( )` takes apart a tuple, found `i32`
-   --> src/main.peep:14:17
+   --> src/main.peep:11:17
    |
-13 |     let .{ x as 0, .. } = point; //~ error[T0046]: `let` takes apart every value, and this pattern does not match every one
-14 |     let .{ y as (a, d), .. } = point; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
+10 |     let .{ x as 0, ... } = point; //~ error[P0003]: `let` only takes values apart
+11 |     let .{ y as (a, d), ... } = point; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
    |                 ^^^^^^
 
 [T0001]: `(i32, bool)` has 2 parts, and this pattern names 3
-   --> src/main.peep:16:10
+   --> src/main.peep:13:10
    |
-15 |     let pairs = [(1, true), (2, false)];
-16 |     let [(e, f, g), _] = pairs; //~ error[T0001]: `(i32, bool)` has 2 parts, and this pattern names 3
+12 |     let pairs = [(1, true), (2, false)];
+13 |     let [(e, f, g), _] = pairs; //~ error[T0001]: `(i32, bool)` has 2 parts, and this pattern names 3
    |          ^^^^^^^^^
    |
    = help: name fewer
 
 [T0001]: mismatched types: expected `bool`, found `i32`
-   --> src/main.peep:19:14
+   --> src/main.peep:16:14
    |
-18 |     match pairs {
-19 |         [(_, 1), _] => {} //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+15 |     match pairs {
+16 |         [(_, 1), _] => {} //~ error[T0001]: mismatched types: expected `bool`, found `i32`
    |              ^
 
 [T0046]: `match` does not handle every `[2](i32, bool)`
-   --> src/main.peep:22:11
+   --> src/main.peep:19:11
    |
-21 |     }
-22 |     match pairs { //~ error[T0046]: `match` does not handle every `[2](i32, bool)`
+18 |     }
+19 |     match pairs { //~ error[T0046]: `match` does not handle every `[2](i32, bool)`
    |           ^^^^^
    |
    = help: add an arm for each, or a last `_` arm
 
-Compilation failed with 7 error(s)
+Compilation failed with 6 error(s)

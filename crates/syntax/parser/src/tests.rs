@@ -109,7 +109,7 @@ fn recovers_after_a_missing_semicolon() {
 fn underscore_binds_nothing() {
     let text = "fn f(_: i32) {
     for _, v in xs {}
-    let .{ b, .. } = s;
+    let .{ b, ... } = s;
 }";
     assert_eq!(testing::messages(text), Vec::<String>::new());
     let dump = dump_of(text);
@@ -608,8 +608,8 @@ fn parentheses_group_one_item_and_make_tuples_of_more() {
 }
 
 /// A tuple has two or more parts: a `,` after one item is reported, with a
-/// fix that removes it, in a value, a type and a pattern alike; a `...` in a
-/// tuple pattern must come last.
+/// fix that removes it, in a value, a type and a pattern alike. One `...`
+/// in a tuple pattern stands for the parts left out, anywhere among them.
 #[test]
 fn tuple_errors() {
     let one_part = "a tuple has two or more parts";
@@ -620,9 +620,15 @@ fn tuple_errors() {
         one_part,
         Some("fn f() { let (a) = b; }"),
     );
-    one_error(
+    for text in [
         "fn f() { let (..., a) = b; }",
-        "`...` must be the last destructure item",
-        None,
+        "fn f() { let (a, ..., z) = b; }",
+    ] {
+        assert_eq!(testing::messages(text), Vec::<String>::new(), "{text}");
+    }
+    one_error(
+        "fn f() { let (..., a, ...) = b; }",
+        "one `...` stands for all the parts left out",
+        Some("fn f() { let (..., a, ) = b; }"),
     );
 }

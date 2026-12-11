@@ -484,19 +484,20 @@ pub enum Pattern {
         path: Id<Type>,
         inner: Option<Id<Pattern>>,
     },
-    /// a name: a `const`'s, whose value it matches, else a new name to bind
-    /// the value to, as the checker finds; its text is its span
+    /// a name; its text is its span. In a `let`, a new name given the
+    /// value; in a `match`, a `const`'s, whose value it matches, else a new
+    /// name, as the checker finds
     Binding,
     /// a value written as a literal, `1`, `-1`, `'a'`, `"text"` or `true`:
     /// what equals it
     Value(Id<Expr>),
-    /// `.{ a, b as c, .. }`: `Field`s, then perhaps a `Rest`
+    /// `.{ a, b as c, ... }`: `Field`s, and perhaps one `Rest`
     Struct(List<Pattern>),
-    /// `[a, 1, ...]`: each element of an array in order, by any pattern, and
-    /// a last `Rest` for the elements left out
+    /// `[a, 1, ...]`: each element of an array in order, and perhaps one
+    /// `Rest` for the elements left out
     Array(List<Pattern>),
-    /// `(a, 1, ...)`: each part of a tuple in order, by any pattern, and a
-    /// last `Rest` for the parts left out
+    /// `(a, 1, ...)`: each part of a tuple in order, and perhaps one `Rest`
+    /// for the parts left out
     Tuple(List<Pattern>),
     /// `a`, or `a as pattern`; without a pattern, the field's own name is
     /// bound
@@ -504,8 +505,7 @@ pub enum Pattern {
         field: Ident,
         pattern: Option<Id<Pattern>>,
     },
-    /// the `..` that ends a struct pattern, or the `...` that ends an array
-    /// or tuple pattern: the parts left out
+    /// `...` in a struct, array or tuple pattern: the parts left out
     Rest,
     /// a pattern that could not be parsed
     Invalid,

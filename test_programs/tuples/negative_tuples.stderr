@@ -76,14 +76,14 @@
 29 |     let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
    |         ^^^^^
 
-[T0046]: `let` takes apart every value, and this pattern does not match every one
-   --> src/main.peep:30:9
+[P0003]: `let` only takes values apart
+   --> src/main.peep:30:10
    |
 29 |     let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
-30 |     let (0, g) = (1, 2); //~ error[T0046]: `let` takes apart every value, and this pattern does not match every one
-   |         ^^^^^^
+30 |     let (0, g) = (1, 2); //~ error[P0003]: `let` only takes values apart
+   |          ^
    |
-   = help: use `match`, with an arm for the others
+   = help: to test a value, use `match`
 
 [T0001]: mismatched types: expected `i32`, found `bool`
    --> src/main.peep:33:10

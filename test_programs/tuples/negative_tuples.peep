@@ -27,8 +27,8 @@ fn Patterns() {
     let (d) = 5;
     let (e, f) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
     let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
-    let (0, g) = (1, 2); //~ error[T0046]: `let` takes apart every value, and this pattern does not match every one
-    //~ help: use `match`, with an arm for the others
+    let (0, g) = (1, 2); //~ error[P0003]: `let` only takes values apart
+    //~ help: to test a value, use `match`
     match t {
         (true, _) => {} //~ error[T0001]: mismatched types: expected `i32`, found `bool`
         _ => {}

@@ -23,7 +23,7 @@ use tree::ast;
 use tree::ast::Ident;
 
 use crate::Checker;
-use crate::pattern;
+use crate::destructure;
 
 /// The type a struct type written at `span` names: none yet, as only a
 /// declared struct is checked.
@@ -162,38 +162,38 @@ pub(crate) fn check_struct_literal(
     }
 }
 
-/// `.{ name, name as pattern, .. }`, the struct pattern `pattern`, written
-/// at `span`, taking apart `value`, a place of a struct: each field it
-/// names, read as a part of `value`, is bound by its own name, as `binds`
-/// says, or matched by the pattern after `as` (`pattern::check_part`). A
-/// field that is unknown or named twice is reported, and so are the fields
-/// left out without a last `..`. `None` after an error, with each name
-/// declared.
-pub(crate) fn check_struct_pattern(
+/// `.{ name, name as pattern, ... }`, the struct pattern `pattern`,
+/// taking apart `value`, a place of a struct: each field it names, read
+/// from `value`, with the pattern written after `as`, or the field itself,
+/// which gives its own name. A field that is unknown or named twice is
+/// reported and left unplaced, and so are the fields left out without a
+/// `...`.
+pub(crate) fn struct_parts(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
     pattern: Id<ast::Pattern>,
-    binds: pattern::Binds,
-    span: Span,
-) -> Option<pattern::CheckedPattern> {
+) -> destructure::ShapeParts {
     let tree = &builder.checker.module().ast;
+    let span = tree.patterns.span(pattern);
     let ast::Pattern::Struct(items) = tree.patterns[pattern] else {
-        unreachable!("only a struct pattern is checked here")
+        unreachable!("only a struct pattern is taken apart here")
     };
     let ty = builder.body.exprs[value].ty;
     let Some(definition) = struct_definition(builder, ty, span) else {
-        pattern::declare_unknown_names(builder, pattern, binds.visible_from);
-        return None;
+        return destructure::ShapeParts {
+            placed: Vec::new(),
+            unplaced: vec![pattern],
+            complete: false,
+        };
     };
     // Where each field is named, by its index.
     let count = model::program::field_names(builder.checker.modules, definition).count();
     let mut named: Vec<Option<Span>> = vec![None; count];
     let mut rest = false;
-    let mut failed = false;
-    let mut checked = pattern::CheckedPattern {
-        test: None,
-        bindings: Vec::new(),
-        matches: pattern::Matches::Every,
+    let mut shape = destructure::ShapeParts {
+        placed: Vec::with_capacity(items.len()),
+        unplaced: Vec::new(),
+        complete: true,
     };
     for item in tree.children.lists.items(items) {
         let (field, inner) = match tree.patterns[item] {
@@ -204,46 +204,34 @@ pub(crate) fn check_struct_pattern(
             }
             // The parser reported it.
             _ => {
-                failed = true;
+                shape.complete = false;
                 continue;
             }
         };
         let Some((index, field_type)) = field_index(builder, ty, field) else {
-            pattern::declare_unknown_names(builder, item, binds.visible_from);
-            failed = true;
+            shape.unplaced.push(item);
+            shape.complete = false;
             continue;
         };
         if let Some(first) = named[index] {
             report_named_twice(builder, field, first, "named");
-            pattern::declare_unknown_names(builder, item, binds.visible_from);
-            failed = true;
+            shape.unplaced.push(item);
+            shape.complete = false;
             continue;
         }
         named[index] = Some(field.span);
-        if let Some(inner) = inner {
-            let part = (index as u32, field_type);
-            failed |= !pattern::check_part(builder, value, part, inner, binds, &mut checked);
-            continue;
-        }
-        let part = thir::Expr {
-            ty: field_type,
-            kind: thir::ExprKind::Part {
-                value,
-                place: index as u32,
-            },
-        };
-        let part = builder.body.add(part, field.span);
-        (checked.bindings).push(pattern::bind(builder, part, binds, field));
+        let part = destructure::read_part(builder, value, index as u32, field_type, field.span);
+        shape.placed.push((part, inner.unwrap_or(item)));
     }
     if !rest && let Some(message) = missing_fields(builder, definition, ty, &named) {
         builder.checker.report(
             Diagnostic::new(diagnostics::MISSING_FIELD, message)
                 .label(builder.checker.current_declaration(), span, "")
-                .help("name each, or end the pattern with `..`", Vec::new()),
+                .help("name each, or add `...` for the rest", Vec::new()),
         );
-        failed = true;
+        shape.complete = false;
     }
-    (!failed).then_some(checked)
+    shape
 }
 
 /// The declaration of `ty`, the struct type a literal or a pattern written

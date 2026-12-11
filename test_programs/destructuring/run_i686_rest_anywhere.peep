@@ -1,0 +1,15 @@
+//@ run
+//@ target: i686-linux
+
+// The parts after a `...` are placed from the end, where an element's
+// place and size are 32 bits wide.
+
+fn main() {
+    let sizes: [4]usize = [1, 2, 3000000000, 4000000000];
+    let [first, ..., third, fourth] = sizes;
+    println("array:", first, third, fourth);
+    let wide: (u8, usize, isize) = (1, 2, -3);
+    let (..., last) = wide;
+    let (small, ..., signed) = wide;
+    println("tuple:", last, small, signed);
+}

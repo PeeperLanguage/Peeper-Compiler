@@ -100,13 +100,13 @@ A pattern is written as the value it matches is built:
 |---|---|---|
 | `Case` | the case | nothing |
 | `Case::(name)` | the case | `name`: the payload |
-| `Case::{ a, b as c, .. }` | the case | a local per listed field of a struct payload |
+| `Case::{ a, b as c, ... }` | the case | a local per listed field of a struct payload |
 | `Case::(_)` | the case | nothing |
 | `Case::(Inner::Case ...)` | the case, whose payload is that case of its enum | as the inner pattern |
 | `Case::(none)` | the case, whose payload is a `?T` holding nothing | nothing |
 | `Case::(?inner)` | the case, whose payload is a `?T` holding a value `inner` matches | what `inner` names |
 | `1`, `-1`, `2.5`, `true`, `Limit` | a value known when compiling, a literal or a `const`, compared as `==` compares | nothing |
-| `.{ a, b as c, .. }` | a struct value | a local per listed field |
+| `.{ a, b as c, ... }` | a struct value | a local per listed field |
 | `name` | any value, when no `const` is named `name` | `name`: the value |
 | `_` | whatever no arm before it matched | nothing |
 
@@ -116,8 +116,8 @@ on its type; `none` against a type that is not an optional is that type's
 `none`, such as a raw pointer's null.
 
 `Case::{ ... }` and `Case::(.{ ... })` list fields as the destructure
-statement does (`let .{ a, b as c, .. } = value;`): each field once, and
-`..` last for the fields left out.
+statement does (`let .{ a, b as c, ... } = value;`): each field once, and
+one `...` for the fields left out.
 
 **Coverage.** Every value must be matched: by a last `_` or name arm, by
 every case of a type with cases, or by every value of a type whose values

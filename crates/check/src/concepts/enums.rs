@@ -19,6 +19,7 @@ use source::Span;
 use tree::ast;
 
 use crate::Checker;
+use crate::destructure;
 use crate::pattern;
 
 /// An enum type at `span` that no declaration names, which no check exists
@@ -364,7 +365,7 @@ pub(crate) fn check_case_pattern(
     resolved: Option<(thir::Symbol, Option<semantic_types::TypeId>)>,
     case: Id<ast::Type>,
     inner: Option<Id<ast::Pattern>>,
-    binds: pattern::Binds,
+    binds: destructure::Binds,
     span: Span,
 ) -> Option<pattern::CheckedPattern> {
     let tree = &builder.checker.module().ast;
@@ -372,7 +373,7 @@ pub(crate) fn check_case_pattern(
     let named = case_resolved(builder, resolved, case);
     let Some(named) = named.filter(|&named| of_enum(builder, named, enum_type)) else {
         if let Some(inner) = inner {
-            pattern::declare_unknown_names(builder, inner, binds.visible_from);
+            pattern::declare_unknown_arm_names(builder, inner, binds.visible_from);
         }
         return None;
     };
@@ -387,7 +388,7 @@ pub(crate) fn check_case_pattern(
             builder
                 .checker
                 .error(diagnostics::TYPE_MISMATCH, message, inner_span);
-            pattern::declare_unknown_names(builder, inner, binds.visible_from);
+            pattern::declare_unknown_arm_names(builder, inner, binds.visible_from);
             return None;
         }
     };

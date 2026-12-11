@@ -19,7 +19,7 @@ fn Literals(s: &[]i32) {
 fn Counts() {
     let numbers = [1, 2, 3];
     let [a, b] = numbers; //~ error[T0001]: `[3]i32` has 3 elements, and this pattern names 2
-    //~ help: name each, or end the pattern with `...`
+    //~ help: name each, or add `...` for the rest
     let [p, q, r, t, ...] = numbers; //~ error[T0001]: `[3]i32` has 3 elements, and this pattern names 4
     //~ help: name fewer
     let [p2, q2, r2, t2] = numbers; //~ error[T0001]: `[3]i32` has 3 elements, and this pattern names 4

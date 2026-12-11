@@ -9,7 +9,7 @@
 
 use crate::Checker;
 use crate::base::builder;
-use crate::pattern;
+use crate::destructure;
 use arena::Id;
 use arena::List;
 use diagnostics::suggest::nearest_name;
@@ -196,22 +196,18 @@ pub(crate) fn check_element(
     thir::Expr { ty: element, kind }
 }
 
-/// `[a, 1, ...]`, the array pattern `pattern`, written at `span`, taking
-/// apart `value`, a place of an array: each element, read as a part of
-/// `value` (`ExprKind::Part`), is matched by its own pattern, in order
-/// (`pattern::check_part`). Without a last `...` it has a pattern for every
-/// element; with one, at most as many. `None` after an error, with each
-/// name declared.
-pub(crate) fn check_array_pattern(
+/// `[a, b, ...]`, the array pattern `pattern`, taking apart `value`, a
+/// place of an array: each element it names, read from `value`, with the
+/// pattern written for it (`destructure::placed_parts`).
+pub(crate) fn array_parts(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
     pattern: Id<ast::Pattern>,
-    binds: pattern::Binds,
-    span: Span,
-) -> Option<pattern::CheckedPattern> {
+) -> destructure::ShapeParts {
     let tree = &builder.checker.module().ast;
+    let span = tree.patterns.span(pattern);
     let ast::Pattern::Array(items) = tree.patterns[pattern] else {
-        unreachable!("only an array pattern is checked here")
+        unreachable!("only an array pattern is taken apart here")
     };
     let ty = builder.body.exprs[value].ty;
     let types = &builder.checker.tables.types;
@@ -226,27 +222,36 @@ pub(crate) fn check_array_pattern(
                 .checker
                 .error(diagnostics::TYPE_MISMATCH, message, span);
         }
-        pattern::declare_unknown_names(builder, pattern, binds.visible_from);
-        return None;
+        return destructure::ShapeParts {
+            placed: Vec::new(),
+            unplaced: vec![pattern],
+            complete: false,
+        };
     };
     let items: Vec<Id<ast::Pattern>> = tree.children.lists.items(items).collect();
     let length = types[ty].elements().and_then(|(_, length)| length);
-    let Some(named) = pattern::named_parts(builder, &items, ty, length, "elements", span) else {
-        pattern::declare_unknown_names(builder, pattern, binds.visible_from);
-        return None;
+    let Some(placed) = destructure::placed_parts(builder, &items, ty, length, "elements", span)
+    else {
+        return destructure::ShapeParts {
+            placed: Vec::new(),
+            unplaced: vec![pattern],
+            complete: false,
+        };
     };
-    let mut checked = pattern::CheckedPattern {
-        test: None,
-        bindings: Vec::new(),
-        matches: pattern::Matches::Every,
-    };
-    let mut failed = false;
-    // Each element is checked after an error, for its own errors and names.
-    for (place, &item) in items[..named].iter().enumerate() {
-        let part = (place as u32, element);
-        failed |= !pattern::check_part(builder, value, part, item, binds, &mut checked);
+    let placed = (placed.into_iter())
+        .map(|(place, item)| {
+            let item_span = tree.patterns.span(item);
+            (
+                destructure::read_part(builder, value, place, element, item_span),
+                item,
+            )
+        })
+        .collect();
+    destructure::ShapeParts {
+        placed,
+        unplaced: Vec::new(),
+        complete: true,
     }
-    (!failed).then_some(checked)
 }
 
 #[cfg(test)]

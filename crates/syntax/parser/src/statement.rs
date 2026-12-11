@@ -147,13 +147,14 @@ impl Parser {
 }
 
 /// Reads `let mut name: Type = value;`, where `mut`, the type and the value
-/// may be left out, or `let .{ fields } = value;` or `let [a, b] = value;`.
+/// may be left out, or a `let` that takes a value apart into names:
+/// `let .{ fields } = value;`, `let [a, b] = value;`, `let (a, b) = value;`.
 fn let_statement(p: &mut Parser) -> Id<Stmt> {
     let start = p.next().span.start;
     let pattern = match p.tok().kind {
-        TokenKind::Dot => Some(p.struct_pattern()),
-        TokenKind::LeftBracket => Some(p.array_pattern()),
-        TokenKind::LeftParen => Some(p.parenthesized_pattern()),
+        TokenKind::Dot | TokenKind::LeftBracket | TokenKind::LeftParen => {
+            Some(p.destructure_item())
+        }
         _ => None,
     };
     if let Some(pattern) = pattern {
@@ -345,7 +346,7 @@ mod tests {
     fn parses_statements() {
         let text = "fn f() {
     let mut n: i32 = 0;
-    let .{ x, y as z, .. } = point;
+    let .{ x, y as z, ... } = point;
     const limit = 10;
     n = n + 1;
     n += 1 * 2;
@@ -374,7 +375,7 @@ mod tests {
           field pattern
             field name y
             declared name z
-          rest pattern ..
+          rest pattern ...
         name reference point
       const declaration
         declared name limit
@@ -471,8 +472,19 @@ mod tests {
                 Some("let .{ a as b } = v;"),
             ),
             (
-                "let .{ .., a } = v;",
-                "`..` must be the last destructure item",
+                "let .{ ..., a, ... } = v;",
+                "one `...` stands for all the parts left out",
+                Some("let .{ ..., a,  } = v;"),
+            ),
+            ("let (1, b) = t;", "`let` only takes values apart", None),
+            (
+                "let [a, Shape::Dot] = t;",
+                "`let` only takes values apart",
+                None,
+            ),
+            (
+                "let .{ x as ?y } = t;",
+                "`let` only takes values apart",
                 None,
             ),
         ] {

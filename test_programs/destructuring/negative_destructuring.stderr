@@ -5,7 +5,7 @@
 20 |     let .{ z, y } = p; //~ error[T0010]: `Point` has no field `z`
    |         ^^^^^^^^^
    |
-   = help: name each, or end the pattern with `..`
+   = help: name each, or add `...` for the rest
 
 [T0010]: `Point` has no field `z`
    --> src/main.peep:20:12
@@ -18,7 +18,7 @@
    --> src/main.peep:22:15
    |
 21 |     //~ error[T0029]: missing field `x` in `Point`
-22 |     let .{ x, x as again, .. } = p; //~ error[T0040]: field `x` is named twice
+22 |     let .{ x, x as again, ... } = p; //~ error[T0040]: field `x` is named twice
    |            -  ^
    |            |
    |            - first named here
@@ -26,16 +26,16 @@
 [T0029]: missing field `y` in `Point`
    --> src/main.peep:23:9
    |
-22 |     let .{ x, x as again, .. } = p; //~ error[T0040]: field `x` is named twice
+22 |     let .{ x, x as again, ... } = p; //~ error[T0040]: field `x` is named twice
 23 |     let .{ x as only } = p; //~ error[T0029]: missing field `y` in `Point`
    |         ^^^^^^^^^^^^^^
    |
-   = help: name each, or end the pattern with `..`
+   = help: name each, or add `...` for the rest
 
 [T0001]: `i32` is not a struct
    --> src/main.peep:25:9
    |
-24 |     //~ help: name each, or end the pattern with `..`
+24 |     //~ help: name each, or add `...` for the rest
 25 |     let .{ a } = 5; //~ error[T0001]: `i32` is not a struct
    |         ^^^^^^
 
@@ -43,7 +43,7 @@
    --> src/main.peep:31:13
    |
 29 |     let owner = Owner::{ name = .{ first = 1, last = 2 }, age = 3 };
-30 |     let .{ name, .. } = owner;
+30 |     let .{ name, ... } = owner;
    |            ---- `owner` is moved here
 31 |     println(owner.age); //~ error[T0034]: `owner` is used after it was moved
    |             ^^^^^^^^^ `owner` is used here
@@ -55,7 +55,7 @@
    --> src/main.peep:35:12
    |
 34 | fn OutOfAPlace(wrapper: Wrapper) {
-35 |     let .{ name, .. } = wrapper.owner; //~ error[T0035]: cannot move a field out of its struct or tuple
+35 |     let .{ name, ... } = wrapper.owner; //~ error[T0035]: cannot move a field out of its struct or tuple
    |            ^^^^ this value's type moves
    |
    = help: move the whole struct or tuple, or read only parts that copy
@@ -64,7 +64,7 @@
    --> src/main.peep:45:5
    |
 43 |     let copied = Point::{ x = 1, y = 2 };
-44 |     let .{ x, .. } = &copied;
+44 |     let .{ x, ... } = &copied;
    |            - declared as a shared reference here
 45 |     x.* = 3; //~ error[T0007]: cannot assign to `x.*` through shared reference `x`
    |     ^^^
@@ -96,8 +96,8 @@
    --> src/main.peep:72:13
    |
 70 |     let mut q = Point::{ x = 1, y = 2 };
-71 |     let .{ x, .. } = &mut q;
-   |                      ------ reference made here
+71 |     let .{ x, ... } = &mut q;
+   |                       ------ reference made here
 72 |     println(q.y); //~ error[T0037]: `q` is read while a `&mut` reference to it is still in use
    |             ^^^ read here
 73 |     x.* = 3;
@@ -121,7 +121,7 @@
 83 |         Shape::Box::{ x } => {} //~ error[T0029]: missing field `y` in `Point`
    |                   ^^^^^^^
    |
-   = help: name each, or end the pattern with `..`
+   = help: name each, or add `...` for the rest
 
 [T0001]: `Shape::Dot` has no payload to match
    --> src/main.peep:84:19

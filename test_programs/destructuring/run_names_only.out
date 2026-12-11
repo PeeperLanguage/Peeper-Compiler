@@ -1,0 +1,13 @@
+tuple: 1 2
+array: 3 4
+struct: 5 6
+nested: 9 10
+consts: 7 8
+tuple: 1 4 1 4
+array: 50 10 40 50
+struct: 3
+nested: 2
+through a reference: 4
+match: 3 14
+match: 9
+generic: 3 3.5

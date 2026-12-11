@@ -24,10 +24,10 @@ enum Shape {
 
 fn Width(shape: &Shape) -> i32 {
     match shape {
-        Shape::Box::{ x, .. } => {
+        Shape::Box::{ x, ... } => {
             return x.*;
         }
-        Shape::Path::(.{ start, end, .. }) => {
+        Shape::Path::(.{ start, end, ... }) => {
             return end.x - start.x;
         }
         Shape::Dot => {
@@ -51,7 +51,7 @@ fn main() {
     // Copies, renamed, and the rest left out.
     let p = Point::{ x = 1, y = 2 };
     let .{ x, y as height } = p;
-    let .{ y, .. } = p;
+    let .{ y, ... } = p;
     println(x, height, y, p.x);
 
     // Fields that move: the whole value moves, once.
@@ -63,7 +63,7 @@ fn main() {
     // Through a reference: each name is a reference into the value.
     let mut q = Point::{ x = 3, y = 4 };
     Grow(&mut q);
-    let .{ x as qx, .. } = &q;
+    let .{ x as qx, ... } = &q;
     println(q.x, q.y, qx.*);
 
     // A field of a place is read where it is, without moving the place.
@@ -90,7 +90,7 @@ fn main() {
     }
     let path = Shape::Path::(.{ start = .{ x = 0, y = 0 }, end = .{ x = 2, y = 3 }, label = &text });
     match path {
-        Shape::Path::{ label, end as finish, .. } => {
+        Shape::Path::{ label, end as finish, ... } => {
             println(label[1], finish.y);
         }
         Shape::Box::(_) => {}

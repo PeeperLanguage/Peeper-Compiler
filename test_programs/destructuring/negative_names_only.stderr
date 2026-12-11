@@ -1,0 +1,57 @@
+[P0003]: `let` only takes values apart
+   --> src/main.peep:12:10
+   |
+11 |     let t = (1, 2);
+12 |     let (1, b) = t; //~ error[P0003]: `let` only takes values apart
+   |          ^
+   |
+   = help: to test a value, use `match`
+
+[P0003]: `let` only takes values apart
+   --> src/main.peep:14:10
+   |
+13 |     //~ help: to test a value, use `match`
+14 |     let (Shape::Dot, c) = (Shape::Dot, 1); //~ error[P0003]: `let` only takes values apart
+   |          ^^^^^^^^^^
+   |
+   = help: to test a value, use `match`
+
+[P0003]: `let` only takes values apart
+   --> src/main.peep:16:10
+   |
+15 |     let maybe: ?i32 = 1;
+16 |     let (?d, e) = (maybe, 1); //~ error[P0003]: `let` only takes values apart
+   |          ^^
+   |
+   = help: to test a value, use `match`
+
+[P0003]: `let` only takes values apart
+   --> src/main.peep:17:10
+   |
+16 |     let (?d, e) = (maybe, 1); //~ error[P0003]: `let` only takes values apart
+17 |     let (none, f) = (maybe, 1); //~ error[P0003]: `let` only takes values apart
+   |          ^^^^
+   |
+   = help: to test a value, use `match`
+
+[P0002]: one `...` stands for all the parts left out
+   --> src/main.peep:18:18
+   |
+17 |     let (none, f) = (maybe, 1); //~ error[P0003]: `let` only takes values apart
+18 |     let (..., g, ...) = (1, 2, 3); //~ error[P0002]: one `...` stands for all the parts left out
+   |                  ^^^
+   |
+   = fix: remove this `...`
+   |
+18 |     let (..., g, ) = (1, 2, 3); //~ error[P0002]: one `...` stands for all the parts left out
+
+[T0001]: `(i32, i32)` has 2 parts, and this pattern names 3
+   --> src/main.peep:20:9
+   |
+19 |     //~ fix: remove this `...`
+20 |     let (h, ..., i, j) = t; //~ error[T0001]: `(i32, i32)` has 2 parts, and this pattern names 3
+   |         ^^^^^^^^^^^^^^
+   |
+   = help: name fewer
+
+Compilation failed with 6 error(s)

@@ -4,6 +4,7 @@
 
 use crate::Checker;
 use crate::base::builder;
+use crate::destructure;
 use crate::pattern;
 use arena::Id;
 use model::layout;
@@ -38,7 +39,7 @@ pub(crate) fn check_or_else(
     let value = builder.add_expr(value, None);
     let span = builder.body.exprs.span(value);
     let ty = builder.body.exprs[value].ty;
-    let (optional, through) = pattern::reached(&builder.checker.tables.types, ty);
+    let (optional, through) = destructure::reached(&builder.checker.tables.types, ty);
     let held = match builder.checker.tables.types[optional] {
         semantic_types::Type::Optional { value } => value,
         semantic_types::Type::Invalid => semantic_types::TypeId::INVALID,
@@ -171,7 +172,7 @@ pub(crate) fn check_optional_pattern(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
     inner: Option<Id<ast::Pattern>>,
-    binds: pattern::Binds,
+    binds: destructure::Binds,
     span: Span,
 ) -> Option<pattern::CheckedPattern> {
     let ty = builder.body.exprs[value].ty;
@@ -180,7 +181,7 @@ pub(crate) fn check_optional_pattern(
             let none = builder.check_none(span, Some(ty));
             return pattern::check_value(builder, value, none, span);
         };
-        pattern::declare_unknown_names(builder, inner, binds.visible_from);
+        pattern::declare_unknown_arm_names(builder, inner, binds.visible_from);
         if ty != semantic_types::TypeId::INVALID {
             let message = format!(
                 "`?pattern` matches an optional value, found `{}`",

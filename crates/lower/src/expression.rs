@@ -154,7 +154,7 @@ impl Lowering<'_> {
 
     /// The part at `place` of `value`, of the type `ty`, read where it is
     /// and moving nothing: what holds the pattern that reads it moves the
-    /// whole value once its names are set (`pattern::with_whole_moved`).
+    /// whole value once its names are set (`destructure::with_whole_moved`).
     fn lower_part(
         &mut self,
         value: Id<thir::Expr>,

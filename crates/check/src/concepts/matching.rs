@@ -18,6 +18,7 @@ use tree::ast;
 
 use crate::Checker;
 use crate::base::builder;
+use crate::destructure;
 use crate::pattern;
 
 /// What the arms of a `match` so far match of the values of one type.
@@ -141,7 +142,7 @@ pub(crate) fn check_match(
     );
     let outer = std::mem::replace(&mut builder.block, holder);
     let mut statements: Vec<num::NonZeroU32> = Vec::new();
-    let subject = pattern::subject(builder, checked, &mut statements);
+    let subject = destructure::subject(builder, checked, &mut statements);
     // An invalid one was reported.
     let subject = (ty != semantic_types::TypeId::INVALID).then_some(subject);
     let checked_arms = check_arms(builder, subject, subject_span, arms);
@@ -172,7 +173,7 @@ pub(crate) fn check_match(
 /// subject, the arms' blocks are still checked.
 fn check_arms(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    subject: Option<pattern::Subject>,
+    subject: Option<destructure::Subject>,
     subject_span: Span,
     arms: List<ast::MatchArm>,
 ) -> Vec<Arm> {
@@ -186,13 +187,13 @@ fn check_arms(
         let enclosing = builder.open_block(body);
         let visible_from = builder.body.blocks.span(builder.block).start;
         let Some(subject) = subject else {
-            pattern::declare_unknown_names(builder, pattern, visible_from);
+            pattern::declare_unknown_arm_names(builder, pattern, visible_from);
             let block = builder.close_block(body, enclosing, &[]);
             checked.push(Arm { test: None, block });
             continue;
         };
         let place = subject.place(builder, pattern_span);
-        let binds = pattern::Binds {
+        let binds = destructure::Binds {
             lends: subject.lends,
             visible_from,
         };
@@ -209,7 +210,7 @@ fn check_arms(
         let (test, bindings) = match pattern {
             Some(pattern) => (
                 pattern.test,
-                pattern::with_whole_moved(builder, subject, pattern.bindings),
+                destructure::with_whole_moved(builder, subject, pattern.bindings),
             ),
             None => (None, Vec::new()),
         };

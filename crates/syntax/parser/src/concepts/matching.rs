@@ -119,7 +119,7 @@ mod tests {
                 Shape::Maybe::(none) => { }
                 Shape::Wrap::(Inner::Leaf::(value)) => { }
                 Shape::Any::(_) => { }
-                Shape::Pair::(.{ first, .. }) => { }
+                Shape::Pair::(.{ first, ... }) => { }
                 Result::<i32>::Ok => { }
                 Shape::Some::(?x) => { }
                 none => { }
@@ -132,7 +132,7 @@ mod tests {
                 \"text\" => { }
                 true => { }
                 Shape::Size::(3) => { }
-                .{ x, .. } => { }
+                .{ x, ... } => { }
                 n => { }
                 _ => { }
             }

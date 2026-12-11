@@ -563,25 +563,14 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 // block, so the names stay visible after it.
                 ast::Stmt::Destructure { pattern, value } => {
                     let value = self.add_expr(value, None);
-                    let subject = crate::pattern::subject(self, value, checked);
+                    let subject = crate::destructure::subject(self, value, checked);
                     let place = subject.place(self, span);
-                    let binds = crate::pattern::Binds {
+                    let binds = crate::destructure::Binds {
                         lends: subject.lends,
                         visible_from: span.end,
                     };
-                    let pattern_span = self.checker.module().ast.patterns.span(pattern);
-                    let pattern = crate::pattern::check_pattern(self, place, pattern, binds)?;
-                    if !matches!(pattern.matches, crate::pattern::Matches::Every) {
-                        let message = "`let` takes apart every value, and this pattern \
-                                       does not match every one";
-                        self.checker.report(
-                            Diagnostic::new(diagnostics::MISSING_CASE, message)
-                                .label(self.checker.current_declaration(), pattern_span, "")
-                                .help("use `match`, with an arm for the others", Vec::new()),
-                        );
-                    }
-                    let bindings =
-                        crate::pattern::with_whole_moved(self, subject, pattern.bindings);
+                    let bindings = crate::destructure::destructure(self, place, pattern, binds)?;
+                    let bindings = crate::destructure::with_whole_moved(self, subject, bindings);
                     let (&last, before) = bindings.split_last()?;
                     checked.extend(before.iter().map(|&binding| NonZeroU32::from(binding)));
                     return Some(last);
