@@ -28,8 +28,10 @@ fn Shapes(area: &Area, text: &str) {
     let other: ?Point = none;
     let against_other = maybe == other; //~ error[T0004]: operator `==` cannot be applied to `?Point`
     //~ note: its part `?` is of the type `Point`, which does not define `==`
-    let named = (text, 1) == (text, 1); //~ error[T0004]: operator `==` cannot be applied to `(&str, i32)`
-    //~ note: its part `.0` is of the type `&str`, which does not define `==`
+    let named = (text, 1) == (text, 1);
+    let points: &[]Point = &[p];
+    let listed = points == points; //~ error[T0004]: operator `==` cannot be applied to `&[]Point`
+    //~ note: its part `[_]` is of the type `Point`, which does not define `==`
     let shapes = area == area; //~ error[T0004]: operator `==` cannot be applied to `&Area`
     //~ note: `&Area` does not define `==`
     let lent = &maybe == none; //~ error[T0004]: operator `==` cannot be applied to `&?Point`

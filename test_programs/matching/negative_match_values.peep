@@ -38,13 +38,6 @@ fn AfterAll(b: bool) {
     }
 }
 
-fn NoEquality(s: &str) {
-    match s {
-        "x" => {} //~ error[T0004]: operator `==` cannot be applied to `&str`
-        _ => {}
-    }
-}
-
 fn WrongType(p: Point) {
     match p {
         1 => {} //~ error[T0001]: mismatched types: expected `Point`, found `i32`

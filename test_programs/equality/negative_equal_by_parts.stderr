@@ -5,8 +5,8 @@
 13 |     return a == b; //~ error[T0004]: operator `==` cannot be applied to `Point`
    |            ^^^^^^
 ...
-47 |     }
-48 |     let generic = Same(p, p);
+49 |     }
+50 |     let generic = Same(p, p);
    |                   ---------- in `Same<Point>`, the copy made here
    |
    = note: `Point` does not define `==`
@@ -50,87 +50,87 @@
    = note: its part `?` is of the type `Point`, which does not define `==`
    = help: compare the parts that can be compared, one by one
 
-[T0004]: operator `==` cannot be applied to `(&str, i32)`
-   --> src/main.peep:31:17
+[T0004]: operator `==` cannot be applied to `&[]Point`
+   --> src/main.peep:33:18
    |
-30 |     //~ note: its part `?` is of the type `Point`, which does not define `==`
-31 |     let named = (text, 1) == (text, 1); //~ error[T0004]: operator `==` cannot be applied to `(&str, i32)`
-   |                 ^^^^^^^^^^^^^^^^^^^^^^
+32 |     let points: &[]Point = &[p];
+33 |     let listed = points == points; //~ error[T0004]: operator `==` cannot be applied to `&[]Point`
+   |                  ^^^^^^^^^^^^^^^^
    |
-   = note: its part `.0` is of the type `&str`, which does not define `==`
+   = note: its part `[_]` is of the type `Point`, which does not define `==`
    = help: compare the parts that can be compared, one by one
 
 [T0004]: operator `==` cannot be applied to `&Area`
-   --> src/main.peep:33:18
+   --> src/main.peep:35:18
    |
-32 |     //~ note: its part `.0` is of the type `&str`, which does not define `==`
-33 |     let shapes = area == area; //~ error[T0004]: operator `==` cannot be applied to `&Area`
+34 |     //~ note: its part `[_]` is of the type `Point`, which does not define `==`
+35 |     let shapes = area == area; //~ error[T0004]: operator `==` cannot be applied to `&Area`
    |                  ^^^^^^^^^^^^
    |
    = note: `&Area` does not define `==`
 
 [T0004]: operator `==` cannot be applied to `&?Point`
-   --> src/main.peep:35:16
+   --> src/main.peep:37:16
    |
-34 |     //~ note: `&Area` does not define `==`
-35 |     let lent = &maybe == none; //~ error[T0004]: operator `==` cannot be applied to `&?Point`
+36 |     //~ note: `&Area` does not define `==`
+37 |     let lent = &maybe == none; //~ error[T0004]: operator `==` cannot be applied to `&?Point`
    |                ^^^^^^^^^^^^^^
    |
    = note: its part `.*?` is of the type `Point`, which does not define `==`
    = help: compare the parts that can be compared, one by one
 
 [T0004]: operator `==` cannot be applied to `&Point`
-   --> src/main.peep:37:20
+   --> src/main.peep:39:20
    |
-36 |     //~ note: its part `.*?` is of the type `Point`, which does not define `==`
-37 |     let by_value = &p == &p; //~ error[T0004]: operator `==` cannot be applied to `&Point`
+38 |     //~ note: its part `.*?` is of the type `Point`, which does not define `==`
+39 |     let by_value = &p == &p; //~ error[T0004]: operator `==` cannot be applied to `&Point`
    |                    ^^^^^^^^
    |
    = note: its part `.*` is of the type `Point`, which does not define `==`
    = help: compare the parts that can be compared, one by one
 
 [T0004]: operator `<` cannot be applied to `(i32, i32)`
-   --> src/main.peep:39:19
+   --> src/main.peep:41:19
    |
-38 |     //~ note: its part `.*` is of the type `Point`, which does not define `==`
-39 |     let ordered = (1, 2) < (1, 3); //~ error[T0004]: operator `<` cannot be applied to `(i32, i32)`
+40 |     //~ note: its part `.*` is of the type `Point`, which does not define `==`
+41 |     let ordered = (1, 2) < (1, 3); //~ error[T0004]: operator `<` cannot be applied to `(i32, i32)`
    |                   ^^^^^^^^^^^^^^^
 
 [T0004]: operator `==` cannot be applied to `(Point, i32)`
-   --> src/main.peep:40:16
+   --> src/main.peep:42:16
    |
-39 |     let ordered = (1, 2) < (1, 3); //~ error[T0004]: operator `<` cannot be applied to `(i32, i32)`
-40 |     let both = (p, 1) == (p, true); //~ error[T0004]: operator `==` cannot be applied to `(Point, i32)`
+41 |     let ordered = (1, 2) < (1, 3); //~ error[T0004]: operator `<` cannot be applied to `(i32, i32)`
+42 |     let both = (p, 1) == (p, true); //~ error[T0004]: operator `==` cannot be applied to `(Point, i32)`
    |                ^^^^^^^^^^^^^^^^^^^
    |
    = note: its part `.0` is of the type `Point`, which does not define `==`
    = help: compare the parts that can be compared, one by one
 
 [T0001]: mismatched types: expected `i32`, found `bool`
-   --> src/main.peep:40:30
+   --> src/main.peep:42:30
    |
-39 |     let ordered = (1, 2) < (1, 3); //~ error[T0004]: operator `<` cannot be applied to `(i32, i32)`
-40 |     let both = (p, 1) == (p, true); //~ error[T0004]: operator `==` cannot be applied to `(Point, i32)`
+41 |     let ordered = (1, 2) < (1, 3); //~ error[T0004]: operator `<` cannot be applied to `(i32, i32)`
+42 |     let both = (p, 1) == (p, true); //~ error[T0004]: operator `==` cannot be applied to `(Point, i32)`
    |                              ^^^^
    |
    = help: add `as i32` to convert, which can change the value
    |
-40 |     let both = (p, 1) == (p, true as i32); //~ error[T0004]: operator `==` cannot be applied to `(Point, i32)`
+42 |     let both = (p, 1) == (p, true as i32); //~ error[T0004]: operator `==` cannot be applied to `(Point, i32)`
 
 [T0004]: operator `==` cannot be applied to `Point`
-   --> src/main.peep:42:20
+   --> src/main.peep:44:20
    |
-41 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
-42 |     let inferred = p == .{ x = 1, y = 2 }; //~ error[T0004]: operator `==` cannot be applied to `Point`
+43 |     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+44 |     let inferred = p == .{ x = 1, y = 2 }; //~ error[T0004]: operator `==` cannot be applied to `Point`
    |                    ^^^^^^^^^^^^^^^^^^^^^^
    |
    = note: `Point` does not define `==`
 
 [T0004]: operator `==` cannot be applied to `Point`
-   --> src/main.peep:44:9
+   --> src/main.peep:46:9
    |
-43 |     match p {
-44 |         CORNER => {} //~ error[T0004]: operator `==` cannot be applied to `Point`
+45 |     match p {
+46 |         CORNER => {} //~ error[T0004]: operator `==` cannot be applied to `Point`
    |         ^^^^^^
    |
    = note: `Point` does not define `==`

@@ -133,6 +133,30 @@ fn interpreter_difference(
         .then(|| format!("compiled: {compiled:?}\ninterpreted: {interpreted:?}"))
 }
 
+/// `==` reads a C string's bytes, not its address: C's `strdup` gives
+/// the same bytes at another address, which a fixture cannot show, as the
+/// interpreter runs no C function but the memory ones.
+fn assert_c_strings_compare_by_content(compiler: &str) {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let source = folder.join("c_string_copy.peep");
+    let text = "#[extern(\"strdup\")]\n\
+        fn copy_text(text: &cstr) -> &cstr;\n\n\
+        fn main() {\n    unsafe let copy = copy_text(c\"ab\");\n    \
+        println(copy == c\"ab\", copy != c\"ab\", copy == c\"abc\");\n}\n";
+    std::fs::write(&source, text).expect("the program is written");
+    for release in [None, Some("-release")] {
+        let ran = Command::new(compiler)
+            .arg("run")
+            .args(release)
+            .arg(&source)
+            .output()
+            .expect("the compiler runs");
+        let errors = String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{errors}");
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "true false false\n");
+    }
+}
+
 #[test]
 fn test_programs() {
     let compiler = std::env::var("PEEPER").unwrap_or_else(|_| bundle());
@@ -259,5 +283,8 @@ fn test_programs() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     if cfg!(target_os = "linux") {
         assert_release_link(&compiler);
+    }
+    if cfg!(unix) {
+        assert_c_strings_compare_by_content(&compiler);
     }
 }

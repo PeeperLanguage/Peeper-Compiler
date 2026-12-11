@@ -1,16 +1,7 @@
-[T0004]: operator `==` cannot be applied to `&cstr`
-  --> src/main.peep:2:16
-  |
-1 | fn main() {
-2 |     let same = c"a" == c"b"; //~ error[T0004]: operator `==` cannot be applied to `&cstr`
-  |                ^^^^^^^^^^^^
-  |
-  = note: `&cstr` does not define `==`
-
 [T0004]: operator `-` cannot be applied to `&cstr`
   --> src/main.peep:3:19
   |
-2 |     let same = c"a" == c"b"; //~ error[T0004]: operator `==` cannot be applied to `&cstr`
+2 |     let same = c"a" == c"b";
 3 |     let negated = -c"a"; //~ error[T0004]: operator `-` cannot be applied to `&cstr`
   |                   ^^^^^
 
@@ -28,4 +19,4 @@
 5 |     let plain: &cstr = "plain"; //~ error[T0001]: mismatched types: expected `&cstr`, found `&str`
   |                        ^^^^^^^
 
-Compilation failed with 4 error(s)
+Compilation failed with 3 error(s)

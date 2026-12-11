@@ -67,6 +67,37 @@ fn NoSpot() -> ?Spot {
     return none;
 }
 
+fn SameSlices(a: &[]i32, b: &[]i32) -> bool {
+    return a == b;
+}
+
+fn SamePairs(a: &[](i32, bool), b: &[](i32, bool)) -> bool {
+    return a == b;
+}
+
+fn SameWritable(a: &mut []i32, b: &mut []i32) -> bool {
+    return a == b;
+}
+
+fn SameText(a: &str, b: &str) -> bool {
+    return a == b;
+}
+
+fn SameC(a: &cstr, b: &cstr) -> bool {
+    return a == b;
+}
+
+fn Answer(text: &str) -> i32 {
+    match text {
+        "yes" => {
+            return 1;
+        }
+        _ => {
+            return 0;
+        }
+    }
+}
+
 fn main() {
     let a = (1, true);
     println("tuples:", a == (1, true), a == (1, false), a != (2, true));
@@ -110,4 +141,16 @@ fn main() {
         }
         none => {}
     }
+    let nothing: [0]i32 = [];
+    let mut left = [1, 2];
+    let mut right = [1, 2];
+    println("slices:", SameSlices(&[1, 2], &[1, 2]), SameSlices(&[1, 2], &[1, 3]), SameSlices(&[1, 2], &[1, 2, 3]), SameSlices(&nothing, &nothing));
+    println("writable:", SameWritable(&mut left, &mut right), SameWritable(&mut left[..1], &mut right), SameWritable(&mut left, &mut right));
+    println("pairs:", SamePairs(&[(1, true)], &[(1, true)]), SamePairs(&[(1, true)], &[(1, false)]));
+    println("text:", SameText("ab", "ab"), SameText("ab", "ac"), SameText("ab", "abc"), SameText("", ""), "x" != "y");
+    println("match text:", Answer("yes"), Answer("no"), Answer(""));
+    let first = c"ab";
+    let second = c"ab";
+    println("cstr:", SameC(c"ab", c"ab"), SameC(c"ab", c"ac"), SameC(c"ab", c"abc"), SameC(c"abc", c"ab"), SameC(c"", c""), SameC(c"", c"a"));
+    println("cstr held:", first == second, first != second, first == c"abc");
 }

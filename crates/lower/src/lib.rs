@@ -6,6 +6,7 @@
 
 mod aggregates;
 mod c_abi;
+mod equality;
 mod expression;
 mod statement;
 #[cfg(test)]

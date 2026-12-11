@@ -13,3 +13,10 @@ held: 5 0 1 7 9
 container: true true true false true
 references: true true true true true
 still here: 1
+slices: true false false true
+writable: true false true
+pairs: true false
+text: true false false true true
+match text: 1 0 0
+cstr: true false false false true false
+cstr held: true false false

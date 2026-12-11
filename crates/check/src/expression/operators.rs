@@ -229,13 +229,16 @@ impl builder::ThirBuilder<'_, '_, '_> {
         }
         let ty = if comparison { TypeId::BOOL } else { left.ty };
         // An offset of `none` is an address, which cannot be folded. Values
-        // made of parts are compared when the program runs, part by part, as
-        // `==` compares each part's type: a float part is not equal to itself
-        // when it is NaN, which equal constants would not show.
+        // made of parts, and text, are compared when the program runs, part
+        // by part, as `==` compares each part's type: a float part is not
+        // equal to itself when it is NaN, which equal constants would not show.
         if let (ExprKind::Constant(left_value), ExprKind::Constant(right_value)) =
             (&left.kind, &right.kind)
             && !matches!((op, left_value), (BinaryOp::Add, constant::Value::Null))
-            && !matches!(left_value, constant::Value::Aggregate(_))
+            && !matches!(
+                left_value,
+                constant::Value::Aggregate(_) | constant::Value::Bytes(_)
+            )
         {
             let folded = crate::fold::operators::binary(
                 op,
@@ -501,8 +504,9 @@ pub(crate) fn operator_takes(types: &Types, op: BinaryOp, ty: TypeId) -> bool {
 /// The first part of a value of the type `ty` that `==` cannot compare,
 /// with the path that reaches it (`.0`, `[_]`, `?`, `.*`, joined), or the type
 /// itself with an empty path: `None` when `==` compares the type. A tuple,
-/// an array, an optional or a reference compares when every part does; a number, `bool`
-/// or raw pointer compares; another type does not define `==`. A type each
+/// an array, a slice, an optional or a reference compares when every part
+/// does; `&str` and `&cstr` compare by content; a number, `bool` or raw
+/// pointer compares; another type does not define `==`. A type each
 /// copy decides, each copy decides.
 fn uncompared_part(types: &Types, ty: TypeId) -> Option<(String, TypeId)> {
     // A step becomes text only on the way back from a part that does not
@@ -513,9 +517,10 @@ fn uncompared_part(types: &Types, ty: TypeId) -> Option<(String, TypeId)> {
     match &types[ty] {
         Type::Tuple { parts } => (parts.iter().enumerate())
             .find_map(|(place, &part)| within(&format_args!(".{place}"), part)),
-        &Type::Array { element, .. } => within(&"[_]", element),
+        &Type::Array { element, .. } | &Type::Slice { element, .. } => within(&"[_]", element),
         &Type::Optional { value } => within(&"?", value),
         &Type::Reference { target, .. } => within(&".*", target),
+        Type::Str | Type::CString => None,
         found if found.is_decided_per_copy() || found.compares_held() => None,
         _ => Some((String::new(), types.real(ty))),
     }
@@ -537,6 +542,16 @@ mod tests {
                     }\n\
                     fn g(r: &i32, m: &mut (i32, bool)) -> bool {\n\
                     return r == r && m != m && (r, 1) == (r, 1);\n\
+                    }";
+        let (_, reported) = testing::bodies(text);
+        assert_eq!(reported, []);
+    }
+
+    /// A slice, `&str` and `&cstr` compare by content.
+    #[test]
+    fn slices_and_text_compare() {
+        let text = "fn f(a: &[]i32, b: &mut [](u8, bool), s: &str, c: &cstr) -> bool {\n\
+                    return a == a && b != b && s == \"x\" && c == c\"y\" && c != c;\n\
                     }";
         let (_, reported) = testing::bodies(text);
         assert_eq!(reported, []);

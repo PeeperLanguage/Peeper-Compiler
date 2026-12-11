@@ -4,6 +4,10 @@
 // `==` on tuples, arrays and optionals of target-sized parts, where a
 // part's offset and an array's index are 32 bits wide.
 
+fn SameSizes(a: &[]usize, b: &[]usize) -> bool {
+    return a == b;
+}
+
 fn main() {
     let sizes: (usize, isize) = (4000000000, -1);
     println("tuple:", sizes == (4000000000, -1), sizes != (4000000000, 1));
@@ -18,4 +22,9 @@ fn main() {
     let pair: (u8, usize) = (1, big);
     let twin: (u8, usize) = (1, same);
     println("references:", &big == &same, &pair == &twin);
+    println("slice:", SameSizes(&[4000000000, 1], &[4000000000, 1]), SameSizes(&[4000000000], &[4000000001]));
+    let text = "abc";
+    println("text:", text == "abc", text == "abd", text == "ab");
+    let name = c"abc";
+    println("cstr:", name == c"abc", name == c"abd", name == c"ab");
 }

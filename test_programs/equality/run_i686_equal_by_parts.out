@@ -2,3 +2,6 @@ tuple: true true
 array: true false
 optional: true false true
 references: true true
+slice: true false
+text: true false false
+cstr: true false false

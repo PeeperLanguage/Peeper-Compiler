@@ -5,7 +5,7 @@ fn puts(text: &str) -> i32; //~ error[T0043]: `&str` parameters and results of `
 
 fn main() {
     let s = "ab";
-    let same = s == "ab"; //~ error[T0004]: operator `==` cannot be applied to `&str`
+    let same = s == "ab";
     let first = s[0]; //~ error[T0004]: `&str` cannot be indexed
     let joined = s + s; //~ error[T0004]: operator `+` cannot be applied to `&str`
     let size = s.size; //~ error[T0010]: `&str` has no field `size`

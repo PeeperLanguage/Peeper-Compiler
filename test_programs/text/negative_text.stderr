@@ -5,19 +5,10 @@
 4 | fn puts(text: &str) -> i32; //~ error[T0043]: `&str` parameters and results of `extern` functions are not supported
   |               ^^^^
 
-[T0004]: operator `==` cannot be applied to `&str`
-  --> src/main.peep:8:16
-  |
-7 |     let s = "ab";
-8 |     let same = s == "ab"; //~ error[T0004]: operator `==` cannot be applied to `&str`
-  |                ^^^^^^^^^
-  |
-  = note: `&str` does not define `==`
-
 [T0004]: `&str` cannot be indexed
   --> src/main.peep:9:17
   |
-8 |     let same = s == "ab"; //~ error[T0004]: operator `==` cannot be applied to `&str`
+8 |     let same = s == "ab";
 9 |     let first = s[0]; //~ error[T0004]: `&str` cannot be indexed
   |                 ^
 
@@ -63,4 +54,4 @@
 15 |     let owned: string = "x"; //~ error[T0002]: unknown type `string`
    |                ^^^^^^
 
-Compilation failed with 9 error(s)
+Compilation failed with 8 error(s)
