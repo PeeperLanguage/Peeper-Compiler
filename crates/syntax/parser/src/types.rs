@@ -173,7 +173,7 @@ impl Parser {
     fn expression_segment(&mut self) -> Id<Type> {
         let start = self.tok().span.start;
         let name = self.name();
-        if !(self.at(TokenKind::ColonColon) && self.ahead(1).kind == TokenKind::Less) {
+        if !self.at_type_arguments() {
             return self.tree.add(Type::Name, name.span);
         }
         self.next();
@@ -181,8 +181,14 @@ impl Parser {
         self.add(start, Type::Generic { name, arguments })
     }
 
+    /// Whether `::<` is next: type arguments after a name in an expression,
+    /// where a `<` alone compares.
+    pub(crate) fn at_type_arguments(&self) -> bool {
+        self.at(TokenKind::ColonColon) && self.ahead(1).kind == TokenKind::Less
+    }
+
     /// Reads `<T, U>`, the types a generic name is given, from its `<`.
-    fn type_arguments(&mut self) -> List<Type> {
+    pub(crate) fn type_arguments(&mut self) -> List<Type> {
         let open = self.next();
         let arguments = self.items(TokenKind::Greater, false, starts_type, |p| p.type_expr());
         self.close_angle(open);

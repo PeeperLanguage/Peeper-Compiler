@@ -108,6 +108,7 @@ fn main() {
     Make(); //~ error[T0004]: the arguments of `Make` do not say what its `T` is: write it at the call, `Make::<...>(...)`
     Id::<i32, f64>(1); //~ error[T0006]: `Id` takes 1 type argument, but 2 were given
     Square::Area::<i32>(&Square::{ side = 1 }); //~ error[T0006]: `Square::Area` takes no type arguments
+    Square::{ side = 1 }.Area::<i32>(); //~ error[T0006]: `Square::{ side = 1 }.Area` takes no type arguments
     // A `const T: type` is given as an argument, not after `::`.
     Width::<i32>(i32); //~ error[T0006]: `Width` takes no type arguments
     Id::<bool>(1); //~ error[T0001]: mismatched types: expected `bool`, found `i32`

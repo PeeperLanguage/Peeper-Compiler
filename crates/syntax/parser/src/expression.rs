@@ -246,6 +246,12 @@ fn call(p: &mut Parser, callee: Id<Expr>) -> Id<Expr> {
             };
         }
     }
+    call_arguments(p, callee, type_arguments)
+}
+
+/// Reads `(arguments)`, those of a call to `callee` given `type_arguments`.
+fn call_arguments(p: &mut Parser, callee: Id<Expr>, type_arguments: List<Type>) -> Id<Expr> {
+    let start = p.start_of(callee);
     let arguments = p.delimited(
         TokenKind::LeftParen,
         TokenKind::RightParen,
@@ -331,7 +337,8 @@ fn index(p: &mut Parser, value: Id<Expr>) -> Id<Expr> {
     p.add(p.start_of(value), Expr::Index { value, index })
 }
 
-/// Reads `.name`, `.0` or `.*` after `value`.
+/// Reads `.name`, `.0` or `.*` after `value`, or `.name::<T>(arguments)`,
+/// a call of the method `name` given type arguments.
 fn selector(p: &mut Parser, value: Id<Expr>) -> Id<Expr> {
     p.next();
     if p.at(TokenKind::Asterisk) {
@@ -345,7 +352,14 @@ fn selector(p: &mut Parser, value: Id<Expr>) -> Id<Expr> {
     } else {
         p.name()
     };
-    p.add(p.start_of(value), Expr::Selector { value, field })
+    let selector = p.add(p.start_of(value), Expr::Selector { value, field });
+    // `x.f::<T>(...)`: type arguments are given in a call only.
+    if !p.at_type_arguments() {
+        return selector;
+    }
+    p.next();
+    let type_arguments = p.type_arguments();
+    call_arguments(p, selector, type_arguments)
 }
 
 #[cfg(test)]
@@ -507,6 +521,7 @@ mod tests {
     none;
     Box::<i32>::new(1);
     Max::<f64, i32>(1);
+    p.With::<f64>(2).x;
     list::Sum::<u8>();
     sum(1, (a)..., &mut b...);
     items[n];
@@ -532,6 +547,15 @@ mod tests {
           type name f64
           type name i32
           number literal 1
+      expression statement
+        selector expression
+          call expression
+            selector expression
+              name reference p
+              field name With
+            type name f64
+            number literal 2
+          field name x
       expression statement
         call expression
           path
