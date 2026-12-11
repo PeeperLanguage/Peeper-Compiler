@@ -499,9 +499,9 @@ pub(crate) fn operator_takes(types: &Types, op: BinaryOp, ty: TypeId) -> bool {
 }
 
 /// The first part of a value of the type `ty` that `==` cannot compare,
-/// with the path that reaches it (`.0`, `[_]`, `?`, joined), or the type
+/// with the path that reaches it (`.0`, `[_]`, `?`, `.*`, joined), or the type
 /// itself with an empty path: `None` when `==` compares the type. A tuple,
-/// an array or an optional compares when every part does; a number, `bool`
+/// an array, an optional or a reference compares when every part does; a number, `bool`
 /// or raw pointer compares; another type does not define `==`. A type each
 /// copy decides, each copy decides.
 fn uncompared_part(types: &Types, ty: TypeId) -> Option<(String, TypeId)> {
@@ -515,13 +515,8 @@ fn uncompared_part(types: &Types, ty: TypeId) -> Option<(String, TypeId)> {
             .find_map(|(place, &part)| within(&format_args!(".{place}"), part)),
         &Type::Array { element, .. } => within(&"[_]", element),
         &Type::Optional { value } => within(&"?", value),
-        found
-            if found.is_decided_per_copy()
-                || found.is_number()
-                || matches!(found, Type::Bool | Type::RawPointer { .. }) =>
-        {
-            None
-        }
+        &Type::Reference { target, .. } => within(&".*", target),
+        found if found.is_decided_per_copy() || found.compares_held() => None,
         _ => Some((String::new(), types.real(ty))),
     }
 }
@@ -539,6 +534,9 @@ mod tests {
         let text = "fn f(a: (i32, [2]?bool), b: ?(u8, *i32)) -> bool {\n\
                     let empty: ?(u8, *i32) = none;\n\
                     return a == a && a != a && b == none && b == empty && none != b;\n\
+                    }\n\
+                    fn g(r: &i32, m: &mut (i32, bool)) -> bool {\n\
+                    return r == r && m != m && (r, 1) == (r, 1);\n\
                     }";
         let (_, reported) = testing::bodies(text);
         assert_eq!(reported, []);
@@ -562,6 +560,7 @@ mod tests {
     fn a_part_that_does_not_compare() {
         let text = "struct P { x: i32 }\n\
                     fn f(p: P, maybe: ?P, rows: [1](i32, P)) {\n\
+                    let e = &p == &p;\n\
                     let a = maybe == maybe;\n\
                     let b = rows != rows;\n\
                     let c = (p, 1) == (p, true);\n\
@@ -569,6 +568,11 @@ mod tests {
                     }";
         let (_, reported) = testing::bodies(text);
         let expected = testing::reported(&[
+            (
+                "T0004",
+                "operator `==` cannot be applied to `&P`",
+                "&p == &p",
+            ),
             (
                 "T0004",
                 "operator `==` cannot be applied to `?P`",

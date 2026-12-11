@@ -100,6 +100,10 @@ fn main() {
     let empty_spot: ?Spot = none;
     let full: ?Spot = Spot::{ x = 1 };
     println("container:", empty_spot == none, none == empty_spot, full != none, full == none, NoSpot() == none);
+    let (ra, rb, rc) = (1, 1, 2);
+    let mut ma = (1, true);
+    let mut mb = (1, true);
+    println("references:", &ra == &rb, &ra != &rc, &mut ma == &mut mb, (&ra, 1) == (&rb, 1), Same(&ra, &rb));
     match full {
         ?s => {
             println("still here:", s.x);

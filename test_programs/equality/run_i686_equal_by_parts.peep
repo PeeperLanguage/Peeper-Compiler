@@ -13,4 +13,9 @@ fn main() {
     let maybe: ?(u8, i64) = (1, 2);
     let empty: ?(u8, i64) = none;
     println("optional:", maybe == (1, 2), maybe == empty, empty == none);
+    let big: usize = 4000000000;
+    let same: usize = 4000000000;
+    let pair: (u8, usize) = (1, big);
+    let twin: (u8, usize) = (1, same);
+    println("references:", &big == &same, &pair == &twin);
 }

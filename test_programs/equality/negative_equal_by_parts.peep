@@ -33,7 +33,9 @@ fn Shapes(area: &Area, text: &str) {
     let shapes = area == area; //~ error[T0004]: operator `==` cannot be applied to `&Area`
     //~ note: `&Area` does not define `==`
     let lent = &maybe == none; //~ error[T0004]: operator `==` cannot be applied to `&?Point`
-    //~ note: `&?Point` does not define `==`
+    //~ note: its part `.*?` is of the type `Point`, which does not define `==`
+    let by_value = &p == &p; //~ error[T0004]: operator `==` cannot be applied to `&Point`
+    //~ note: its part `.*` is of the type `Point`, which does not define `==`
     let ordered = (1, 2) < (1, 3); //~ error[T0004]: operator `<` cannot be applied to `(i32, i32)`
     let both = (p, 1) == (p, true); //~ error[T0004]: operator `==` cannot be applied to `(Point, i32)`
     //~ error[T0001]: mismatched types: expected `i32`, found `bool`

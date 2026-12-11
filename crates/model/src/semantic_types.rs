@@ -283,6 +283,13 @@ impl Type {
         matches!(self, Type::Integer(_) | Type::Float(_))
     }
 
+    /// Whether `==` compares a value of the type as it is held: a number,
+    /// a `bool`, or a raw pointer, by its address. Any other type `==`
+    /// takes is compared by what it holds or points to.
+    pub fn compares_held(&self) -> bool {
+        self.is_number() || matches!(self, Type::Bool | Type::RawPointer { .. })
+    }
+
     /// The declaration that names the type, for a type with one: a struct,
     /// an enum, an interface, or a declared name not checked yet.
     pub fn definition(&self) -> Option<DefId> {

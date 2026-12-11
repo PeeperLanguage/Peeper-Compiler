@@ -99,7 +99,7 @@ impl Lowering<'_> {
                     op: op @ (operators::BinaryOp::EqualTo | operators::BinaryOp::NotEqualTo),
                     left,
                     right,
-                } if self.class(self.thir.exprs[*left].ty).is_none() => {
+                } if !self.types[self.types.real(self.thir.exprs[*left].ty)].compares_held() => {
                     self.lower_equal_in_memory(*op, *left, *right, span)?
                 }
                 thir::ExprKind::Binary { op, left, right } => {
@@ -1359,7 +1359,8 @@ impl Lowering<'_> {
     ) -> Option<Value> {
         let ty = self.types.real(self.thir.exprs[left].ty);
         let left_span = self.thir.exprs.span(left);
-        let mut left = self.lower_expr(left)?.memory();
+        let left = self.lower_expr(left)?;
+        let mut left = self.in_memory(left, ty, left_span);
         let right_runs_nothing = matches!(
             self.thir.exprs[right].kind,
             thir::ExprKind::Variable(_) | thir::ExprKind::Constant(_)
@@ -1377,7 +1378,8 @@ impl Lowering<'_> {
             self.emit(copy, left_span);
             left = to;
         }
-        let right = self.lower_expr(right)?.memory();
+        let right = self.lower_expr(right)?;
+        let right = self.in_memory(right, ty, span);
         let equal = self.equal_at(ty, left, right, span);
         if op == operators::BinaryOp::EqualTo {
             return Some(Value::Register(equal));
@@ -1387,11 +1389,23 @@ impl Lowering<'_> {
         Some(Value::Register(differ))
     }
 
+    /// `value` as a place: a reference arrives in a register, so it is
+    /// stored in a temporary slot to be compared through.
+    fn in_memory(&mut self, value: Value, ty: semantic_types::TypeId, span: Span) -> mir::Place {
+        let Value::Register(_) = value else {
+            return value.memory();
+        };
+        let slot = self.temporary(ty, span);
+        self.put(mir::Place::whole(slot), value, ty, span);
+        mir::Place::whole(slot)
+    }
+
     /// Whether the values of the type `ty` at `left` and `right` are equal,
-    /// as `==` compares them (`uncompared_part`): a register by its
-    /// operation; an optional by its case, then, when both hold one, by
-    /// what they hold, so a `none`'s memory is never read; a tuple's parts
-    /// and an array's elements each, all of them.
+    /// as `==` compares them (`uncompared_part`): a value compared as held
+    /// (`Type::compares_held`) by its operation; an optional by its case, then, when both hold one, by
+    /// what they hold, so a `none`'s memory is never read; a reference by
+    /// what it points to; a tuple's parts and an array's elements each, all
+    /// of them.
     fn equal_at(
         &mut self,
         ty: semantic_types::TypeId,
@@ -1400,7 +1414,10 @@ impl Lowering<'_> {
         span: Span,
     ) -> mir::Operand {
         let ty = self.types.real(ty);
-        if let Some(class) = self.class(ty) {
+        if self.types[ty].compares_held() {
+            let class = self
+                .class(ty)
+                .expect("a value `==` compares as held is a register");
             let left = self.load(class, left, span);
             let right = self.load(class, right, span);
             return self.binary(operators::BinaryOp::EqualTo, ty, ty, left, right, span);
@@ -1408,6 +1425,10 @@ impl Lowering<'_> {
         let flag = mir::Class::I8;
         let types = self.types;
         match &types[ty] {
+            &semantic_types::Type::Reference { target, mutable } => {
+                let step = mir::Step::Through { shared: !mutable };
+                self.equal_at(target, left.then(step), right.then(step), span)
+            }
             semantic_types::Type::Tuple { parts } => {
                 let mut equal = mir::Operand::integer(flag, 1);
                 for index in 0..parts.len() {
@@ -1470,7 +1491,7 @@ impl Lowering<'_> {
                 self.block = join;
                 self.load(flag, mir::Place::whole(result), span)
             }
-            _ => unreachable!("`==` compares a register, a tuple, an array or an optional"),
+            _ => unreachable!("`==` takes no other type (`uncompared_part`)"),
         }
     }
 
