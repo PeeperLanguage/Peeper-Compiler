@@ -205,7 +205,7 @@ const wrapped = await execute(
 assert.equal(wrapped.run.exit_code, 101);
 assert.match(wrapped.run.output[0].text, /^panic: this reads or writes memory the program does not own\n/);
 const ran = await execute(
-    'struct Point { x: i32, y: f64 }\nfn main() -> i32 {\n    let point = Point::{ x = 1, y = 2.5 };\n    let pair = [2]i32{3, 4};\n    println(point.x, point.y, pair[0], pair[1], 340282366920938463463374607431768211455u128);\n    return 7;\n}\n',
+    'struct Point { x: i32, y: f64 }\nfn main() -> i32 {\n    let point = Point::{ x = 1, y = 2.5 };\n    let pair: [2]i32 = [3, 4];\n    println(point.x, point.y, pair[0], pair[1], 340282366920938463463374607431768211455u128);\n    return 7;\n}\n',
 );
 assert.deepEqual(ran, {
     diagnostics: "",
