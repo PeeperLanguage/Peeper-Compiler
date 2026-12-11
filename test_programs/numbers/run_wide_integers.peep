@@ -28,7 +28,7 @@ fn down(n: u300, acc: u300) -> u300 {
 }
 
 fn mix(a: i256, x: i32, b: i256) -> i256 {
-    let mut parts = [3]i256{a, b, a - b};
+    let mut parts: [3]i256 = [a, b, a - b];
     parts[1] = parts[0] * parts[2];
     return parts[1] + x as i256;
 }
@@ -46,7 +46,7 @@ fn falling(a: u130, b: u130) -> u130 {
 }
 
 // A `u128` range is counted in 129 bits, then placed at a `usize` index.
-fn spread(n: u128) -> [4]u128 { return [4]u128{(0u128..n)..., 9}; }
+fn spread(n: u128) -> [4]u128 { return [(0u128..n)..., 9]; }
 
 const N = neg(5);
 const B = not(0);
@@ -67,7 +67,7 @@ fn main() {
     let big: i256 = -1;
     println("casts:", big as u256, (big as u256) >> 200, big as i8 as i256);
     // A `u200` is kept in 25 bytes: those after it in its 32-byte slot stay.
-    let mut bytes = [32]u8{(0..32)...};
+    let mut bytes: [32]u8 = [(0..32)...];
     let wide = @bytes as *u200;
     unsafe wide.* = 1;
     println("store:", bytes[0], bytes[24], bytes[25], bytes[31]);

@@ -65,26 +65,26 @@
     |     -------- in `Not<f64>`, the copy made here
 
 [T0001]: `[3]i32` needs 3 values, found 2
-    --> src/main.peep:58:17
+    --> src/main.peep:58:25
     |
  57 | fn Exactly<T>(x: T) -> i32 {
- 58 |     let three = [3]i32{ x... }; //~ error[T0001]: `[3]i32` needs 3 values, found 2
-    |                 ^^^^^^^^^^^^^^
+ 58 |     let three: [3]i32 = [x...]; //~ error[T0001]: `[3]i32` needs 3 values, found 2
+    |                         ^^^^^^
 ...
 124 |     Not(2.5);
-125 |     Exactly([2]i32{ 1, 2 });
-    |     ----------------------- in `Exactly<[2]i32>`, the copy made here
+125 |     Exactly([1, 2]);
+    |     --------------- in `Exactly<[2]i32>`, the copy made here
 
 [T0001]: `[3]i32` needs 3 values, found 4
-    --> src/main.peep:58:17
+    --> src/main.peep:58:25
     |
  57 | fn Exactly<T>(x: T) -> i32 {
- 58 |     let three = [3]i32{ x... }; //~ error[T0001]: `[3]i32` needs 3 values, found 2
-    |                 ^^^^^^^^^^^^^^
+ 58 |     let three: [3]i32 = [x...]; //~ error[T0001]: `[3]i32` needs 3 values, found 2
+    |                         ^^^^^^
 ...
-125 |     Exactly([2]i32{ 1, 2 });
-126 |     Exactly([4]i32{ 1, 2, 3, 4 });
-    |     ----------------------------- in `Exactly<[4]i32>`, the copy made here
+125 |     Exactly([1, 2]);
+126 |     Exactly([1, 2, 3, 4]);
+    |     --------------------- in `Exactly<[4]i32>`, the copy made here
 
 [T0004]: operator `-` cannot be applied to `[2]T`
    --> src/main.peep:70:19
@@ -122,18 +122,18 @@
    |           ^^^^
 
 [T0001]: `[2]i32` needs 2 values, found at least 3
-   --> src/main.peep:88:16
+   --> src/main.peep:88:24
    |
-87 |     let ranged = [4]i32{ values... };
-88 |     let full = [2]i32{ 1, 2, 3, value... }; //~ error[T0001]: `[2]i32` needs 2 values, found at least 3
-   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+87 |     let ranged: [4]i32 = [values...];
+88 |     let full: [2]i32 = [1, 2, 3, value...]; //~ error[T0001]: `[2]i32` needs 2 values, found at least 3
+   |                        ^^^^^^^^^^^^^^^^^^^
 
-[T0001]: a slice has a length known only when the program runs; write the length
-   --> src/main.peep:89:25
+[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+   --> src/main.peep:89:18
    |
-88 |     let full = [2]i32{ 1, 2, 3, value... }; //~ error[T0001]: `[2]i32` needs 2 values, found at least 3
-89 |     let mixed = [_]i32{ elements..., value... }; //~ error[T0001]: a slice has a length known only when the program runs; write the length
-   |                         ^^^^^^^^^^^
+88 |     let full: [2]i32 = [1, 2, 3, value...]; //~ error[T0001]: `[2]i32` needs 2 values, found at least 3
+89 |     let mixed = [elements..., value...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+   |                  ^^^^^^^^^^^
 
 [P0005]: an `extern` function takes no type or `const` parameter: C gives one function for every call
    --> src/main.peep:94:12
@@ -228,7 +228,7 @@
 [T0001]: mismatched types: expected `f64`, found `i32`
     --> src/main.peep:127:21
     |
-126 |     Exactly([4]i32{ 1, 2, 3, 4 });
+126 |     Exactly([1, 2, 3, 4]);
 127 |     let wide: f64 = Id(1); //~ error[T0001]: mismatched types: expected `f64`, found `i32`
     |                     ^^^^^
     |
@@ -330,7 +330,7 @@
 [T0001]: mismatched types: expected `bool`, found `i32`
     --> src/main.peep:189:23
     |
-188 |     let a = [_]i32{1, x...};
+188 |     let a = [1, x...];
 189 |     let first: bool = a[0]; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
     |                       ^^^^
 

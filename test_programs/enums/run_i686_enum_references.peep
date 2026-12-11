@@ -34,13 +34,8 @@ fn Sum(m: &Mixed) -> i32 {
 fn main() {
     let x = 5;
     let y = 7;
-    let items = [2]i32{ 1, 2 };
-    let all = [4]Mixed{
-        Mixed::Text::(&items),
-        Mixed::Pair::(.{ n = 9, r = &y }),
-        Mixed::One::(&x),
-        Mixed::Empty,
-    };
+    let items: [2]i32 = [1, 2];
+    let all: [4]Mixed = [Mixed::Text::(&items), Mixed::Pair::(.{ n = 9, r = &y }), Mixed::One::(&x), Mixed::Empty];
     for m in &all {
         println(Sum(m));
     }

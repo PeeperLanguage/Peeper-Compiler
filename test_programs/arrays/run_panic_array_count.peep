@@ -4,13 +4,13 @@
 // A range with ends known only at run time is counted before any element is
 // written; the literal must give exactly its length.
 fn make(n: i32) -> [4]i32 {
-    return [4]i32{(0..n)..., 9};
+    return [(0..n)..., 9];
 }
 
 // An array spread counts its whole length before the range is checked.
 fn join(n: i32) -> [5]i32 {
-    let a = [_]i32{7, 8, 9};
-    return [5]i32{a..., (0..n)...};
+    let a = [7, 8, 9];
+    return [a..., (0..n)...];
 }
 
 fn main() {

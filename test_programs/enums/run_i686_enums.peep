@@ -26,11 +26,7 @@ fn Show(w: &Wide) {
 }
 
 fn main() {
-    let values = [3]Wide{
-        Wide::Small::(255),
-        Wide::Big::(18446744073709551615),
-        Wide::Count::(4294967295),
-    };
+    let values: [3]Wide = [Wide::Small::(255), Wide::Big::(18446744073709551615), Wide::Count::(4294967295)];
     for value in &values {
         Show(value);
     }

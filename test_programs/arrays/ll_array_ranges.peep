@@ -3,7 +3,7 @@
 // A range with constant ends is counted while compiling: the array needs no
 // length check, and each range fills its elements with a loop at a known offset.
 fn known() -> [6]i32 {
-    let arr = [_]i32{(0..3)..., 9, (5..=4)...};
+    let arr = [(0..3)..., 9, (5..=4)...];
     return arr;
 }
 

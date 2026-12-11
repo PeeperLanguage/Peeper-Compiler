@@ -66,7 +66,7 @@ fn sum_each(values: ...i32) -> i32 {
 
 // `mut` lets the name take another slice; `...mut` lets it write.
 fn second_slice(mut values: ...i32) -> i32 {
-    let other = [1]i32{100};
+    let other: [1]i32 = [100];
     values = &other;
     return values[0];
 }
@@ -82,7 +82,7 @@ fn same(values: ...i32) -> &[]i32 in values {
 }
 
 fn made() -> [2]i32 {
-    return [2]i32{6, 7};
+    return [6, 7];
 }
 
 fn noisy(value: i32) -> i32 {
@@ -96,13 +96,13 @@ fn main() {
     println("2. listed:");
     println(sum(1, 2, 3));
     println("3. mixed with arrays and ranges:");
-    let a = [3]i32{1, 2, 3};
+    let a: [3]i32 = [1, 2, 3];
     println(sum(10, a..., 20));
     println(sum(a..., a...));
     println(sum((1..=4)...));
     println(sum(1..=4...));
     println("4. a lone array is copied, like `c = a`:");
-    let mut b = [3]i32{1, 2, 3};
+    let mut b: [3]i32 = [1, 2, 3];
     bump(b...);
     println(b[0]);
     println("5. a `&mut` of the array writes to it:");
@@ -130,7 +130,7 @@ fn main() {
     let q = Point::{ row = 4 };
     println(rows(p, q));
     println("11. a slice of structs, which do not copy, passes as it is:");
-    let points = [2]Point{ .{ row = 1 }, .{ row = 2 } };
+    let points: [2]Point = [.{ row = 1 }, .{ row = 2 }];
     println(rows(&points...));
     println(points[0].row);
     println("12. forwarded:");
@@ -138,7 +138,7 @@ fn main() {
     println("13. a result borrowing from the arguments, in one statement:");
     println(largest(7, 8).*);
     println("14. a result kept from a slice that outlives it:");
-    let held = [3]i32{4, 9, 2};
+    let held: [3]i32 = [4, 9, 2];
     let top = largest(&held...);
     println(top.*);
     println("15. a slice lent again in a call of itself:");
@@ -147,13 +147,13 @@ fn main() {
     println(second_slice(1));
     ignored();
     println("17. arrays of arrays:");
-    let grid = [2][2]i32{ [2]i32{1, 2}, [2]i32{3, 4} };
+    let grid: [2][2]i32 = [[1, 2], [3, 4]];
     println(pairs(grid...));
-    println(pairs([2]i32{0, 1}, [2]i32{7, 8}));
+    println(pairs([0, 1], [7, 8]));
     println("18. arguments run in order:");
     println(noisy(1) + sum(noisy(2), made()..., noisy(3)));
     println("19. a `&mut` to an array in a variable:");
-    let mut c = [2]i32{1, 2};
+    let mut c: [2]i32 = [1, 2];
     let lent = &mut c;
     bump(lent...);
     bump(lent...);
@@ -177,7 +177,7 @@ fn main() {
     println(writable[0]);
     println("23. a `let` keeps the array a result borrows from:");
     let kept = largest(7, 8);
-    let pair = [2]i32{3, 6};
+    let pair: [2]i32 = [3, 6];
     let copied = largest(pair...);
     println(kept.*, copied.*);
 }

@@ -95,7 +95,7 @@ fn field_moved_out() {
 }
 
 fn element_moved_out() {
-    let all = [2]Shape{Square::{ side = 1 }, Square::{ side = 2 }};
+    let all: [2]Shape = [Square::{ side = 1 }, Square::{ side = 2 }];
     let first = all[0]; //~ error[T0035]: cannot move an element out of its array
 }
 
@@ -104,7 +104,7 @@ fn set_through(h: &mut Holder) {
 }
 
 fn each_pass() {
-    let mut all = [2]Shape{Square::{ side = 1 }, Square::{ side = 2 }};
+    let mut all: [2]Shape = [Square::{ side = 1 }, Square::{ side = 2 }];
     for i in 0..2 {
         all[i] = Square::{ side = i }; //~ error[T0037]: a temporary value is changed while a `&mut` reference to it is still in use
     }

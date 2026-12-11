@@ -118,7 +118,7 @@ fn Find(items: &[]i32, wanted: i32) -> ?usize {
 }
 
 fn main() {
-    let numbers = [3]i32{4, 8, 9};
+    let numbers: [3]i32 = [4, 8, 9];
     let at = Find(&numbers, 8) orelse 0;
     let other = Find(&numbers, 5) orelse { return; };
     let first = Find(&numbers, 1) orelse Find(&numbers, 4) orelse 0;

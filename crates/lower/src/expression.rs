@@ -244,21 +244,8 @@ impl Lowering<'_> {
                 }
             }
             constant::Value::Aggregate(parts) => {
-                let elements = match self.types[ty] {
-                    semantic_types::Type::Array { element, .. } => {
-                        let element = self.types.real(element);
-                        Some((element, layout::layout(self.types, element).0))
-                    }
-                    _ => None,
-                };
                 for (index, part) in parts.iter().enumerate() {
-                    let (at, field_type) = match elements {
-                        Some((element, stride)) => (
-                            place.clone().then(mir::Step::Offset(index as u64 * stride)),
-                            element,
-                        ),
-                        None => self.field(place.clone(), ty, index),
-                    };
+                    let (at, field_type) = self.field(place.clone(), ty, index);
                     self.constant_into(part, field_type, at, span);
                 }
             }

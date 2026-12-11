@@ -161,7 +161,7 @@ fn body_reports(text: &str) -> Vec<Reported> {
 #[test]
 fn temporaries_cannot_be_written_or_addressed() {
     let found = body_reports(
-        "fn make() -> [2]i32 { return [2]i32{1, 2}; }
+        "fn make() -> [2]i32 { return [1, 2]; }
             fn f() {
                 make()[0] = 5;
                 let p = @make()[0];

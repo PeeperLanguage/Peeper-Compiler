@@ -27,7 +27,7 @@ fn sum(values: &[]&i32) -> i32 {
 }
 
 fn pick(a: &i32, b: &i32) -> [2]&i32 {
-    return [2]&i32{ a, b };
+    return [a, b];
 }
 
 fn longest(rows: &[]&[]i32) -> usize {
@@ -45,7 +45,7 @@ fn first_of(view: &&[]i32) -> i32 {
 fn Shapes() {
     let square = Square::{ side = 2.0 };
     let circle = Circle::{ radius = 1.0 };
-    let shapes = [2]&Shape{ &square, &circle };
+    let shapes: [2]&Shape = [&square, &circle];
     println(total(&shapes), shapes[1].Area());
 }
 
@@ -53,7 +53,7 @@ fn Shapes() {
 fn OtherElement() {
     let mut a = 1;
     let b = 2;
-    let refs = [2]&i32{ &a, &b };
+    let refs: [2]&i32 = [&a, &b];
     a = 5;
     println(refs[1].*, a);
 }
@@ -63,7 +63,7 @@ fn ElementReplaced() {
     let mut a = 1;
     let b = 2;
     let c = 3;
-    let mut refs = [2]&i32{ &a, &b };
+    let mut refs: [2]&i32 = [&a, &b];
     refs[0] = &c;
     a = 6;
     println(refs[0].*, refs[1].*, a);
@@ -73,7 +73,7 @@ fn Returned() {
     let b = 2;
     let c = 3;
     let picked = pick(&b, &c);
-    let spread = [3]&i32{ picked..., &b };
+    let spread: [3]&i32 = [picked..., &b];
     println(picked[0].*, sum(&picked), sum(&spread));
 }
 
@@ -81,7 +81,7 @@ fn Pairs() {
     let mut a = 1;
     let b = 2;
     let c = 3;
-    let mut pairs = [2]Pair{ Pair::{ first = &c, second = &b }, Pair::{ first = &b, second = &a } };
+    let mut pairs: [2]Pair = [Pair::{ first = &c, second = &b }, Pair::{ first = &b, second = &a }];
     pairs[1].second = &c;
     a = 4;
     let all: &[]Pair = &pairs;
@@ -91,7 +91,7 @@ fn Pairs() {
 fn Nested() {
     let mut a = 1;
     let b = 2;
-    let mut grid = [2][2]&i32{ [2]&i32{ &b, &b }, [2]&i32{ &a, &b } };
+    let mut grid: [2][2]&i32 = [[&b, &b], [&a, &b]];
     grid[1][0] = &b;
     a = 7;
     let rows: &[][2]&i32 = &grid;
@@ -101,7 +101,7 @@ fn Nested() {
 fn Writable() {
     let mut x = 1;
     let mut y = 2;
-    let mut muts = [2]&mut i32{ &mut x, &mut y };
+    let mut muts: [2]&mut i32 = [&mut x, &mut y];
     muts[0].* = 10;
     for each in &mut muts {
         each.*.* = each.*.* + 1;
@@ -110,9 +110,9 @@ fn Writable() {
 }
 
 fn Views() {
-    let first = [3]i32{ 1, 2, 3 };
-    let second = [2]i32{ 4, 5 };
-    let rows = [2]&[]i32{ &first, &second };
+    let first: [3]i32 = [1, 2, 3];
+    let second: [2]i32 = [4, 5];
+    let rows: [2]&[]i32 = [&first, &second];
     let view: &[]i32 = &second;
     let number = 8;
     let reference = &number;
@@ -126,12 +126,12 @@ fn Views() {
 fn DistinctElements() {
     let a = 1;
     let c = 3;
-    let mut refs = [2]&i32{ &a, &a };
+    let mut refs: [2]&i32 = [&a, &a];
     let r = &refs[0];
     refs[1] = &c;
     let mut x = 1;
     let mut y = 2;
-    let mut muts = [2]&mut i32{ &mut x, &mut y };
+    let mut muts: [2]&mut i32 = [&mut x, &mut y];
     let first = &mut muts[0];
     let second = &mut muts[1];
     first.*.* = 10;

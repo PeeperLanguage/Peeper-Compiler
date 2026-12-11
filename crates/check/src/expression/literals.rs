@@ -29,8 +29,8 @@ use crate::expression::unsuffixed_literal;
 pub(crate) struct EntryCount {
     /// Counted now.
     known: u128,
-    /// The first entry counted only when the program runs, and why: `[_]`
-    /// cannot count it.
+    /// The first entry counted only when the program runs, and why: a
+    /// literal with no length given cannot count it.
     later: Option<(Span, &'static str)>,
     /// Whether a spread of a type each copy decides gives more, as many as
     /// each copy finds.
@@ -56,7 +56,8 @@ impl EntryCount {
     }
 
     /// Values counted when the program runs, from the entry written at
-    /// `entry`, which `[_]` cannot count, for `reason`.
+    /// `entry`, which a literal with no length given cannot count, for
+    /// `reason`.
     fn later(entry: Span, reason: &'static str) -> EntryCount {
         EntryCount {
             later: Some((entry, reason)),
@@ -112,26 +113,38 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 
     /// The `entries` of an array of `element`s, each a value or a spread
-    /// (`count_spread`), checked, with how many values they give; `None`
-    /// after an error in a spread. A value that mismatches is reported, with
-    /// how to spread it when it holds `element`s (`help_spread`, given
-    /// `alone_in`). Without an element type, each entry is checked for its
-    /// own errors.
+    /// (`count_spread`), checked, with how many values they give, `None`
+    /// after an error in a spread, and the element type: `element`, or,
+    /// when it is not known, the first entry's (a spread's elements'), with
+    /// a number literal's default type; `None` for no entries. A value that
+    /// mismatches is reported, with how to spread it when it holds
+    /// `element`s (`help_spread`, given `alone_in`). With an invalid element
+    /// type, each entry is checked for its own errors.
     pub(crate) fn check_entries(
         &mut self,
         entries: impl Iterator<Item = Id<ast::Expr>>,
-        element: TypeId,
+        element: Option<TypeId>,
         alone_in: Option<TypeId>,
         infer_length: bool,
-    ) -> (Vec<NonZeroU32>, Option<EntryCount>) {
+    ) -> (Vec<NonZeroU32>, Option<EntryCount>, Option<TypeId>) {
         let tree = &self.checker.module().ast;
-        let hint = (element != TypeId::INVALID).then_some(element);
+        let mut element = element;
         let mut parts: Vec<NonZeroU32> = Vec::with_capacity(entries.size_hint().0);
         let mut total = Some(EntryCount::known(0));
         for entry in entries {
+            let hint = element.filter(|&element| element != TypeId::INVALID);
             let (part, count) = if let ast::Expr::Spread(values) = tree.exprs[entry] {
                 let demand = infer_length && self.in_constant;
-                let spread = self.add_spread(tree.unparenthesized(values), element);
+                let values = tree.unparenthesized(values);
+                let spread = self.add_spread(values, element.unwrap_or(TypeId::INVALID));
+                let types = &self.checker.tables.types;
+                let element =
+                    *element.get_or_insert_with(|| match types[self.body.exprs[spread].ty] {
+                        Type::Array { element, .. }
+                        | Type::Slice { element, .. }
+                        | Type::Range { element } => element,
+                        _ => TypeId::INVALID,
+                    });
                 let Some(checked) =
                     self.count_spread(spread, element, tree.exprs.span(entry), demand)
                 else {
@@ -142,6 +155,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             } else {
                 let value = self.add_expr(entry, hint);
                 let found = self.body.exprs[value].ty;
+                let element = *element.get_or_insert(found);
                 if found != element {
                     let checked = self.body.exprs[value].clone();
                     let coerced = self
@@ -176,7 +190,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             });
             parts.push(part.into());
         }
-        (parts, total)
+        (parts, total, element)
     }
 
     /// `mismatch`, for `written`, the array, slice or reference to one `value`
@@ -244,7 +258,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
 
     /// The slice a `...` `parameter` takes from `values`, the last arguments
     /// of the call written at `span`: a slice spread alone, passed as it is,
-    /// else a slice of an array made from them, as `[_]T{ values }` would be.
+    /// else a slice of an array made from them, as `&[values]` would be.
     /// That array holds what is listed, so writes through a `...mut T` never
     /// reach the variables named.
     pub(crate) fn check_variadic(
@@ -287,7 +301,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
             }
         } else {
             let alone_in = (values.len() == 1).then_some(parameter);
-            self.check_entries(values.iter().copied(), element, alone_in, false)
+            let (parts, count, _) =
+                self.check_entries(values.iter().copied(), Some(element), alone_in, false);
+            (parts, count)
         };
         let Some(count) = count.filter(|_| element != TypeId::INVALID) else {
             return self.body.add(Expr::INVALID, span);
@@ -301,7 +317,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 .error(diagnostics::TYPE_MISMATCH, message, spread);
             return self.body.add(Expr::INVALID, span);
         }
-        let Some(ty) = self.array_literal_type(span, element, None, count, span) else {
+        let Some(ty) = self.array_literal_type(element, None, count, span) else {
             return self.body.add(Expr::INVALID, span);
         };
         let kind = ExprKind::ArrayLiteral(self.body.children.lists.add(&parts));
@@ -310,15 +326,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         self.body.add(slice, span)
     }
 
-    /// The type of the array literal written at `span`, its type at `written`,
-    /// of `element`s, with `length` when written (`[N]`, as its type), whose
-    /// entries give `count` values; `None` after reporting that they do not
-    /// fit it (`arrays::check_array_literal`). `[_]` cannot count a spread
-    /// counted when the program runs, and one each copy counts makes its
-    /// length each copy's (`CheckedConstant::PerCopy`).
+    /// The type of the array literal written at `span`, of `element`s, with
+    /// `length` when given (`[N]`, as its type), whose entries give `count`
+    /// values; `None` after reporting that they do not fit it
+    /// (`arrays::check_array_literal`). Without a length, a spread counted
+    /// when the program runs cannot be counted, and one each copy counts
+    /// makes the length each copy's (`CheckedConstant::PerCopy`).
     pub(crate) fn array_literal_type(
         &mut self,
-        written: Span,
         element: TypeId,
         length: Option<(TypeId, u64)>,
         count: EntryCount,
@@ -331,14 +346,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         } = count;
         match (length, later) {
             (None, Some((spread, reason))) => {
-                let message = format!("{reason}; write the length");
+                let message = format!("{reason}; give the array a type with its length");
                 self.checker
                     .error(diagnostics::TYPE_MISMATCH, message, spread);
                 None
             }
             (None, None) if per_copy => {
                 let length = CheckedConstant::PerCopy(self.checker.tables.types.usize);
-                Some(self.checker.array_type(element, length, written))
+                Some(self.checker.array_type(element, length, span))
             }
             (None, None) => {
                 if !self
@@ -348,7 +363,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     return None;
                 }
                 let length = self.checker.tables.types.array_length(known as u64);
-                Some(self.checker.array_type(element, length, written))
+                Some(self.checker.array_type(element, length, span))
             }
             (Some((ty, length)), later) => {
                 let length = u128::from(length);
@@ -447,6 +462,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Type::Range { element: from, .. } if gives(from) => {}
             _ if types[ty].is_decided_per_copy() => {
                 return Some((spread, EntryCount::per_copy()));
+            }
+            // Without an element type yet, the spread was to give one.
+            _ if element == TypeId::INVALID => {
+                let found = self.checker.type_text(ty);
+                let message =
+                    format!("`...` here spreads a range, an array or a slice, found `{found}`");
+                self.checker
+                    .error(diagnostics::TYPE_MISMATCH, message, span);
+                return None;
             }
             _ => {
                 let (expected, found) = self.checker.type_texts(element, ty);

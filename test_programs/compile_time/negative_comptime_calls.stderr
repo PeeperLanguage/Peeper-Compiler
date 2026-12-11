@@ -123,7 +123,7 @@
 [T0044]: this call cannot be evaluated at compile time
    --> src/main.peep:79:17
    |
-76 |     let values = [3]i32{1, 2, 3};
+76 |     let values: [3]i32 = [1, 2, 3];
 77 |     return values[at]; //~ label: index out of bounds: the length is 3
    |            ---------- index out of bounds: the length is 3
 78 | }
@@ -144,8 +144,8 @@
    --> src/main.peep:92:16
    |
 86 | fn spread_length(n: i32) -> [2]i32 {
-87 |     return [2]i32{0..n...}; //~ label: array literal needs exactly 2 values
-   |            --------------- array literal needs exactly 2 values
+87 |     return [0..n...]; //~ label: array literal needs exactly 2 values
+   |            --------- array literal needs exactly 2 values
 ...
 91 | }
 92 | const SPREAD = spread_sum(); //~ error[T0044]: this call cannot be evaluated at compile time
@@ -165,8 +165,8 @@
     --> src/main.peep:102:17
     |
  98 | fn too_big() -> i32 {
- 99 |     let values = [10000000]i32{(0..10000000)...};
-    |                  ------------------------------- this ran more than 1000000 steps
+ 99 |     let values: [10000000]i32 = [(0..10000000)...];
+    |                                 ------------------ this ran more than 1000000 steps
 ...
 101 | }
 102 | const TOO_BIG = too_big(); //~ error[T0044]: this call cannot be evaluated at compile time
@@ -217,8 +217,8 @@
     --> src/main.peep:141:15
     |
 135 |     for 0..190000 {
-136 |         let values = [400000]i32{(0..400000)...}; //~ label: this ran more than 1000000 steps
-    |                      --------------------------- this ran more than 1000000 steps
+136 |         let values: [400000]i32 = [(0..400000)...]; //~ label: this ran more than 1000000 steps
+    |                                   ---------------- this ran more than 1000000 steps
 ...
 140 | }
 141 | const FILLS = fills(); //~ error[T0044]: this call cannot be evaluated at compile time
@@ -257,7 +257,7 @@
 160 | // array's `len` is known from its type.
 161 | fn named(after_len: i32) -> i32 { //~ label: `after_len` gets its value only when the program runs
     |          --------- `after_len` gets its value only when the program runs
-162 |     let held = [3]i32{1, 2, 3};
+162 |     let held: [3]i32 = [1, 2, 3];
 163 |     const M = double(held.len as i32) + double(after_len); //~ error[T0004]: the value of a constant must be known at compile time
     |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

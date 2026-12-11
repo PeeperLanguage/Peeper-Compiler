@@ -97,13 +97,8 @@ fn main() {
     println(z);
 
     // Each case of one enum, the bytes shared.
-    let items = [3]i32{ 1, 2, 3 };
-    let all = [4]Mixed{
-        Mixed::Text::(&items),
-        Mixed::Pair::(.{ n = 9, r = &y }),
-        Mixed::One::(&x),
-        Mixed::Empty,
-    };
+    let items: [3]i32 = [1, 2, 3];
+    let all: [4]Mixed = [Mixed::Text::(&items), Mixed::Pair::(.{ n = 9, r = &y }), Mixed::One::(&x), Mixed::Empty];
     for m in &all {
         println(Sum(m));
     }
@@ -111,7 +106,7 @@ fn main() {
     // Each element holds its own loans: `v` may change, as only the
     // element holding `&x` is still used.
     let mut v = 1;
-    let refs = [2]Ref{ Ref::Some::(&v), Ref::Some::(&x) };
+    let refs: [2]Ref = [Ref::Some::(&v), Ref::Some::(&x)];
     v = 2;
     println(Read(&refs[1]), v);
 

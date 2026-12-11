@@ -185,8 +185,8 @@ const BROKEN_INPUTS: &[&str] = &[
     "fn f() { a[; }",
     "fn f() { a[1..=]; }",
     "fn f() { a as ; }",
-    "fn f() { [_]i32{1, 2; }",
-    "fn f() { [x]i32{}; }",
+    "fn f() { [1, 2; }",
+    "fn f() { let [a, 1] = b; }",
     "fn f() { Box::<T>::; }",
     "fn f() { &mut ; }",
     "fn f() { a < b > c; }",
@@ -409,7 +409,7 @@ fn deep_nesting_does_not_overflow() {
 /// tests of a concept look at the tree, so this is the one check of the dump.
 #[test]
 fn dumps_each_concept_node() {
-    let text = "struct P { x: i32 }\nenum E { A, B: i32 }\niface I { fn f(&self) }\nfn g(p: *P, r: rawptr, o: ?i32, a: [2]u8) {\n    let l = [2]u8{ 1, 2 };\n    let m = [_]u8{ 1 };\n    let s = P::{ x = 1 };\n    let v = E::B::(1);\n    let c = 'a';\n    let d = b'a';\n    let w = o orelse 0;\n    let x = o orelse { return; };\n    let y = 1 |> h();\n    let z = 0..=10:2;\n    let q = @s;\n    let t = v is E::A;\n    println(1, 2);\n    print();\n    match v {\n        E::A => { }\n        E::B::(n) => { }\n    }\n}\n";
+    let text = "struct P { x: i32 }\nenum E { A, B: i32 }\niface I { fn f(&self) }\nfn g(p: *P, r: rawptr, o: ?i32, a: [2]u8) {\n    let l = [1, 2];\n    let [m, _, ...] = l;\n    let s = P::{ x = 1 };\n    let v = E::B::(1);\n    let c = 'a';\n    let d = b'a';\n    let w = o orelse 0;\n    let x = o orelse { return; };\n    let y = 1 |> h();\n    let z = 0..=10:2;\n    let q = @s;\n    let t = v is E::A;\n    println(1, 2);\n    print();\n    match v {\n        E::A => { }\n        E::B::(n) => { }\n    }\n}\n";
     let want = r#"module
   type declaration
     declared name P
@@ -456,16 +456,14 @@ fn dumps_each_concept_node() {
       let statement
         declared name l
         array literal
-          array type
-            array length 2
-            type name u8
           number literal 1
           number literal 2
-      let statement
-        declared name m
-        array literal _
-          type name u8
-          number literal 1
+      destructure statement
+        array pattern
+          declared name m
+          wildcard pattern _
+          rest pattern ...
+        name reference l
       let statement
         declared name s
         typed literal

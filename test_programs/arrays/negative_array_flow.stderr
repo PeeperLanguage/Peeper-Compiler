@@ -1,7 +1,7 @@
 [T0037]: `holder` is read while a `&mut` reference to it is still in use
    --> src/main.peep:15:17
    |
-13 |     let mut holder = Holder::{ tokens = [2]i32{1, 2} };
+13 |     let mut holder = Holder::{ tokens = [1, 2] };
 14 |     let token = slot(&mut holder);
    |                      ----------- reference made here
 15 |     let other = holder.tokens[1]; //~ error[T0037]: `holder` is read while a `&mut` reference to it is still in use
@@ -12,7 +12,7 @@
 [T0035]: cannot move an element out of its array
    --> src/main.peep:21:17
    |
-20 |     let names = [1]Name{Name::{ text = c"a" }};
+20 |     let names: [1]Name = [Name::{ text = c"a" }];
 21 |     let taken = names[0]; //~ error[T0035]: cannot move an element out of its array
    |                 ^^^^^^^^ this value's type moves
    |
@@ -21,7 +21,7 @@
 [T0037]: `values` is changed while a `&mut` reference to it is still in use
    --> src/main.peep:28:5
    |
-26 |     let mut values = [2]i32{1, 2};
+26 |     let mut values: [2]i32 = [1, 2];
 27 |     let first = &mut values[at];
    |                 --------------- reference made here
 28 |     values[1] = 3; //~ error[T0037]: `values` is changed while a `&mut` reference to it is still in use

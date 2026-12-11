@@ -4,11 +4,11 @@ import "run_aggregate_constants:data";
 
 const Pick = data::PacketValue.nested[1].value;
 const Count = data::PacketValue.count;
-const Empty = [0]data::Counter{};
-const Spread = [_]i32{0, data::Items..., 4};
+const Empty: [0]data::Counter = [];
+const Spread = [0, data::Items..., 4];
 const Down: range[i8] = 5..=1:2;
-const Explicit = [3]i32{(0..3)...};
-const Inferred = [_]i8{ChooseRange()...};
+const Explicit: [3]i32 = [(0..3)...];
+const Inferred = [ChooseRange()...];
 const Copied = Pass(data::PacketValue);
 const Total = Sum(1, 2);
 
@@ -29,7 +29,7 @@ fn First(packet: data::Packet) -> i8 {
 fn main() {
     const counter2 = data::Counter::{ value = 127 };
     const typed: data::Counter = .{ value = Pick };
-    const indexed = [2]i32{1, 6 * 7}[1];
+    const indexed = [1, 6 * 7][1];
     let mut local = data::PacketValue;
     local.nested[1].value = 55;
     println(counter2.value, typed.value, local.nested[1].value, data::PacketValue.nested[1].value);

@@ -194,22 +194,24 @@ nothing
  let p = @x;
  p.* = 7; // x is 7
  ```
-== main.peep:44:13 hover
+== main.peep:44:12 hover
 ```peeper
 [
 ```
 
 ---
 
- Indexes an array, or writes an array type.
+ Makes an array, indexes one, takes one apart, or writes an array type.
 
- `a[i]` is the value at index `i`, counted from 0. An index outside the array stops the program, or is an error when it is a constant. In a type, `[N]T` is an array of `N` values of type `T`.
+ `[1, 4, 9]` is an array of the values written: of the element type and length it is given, else of the first value's type, as many as are written. `a[i]` is the value at index `i`, counted from 0. An index outside the array stops the program, or is an error when it is a constant. `let [a, _, c] = values;` binds each element named, in order. In a type, `[N]T` is an array of `N` values of type `T`.
 
  ```peeper
- let squares = [3]i32{1, 4, 9};
+ let squares = [1, 4, 9]; // a [3]i32
+ let bytes: [2]u8 = [1, 2];
  let middle = squares[1]; // 4
+ let [first, _, last] = squares;
  ```
-== main.peep:44:14 hover
+== main.peep:44:13 hover
 ```peeper
 number
 ```
@@ -230,22 +232,41 @@ number
  let whole: f32 = 2;  // 2.0
  let big = 1_000;     // 1000
  ```
-== main.peep:47:19 hover
+== main.peep:44:21 hover
 ```peeper
 [
 ```
 
 ---
 
- Indexes an array, or writes an array type.
+ Makes an array, indexes one, takes one apart, or writes an array type.
 
- `a[i]` is the value at index `i`, counted from 0. An index outside the array stops the program, or is an error when it is a constant. In a type, `[N]T` is an array of `N` values of type `T`.
+ `[1, 4, 9]` is an array of the values written: of the element type and length it is given, else of the first value's type, as many as are written. `a[i]` is the value at index `i`, counted from 0. An index outside the array stops the program, or is an error when it is a constant. `let [a, _, c] = values;` binds each element named, in order. In a type, `[N]T` is an array of `N` values of type `T`.
 
  ```peeper
- let squares = [3]i32{1, 4, 9};
+ let squares = [1, 4, 9]; // a [3]i32
+ let bytes: [2]u8 = [1, 2];
  let middle = squares[1]; // 4
+ let [first, _, last] = squares;
  ```
-== main.peep:47:14 hover
+== main.peep:48:19 hover
+```peeper
+[
+```
+
+---
+
+ Makes an array, indexes one, takes one apart, or writes an array type.
+
+ `[1, 4, 9]` is an array of the values written: of the element type and length it is given, else of the first value's type, as many as are written. `a[i]` is the value at index `i`, counted from 0. An index outside the array stops the program, or is an error when it is a constant. `let [a, _, c] = values;` binds each element named, in order. In a type, `[N]T` is an array of `N` values of type `T`.
+
+ ```peeper
+ let squares = [1, 4, 9]; // a [3]i32
+ let bytes: [2]u8 = [1, 2];
+ let middle = squares[1]; // 4
+ let [first, _, last] = squares;
+ ```
+== main.peep:48:14 hover
 ```peeper
 *
 ```
@@ -265,7 +286,7 @@ number
  let r = &n;
  let copy = r.*; // 5
  ```
-== main.peep:47:13 hover
+== main.peep:48:13 hover
 ```peeper
 .
 ```
@@ -281,9 +302,9 @@ number
  let r = &p;
  let a = p.x;              // 3
  let b = r.*.y;            // 4
- let n = [2]i32{1, 2}.len; // 2
+ let n = [1, 2].len; // 2
  ```
-== main.peep:52:19 hover
+== main.peep:53:19 hover
 ```peeper
 u8
 ```
@@ -304,7 +325,7 @@ u8
  let whole: f32 = 2;  // 2.0
  let big = 1_000;     // 1000
  ```
-== main.peep:55:21 hover
+== main.peep:56:21 hover
 ```peeper
 f32
 ```
@@ -325,7 +346,7 @@ f32
  let whole: f32 = 2;  // 2.0
  let big = 1_000;     // 1000
  ```
-== main.peep:57:19 hover
+== main.peep:58:19 hover
 ```peeper
 -
 ```
@@ -340,7 +361,7 @@ f32
  let n = 5;
  let below = -n; // -5
  ```
-== main.peep:57:21 hover
+== main.peep:58:21 hover
 ```peeper
 i8
 ```
@@ -361,7 +382,7 @@ i8
  let whole: f32 = 2;  // 2.0
  let big = 1_000;     // 1000
  ```
-== main.peep:60:14 hover
+== main.peep:61:14 hover
 ```peeper
 &str
 ```
@@ -377,7 +398,7 @@ i8
  println("hello", name, name.len);
  panic "stop";
  ```
-== main.peep:60:20 hover
+== main.peep:61:20 hover
 ```peeper
 &cstr
 ```
@@ -392,7 +413,7 @@ i8
  let greeting = c"hi\n";
  let letters = c"\x41\x42"; // AB
  ```
-== main.peep:63:19 hover
+== main.peep:64:19 hover
 ```peeper
 u8
 ```
@@ -413,7 +434,7 @@ u8
  let whole: f32 = 2;  // 2.0
  let big = 1_000;     // 1000
  ```
-== main.peep:65:16 hover
+== main.peep:66:16 hover
 ```peeper
 u8
 ```
@@ -434,11 +455,11 @@ u8
  let whole: f32 = 2;  // 2.0
  let big = 1_000;     // 1000
  ```
-== main.peep:65:16 definition
+== main.peep:66:16 definition
 nothing
-== main.peep:65:17 hover
+== main.peep:66:17 hover
 nothing
-== main.peep:70:14 hover
+== main.peep:71:14 hover
 ```peeper
 range
 ```
@@ -458,9 +479,9 @@ range
      return 0..n:2;
  }
  ```
-== main.peep:70:14 definition
+== main.peep:71:14 definition
 nothing
-== main.peep:74:4 hover
+== main.peep:75:4 hover
 ```peeper
 #[extern("cap")]
 fn cap() -> u8;
@@ -468,20 +489,20 @@ fn cap() -> u8;
 
 ---
 
-*in* `hover_and_definition:main` *· line 74*
-== main.peep:76:4 hover
+*in* `hover_and_definition:main` *· line 75*
+== main.peep:77:4 hover
 ```peeper
 fn many(values: ...i32) -> &[]i32 in values { /* ... */ }
 ```
 
 ---
 
-*in* `hover_and_definition:main` *· line 76*
-== main.peep:78:12 hover
+*in* `hover_and_definition:main` *· line 77*
+== main.peep:79:12 hover
 ```peeper
 values: &[]i32
 ```
 
 ---
 
-*in* `hover_and_definition:main` *· line 76*
+*in* `hover_and_definition:main` *· line 77*

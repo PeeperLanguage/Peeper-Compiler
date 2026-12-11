@@ -372,10 +372,10 @@ fn main(p: Point) -> i64 { return p.y; }",
 /// and checked when the program runs.
 #[test]
 fn a_constant_range_spread_needs_no_check() {
-    let constant = lowered("fn main() -> [6]i32 { return [_]i32{(0..3)..., 9, (5..=4)...}; }");
+    let constant = lowered("fn main() -> [6]i32 { return [(0..3)..., 9, (5..=4)...]; }");
     assert!(!constant.contains("needs exactly"), "{constant}");
     assert!(!constant.contains("udiv"), "{constant}");
-    let held = lowered("fn main(r: range[i32]) -> [3]i32 { return [3]i32{r...}; }");
+    let held = lowered("fn main(r: range[i32]) -> [3]i32 { return [r...]; }");
     assert!(held.contains("needs exactly 3 values"), "{held}");
 }
 
@@ -434,7 +434,7 @@ fn a_reference_is_a_borrow_and_a_dereference_goes_through() {
 #[test]
 fn an_array_index_is_checked_and_scaled() {
     let text =
-        lowered("fn main() -> i32 { let a = [3]i32{1, 2, 3}; let i: usize = 1; return a[i]; }");
+        lowered("fn main() -> i32 { let a: [3]i32 = [1, 2, 3]; let i: usize = 1; return a[i]; }");
     assert!(
         text.contains(
             "    %4 = load i64 i.1\n    %5 = ule i64 3, %4\n    \
@@ -447,7 +447,7 @@ fn an_array_index_is_checked_and_scaled() {
 #[test]
 fn a_slice_is_two_words_and_its_elements_are_behind_the_first() {
     let text =
-        lowered("fn main() -> i32 { let a = [3]i32{1, 2, 3}; let s = &a[1..]; return s[0]; }");
+        lowered("fn main() -> i32 { let a: [3]i32 = [1, 2, 3]; let s = &a[1..]; return s[0]; }");
     assert!(
         text.contains("borrow 8 a.0[1 * 4 of 3] as slice\n"),
         "{text}"
@@ -600,7 +600,7 @@ fn a_mutable_reference_or_slice_moves_with_how_to_lend_it_again() {
     let text = lowered(
         "fn main() {
     let mut x = 1;
-    let mut a = [2]i32{1, 2};
+    let mut a: [2]i32 = [1, 2];
     let r = &mut x;
     let s = &mut a[..];
     let q = &x;
@@ -794,7 +794,7 @@ fn slice_bounds_are_target_sized() {
 #[test]
 fn slice_spreads_are_target_sized() {
     let text = lower_main(
-        "fn main(view: &[]i64) -> [2]i64 { return [2]i64{view...}; }",
+        "fn main(view: &[]i64) -> [2]i64 { return [view...]; }",
         "i686-linux",
         true,
     )
@@ -811,7 +811,7 @@ fn slice_spreads_are_target_sized() {
 #[test]
 fn the_length_of_a_call_is_checked_where_it_is_used() {
     let text = lowered(
-        "fn make() -> [0]i32 { return [0]i32{}; }
+        "fn make() -> [0]i32 { return []; }
         fn main() -> i32 { let x: usize = 7; let y = x / make().len; return 0; }",
     );
     // Known only once the call runs, it is a register, so the division by

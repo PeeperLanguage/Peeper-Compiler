@@ -235,10 +235,10 @@ pub fn layout(types: &Types, ty: TypeId) -> (u64, u64) {
     }
 }
 
-/// Part `index` of a value of the type `ty`: a record's field, one of two
-/// words, or the payload of an enum's case `index`; where it is from the
-/// value's start, in bytes, and its type. The second of two words is a
-/// `usize` length or a table's address.
+/// Part `index` of a value of the type `ty`: a record's field, an array's
+/// element, one of two words, or the payload of an enum's case `index`;
+/// where it is from the value's start, in bytes, and its type. The second of
+/// two words is a `usize` length or a table's address.
 pub fn part_placed(types: &Types, ty: TypeId, index: usize) -> (u64, TypeId) {
     match types.representation(ty) {
         Some(Representation::Record {
@@ -260,10 +260,15 @@ pub fn part_placed(types: &Types, ty: TypeId, index: usize) -> (u64, TypeId) {
             let pointer_bytes = types.target.pointer_bytes();
             [(0, TypeId::RAWPTR), (pointer_bytes, second)][index]
         }
-        Some(
-            Representation::Register(_) | Representation::Repeat { .. } | Representation::Nothing,
-        )
-        | None => unreachable!("only a record, two words and an enum have parts"),
+        // Its base is the innermost element; a part is one level down.
+        Some(Representation::Repeat { .. }) => {
+            let (element, _) = types[ty].elements().expect("a repeat is an array");
+            let (stride, _) = layout(types, element);
+            (stride * index as u64, element)
+        }
+        Some(Representation::Register(_) | Representation::Nothing) | None => {
+            unreachable!("only a record, an array, two words and an enum have parts")
+        }
     }
 }
 

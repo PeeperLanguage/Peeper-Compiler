@@ -147,11 +147,15 @@ impl Parser {
 }
 
 /// Reads `let mut name: Type = value;`, where `mut`, the type and the value
-/// may be left out, or `let .{ fields } = value;`.
+/// may be left out, or `let .{ fields } = value;` or `let [a, b] = value;`.
 fn let_statement(p: &mut Parser) -> Id<Stmt> {
     let start = p.next().span.start;
-    if p.at(TokenKind::Dot) {
-        let pattern = p.struct_pattern();
+    let pattern = match p.tok().kind {
+        TokenKind::Dot => Some(p.struct_pattern()),
+        TokenKind::LeftBracket => Some(p.array_pattern()),
+        _ => None,
+    };
+    if let Some(pattern) = pattern {
         p.expect(TokenKind::Assign);
         let value = p.expr(Precedence::Lowest);
         p.end();

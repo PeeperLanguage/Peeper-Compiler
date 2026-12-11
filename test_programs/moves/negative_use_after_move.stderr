@@ -48,13 +48,13 @@
    = help: set `c` again before this use, or stop moving it
 
 [T0034]: `d` is used after it was moved
-   --> src/main.peep:37:33
+   --> src/main.peep:37:35
    |
 36 |     let mut d = Point::{ x = 1, y = 2 };
-37 |     let both = [2]Point{d, poke(&mut d)}; //~ error[T0034]: `d` is used after it was moved
-   |                         -       ^^^^^^ `d` is used here
-   |                         |
-   |                         - `d` is moved here
+37 |     let both: [2]Point = [d, poke(&mut d)]; //~ error[T0034]: `d` is used after it was moved
+   |                           -       ^^^^^^ `d` is used here
+   |                           |
+   |                           - `d` is moved here
    |
    = note: a value moves when used by value, unless its type copies
    = help: set `d` again before this use, or stop moving it
@@ -62,7 +62,7 @@
 [T0034]: `e` is used after it was moved
    --> src/main.peep:40:13
    |
-39 |     let mut grid = [1]Point{Point::{ x = 0, y = 0 }};
+39 |     let mut grid: [1]Point = [Point::{ x = 0, y = 0 }];
 40 |     grid[at(&mut e)] = e; //~ error[T0034]: `e` is used after it was moved
    |             ^^^^^^     - `e` is moved here
    |             |

@@ -71,7 +71,7 @@ fn EitherPlace() {
 fn ElementThroughPointer() {
     let z = 0;
     let mut y = 2;
-    let mut refs = [2]&i32{ &z, &z };
+    let mut refs: [2]&i32 = [&z, &z];
     let lent = &mut refs;
     let i: usize = 1;
     lent.*[i] = &y;
@@ -94,7 +94,7 @@ fn WholeStruct() {
 fn SliceElement() {
     let z = 0;
     let mut y = 2;
-    let mut refs = [2]&i32{ &z, &z };
+    let mut refs: [2]&i32 = [&z, &z];
     let part = &mut refs[..];
     part[1] = &y;
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
@@ -116,9 +116,9 @@ fn CallResult() {
 fn ArrayLiteral() {
     let z = 0;
     let mut y = 2;
-    let mut refs = [2]&i32{ &z, &z };
+    let mut refs: [2]&i32 = [&z, &z];
     let lent = &mut refs;
-    lent.* = [2]&i32{ &y, &z };
+    lent.* = [&y, &z];
     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
     println(refs[0].*);
 }

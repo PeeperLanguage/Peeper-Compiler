@@ -481,6 +481,14 @@ impl<'t> Dumper<'t> {
                 "struct pattern",
                 t.children.lists.items(fields).map(Item::Pattern).collect(),
             ),
+            Pattern::Array(elements) => (
+                "array pattern",
+                t.children
+                    .lists
+                    .items(elements)
+                    .map(Item::Pattern)
+                    .collect(),
+            ),
             Pattern::Field { field, binding } => {
                 let mut nested = vec![Item::Leaf("field name", field.span)];
                 nested.extend(binding.map(declared));
@@ -501,14 +509,9 @@ impl<'t> Dumper<'t> {
         let one = |e: Id<Expr>| vec![Item::Expr(e)];
         let two = |a: Id<Expr>, b: Item| vec![Item::Expr(a), b];
         let (kind, op, nested) = match t.exprs[id] {
-            Expr::ArrayLiteral { ty, entries } => {
-                let (counted, ty) = match ty {
-                    ast::ArrayLiteralType::Written(ty) => (None, ty),
-                    ast::ArrayLiteralType::Counted { element } => (Some("_"), element),
-                };
-                let mut nested = vec![Item::Type(ty)];
-                nested.extend(t.children.lists.items(entries).map(Item::Expr));
-                ("array literal", counted, nested)
+            Expr::ArrayLiteral(entries) => {
+                let nested = t.children.lists.items(entries).map(Item::Expr).collect();
+                ("array literal", None, nested)
             }
             Expr::CaseTest { value, case } => ("case test", None, two(value, Item::Type(case))),
             Expr::Char { .. } => ("char literal", None, vec![]),

@@ -128,7 +128,7 @@ fn ArgumentsRead(flag: bool) -> i32 {
 
 // A write before a slice's start changes no element it views.
 fn BeforeSliceStart() -> i32 {
-    let mut values = [3]i32{1, 2, 3};
+    let mut values: [3]i32 = [1, 2, 3];
     let tail = &mut values[1..];
     values[0] = 9;
     tail[0] = 4;
@@ -148,7 +148,7 @@ fn DisjointSliceParts(s: &mut []i32) -> i32 {
 
 // A slice's length is its own: reading it uses no loan of its elements.
 fn LengthAfterChange() {
-    let mut values = [3]i32{1, 2, 3};
+    let mut values: [3]i32 = [1, 2, 3];
     let view = &mut values[..];
     values[0] = 1;
     println(view.len);
@@ -175,8 +175,8 @@ fn ArgumentsInMemoryRead() {
 fn KnownSpread() -> i32 {
     let mut a = 1;
     let b = 2;
-    let first = [1]&i32{ &a };
-    let refs = [2]&i32{ first..., &b };
+    let first: [1]&i32 = [&a];
+    let refs: [2]&i32 = [first..., &b];
     a = 5;
     return refs[1].*;
 }

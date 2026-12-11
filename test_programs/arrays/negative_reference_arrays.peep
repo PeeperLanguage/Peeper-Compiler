@@ -6,7 +6,7 @@ fn Square::Area(&self) -> f64 { return self.side * self.side; }
 
 // The element outlives what it points at.
 fn OutlivesElement() {
-    let mut refs = [2]&i32{ &1, &2 };
+    let mut refs: [2]&i32 = [&1, &2];
     {
         let a = 1;
         refs[0] = &a;
@@ -17,7 +17,7 @@ fn OutlivesElement() {
 fn ChangedWhileHeld() {
     let mut a = 1;
     let b = 2;
-    let refs = [2]&i32{ &a, &b };
+    let refs: [2]&i32 = [&a, &b];
     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
     println(refs[0].*);
 }
@@ -27,7 +27,7 @@ fn UnknownIndexStoreAdds(i: usize) {
     let mut a = 1;
     let b = 2;
     let c = 3;
-    let mut refs = [2]&i32{ &b, &c };
+    let mut refs: [2]&i32 = [&b, &c];
     refs[i] = &a;
     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
     println(refs[1].*);
@@ -36,7 +36,7 @@ fn UnknownIndexStoreAdds(i: usize) {
 fn UnknownIndexRead(i: usize) {
     let mut a = 1;
     let b = 2;
-    let refs = [2]&i32{ &a, &b };
+    let refs: [2]&i32 = [&a, &b];
     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
     println(refs[i].*);
 }
@@ -45,8 +45,8 @@ fn UnknownIndexRead(i: usize) {
 fn SpreadKeeps() {
     let mut a = 1;
     let b = 2;
-    let first = [1]&i32{ &a };
-    let refs = [2]&i32{ first..., &b };
+    let first: [1]&i32 = [&a];
+    let refs: [2]&i32 = [first..., &b];
     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
     println(refs[0].*);
 }
@@ -55,7 +55,7 @@ fn SpreadKeeps() {
 fn OnePath(flag: bool) {
     let mut a = 1;
     let b = 2;
-    let mut refs = [1]&i32{ &a };
+    let mut refs: [1]&i32 = [&a];
     if flag { refs[0] = &b; }
     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
     println(refs[0].*);
@@ -69,25 +69,25 @@ fn ThroughSlice(values: &mut []&i32) {
 
 // A slice of `a` stored there would outlive it the same way.
 fn SliceThroughSlice(values: &mut []&[]i32) {
-    let a = [2]i32{1, 2};
+    let a: [2]i32 = [1, 2];
     values[0] = &a[0..1]; //~ error[T0036]: stores a slice of `a` in what `values` points to, which outlives it
 }
 
 fn MoveOut() {
     let mut x = 1;
-    let muts = [1]&mut i32{ &mut x };
+    let muts: [1]&mut i32 = [&mut x];
     let m = muts[0]; //~ error[T0035]: cannot move an element out of its array
     println(m.*);
 }
 
 fn ReturnsLocal() -> [1]&i32 { //~ error[T0016]: a result holding references needs a parameter that holds one
     let a = 1;
-    return [1]&i32{ &a };
+    return [&a];
 }
 
 fn TwoMuts() {
     let mut x = 1;
-    let muts = [2]&mut i32{ &mut x, &mut x }; //~ error[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
+    let muts: [2]&mut i32 = [&mut x, &mut x]; //~ error[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
     println(muts[0].*);
 }
 
@@ -101,7 +101,7 @@ fn PointerToReference(p: *&i32) {} //~ error[T0043]: raw pointers to references 
 // An interface reference prints nothing of its own yet.
 fn PrintShapes() {
     let square = Square::{ side = 2.0 };
-    let shapes = [1]&Shape{ &square };
+    let shapes: [1]&Shape = [&square];
     println(shapes); //~ error[T0004]: `[1]&Shape` cannot be printed
 }
 
@@ -112,14 +112,14 @@ fn TooMany(refs: &[4097]&i32) {} //~ error[P0011]: `[4097]&i32` holds more than 
 fn takes(refs: &[2]&i32); //~ error[T0043]: references to arrays holding references in `extern` functions are not supported
 
 fn ImmutableView() {
-    let numbers = [1]i32{ 1 };
+    let numbers: [1]i32 = [1];
     let view: &[]i32 = &numbers;
     let place = &mut view; //~ error[T0007]: cannot mutably borrow immutable `view`
 }
 
 // The same constant index twice is one place.
 fn SameElementTwice() {
-    let mut numbers = [2]i32{ 1, 2 };
+    let mut numbers: [2]i32 = [1, 2];
     let first = &mut numbers[1];
     let again = &mut numbers[1]; //~ error[T0037]: `numbers` is borrowed as `&mut` while a `&mut` reference to it is still in use
     first.* = 5;

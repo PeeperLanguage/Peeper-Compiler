@@ -23,10 +23,10 @@ fn Bump(count: &mut usize) -> usize {
 }
 
 fn main() {
-    let a = [1]i32{ 5 };
-    let b = [3]i32{ 6, 7, 8 };
-    let long = [3]&[]i32{ &a[..], &a[..], &b[..] };
-    let short = [1]&[]i32{ &a[..] };
+    let a: [1]i32 = [5];
+    let b: [3]i32 = [6, 7, 8];
+    let long: [3]&[]i32 = [&a[..], &a[..], &b[..]];
+    let short: [1]&[]i32 = [&a[..]];
     let mut s: &[]&[]i32 = &long[..];
     let j: usize = 1;
     println(s[2][j]);
@@ -39,9 +39,9 @@ fn main() {
     s = &long[..];
     println(s[Repoint(&mut s, &short[..])][0]);
     // A call changing another field than the one checked.
-    let mut c = [2]i32{ 1, 2 };
-    let mut d = [2]i32{ 3, 4 };
-    let mut rows = [2]&mut []i32{ &mut c[..], &mut d[..] };
+    let mut c: [2]i32 = [1, 2];
+    let mut d: [2]i32 = [3, 4];
+    let mut rows: [2]&mut []i32 = [&mut c[..], &mut d[..]];
     let mut table = Table::{ rows = &mut rows[..], count = 0 };
     println(table.rows[1][Bump(&mut table.count)]);
     table.rows[1][Bump(&mut table.count)] = 9;

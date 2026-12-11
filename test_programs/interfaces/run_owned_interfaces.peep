@@ -99,7 +99,7 @@ fn main() {
     holder.shape.grow(1);
     println("held", holder.name, holder.shape.area());
     holder.shape = Circle::{ radius = 2 };
-    let mut all = [3]Shape{Square::{ side = 1 }, Circle::{ radius = 1 }, Square::{ side = 2 }};
+    let mut all: [3]Shape = [Square::{ side = 1 }, Circle::{ radius = 1 }, Square::{ side = 2 }];
     all[2] = Circle::{ radius = 3 };
     println("all", all[1].area(), total_area(&all));
     grow_all(&mut all);

@@ -3,7 +3,7 @@
 // `.len` folds to a `usize` constant, so a loop to it has a constant end;
 // an array with a call in it is computed for the call and never read.
 fn make() -> [3]i32 {
-    return [3]i32{1, 2, 3};
+    return [1, 2, 3];
 }
 
 fn pick() -> i32 {
@@ -19,6 +19,6 @@ fn sum(values: &[4]i32) -> i32 {
 }
 
 fn lengths() -> usize {
-    let grid = [2][3]i32{[3]i32{1, 2, 3}, [3]i32{4, 5, 6}};
+    let grid: [2][3]i32 = [[1, 2, 3], [4, 5, 6]];
     return grid[pick()].len + make().len;
 }

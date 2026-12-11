@@ -30,7 +30,7 @@ fn main() {
     println("echo:", left::Echo(9000000000 as i64));
     let count: boxes::Count = 5;
     println("alias:", count);
-    let row: boxes::Row = [3]i32{ 1, 2, 3 };
+    let row: boxes::Row = [1, 2, 3];
     println("row:", row[2], boxes::Width);
     println("tag:", boxes::Ints::Tag());
     // A copy written after its module's name, as `boxes` writes it.

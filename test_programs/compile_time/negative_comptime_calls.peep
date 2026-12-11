@@ -73,18 +73,18 @@ fn main() {
 }
 // A run stops with the program's own failure, and cannot hurt the compiler.
 fn outside(at: usize) -> i32 {
-    let values = [3]i32{1, 2, 3};
+    let values: [3]i32 = [1, 2, 3];
     return values[at]; //~ label: index out of bounds: the length is 3
 }
 const OUTSIDE = outside(5); //~ error[T0044]: this call cannot be evaluated at compile time
 fn outside_slice(at: usize) -> i32 {
-    let values = [3]i32{1, 2, 3};
+    let values: [3]i32 = [1, 2, 3];
     let view: &[]i32 = &values;
     return view[at]; //~ label: index out of bounds of the slice
 }
 const OUTSIDE_SLICE = outside_slice(5); //~ error[T0044]: this call cannot be evaluated at compile time
 fn spread_length(n: i32) -> [2]i32 {
-    return [2]i32{0..n...}; //~ label: array literal needs exactly 2 values
+    return [0..n...]; //~ label: array literal needs exactly 2 values
 }
 fn spread_sum() -> i32 {
     return spread_length(3)[0];
@@ -96,7 +96,7 @@ fn read_none() -> i32 {
 }
 const NONE = read_none(); //~ error[T0044]: this call cannot be evaluated at compile time
 fn too_big() -> i32 {
-    let values = [10000000]i32{(0..10000000)...};
+    let values: [10000000]i32 = [(0..10000000)...];
     return values[0];
 }
 const TOO_BIG = too_big(); //~ error[T0044]: this call cannot be evaluated at compile time
@@ -122,7 +122,7 @@ const WIDE_CALLS = wide_calls(0); //~ error[T0044]: this call cannot be evaluate
 // One instruction can do a lot of work, and it counts: these stop soon, not
 // after a million copies of a large array.
 fn copies() -> i32 {
-    let mut values = [50000]i32{(0..50000)...};
+    let mut values: [50000]i32 = [(0..50000)...];
     for 0..190000 {
         let held = values; //~ label: this ran more than 1000000 steps
         values = held;
@@ -133,7 +133,7 @@ const COPIES = copies(); //~ error[T0044]: this call cannot be evaluated at comp
 fn fills() -> i32 {
     let mut total = 0;
     for 0..190000 {
-        let values = [400000]i32{(0..400000)...}; //~ label: this ran more than 1000000 steps
+        let values: [400000]i32 = [(0..400000)...]; //~ label: this ran more than 1000000 steps
         total = total + values[3];
     }
     return total;
@@ -159,12 +159,12 @@ fn reached_capture(given: bool) -> bool { //~ label: `given` gets its value only
 // What holds up a constant is named, not a value it has no need to read: an
 // array's `len` is known from its type.
 fn named(after_len: i32) -> i32 { //~ label: `after_len` gets its value only when the program runs
-    let held = [3]i32{1, 2, 3};
+    let held: [3]i32 = [1, 2, 3];
     const M = double(held.len as i32) + double(after_len); //~ error[T0004]: the value of a constant must be known at compile time
     return M;
 }
 // A known scalar result can be folded inside an array literal.
-const PICKED = [1]i32{double(2)}[0];
+const PICKED = [double(2)][0];
 // Rust refuses this too: all its uses would share one value.
 const LENT_MUTABLY = &mut 5; //~ error[T0004]: a constant cannot hold a mutable reference, as all its uses would share one value
 // An address can be used, but only the running program knows one, so what

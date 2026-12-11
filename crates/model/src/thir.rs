@@ -224,8 +224,8 @@ pub enum ExprKind {
         case: u32,
     },
     /// The part at `place` of `value`, a place, read by a pattern: a
-    /// struct's field, or the payload of the enum case at `place` when the
-    /// checker has found `value` to be of that case. Itself a place, read
+    /// struct's field, an array's element, or the payload of the enum case
+    /// at `place` when the checker has found `value` to be of that case. Itself a place, read
     /// without moving it: what holds the pattern moves the whole value once
     /// the pattern's names are set, as no value is left with a part moved.
     Part {

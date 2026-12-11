@@ -12,10 +12,11 @@ fn main() {
     //~ help: did you mean `geometry`?
     // Each module's `Point` is its own type.
     let f: geometry::Point = other::Point::{ x = 1 }; //~ error[T0001]: mismatched types: expected `negative_module_types:geometry::Point`, found `negative_module_types:other::Point`
-    let g: [1]geometry::Point = [1]other::Point{ .{ x = 1 } }; //~ error[T0001]: mismatched types: expected `[1]negative_module_types:geometry::Point`, found `[1]negative_module_types:other::Point`
+    let o: [1]other::Point = [.{ x = 1 }];
+    let g: [1]geometry::Point = o; //~ error[T0001]: mismatched types: expected `[1]negative_module_types:geometry::Point`, found `[1]negative_module_types:other::Point`
     let h = geometry::Origin() as other::Point; //~ error[T0014]: `negative_module_types:geometry::Point` cannot be converted to `negative_module_types:other::Point`
-    let items = [1]other::Point{ .{ x = 1 } };
-    let i = [1]geometry::Point{ items... }; //~ error[T0001]: `...` here spreads a range, an array or a slice of `negative_module_types:geometry::Point`, found `[1]negative_module_types:other::Point`
+    let items: [1]other::Point = [.{ x = 1 }];
+    let i: [1]geometry::Point = [items...]; //~ error[T0001]: `...` here spreads a range, an array or a slice of `negative_module_types:geometry::Point`, found `[1]negative_module_types:other::Point`
     let held = other::Point::{ x = 1 };
     let j: geometry::Point = &held; //~ error[T0001]: mismatched types: expected `negative_module_types:geometry::Point`, found `&negative_module_types:other::Point`
     // One `Point` needs no module to tell it from itself.

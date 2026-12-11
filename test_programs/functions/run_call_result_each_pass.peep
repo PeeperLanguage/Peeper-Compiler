@@ -8,7 +8,7 @@ fn same(view: &[]i32) -> &[]i32 in view {
 }
 
 fn main() {
-    let mut values = [3]i32{1, 2, 3};
+    let mut values: [3]i32 = [1, 2, 3];
     for pass in 0..2 {
         let view = same(&values);
         println("first:", view[0]);

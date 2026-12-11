@@ -43,11 +43,7 @@ fn Half(n: i32) -> Result<i32> {
 }
 
 fn main() {
-    let shapes = [3]Shape{
-        Shape::Empty,
-        Shape::Circle::(2),
-        Shape::Box::{ width = 3, height = 4 },
-    };
+    let shapes: [3]Shape = [Shape::Empty, Shape::Circle::(2), Shape::Box::{ width = 3, height = 4 }];
     for shape in &shapes {
         println(Area(shape));
     }

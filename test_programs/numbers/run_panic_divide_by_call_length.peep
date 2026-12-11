@@ -4,7 +4,7 @@
 // The length of a call's array is known once the call runs, so a division
 // by it is checked then.
 fn empty() -> [0]i32 {
-    return [0]i32{};
+    return [];
 }
 
 fn main() {

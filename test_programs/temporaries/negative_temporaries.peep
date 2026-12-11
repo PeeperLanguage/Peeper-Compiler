@@ -10,7 +10,7 @@ const LIMIT: i32 = 5;
 struct Point { row: i32, col: i32 }
 
 fn make() -> [3]i32 {
-    return [3]i32{10, 20, 30};
+    return [10, 20, 30];
 }
 
 fn num() -> i32 {
@@ -18,7 +18,7 @@ fn num() -> i32 {
 }
 
 fn points() -> [2]Point {
-    return [2]Point{.{ row = 1, col = 2 }, .{ row = 3, col = 4 }};
+    return [.{ row = 1, col = 2 }, .{ row = 3, col = 4 }];
 }
 
 fn id(r: &i32) -> &i32 in r {
@@ -81,7 +81,7 @@ fn through_shared() {
     //~ help: make `id(&x)` a `&mut` reference
     let m = &mut id(&x).*; //~ error[T0007]: cannot mutably borrow `id(&x).*` through shared reference `id(&x)`
     let p = @id(&x).*; //~ error[T0007]: cannot take the address of `id(&x).*` through shared reference `id(&x)`
-    let a = [3]i32{1, 2, 3};
+    let a: [3]i32 = [1, 2, 3];
     view(&a)[0] = 1; //~ error[T0007]: cannot assign to `view(&a)[0]` through shared slice `view(&a)`
     let s = &mut view(&a)[0..1]; //~ error[T0007]: cannot mutably borrow the elements of shared slice `view(&a)`
 }

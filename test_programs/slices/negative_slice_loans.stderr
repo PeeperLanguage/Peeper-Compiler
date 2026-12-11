@@ -1,7 +1,7 @@
 [T0036]: returns a slice of `values`, which is gone once the function returns
    --> src/main.peep:14:5
    |
-13 |     let values = [3]i32{1, 2, 3};
+13 |     let values: [3]i32 = [1, 2, 3];
 14 |     return &values; //~ error[T0036]: returns a slice of `values`, which is gone once the function returns
    |     ^^^^^^^^^^^^^^^
 
@@ -21,7 +21,7 @@
 [T0036]: returns a reference into `local`, which is gone once the function returns
    --> src/main.peep:28:5
    |
-26 |     let local = [1]i32{1};
+26 |     let local: [1]i32 = [1];
 27 |     let slice: &[]i32 = &local; //~ label: slice made here
    |                         ------ slice made here
 28 |     return &slice[0]; //~ error[T0036]: returns a reference into `local`, which is gone once the function returns
@@ -39,7 +39,7 @@
 [T0037]: `inner` is gone while a slice of it is still in use
    --> src/main.peep:41:5
    |
-39 |         let inner = [2]i32{1, 2};
+39 |         let inner: [2]i32 = [1, 2];
 40 |         view = &inner;
    |                ------ slice made here
 41 |     } //~ error[T0037]: `inner` is gone while a slice of it is still in use
@@ -50,7 +50,7 @@
 [T0037]: `values` is changed while a slice of it is still in use
    --> src/main.peep:48:5
    |
-46 |     let mut values = [2]i32{1, 2};
+46 |     let mut values: [2]i32 = [1, 2];
 47 |     let view: &[]i32 = &values;
    |                        ------- slice made here
 48 |     values[0] = 5; //~ error[T0037]: `values` is changed while a slice of it is still in use
@@ -61,7 +61,7 @@
 [T0037]: `values` is changed while a slice of it is still in use
    --> src/main.peep:56:5
    |
-53 |     let mut values = [2]i32{1, 2};
+53 |     let mut values: [2]i32 = [1, 2];
 54 |     let view: &[]i32 = &values;
    |                        ------- slice made here
 55 |     let element = &view[0];
@@ -73,7 +73,7 @@
 [T0037]: `values` is borrowed as `&mut []` while a `&mut []` slice of it is still in use
    --> src/main.peep:63:25
    |
-61 |     let mut values = [2]i32{1, 2};
+61 |     let mut values: [2]i32 = [1, 2];
 62 |     let a: &mut []i32 = &mut values;
    |                         ----------- slice made here
 63 |     let b: &mut []i32 = &mut values; //~ error[T0037]: `values` is borrowed as `&mut []` while a `&mut []` slice of it is still in use
@@ -84,7 +84,7 @@
 [T0037]: `values` is borrowed as `&mut []` while a slice of it is still in use
    --> src/main.peep:70:10
    |
-69 |     let mut values = [2]i32{1, 2};
+69 |     let mut values: [2]i32 = [1, 2];
 70 |     both(&mut values, &values); //~ error[T0037]: `values` is borrowed as `&mut []` while a slice of it is still in use
    |          ^^^^^^^^^^^  ------- slice made here
    |          |
@@ -95,7 +95,7 @@
 [T0037]: `values` is read while a `&mut []` slice of it is still in use
    --> src/main.peep:77:16
    |
-75 |     let mut values = [2]i32{1, 2};
+75 |     let mut values: [2]i32 = [1, 2];
 76 |     let edit: &mut []i32 = &mut values;
    |                            ----------- slice made here
 77 |     let read = values[0]; //~ error[T0037]: `values` is read while a `&mut []` slice of it is still in use
@@ -106,7 +106,7 @@
 [T0037]: `values` is changed while a slice of it is still in use
    --> src/main.peep:86:5
    |
-84 |     let mut values = [3]i32{1, 2, 3};
+84 |     let mut values: [3]i32 = [1, 2, 3];
 85 |     let tail = &values[1..];
    |                ------------ slice made here
 86 |     values[2] = 9; //~ error[T0037]: `values` is changed while a slice of it is still in use

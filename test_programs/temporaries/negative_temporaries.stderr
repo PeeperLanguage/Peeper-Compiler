@@ -101,7 +101,7 @@
 [T0007]: cannot assign to `view(&a)[0]` through shared slice `view(&a)`
    --> src/main.peep:85:5
    |
-84 |     let a = [3]i32{1, 2, 3};
+84 |     let a: [3]i32 = [1, 2, 3];
 85 |     view(&a)[0] = 1; //~ error[T0007]: cannot assign to `view(&a)[0]` through shared slice `view(&a)`
    |     ^^^^^^^^^^^
    |

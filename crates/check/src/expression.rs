@@ -310,8 +310,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
             }
             match tree.exprs[expression] {
-                ast::Expr::ArrayLiteral { ty, entries } => {
-                    crate::concepts::arrays::check_array_literal(self, ty, entries, span)
+                ast::Expr::ArrayLiteral(entries) => {
+                    crate::concepts::arrays::check_array_literal(self, entries, expected, span)
                 }
                 ast::Expr::CaseTest { value, case } => {
                     crate::concepts::enums::check_case_test(self, value, case)
@@ -458,8 +458,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         {
             return self.check_slice(mutable, value);
         }
-        // `&5` where a `&i64` is wanted lends an `i64`.
-        let target = expected.and_then(|ty| self.checker.tables.types[ty].pointee());
+        // `&5` where a `&i64` is wanted lends an `i64`, and `&[5]` where a
+        // `&[]i64` is wanted an array of `i64`s.
+        let target = expected.and_then(|ty| {
+            let types = &self.checker.tables.types;
+            let slice = matches!(types[ty], Type::Slice { .. });
+            types[ty].pointee().or(slice.then_some(ty))
+        });
         let place = self.add_expr(value, target);
         // A constant has no storage: each use is a new value, so a
         // write through the reference would not change it.

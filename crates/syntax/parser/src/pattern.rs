@@ -50,20 +50,48 @@ impl Parser {
                 p.add(field_token.span.start, Pattern::Field { field, binding })
             },
         );
-        let ids: Vec<_> = self.tree.children.lists.items(fields).collect();
-        for &field in ids.iter().take(ids.len().saturating_sub(1)) {
-            if let Pattern::Rest = self.tree.patterns[field] {
-                let span = self.tree.patterns.span(field);
-                self.repair(
-                    Diagnostic::new(
-                        diagnostics::EXPECTED_TOKEN,
-                        "`..` must be the last destructure item",
-                    )
-                    .label(&self.tree.file, span, ""),
-                );
+        self.report_rest_not_last(fields, "..");
+        self.add(start, Pattern::Struct(fields))
+    }
+
+    /// Reads `[a, _, ...]`: a name to bind or `_` for each element of an
+    /// array, in order, and a `...` for the elements left out, which must
+    /// come last.
+    pub(crate) fn array_pattern(&mut self) -> Id<Pattern> {
+        let start = self.tok().span.start;
+        let elements = self.delimited(
+            TokenKind::LeftBracket,
+            TokenKind::RightBracket,
+            false,
+            |kind| is_name(kind) || matches!(kind, TokenKind::Underscore | TokenKind::Ellipsis),
+            |p| {
+                let t = p.next();
+                let element = match t.kind {
+                    TokenKind::Ellipsis => Pattern::Rest,
+                    TokenKind::Underscore => Pattern::Wildcard,
+                    _ => Pattern::Binding,
+                };
+                p.add(t.span.start, element)
+            },
+        );
+        self.report_rest_not_last(elements, "...");
+        self.add(start, Pattern::Array(elements))
+    }
+
+    /// Reports each `rest`, the `Rest` of `items`, that is not the last.
+    fn report_rest_not_last(&mut self, items: arena::List<Pattern>, rest: &str) {
+        let ids: Vec<_> = self.tree.children.lists.items(items).collect();
+        for &item in ids.iter().take(ids.len().saturating_sub(1)) {
+            if let Pattern::Rest = self.tree.patterns[item] {
+                let span = self.tree.patterns.span(item);
+                let message = format!("`{rest}` must be the last destructure item");
+                self.repair(Diagnostic::new(diagnostics::EXPECTED_TOKEN, message).label(
+                    &self.tree.file,
+                    span,
+                    "",
+                ));
             }
         }
-        self.add(start, Pattern::Struct(fields))
     }
 
     /// Reads a path written as in an expression, perhaps followed by an
@@ -116,6 +144,7 @@ impl Parser {
                     self.add(t.span.start, Pattern::Wildcard)
                 }
                 TokenKind::Dot => self.struct_pattern(),
+                TokenKind::LeftBracket => self.array_pattern(),
                 TokenKind::Ident
                     if !matches!(self.ahead(1).kind, TokenKind::ColonColon | TokenKind::Less) =>
                 {
@@ -157,6 +186,7 @@ pub(crate) const fn starts_pattern(kind: TokenKind) -> bool {
                 | TokenKind::None
                 | TokenKind::Underscore
                 | TokenKind::Dot
+                | TokenKind::LeftBracket
                 | TokenKind::Ident
         )
 }

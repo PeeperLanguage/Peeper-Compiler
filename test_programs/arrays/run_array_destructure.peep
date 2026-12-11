@@ -1,0 +1,101 @@
+//@ run
+
+// `[ ... ]` makes an array: of the element type and length it is given, or
+// else of its first entry's type, as many as its entries give. `let [ ]`
+// takes one apart: each name binds the element at its place, by value, or
+// as a reference when the array is reached through one; `_` skips one, and
+// a last `...` the rest.
+
+struct Point { x: i32, y: i32 }
+
+enum Shape {
+    Empty,
+    Corners: [2]i32,
+}
+
+fn Sum(values: &[]u8) -> u8 {
+    let mut total: u8 = 0;
+    for _, value in values {
+        total = total + value.*;
+    }
+    return total;
+}
+
+fn First<T>(pair: [2]T) -> T {
+    let [first, ...] = pair;
+    return first;
+}
+
+fn Literals() {
+    let numbers = [1, 2, 3];
+    let wide = [1i64, 2, 3];
+    let bytes: [2]u8 = [250, 5];
+    let spread = [numbers..., (4..=5)..., 6];
+    let rows = [[1, 2], [3, 4]];
+    let points = [Point::{ x = 1, y = 2 }, .{ x = 3, y = 4 }];
+    let maybe: ?[2]u8 = [7, 8];
+    let empty: [0]i32 = [];
+    println(numbers.len, wide[2] * 1000000000000, bytes[0] + bytes[1], spread.len, spread[5]);
+    println(rows[1][0], points[1].x, Sum(&[1, 2, 3]), Sum(&bytes), empty.len);
+    let fallback = maybe orelse [0, 0];
+    println(fallback[1]);
+}
+
+fn Destructure() {
+    let numbers = [1, 2, 3];
+    let [a, b, c] = numbers;
+    let [first, _, last] = numbers;
+    let [head, ...] = numbers;
+    let [...] = numbers;
+    println(a + b + c, first, last, head);
+    let [left, right] = [Point::{ x = 1, y = 2 }, .{ x = 3, y = 4 }];
+    println(left.x, right.y);
+    let [row, ...] = [[5, 6], [7, 8]];
+    let [x, y] = row;
+    println(x, y, First([9, 10]));
+}
+
+fn ThroughReferences() {
+    let mut numbers = [1, 2, 3];
+    let [a, ...] = &numbers;
+    println(a.*);
+    let [_, b, c] = &mut numbers;
+    b.* = 20;
+    c.* = c.* + 10;
+    println(numbers[1], numbers[2]);
+}
+
+fn Matched(values: [3]i32) -> i32 {
+    match values {
+        [one, _, three] => {
+            return one + three;
+        }
+    }
+}
+
+// An array pattern is a pattern like the others: inside `?pattern` and a
+// case's payload too.
+fn Inside(maybe: ?[2]i32, shape: &Shape) -> i32 {
+    let mut total = 0;
+    match maybe {
+        ?[a, b] => {
+            total = a + b;
+        }
+        none => {}
+    }
+    match shape {
+        Shape::Corners::([first, ...]) => {
+            total = total + first.*;
+        }
+        Shape::Empty => {}
+    }
+    return total;
+}
+
+fn main() {
+    Literals();
+    Destructure();
+    ThroughReferences();
+    println(Matched([1, 2, 3]));
+    println(Inside([3, 4], &Shape::Corners::([50, 60])), Inside(none, &Shape::Empty));
+}

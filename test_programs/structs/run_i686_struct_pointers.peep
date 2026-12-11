@@ -145,14 +145,14 @@ fn main() {
     let mut first = Chain::{
         next = none_chain,
         back = none_back,
-        both = [_]*Chain{none_chain, none_chain},
+        both = [none_chain, none_chain],
         value = 10,
     };
     let mut pointer: *Chain = @first;
     let second = Chain::{
         next = pointer,
         back = @pointer,
-        both = [_]*Chain{pointer, none_chain},
+        both = [pointer, none_chain],
         value = 11,
     };
     unsafe println(second.next.*.value, second.back.*.*.value, second.both[0].*.value);

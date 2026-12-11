@@ -8,10 +8,7 @@ struct Mixed {
     value: i129,
 }
 
-const Values = [2]Mixed{
-    .{ value = -7, index = 1, flag = false, wide = 9 },
-    .{ index = 4294967295, flag = true, wide = 4294967296, value = 127 },
-};
+const Values: [2]Mixed = [.{ value = -7, index = 1, flag = false, wide = 9 }, .{ index = 4294967295, flag = true, wide = 4294967296, value = 127 }];
 fn Pass(values: [2]Mixed) -> [2]Mixed { return values; }
 const Copied = Pass(Values);
 const Selected = Copied[1];

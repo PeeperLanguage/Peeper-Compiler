@@ -426,7 +426,8 @@ pub enum Stmt {
         op: Option<BinaryOp>,
         value: Id<Expr>,
     },
-    /// `let .{ a, b as c } = value;`; the pattern is a `Pattern::Struct`
+    /// `let .{ a, b as c } = value;` or `let [a, b, ...] = value;`; the
+    /// pattern is a `Pattern::Struct` or a `Pattern::Array`
     Destructure {
         pattern: Id<Pattern>,
         value: Id<Expr>,
@@ -487,12 +488,16 @@ pub enum Pattern {
     Value(Id<Expr>),
     /// `.{ a, b as c, .. }`: `Field`s, then perhaps a `Rest`
     Struct(List<Pattern>),
+    /// `[a, _, ...]`: each element of an array in order, by a `Binding` or
+    /// a `Wildcard`, and a last `Rest` for the elements left out
+    Array(List<Pattern>),
     /// `a`, or `a as b`; without a binding, the field's own name is bound
     Field {
         field: Ident,
         binding: Option<Ident>,
     },
-    /// the `..` that ends a struct pattern
+    /// the `..` that ends a struct pattern, or the `...` that ends an array
+    /// pattern: the parts left out
     Rest,
     /// a pattern that could not be parsed
     Invalid,
@@ -545,15 +550,12 @@ pub enum Expr {
     /// `( expression )`
     Parentheses(Id<Expr>),
     /// a type where a value could go, written so it can only be a type
-    /// (`*T`, `rawptr`, `[N]T` with no `{` after it, `&[]T`): only an
-    /// argument that takes a type accepts it
+    /// (`*T`, `rawptr`, `[N]T`, `&[]T`): only an argument that takes a type
+    /// accepts it
     Type(Id<Type>),
-    /// `[N]T{ entries }` or `[_]T{ entries }`; each entry is a value or a
-    /// `values...` spread
-    ArrayLiteral {
-        ty: ArrayLiteralType,
-        entries: List<Expr>,
-    },
+    /// `[entries]`, each a value or a `values...` spread: an array of the
+    /// values they give
+    ArrayLiteral(List<Expr>),
     /// `value is Enum::Variant`
     CaseTest { value: Id<Expr>, case: Id<Type> },
     /// `'x'`, or `b'x'` when `byte`
@@ -629,15 +631,6 @@ impl Expr {
 pub struct FieldValue {
     pub name: Ident,
     pub value: Id<Expr>,
-}
-
-/// The type an array literal is written with.
-#[derive(Clone, Copy, Debug)]
-pub enum ArrayLiteralType {
-    /// `[N]T`
-    Written(Id<Type>),
-    /// `[_]T`: its length is the number of values its entries give
-    Counted { element: Id<Type> },
 }
 
 /// What `orelse` gives when its value is missing.

@@ -10,11 +10,11 @@ fn total(view: &[]i32) -> i32 {
 }
 
 fn spread(view: &[]i64) -> [4]i64 {
-    return [4]i64{view...};
+    return [view...];
 }
 
 fn main() {
-    let values = [4]i32{1, 2, 3, 4};
+    let values: [4]i32 = [1, 2, 3, 4];
     let start: i32 = 1;
     let end: usize = 2;
     let middle = total(&values[start..3]);

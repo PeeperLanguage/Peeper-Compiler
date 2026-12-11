@@ -98,6 +98,7 @@ mod tests {
                 format!("bind {}", tree.file.slice(tree.patterns.span(pattern)))
             }
             ast::Pattern::Struct(fields) => format!("struct of {}", fields.len()),
+            ast::Pattern::Array(elements) => format!("array of {}", elements.len()),
             ast::Pattern::Value(value) => {
                 format!("value {}", tree.file.slice(tree.exprs.span(value)))
             }

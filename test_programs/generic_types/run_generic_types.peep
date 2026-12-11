@@ -148,10 +148,10 @@ fn main() {
     println(chain.value, deep.inner.value.value, size_of(Chain::<u8>));
     let c: Box<i32> = .{ value = 3 };
     println(Get(c), Deepest(&nested), Echo(&b, 0.5), Second(pair));
-    let boxes = [2]Box<i32>{ .{ value = 10 }, .{ value = 11 } };
+    let boxes: [2]Box<i32> = [.{ value = 10 }, .{ value = 11 }];
     let aliased: IntBox = .{ value = 12 };
     println(FirstOf(&boxes), LastOf(boxes), Get(aliased));
-    let items = [3]i32{13, 14, 15};
+    let items: [3]i32 = [13, 14, 15];
     let d: Box<i32> = .{ value = 16 };
     println(Head(items), Read(&items[1]), Inner(d));
     let mut point = Point::{ x = 0 };

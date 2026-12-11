@@ -71,7 +71,7 @@ fn TwoMutable() {
 
 fn SharedBytes() {
     let mut x = 1;
-    let mut items = [2]i32{ 1, 2 };
+    let mut items: [2]i32 = [1, 2];
     let pair = Mixed::Pair::(.{ n = 0, r = &x });
     let text = Mixed::Text::(&items);
     match pair {
@@ -94,7 +94,7 @@ fn SharedBytes() {
 
 fn InArray() {
     let mut x = 1;
-    let all = [2]Ref{ Ref::Some::(&x), Ref::Nothing };
+    let all: [2]Ref = [Ref::Some::(&x), Ref::Nothing];
     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
     Use(&all[0]);
 }

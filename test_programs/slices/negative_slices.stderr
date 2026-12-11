@@ -80,7 +80,7 @@
    --> src/main.peep:28:15
    |
 24 | fn main() {
-25 |     let fixed = [3]i32{1, 2, 3};
+25 |     let fixed: [3]i32 = [1, 2, 3];
    |         ----- declared without `mut` here
 ...
 27 |     edit(view); //~ error[T0001]: mismatched types: expected `&mut []i32`, found `&[]i32`

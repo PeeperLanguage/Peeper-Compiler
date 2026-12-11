@@ -9,6 +9,6 @@ fn main() {
     println(none); //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
     let point = Point::{ x = 1 };
     println(point); //~ error[T0004]: `Point` cannot be printed
-    println([2]i32{1, 2}); //~ error[T0004]: `[2]i32` cannot be printed
+    println([1, 2]); //~ error[T0004]: `[2]i32` cannot be printed
     println(&point); //~ error[T0004]: `&Point` cannot be printed
 }

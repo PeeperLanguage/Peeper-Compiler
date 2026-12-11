@@ -305,21 +305,6 @@ fn reference(p: &mut Parser) -> Id<Expr> {
     if open.kind == TokenKind::LeftBracket && p.ahead(after_mut + 1).kind == TokenKind::RightBracket
     {
         let ty = p.reference_type(start);
-        if p.at(TokenKind::LeftBrace) {
-            let written = p.tree.file.slice(p.tree.types.span(ty));
-            let fix = p.fix(Span::at(open.span.end as usize), "_");
-            p.fail(
-                Diagnostic::new(
-                    diagnostics::INVALID_EXPRESSION,
-                    format!("`{written}` is a slice type, so it takes no values"),
-                )
-                .label(&p.tree.file, p.tree.types.span(ty), "")
-                .help(
-                    "write `[_]` to lend an array's values as a slice",
-                    vec![fix],
-                ),
-            );
-        }
         return p.add(start, Expr::Type(ty));
     }
     let mutable = p.at(TokenKind::Mut);
@@ -561,16 +546,6 @@ mod tests {
     #[test]
     fn expression_errors() {
         one_error("fn f() { a.; }", "expected `identifier`, found `;`", None);
-    }
-
-    /// Values after a slice type are an array's, lent: `&[_]i32{ 1, 2 }`.
-    #[test]
-    fn slice_type_with_values() {
-        one_error(
-            "fn f() { let s = &[]i32{ 1, 2 }; }",
-            "`&[]i32` is a slice type, so it takes no values",
-            Some("fn f() { let s = &[_]i32{ 1, 2 }; }"),
-        );
     }
 
     /// A spelling that can only be a type is read as one where a value could go,

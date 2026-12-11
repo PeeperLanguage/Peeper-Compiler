@@ -21,6 +21,6 @@ fn Index(on: bool) -> ?usize {
 fn main() {
     println(Big(true) orelse 0, Big(false) orelse 1);
     println(Index(true) orelse 0, Index(false) orelse 2);
-    let values = [2]?u64{Big(true), none};
+    let values: [2]?u64 = [Big(true), none];
     println(values[0] orelse 0, values[1] orelse 3);
 }

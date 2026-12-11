@@ -26,7 +26,25 @@ tall: i32
 *in* `destructuring:main` *· line 12*
 == main.peep:16:23 definition
 src/main.peep:12:29
-== main.peep:20:23 hover
+== main.peep:19:10 hover
+```peeper
+first: u8
+```
+
+---
+
+*in* `destructuring:main` *· line 19*
+== main.peep:21:19 hover
+```peeper
+first: u8
+```
+
+---
+
+*in* `destructuring:main` *· line 19*
+== main.peep:21:19 definition
+src/main.peep:19:10
+== main.peep:25:23 hover
 ```peeper
 width: i32
 ```

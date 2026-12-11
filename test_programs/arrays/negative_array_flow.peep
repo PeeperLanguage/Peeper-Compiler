@@ -10,20 +10,20 @@ fn slot(holder: &mut Holder) -> &mut i32 in holder {
 }
 
 fn returned() {
-    let mut holder = Holder::{ tokens = [2]i32{1, 2} };
+    let mut holder = Holder::{ tokens = [1, 2] };
     let token = slot(&mut holder);
     let other = holder.tokens[1]; //~ error[T0037]: `holder` is read while a `&mut` reference to it is still in use
     token.* = other;
 }
 
 fn moved() {
-    let names = [1]Name{Name::{ text = c"a" }};
+    let names: [1]Name = [Name::{ text = c"a" }];
     let taken = names[0]; //~ error[T0035]: cannot move an element out of its array
     //~ help: move the whole array, or read only parts that copy
 }
 
 fn lent(at: usize) {
-    let mut values = [2]i32{1, 2};
+    let mut values: [2]i32 = [1, 2];
     let first = &mut values[at];
     values[1] = 3; //~ error[T0037]: `values` is changed while a `&mut` reference to it is still in use
     first.* = 4;

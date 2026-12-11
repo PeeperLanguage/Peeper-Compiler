@@ -513,7 +513,7 @@ fn memory_a_program_gets_wrong_stops_it() {
         "no memory gives null, as C does"
     );
 
-    let forged_range = "fn main() {\n    let mut words = [3]u64{21474836480, 0, 0};\n    let forged = @words as *range[i32];\n    unsafe let values = [2]i32{forged.*...};\n    println(values[0]);\n}\n";
+    let forged_range = "fn main() {\n    let mut words: [3]u64 = [21474836480, 0, 0];\n    let forged = @words as *range[i32];\n    unsafe let values: [2]i32 = [forged.*...];\n    println(values[0]);\n}\n";
     let stderr = written(&interpreted(forged_range), Stream::Stderr);
     assert!(
         stderr.starts_with(b"panic: division by zero\n"),
@@ -566,7 +566,7 @@ fn a_size_past_any_block_gives_null_and_a_negative_length_fails() {
          unsafe println(allocate(negative) == none, cleared(negative, 1) == none);\n    \
          unsafe println(allocate(huge << 62) == none);\n    \
          let length: i32 = -1;\n    \
-         let mut buffer = [3]u8{0, 0, 0};\n    \
+         let mut buffer: [3]u8 = [0, 0, 0];\n    \
          unsafe println(Write(Stdout, c\"x\", length), Read(Stdin, @buffer[0], length));\n}\n",
     );
     assert_eq!(run.exit_code, 0);

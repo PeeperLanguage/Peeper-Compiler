@@ -3,7 +3,7 @@ struct Borrowed { value: &i32 }
 
 const Origin = Point::{ y = 0, x = 0 };
 const View = Borrowed::{ value = &5 }; //~ error[T0004]: an address is known only when the program runs
-const Points = [1]Point{Origin};
+const Points: [1]Point = [Origin];
 const Outside = Points[1]; //~ error[T0004]: index `1` is outside `[1]Point`, whose length is 1
 
 fn runtime(value: i32) -> i32 {

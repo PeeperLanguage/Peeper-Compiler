@@ -242,15 +242,17 @@ tokens! {
         Slash = "/",
         PercentAssign = "%=",
         Percent = "%",
-        /// Spreads the values on its left into an array literal or a call, and makes a parameter take any number of arguments.
+        /// Spreads the values on its left into an array literal or a call, makes a parameter take any number of arguments, and ends an array pattern.
         ///
-        /// `a...` gives each element of the array `a`, which must hold the literal's element type, and `(0..3)...` each value of the range, as a `for` loop counts it; the parentheses may be left out. Under `[_]`, a spread range's ends and step must be known at compile time; under `[N]T`, a range known only at run time is counted then, and the program stops unless the entries give exactly `N` values.
+        /// `a...` gives each element of the array `a`, which must hold the literal's element type, and `(0..3)...` each value of the range, as a `for` loop counts it; the parentheses may be left out. Without a length from the array's type, a spread range's ends and step must be known at compile time; with `[N]T` given, a range known only at run time is counted then, and the program stops unless the entries give exactly `N` values.
         ///
-        /// A last parameter `values: ...T` is a `&[]T`, and `values: ...mut T` a `&mut []T`. A call `f(1, 2, a...)` passes a slice of a new array of those values, as `f(&[_]T{1, 2, a...})` would, so each value moves or copies into it, and a write through `...mut T` reaches that array only. `f(s...)` with a slice passes the slice itself, so writes through it reach what it views, and `f(&mut a...)` lends the array, so writes reach `a`; a slice or a reference spread must then be the only argument for the parameter. `f()` passes an empty slice.
+        /// A last parameter `values: ...T` is a `&[]T`, and `values: ...mut T` a `&mut []T`. A call `f(1, 2, a...)` passes a slice of a new array of those values, as `f(&[1, 2, a...])` would, so each value moves or copies into it, and a write through `...mut T` reaches that array only. `f(s...)` with a slice passes the slice itself, so writes through it reach what it views, and `f(&mut a...)` lends the array, so writes reach `a`; a slice or a reference spread must then be the only argument for the parameter. `f()` passes an empty slice.
+        ///
+        /// As the last item of an array pattern, `...` leaves out the elements not named: `let [first, ...] = a;`.
         ///
         /// ```peeper
-        /// let a = [_]i32{1, 2};
-        /// let b = [_]i32{a..., (5..=7)..., 0}; // [1, 2, 5, 6, 7, 0]
+        /// let a = [1, 2];
+        /// let b = [a..., (5..=7)..., 0]; // [1, 2, 5, 6, 7, 0]
         ///
         /// fn sum(values: ...i32) -> i32 {
         ///     let mut total = 0;
@@ -293,7 +295,7 @@ tokens! {
         /// let r = &p;
         /// let a = p.x;              // 3
         /// let b = r.*.y;            // 4
-        /// let n = [2]i32{1, 2}.len; // 2
+        /// let n = [1, 2].len; // 2
         /// ```
         Dot = ".",
         /// The address of a variable's value, as a pointer.
@@ -315,13 +317,15 @@ tokens! {
         RightParen = ")",
         LeftBrace = "{",
         RightBrace = "}",
-        /// Indexes an array, or writes an array type.
+        /// Makes an array, indexes one, takes one apart, or writes an array type.
         ///
-        /// `a[i]` is the value at index `i`, counted from 0. An index outside the array stops the program, or is an error when it is a constant. In a type, `[N]T` is an array of `N` values of type `T`.
+        /// `[1, 4, 9]` is an array of the values written: of the element type and length it is given, else of the first value's type, as many as are written. `a[i]` is the value at index `i`, counted from 0. An index outside the array stops the program, or is an error when it is a constant. `let [a, _, c] = values;` binds each element named, in order. In a type, `[N]T` is an array of `N` values of type `T`.
         ///
         /// ```peeper
-        /// let squares = [3]i32{1, 4, 9};
+        /// let squares = [1, 4, 9]; // a [3]i32
+        /// let bytes: [2]u8 = [1, 2];
         /// let middle = squares[1]; // 4
+        /// let [first, _, last] = squares;
         /// ```
         LeftBracket = "[",
         RightBracket = "]",
@@ -329,12 +333,12 @@ tokens! {
         // In the order of their text, so the lexer finds the keywords starting
         // with each letter together.
         #[keywords]
-        /// Leaves out something the compiler works out.
+        /// Leaves out a value.
         ///
-        /// As an array literal's length, `_` is the number of values written.
+        /// In a pattern, `_` matches any value and binds no name.
         ///
         /// ```peeper
-        /// let squares = [_]i32{1, 4, 9}; // a [3]i32
+        /// let [first, _, last] = [1, 4, 9];
         /// ```
         Underscore = "_",
         /// Converts a value to another type.

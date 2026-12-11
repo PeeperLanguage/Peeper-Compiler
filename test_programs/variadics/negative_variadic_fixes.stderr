@@ -1,7 +1,7 @@
 [T0001]: mismatched types: expected `i32`, found `[2]i32`
    --> src/main.peep:20:10
    |
-19 |     let mut held = [2]i32{1, 2};
+19 |     let mut held: [2]i32 = [1, 2];
 20 |     bump(held); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
    |          ^^^^
    |
@@ -120,15 +120,15 @@
 53 |     let beside = sum(1, s...); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
 
 [T0001]: mismatched types: expected `i32`, found `[2]i32`
-   --> src/main.peep:56:29
+   --> src/main.peep:56:26
    |
 55 |     //~ fixed: let beside = sum(1, s...);
-56 |     let in_literal = [_]i32{a}; //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
-   |                             ^
+56 |     let in_literal = [0, a]; //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+   |                          ^
    |
    = help: add `...` to spread its values
    |
-56 |     let in_literal = [_]i32{a...}; //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+56 |     let in_literal = [0, a...]; //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
 
 [T0001]: mismatched types: expected `i32`, found `&[]i32`
    --> src/main.peep:62:10

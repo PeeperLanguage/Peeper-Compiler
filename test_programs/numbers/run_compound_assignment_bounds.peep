@@ -11,6 +11,6 @@ fn Update(values: &mut []i32, index: usize) {
 }
 
 fn main() {
-    let mut values = [1]i32{10};
+    let mut values: [1]i32 = [10];
     Update(&mut values[..], 1);
 }

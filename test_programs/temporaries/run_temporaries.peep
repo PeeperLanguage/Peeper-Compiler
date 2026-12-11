@@ -14,7 +14,7 @@ fn Point::Row(&self) -> &i32 in self {
 
 fn make() -> [3]i32 {
     println("  make");
-    return [3]i32{10, 20, 30};
+    return [10, 20, 30];
 }
 
 fn point() -> Point {
@@ -22,7 +22,7 @@ fn point() -> Point {
 }
 
 fn points() -> [2]Point {
-    return [2]Point{.{ row = 1, col = 2 }, .{ row = 3, col = 4 }};
+    return [.{ row = 1, col = 2 }, .{ row = 3, col = 4 }];
 }
 
 fn id(r: &i32) -> &i32 in r {
@@ -106,12 +106,12 @@ fn main() {
     id_mut(&mut y).* = 7;
     println(y);
     println("5. index a returned slice:");
-    let a = [3]i32{4, 5, 6};
+    let a: [3]i32 = [4, 5, 6];
     println(view(&a)[1]);
     println("6. &mut of a literal:");
-    println(bump(&mut [_]i32{1, 2}));
+    println(bump(&mut [1, 2]));
     println("7. a length and a sum:");
-    let values = [2]i32{8, 9};
+    let values: [2]i32 = [8, 9];
     let n = &values.len;
     let s = &(x + y);
     println(n.*);
@@ -143,7 +143,7 @@ fn main() {
     println(sum(part));
     println("13. a call's `&mut` result lent as shared:");
     println(read(id_mut(&mut y)));
-    let mut b = [3]i32{1, 2, 3};
+    let mut b: [3]i32 = [1, 2, 3];
     println(sum(view_mut(&mut b)));
     println("14. a loop's code keeps all its temporaries:");
     for v in view(&make()) {
@@ -177,7 +177,7 @@ fn main() {
     println(later[2]);
     println("19. kept in a struct or an array:");
     let pair = Pair::{ first = &5, second = &read(&6) };
-    let both = [2]&[3]i32{&make(), &make()};
+    let both: [2]&[3]i32 = [&make(), &make()];
     println(pair.first.* + pair.second.*, both[1][2]);
     println("20. kept through a method's self:");
     let row = point().Row();
@@ -185,7 +185,7 @@ fn main() {
     println("21. a field or element set keeps it too:");
     let mut set = Pair::{ first = &1, second = &2 };
     set.first = &read(&40);
-    let mut refs = [2]&i32{&1, &2};
+    let mut refs: [2]&i32 = [&1, &2];
     refs[1] = &read(&2);
     println(set.first.* + set.second.*, refs[0].* + refs[1].*);
 }

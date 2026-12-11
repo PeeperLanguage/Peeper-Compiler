@@ -18,7 +18,7 @@ fn bracketed(n: i32[u8]) {} //~ error[P0011]: `i32` takes no type in brackets
 fn main() {
     let r = 0..3;
     let open = ..5; //~ error[T0043]: ranges without both ends are not supported
-    let values = [_]i32{r...}; //~ error[T0001]: a range needs constant ends and step; write the length
+    let values = [r...]; //~ error[T0001]: a range needs constant ends and step; give the array a type with its length
     println(r); //~ error[T0004]: `range[i32]` cannot be printed
     let mixed: range[u8] = 0..3;
     let wrong: range[i64] = mixed; //~ error[T0001]: mismatched types: expected `range[i64]`, found `range[u8]`

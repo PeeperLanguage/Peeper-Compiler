@@ -655,9 +655,10 @@ hidden variable (a `&mut []` lent again, so `s` is usable after), the range
 ends at its `len`, read once before the first pass, and each pass sets `v`
 to `&items[i]` or `&mut items[i]`, as for a loop over a reference. The loop
 lends the slice for all its passes, so its body cannot use `s`.
-`[N]T{s...}` copies the slice's elements into the literal; they must
-copy, and a `&mut []` variable is lent as a `&[]`, so it is usable after. Its
-count is known only when the program runs, so `[_]T{s...}` is rejected.
+`[s...]` given the type `[N]T` copies the slice's elements into the literal;
+they must copy, and a `&mut []` variable is lent as a `&[]`, so it is usable
+after. Its count is known only when the program runs, so `[s...]` with no
+array type is rejected.
 
 A use (`load`, `copy`, `borrow`, `address`, or a read or write of a place) not set on
 every path is T0034 ("`x` is used after it was moved", with each place it was

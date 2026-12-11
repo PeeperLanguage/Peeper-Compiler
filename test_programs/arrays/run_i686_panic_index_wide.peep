@@ -8,7 +8,7 @@ fn element(values: [3]i32, at: u64) -> i32 { return values[at]; }
 fn viewed(view: &[]i32, at: i64) -> i32 { return view[at]; }
 
 fn main() {
-    let values = [3]i32{1, 2, 3};
+    let values: [3]i32 = [1, 2, 3];
     println("inside:", element(values, 2), viewed(&values, 1));
     println(viewed(&values, -4294967295));
 }

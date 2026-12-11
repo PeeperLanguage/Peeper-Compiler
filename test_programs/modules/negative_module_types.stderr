@@ -51,56 +51,56 @@
    |                              ^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0001]: mismatched types: expected `[1]negative_module_types:geometry::Point`, found `[1]negative_module_types:other::Point`
-   --> src/main.peep:15:33
+   --> src/main.peep:16:33
    |
-14 |     let f: geometry::Point = other::Point::{ x = 1 }; //~ error[T0001]: mismatched types: expected `negative_module_types:geometry::Point`, found `negative_module_types:other::Point`
-15 |     let g: [1]geometry::Point = [1]other::Point{ .{ x = 1 } }; //~ error[T0001]: mismatched types: expected `[1]negative_module_types:geometry::Point`, found `[1]negative_module_types:other::Point`
-   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+15 |     let o: [1]other::Point = [.{ x = 1 }];
+16 |     let g: [1]geometry::Point = o; //~ error[T0001]: mismatched types: expected `[1]negative_module_types:geometry::Point`, found `[1]negative_module_types:other::Point`
+   |                                 ^
 
 [T0014]: `negative_module_types:geometry::Point` cannot be converted to `negative_module_types:other::Point`
-   --> src/main.peep:16:13
+   --> src/main.peep:17:13
    |
-15 |     let g: [1]geometry::Point = [1]other::Point{ .{ x = 1 } }; //~ error[T0001]: mismatched types: expected `[1]negative_module_types:geometry::Point`, found `[1]negative_module_types:other::Point`
-16 |     let h = geometry::Origin() as other::Point; //~ error[T0014]: `negative_module_types:geometry::Point` cannot be converted to `negative_module_types:other::Point`
+16 |     let g: [1]geometry::Point = o; //~ error[T0001]: mismatched types: expected `[1]negative_module_types:geometry::Point`, found `[1]negative_module_types:other::Point`
+17 |     let h = geometry::Origin() as other::Point; //~ error[T0014]: `negative_module_types:geometry::Point` cannot be converted to `negative_module_types:other::Point`
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0001]: `...` here spreads a range, an array or a slice of `negative_module_types:geometry::Point`, found `[1]negative_module_types:other::Point`
-   --> src/main.peep:18:33
+   --> src/main.peep:19:34
    |
-17 |     let items = [1]other::Point{ .{ x = 1 } };
-18 |     let i = [1]geometry::Point{ items... }; //~ error[T0001]: `...` here spreads a range, an array or a slice of `negative_module_types:geometry::Point`, found `[1]negative_module_types:other::Point`
-   |                                 ^^^^^
+18 |     let items: [1]other::Point = [.{ x = 1 }];
+19 |     let i: [1]geometry::Point = [items...]; //~ error[T0001]: `...` here spreads a range, an array or a slice of `negative_module_types:geometry::Point`, found `[1]negative_module_types:other::Point`
+   |                                  ^^^^^
 
 [T0001]: mismatched types: expected `negative_module_types:geometry::Point`, found `&negative_module_types:other::Point`
-   --> src/main.peep:20:30
+   --> src/main.peep:21:30
    |
-19 |     let held = other::Point::{ x = 1 };
-20 |     let j: geometry::Point = &held; //~ error[T0001]: mismatched types: expected `negative_module_types:geometry::Point`, found `&negative_module_types:other::Point`
+20 |     let held = other::Point::{ x = 1 };
+21 |     let j: geometry::Point = &held; //~ error[T0001]: mismatched types: expected `negative_module_types:geometry::Point`, found `&negative_module_types:other::Point`
    |                              ^^^^^
 
 [T0001]: mismatched types: expected `Point`, found `&Point`
-   --> src/main.peep:23:30
+   --> src/main.peep:24:30
    |
-22 |     let own = geometry::Origin();
-23 |     let k: geometry::Point = &own; //~ error[T0001]: mismatched types: expected `Point`, found `&Point`
+23 |     let own = geometry::Origin();
+24 |     let k: geometry::Point = &own; //~ error[T0001]: mismatched types: expected `Point`, found `&Point`
    |                              ^^^^
    |
    = fix: add `.*` to use the value it points to
    |
-23 |     let k: geometry::Point = (&own).*; //~ error[T0001]: mismatched types: expected `Point`, found `&Point`
+24 |     let k: geometry::Point = (&own).*; //~ error[T0001]: mismatched types: expected `Point`, found `&Point`
 
 [T0018]: cannot mutably borrow constant `geometry::Sides`
-   --> src/main.peep:24:13
+   --> src/main.peep:25:13
    |
-23 |     let k: geometry::Point = &own; //~ error[T0001]: mismatched types: expected `Point`, found `&Point`
-24 |     let l = &mut geometry::Sides; //~ error[T0018]: cannot mutably borrow constant `geometry::Sides`
+24 |     let k: geometry::Point = &own; //~ error[T0001]: mismatched types: expected `Point`, found `&Point`
+25 |     let l = &mut geometry::Sides; //~ error[T0018]: cannot mutably borrow constant `geometry::Sides`
    |             ^^^^^^^^^^^^^^^^^^^^
 
 [T0018]: cannot assign to constant `geometry::Sides`
-   --> src/main.peep:26:5
+   --> src/main.peep:27:5
    |
-25 |     // A path names what a plain name names, with the same errors.
-26 |     geometry::Sides = 5; //~ error[T0018]: cannot assign to constant `geometry::Sides`
+26 |     // A path names what a plain name names, with the same errors.
+27 |     geometry::Sides = 5; //~ error[T0018]: cannot assign to constant `geometry::Sides`
    |     ^^^^^^^^^^^^^^^
 
    --> src/geometry.peep:4:7
@@ -109,24 +109,24 @@
    |       ----- declared as a constant here
 
 [T0007]: cannot assign to `geometry::Origin`, which is not a variable
-   --> src/main.peep:27:5
+   --> src/main.peep:28:5
    |
-26 |     geometry::Sides = 5; //~ error[T0018]: cannot assign to constant `geometry::Sides`
-27 |     geometry::Origin = 5; //~ error[T0007]: cannot assign to `geometry::Origin`, which is not a variable
+27 |     geometry::Sides = 5; //~ error[T0018]: cannot assign to constant `geometry::Sides`
+28 |     geometry::Origin = 5; //~ error[T0007]: cannot assign to `geometry::Origin`, which is not a variable
    |     ^^^^^^^^^^^^^^^^
 
 [T0006]: `geometry::Point` takes no type arguments
-   --> src/main.peep:29:12
+   --> src/main.peep:30:12
    |
-28 |     // Type arguments after a path are checked as after a plain name.
-29 |     let m: geometry::Point<i32> = geometry::Origin(); //~ error[T0006]: `geometry::Point` takes no type arguments
+29 |     // Type arguments after a path are checked as after a plain name.
+30 |     let m: geometry::Point<i32> = geometry::Origin(); //~ error[T0006]: `geometry::Point` takes no type arguments
    |            ^^^^^^^^^^^^^^^^^^^^
 
 [T0043]: paths with type arguments are not supported
-   --> src/main.peep:30:13
+   --> src/main.peep:31:13
    |
-29 |     let m: geometry::Point<i32> = geometry::Origin(); //~ error[T0006]: `geometry::Point` takes no type arguments
-30 |     let n = geometry::Origin::<i32>; //~ error[T0043]: paths with type arguments are not supported
+30 |     let m: geometry::Point<i32> = geometry::Origin(); //~ error[T0006]: `geometry::Point` takes no type arguments
+31 |     let n = geometry::Origin::<i32>; //~ error[T0043]: paths with type arguments are not supported
    |             ^^^^^^^^^^^^^^^^^^^^^^^
 
 Compilation failed with 16 error(s)

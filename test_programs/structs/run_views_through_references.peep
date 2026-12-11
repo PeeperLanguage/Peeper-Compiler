@@ -22,7 +22,7 @@ fn CopiedOut() {
 // `first` points into `all`, past the shared slice `input`, so `parser`
 // may change while it is in use.
 fn PastSharedSlice() {
-    let all = [3]i32{ 1, 2, 3 };
+    let all: [3]i32 = [1, 2, 3];
     let mut parser = Parser::{ input = &all[..], position = 0 };
     let view = &parser;
     let first = &view.input[0];

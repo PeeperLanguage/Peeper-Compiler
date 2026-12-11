@@ -9,7 +9,7 @@ fn set(values: &mut [3]i32, at: i128, value: i32) {
 }
 
 fn main() -> i32 {
-    let mut values = [3]i32{1, 2, 3};
+    let mut values: [3]i32 = [1, 2, 3];
     let wide: i128 = 2;
     set(&mut values, wide, 9);
     let small: i8 = 0;

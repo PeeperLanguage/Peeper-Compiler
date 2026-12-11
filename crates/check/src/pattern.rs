@@ -1,8 +1,8 @@
 //! Patterns: what a pattern tests of a value of any type, the names it
 //! gives, and what it matches, for a `match` to cover. Each kind of pattern
 //! that tests or takes apart a value belongs to its concept: `Case::(inner)`
-//! to enums, `.{ fields }` to structs. A pattern reads a part of its value
-//! with `ExprKind::Part`.
+//! to enums, `.{ fields }` to structs, `[elements]` to arrays. A pattern
+//! reads a part of its value with `ExprKind::Part`.
 
 use std::num;
 
@@ -15,6 +15,7 @@ use tree::ast;
 use tree::operators;
 
 use crate::base::builder;
+use crate::concepts::arrays;
 use crate::concepts::enums;
 use crate::concepts::optionals;
 use crate::concepts::structs;
@@ -101,6 +102,7 @@ pub(crate) fn check_pattern(
         ast::Pattern::Struct(_) => {
             structs::check_struct_pattern(builder, value, pattern, binds, span)
         }
+        ast::Pattern::Array(_) => arrays::check_array_pattern(builder, value, pattern, binds, span),
         ast::Pattern::None => optionals::check_optional_pattern(builder, value, None, binds, span),
         ast::Pattern::Present(inner) => {
             optionals::check_optional_pattern(builder, value, Some(inner), binds, span)
@@ -289,6 +291,15 @@ pub(crate) fn declare_unknown_names(
             inner: Some(inner), ..
         }
         | ast::Pattern::Present(inner) => declare_unknown_names(builder, inner, visible_from),
+        // Each name in an array pattern binds, as a struct field's does.
+        ast::Pattern::Array(elements) => {
+            for element in tree.children.lists.items(elements) {
+                if let ast::Pattern::Binding = tree.patterns[element] {
+                    let span = tree.patterns.span(element);
+                    builder.declare_block_variable(unknown, ast::Ident { span }, visible_from);
+                }
+            }
+        }
         ast::Pattern::Struct(fields) => {
             for field in tree.children.lists.items(fields) {
                 if let ast::Pattern::Field { field, binding } = tree.patterns[field] {

@@ -5,31 +5,31 @@
 // (parameters), and each element is compared with a `for` loop over the same
 // range.
 fn full(start: u8, end: u8) -> [256]u8 {
-    return [256]u8{(start..=end)...};
+    return [(start..=end)...];
 }
 
 fn signed(start: i8, end: i8) -> [256]i8 {
-    return [256]i8{(start..=end)...};
+    return [(start..=end)...];
 }
 
 fn stepped(start: u8, end: u8, step: u8) -> [1]u8 {
-    return [1]u8{(start..end:step)...};
+    return [(start..end:step)...];
 }
 
 fn down(start: u8, end: u8, step: u8) -> [3]u8 {
-    return [3]u8{(start..=end:step)...};
+    return [(start..=end:step)...];
 }
 
 fn short(start: i32, end: i32, step: u32) -> [1]i32 {
-    return [1]i32{(start..end:step)...};
+    return [(start..end:step)...];
 }
 
 fn empty(start: i32, end: i32) -> [0]i32 {
-    return [0]i32{(start..end)...};
+    return [(start..end)...];
 }
 
 fn back(start: i32, end: i32) -> [3]i32 {
-    return [3]i32{(start..end)...};
+    return [(start..end)...];
 }
 
 struct Holder { values: [3]i32, tag: i32 }
@@ -39,12 +39,12 @@ fn total(values: [3]i32) -> i32 {
 }
 
 fn mixed(n: i32) -> [5]i32 {
-    return [5]i32{1, (n..=n + 2)..., 20};
+    return [1, (n..=n + 2)..., 20];
 }
 
 fn main() {
     {
-        let constant = [_]u8{(0..=255)...};
+        let constant = [(0..=255)...];
         let runtime = full(0, 255);
         let mut passes = 0;
         for i, v in 0u8..=255 {
@@ -56,7 +56,7 @@ fn main() {
         println("0..=255:", constant.len, passes, constant[255], runtime[255]);
     }
     {
-        let constant = [_]i8{(-128..=127)...};
+        let constant = [(-128..=127)...];
         let runtime = signed(-128, 127);
         let mut passes = 0;
         for i, v in -128i8..=127 {
@@ -68,7 +68,7 @@ fn main() {
         println("-128..=127:", constant.len, passes, constant[0], runtime[255]);
     }
     {
-        let constant = [_]u8{(250..255:10)...};
+        let constant = [(250..255:10)...];
         let runtime = stepped(250, 255, 10);
         let mut passes = 0;
         for i, v in 250u8..255:10 {
@@ -80,7 +80,7 @@ fn main() {
         println("250..255:10:", constant[0], runtime[0], passes);
     }
     {
-        let constant = [_]u8{(5..=0:2)...};
+        let constant = [(5..=0:2)...];
         let runtime = down(5, 0, 2);
         let mut passes = 0;
         for i, v in 5u8..=0:2 {
@@ -92,7 +92,7 @@ fn main() {
         println("5..=0:2:", constant[0], constant[1], constant[2], runtime[0], runtime[1], runtime[2], passes);
     }
     {
-        let constant = [_]i32{(0..3:5)...};
+        let constant = [(0..3:5)...];
         let runtime = short(0, 3, 5);
         let mut passes = 0;
         for i, v in 0..3:5 {
@@ -104,7 +104,7 @@ fn main() {
         println("0..3:5:", constant[0], runtime[0], passes);
     }
     {
-        let constant = [_]i32{(0..0)...};
+        let constant = [(0..0)...];
         let runtime = empty(0, 0);
         let mut passes = 0;
         for v in 0..0 {
@@ -113,7 +113,7 @@ fn main() {
         println("0..0:", passes);
     }
     {
-        let constant = [_]i32{(5..2)...};
+        let constant = [(5..2)...];
         let runtime = back(5, 2);
         let mut passes = 0;
         for i, v in 5..2 {
@@ -124,23 +124,23 @@ fn main() {
         }
         println("5..2:", constant[0], constant[1], constant[2], runtime[0], runtime[1], runtime[2], passes);
     }
-    let constant = [_]i32{1, (10..=12)..., 20};
+    let constant = [1, (10..=12)..., 20];
     let runtime = mixed(10);
     println("mixed:", constant[0], constant[1], constant[2], constant[3], constant[4], runtime[0], runtime[1], runtime[2], runtime[3], runtime[4]);
 
     // Built in place: inside another literal, a field, an argument, and an
     // element or a variable set again.
     let n = 7;
-    let grid = [_][3]i32{[3]i32{(0..3)...}, [3]i32{(n..n + 3)...}};
-    let holder = Holder::{ values = [3]i32{(n..n + 3)...}, tag = 5 };
-    println("places:", grid[0][0], grid[0][1], grid[0][2], grid[1][0], grid[1][1], grid[1][2], holder.values[0], holder.values[1], holder.values[2], holder.tag, total([3]i32{(n..n + 3)...}));
-    let mut rows = [2][3]i32{[3]i32{0, 0, 0}, [3]i32{0, 0, 0}};
+    let grid = [[(0..3)...], [(n..n + 3)...]];
+    let holder = Holder::{ values = [(n..n + 3)...], tag = 5 };
+    println("places:", grid[0][0], grid[0][1], grid[0][2], grid[1][0], grid[1][1], grid[1][2], holder.values[0], holder.values[1], holder.values[2], holder.tag, total([(n..n + 3)...]));
+    let mut rows: [2][3]i32 = [[0, 0, 0], [0, 0, 0]];
     let i: usize = 1;
-    rows[i] = [3]i32{(n..n + 3)...};
-    let mut v = [3]i32{1, 2, 3};
-    v = [3]i32{(n..=n + 2)...};
+    rows[i] = [(n..n + 3)...];
+    let mut v: [3]i32 = [1, 2, 3];
+    v = [(n..=n + 2)...];
     println("set:", rows[0][0], rows[0][1], rows[0][2], rows[1][0], rows[1][1], rows[1][2], v[0], v[1], v[2]);
-    let sizes = [_]usize{(0..3)...};
-    let offsets = [2]isize{(n as isize - 9..n as isize - 7)...};
+    let sizes = [(0..3)...];
+    let offsets: [2]isize = [(n as isize - 9..n as isize - 7)...];
     println("sizes:", sizes[0], sizes[1], sizes[2], offsets[0], offsets[1]);
 }

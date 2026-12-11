@@ -85,7 +85,7 @@ fn MoveRight(corner: &mut ?Point) {
 }
 
 fn main() {
-    let numbers = [3]i32{4, 8, 9};
+    let numbers: [3]i32 = [4, 8, 9];
     let at = Find(&numbers, 8) orelse 0;
     let missing = Find(&numbers, 5) orelse 7;
     // `orelse` groups to the right: the last fallback is a `usize`.

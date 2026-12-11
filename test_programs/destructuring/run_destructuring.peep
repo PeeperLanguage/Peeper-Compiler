@@ -83,12 +83,8 @@ fn main() {
     println(l - r);
 
     // In a match, in a case's payload.
-    let text = [2]u8{ 104, 105 };
-    let shapes = [3]Shape{
-        Shape::Dot,
-        Shape::Box::(.{ x = 11, y = 12 }),
-        Shape::Path::(.{ start = .{ x = 1, y = 1 }, end = .{ x = 21, y = 1 }, label = &text }),
-    };
+    let text: [2]u8 = [104, 105];
+    let shapes: [3]Shape = [Shape::Dot, Shape::Box::(.{ x = 11, y = 12 }), Shape::Path::(.{ start = .{ x = 1, y = 1 }, end = .{ x = 21, y = 1 }, label = &text })];
     for shape in &shapes {
         println(Width(shape));
     }

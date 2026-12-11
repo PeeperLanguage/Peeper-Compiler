@@ -41,9 +41,10 @@ fn refs(m: i32) -> i32 {
     let mut x = 1;
     let p = @x;
     //      ^ hover
-    let s = [2]i32{1, 2};
+    let s: [2]i32 = [1, 2];
+    //     ^ hover
     //      ^ hover
-    //       ^ hover
+    //              ^ hover
     return r.* + s[0];
     //            ^ hover
     //       ^ hover
