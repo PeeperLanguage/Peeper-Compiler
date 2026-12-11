@@ -72,9 +72,12 @@ right: i64
 ```peeper
 1: i64
 ```
+== main.peep:29:21 completion
+0 Field 0: u8
+1 Field 1: i64
 == main.peep:29:25 definition
 src/main.peep:26:20
-== main.peep:33:23 hover
+== main.peep:34:23 hover
 ```peeper
 width: i32
 ```

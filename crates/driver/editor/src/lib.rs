@@ -12,6 +12,7 @@ mod markdown;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -433,7 +434,9 @@ pub struct Completions<'p> {
 
 /// A name completion offers, with what it is.
 pub struct Completion<'p> {
-    pub name: &'p str,
+    /// Borrowed from the source, or made for a name none writes: a tuple's
+    /// part, `0`.
+    pub name: Cow<'p, str>,
     pub kind: NameKind,
     /// How it is declared, on one line, as Peeper text holding the name:
     /// `fn Add(a: i32) -> i32`, `mut total: i64`, `struct Spot`. `None`

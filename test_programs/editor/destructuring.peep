@@ -28,6 +28,7 @@ fn main() {
     //             ^ hover
     let part = pair.1 + right;
     //              ^ hover
+    //              ^ completion
     //                  ^ definition
     match Shape::Box::(size) {
         Shape::Box::{ width as w, .. } => {}
