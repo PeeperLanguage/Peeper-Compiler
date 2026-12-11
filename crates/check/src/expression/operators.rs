@@ -181,6 +181,29 @@ impl builder::ThirBuilder<'_, '_, '_> {
             return self.check_binary(op, right_operand, left_operand, span, expected);
         }
         let left = self.check_expr(left_operand, if comparison { None } else { expected });
+        // Comparing with `none` reads only whether a value is held, so the
+        // inner type needs no `==`.
+        let equality = matches!(op, BinaryOp::EqualTo | BinaryOp::NotEqualTo);
+        if equality
+            && matches!(
+                self.checker.module().ast.exprs[right_operand],
+                ast::Expr::None
+            )
+            && matches!(self.checker.tables.types[left.ty], Type::Optional { .. })
+        {
+            let case = if op == BinaryOp::EqualTo {
+                model::layout::OPTIONAL_NONE
+            } else {
+                model::layout::OPTIONAL_HOLDS
+            };
+            return Expr {
+                ty: TypeId::BOOL,
+                kind: ExprKind::IsCase {
+                    value: self.body.add(left, left_span),
+                    case,
+                },
+            };
+        }
         // In a constant's value, `false && x` and `true || x` are the left
         // operand: `x` is checked but, as when the program runs, not run.
         let skips_right = self.in_constant
@@ -259,7 +282,15 @@ impl builder::ThirBuilder<'_, '_, '_> {
         // Matching another operator's to a left one it rejects would blame
         // the right one.
         let equality = matches!(op, BinaryOp::EqualTo | BinaryOp::NotEqualTo);
-        let right = if shift || !left_fits && !equality {
+        let right_is_none = matches!(
+            self.checker.module().ast.exprs[right_operand],
+            ast::Expr::None
+        );
+        let right = if equality && !left_fits && right_is_none {
+            // `none` holds nothing to check: the left operand's error is the
+            // one mistake.
+            Expr::INVALID
+        } else if shift || !left_fits && !equality {
             // Beside a left operand of no known type, the right one's is
             // not known either: a `none` there needs none.
             let unknown = (left == TypeId::INVALID).then_some(TypeId::INVALID);
@@ -513,13 +544,25 @@ mod tests {
         assert_eq!(reported, []);
     }
 
+    /// Comparing with `none` asks only whether a value is held, so the inner
+    /// type needs no `==`.
+    #[test]
+    fn none_beside_a_part_that_does_not_compare() {
+        let text = "struct P { x: i32 }\n\
+                    fn f(maybe: ?P) -> bool {\n\
+                    return maybe == none && none == maybe && maybe != none;\n\
+                    }";
+        let (_, reported) = testing::bodies(text);
+        assert_eq!(reported, []);
+    }
+
     /// One part that does not define `==`, at any depth, refuses the whole
     /// type, left of a `none` or of a right operand with its own error too.
     #[test]
     fn a_part_that_does_not_compare() {
         let text = "struct P { x: i32 }\n\
                     fn f(p: P, maybe: ?P, rows: [1](i32, P)) {\n\
-                    let a = maybe == none;\n\
+                    let a = maybe == maybe;\n\
                     let b = rows != rows;\n\
                     let c = (p, 1) == (p, true);\n\
                     let d = (1, 2) < (1, 2);\n\
@@ -529,7 +572,7 @@ mod tests {
             (
                 "T0004",
                 "operator `==` cannot be applied to `?P`",
-                "maybe == none",
+                "maybe == maybe",
             ),
             (
                 "T0004",

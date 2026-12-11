@@ -24,12 +24,16 @@ fn Shapes(area: &Area, text: &str) {
     let rows = [(1, p)] != [(1, p)]; //~ error[T0004]: operator `!=` cannot be applied to `[1](i32, Point)`
     //~ note: its part `[_].1` is of the type `Point`, which does not define `==`
     let maybe: ?Point = none;
-    let empty = maybe == none; //~ error[T0004]: operator `==` cannot be applied to `?Point`
+    let empty = maybe == none;
+    let other: ?Point = none;
+    let against_other = maybe == other; //~ error[T0004]: operator `==` cannot be applied to `?Point`
     //~ note: its part `?` is of the type `Point`, which does not define `==`
     let named = (text, 1) == (text, 1); //~ error[T0004]: operator `==` cannot be applied to `(&str, i32)`
     //~ note: its part `.0` is of the type `&str`, which does not define `==`
     let shapes = area == area; //~ error[T0004]: operator `==` cannot be applied to `&Area`
     //~ note: `&Area` does not define `==`
+    let lent = &maybe == none; //~ error[T0004]: operator `==` cannot be applied to `&?Point`
+    //~ note: `&?Point` does not define `==`
     let ordered = (1, 2) < (1, 3); //~ error[T0004]: operator `<` cannot be applied to `(i32, i32)`
     let both = (p, 1) == (p, true); //~ error[T0004]: operator `==` cannot be applied to `(Point, i32)`
     //~ error[T0001]: mismatched types: expected `i32`, found `bool`
