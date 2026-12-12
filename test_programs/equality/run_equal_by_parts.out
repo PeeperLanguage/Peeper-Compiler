@@ -6,6 +6,8 @@ optionals: true true false false
 both none: true true
 nested: true false true
 nan: false true
+nan list: false true false
+float blocks: true false false false
 left first: false 2
 generic: true false true
 constant: true 0 1
@@ -18,5 +20,7 @@ writable: true false true
 pairs: true false
 text: true false false true true
 match text: 1 0 0
+long text: true false
+long text: false false
 cstr: true false false false true false
 cstr held: true false false

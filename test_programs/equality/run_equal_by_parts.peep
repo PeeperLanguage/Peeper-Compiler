@@ -120,7 +120,20 @@ fn main() {
     println("nested:", mixed == other, mixed.0 == empties, mixed.0[1] == empties[0]);
 
     let nan = 0.0 / 0.0;
+    let nans: [2]f64 = [nan, 1.0];
+    let also: [2]f64 = [nan, 1.0];
+    let plain: [2]f64 = [1.0, 2.0];
     println("nan:", (1, nan) == (1, nan), (1, 2.0) == (1, 2.0));
+    println("nan list:", nans == also, plain == plain, &nans == &also);
+    // 20 floats: two blocks of 8 and 4 left over; a difference in each.
+    let floats: [20]f64 = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0];
+    let mut head = floats;
+    head[1] = -1.0;
+    let mut middle = floats;
+    middle[10] = -1.0;
+    let mut tail = floats;
+    tail[18] = -1.0;
+    println("float blocks:", floats == floats, head == floats, middle == floats, tail == floats);
 
     let mut n = (1, 1);
     println("left first:", n == Bump(&mut n), n.0);
@@ -149,6 +162,10 @@ fn main() {
     println("pairs:", SamePairs(&[(1, true)], &[(1, true)]), SamePairs(&[(1, true)], &[(1, false)]));
     println("text:", SameText("ab", "ab"), SameText("ab", "ac"), SameText("ab", "abc"), SameText("", ""), "x" != "y");
     println("match text:", Answer("yes"), Answer("no"), Answer(""));
+    // 150 bytes: two blocks of 64 and 22 left over; a difference in each.
+    let long = "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
+    println("long text:", SameText(long, "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"), SameText(long, "01234x678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"));
+    println("long text:", SameText(long, "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789x1234567890123456789012345678901234567890123456789"), SameText(long, "01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789x123456789"));
     let first = c"ab";
     let second = c"ab";
     println("cstr:", SameC(c"ab", c"ab"), SameC(c"ab", c"ac"), SameC(c"ab", c"abc"), SameC(c"abc", c"ab"), SameC(c"", c""), SameC(c"", c"a"));

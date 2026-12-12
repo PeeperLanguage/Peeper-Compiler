@@ -117,7 +117,7 @@ impl<'f> Interpreter<'_, 'f> {
         text: &[u8],
         id: Id<Instruction>,
     ) -> Result<(), Halt> {
-        self.count_copy(text.len() as u64, id)?;
+        self.count_bytes(text.len() as u64, id)?;
         self.check_output(text.len() as u64, id)?;
         let host = &mut self.host;
         host.printed += text.len() as u64;
@@ -179,7 +179,7 @@ impl<'f> Interpreter<'_, 'f> {
             _ => unreachable!("`{symbol}` is no function `print` calls"),
         }
         // Kept for `print`'s next flush.
-        self.count_copy(text.len() as u64, id)?;
+        self.count_bytes(text.len() as u64, id)?;
         self.check_output(text.len() as u64, id)?;
         self.host.kept.extend_from_slice(&text);
         Ok(())
@@ -211,7 +211,7 @@ impl<'f> Interpreter<'_, 'f> {
         let Some(address) = self.memory.allocate(size) else {
             return Ok(0);
         };
-        self.count_copy(size, id)?;
+        self.count_bytes(size, id)?;
         Ok(u128::from(address))
     }
 
@@ -269,7 +269,7 @@ impl<'f> Interpreter<'_, 'f> {
                     // As `allocated`: a block too large is not made, so
                     // nothing is copied.
                     if moved.is_some() {
-                        self.count_copy(size, id)?;
+                        self.count_bytes(size, id)?;
                     }
                     Some(u128::from(moved.unwrap_or(0)))
                 }

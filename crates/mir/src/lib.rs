@@ -719,6 +719,14 @@ pub enum InstructionKind {
         size: u64,
         holds_loans: bool,
     },
+    /// Whether the `size` bytes at `left` and `right` are the same: an `I8`
+    /// that is 0 or 1. `size` is a pointer-wide integer, known only when
+    /// the program runs for a slice's elements.
+    CompareBytes {
+        left: Place,
+        right: Place,
+        size: Operand,
+    },
     /// The place's address: a pointer that holds no loan. `size` is how
     /// many bytes are there, for the path checks.
     Address {
@@ -850,6 +858,17 @@ impl InstructionKind {
                 on(from, bytes(size), AccessKind::Read);
                 on(to, bytes(size), AccessKind::Write);
             }
+            InstructionKind::CompareBytes { left, right, size } => {
+                let width = match size {
+                    Operand::Constant { bits, .. } => AccessWidth::Bytes(Some(bits[0])),
+                    // Only the program knows how many: a slice's elements.
+                    Operand::Value(_) | Operand::Parameter(_) | Operand::Global(_) => {
+                        AccessWidth::Bytes(None)
+                    }
+                };
+                on(left, width, AccessKind::Read);
+                on(right, width, AccessKind::Read);
+            }
             InstructionKind::Borrow {
                 place,
                 size,
@@ -900,6 +919,7 @@ impl InstructionKind {
             }
             InstructionKind::Convert { value, .. }
             | InstructionKind::Store { value, .. }
+            | InstructionKind::CompareBytes { size: value, .. }
             | InstructionKind::Hold(value) => each(*value),
             InstructionKind::Check { failed, .. } => each(*failed),
             InstructionKind::Call {
@@ -1046,7 +1066,9 @@ impl Body {
                 InstructionKind::Integer { class, .. }
                 | InstructionKind::Float { class, .. }
                 | InstructionKind::Load { class, .. } => Some(*class),
-                InstructionKind::Compare { .. } => Some(Class::I8),
+                InstructionKind::Compare { .. } | InstructionKind::CompareBytes { .. } => {
+                    Some(Class::I8)
+                }
                 InstructionKind::Convert { to, .. } => Some(*to),
                 InstructionKind::Address { .. } | InstructionKind::Borrow { .. } => {
                     Some(Class::Pointer)
@@ -1222,6 +1244,14 @@ impl Printer<'_> {
                 self.write_place(to);
                 self.out.push_str(", ");
                 self.write_place(from);
+            }
+            InstructionKind::CompareBytes { left, right, size } => {
+                self.out.push_str("compare_bytes ");
+                self.write_operand(size);
+                self.out.push_str(", ");
+                self.write_place(left);
+                self.out.push_str(", ");
+                self.write_place(right);
             }
             InstructionKind::Address { place, size } => {
                 _ = write!(self.out, "address {size} ");

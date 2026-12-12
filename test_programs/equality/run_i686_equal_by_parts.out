@@ -4,4 +4,5 @@ optional: true false true
 references: true true
 slice: true false
 text: true false false
+long text: true false false
 cstr: true false false

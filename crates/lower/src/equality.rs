@@ -123,13 +123,8 @@ impl Lowering<'_> {
                 let all = mir::Operand::integer(flag, 1);
                 self.store(flag, mir::Place::whole(result), all, span);
                 let elements = mir::Operand::integer(self.usize, count);
-                self.and_each_element(
-                    element,
-                    (left, right),
-                    (elements, Some(count)),
-                    result,
-                    span,
-                );
+                let count = (elements, Some(count));
+                self.compare_elements(element, (left, right), count, result, span);
                 self.load(flag, mir::Place::whole(result), span)
             }
             &semantic_types::Type::Optional { value } => {
@@ -207,16 +202,86 @@ impl Lowering<'_> {
         self.block = same_length;
         let through = mir::Step::Through { shared };
         let places = (left.then(through), right.then(through));
-        self.and_each_element(element, places, (left_length, None), result, span);
+        self.compare_elements(element, places, (left_length, None), result, span);
         self.finish(mir::Terminator::Jump(join));
         self.block = join;
         self.load(flag, mir::Place::whole(result), span)
     }
 
-    /// Ands into the flag `result` whether each element of the type
-    /// `element` at `left` and `right` is equal (`equal_at`): as many as the
-    /// first of `count`, an array's when the second gives it, else a
-    /// slice's, read when the program runs.
+    /// Writes into the flag `result`, 1 before, whether the elements of the
+    /// type `element` at `left` and `right` are equal: as many as the first
+    /// of `count`, an array's when the second gives it, else a slice's, read
+    /// when the program runs. Elements equal exactly when their bytes are
+    /// (`compares_as_bytes`) are compared in one `CompareBytes`, whose size
+    /// the backend chooses how to compare by; any others in blocks
+    /// (`and_each_element`).
+    fn compare_elements(
+        &mut self,
+        element: semantic_types::TypeId,
+        (left, right): (mir::Place, mir::Place),
+        count: (mir::Operand, Option<u64>),
+        result: Id<mir::Slot>,
+        span: Span,
+    ) {
+        if !self.compares_as_bytes(element) {
+            return self.and_each_element(element, (left, right), count, result, span);
+        }
+        let (element_size, _) = layout::layout(self.types, element);
+        let size = match count {
+            (_, Some(known)) => mir::Operand::integer(self.usize, known * element_size),
+            (elements, None) if element_size == 1 => elements,
+            (elements, None) => {
+                let bytes = mir::Operand::integer(self.usize, element_size);
+                self.integer(mir::IntegerOp::Multiply, self.usize, elements, bytes, span)
+            }
+        };
+        let equal = self.emit(
+            mir::InstructionKind::CompareBytes { left, right, size },
+            span,
+        );
+        self.store(mir::Class::I8, mir::Place::whole(result), equal, span);
+    }
+
+    /// Whether two values of the type `ty` are equal exactly when their
+    /// bytes are: an integer, a `bool` or a raw pointer, compared as held
+    /// (`Type::compares_held`), or a tuple or array of those laid out with
+    /// no gap. A float is not equal to itself when it is NaN; a reference
+    /// compares what it points to; an optional leaves a `none`'s payload
+    /// unwritten; and the bytes of a gap between parts are never written.
+    fn compares_as_bytes(&self, ty: semantic_types::TypeId) -> bool {
+        let ty = self.types.real(ty);
+        match &self.types[ty] {
+            semantic_types::Type::Float(_) => false,
+            held if held.compares_held() => true,
+            _ => match self.types.representation(ty) {
+                Some(layout::Representation::Record {
+                    fields,
+                    offsets,
+                    size,
+                    ..
+                }) => {
+                    let mut end = 0;
+                    let packed = (fields.iter().zip(offsets)).all(|(&field, &offset)| {
+                        let (field_size, _) = layout::layout(self.types, field);
+                        let after = end;
+                        end = offset + field_size;
+                        offset == after && self.compares_as_bytes(field)
+                    });
+                    packed && end == *size
+                }
+                Some(&layout::Representation::Repeat { base, .. }) => self.compares_as_bytes(base),
+                _ => false,
+            },
+        }
+    }
+
+    /// Writes into the flag `result`, 1 before, whether each element of the
+    /// type `element` at `left` and `right` is equal (`equal_at`): as many
+    /// as the first of `count`, an array's when the second gives it, else a
+    /// slice's, read when the program runs. Pairs are compared a block of
+    /// about 64 bytes at a time: inside a block every pair is compared and
+    /// the answers anded, which a backend can do several at once, and a
+    /// block with a pair that differs ends it.
     fn and_each_element(
         &mut self,
         element: semantic_types::TypeId,
@@ -228,7 +293,79 @@ impl Lowering<'_> {
         let flag = mir::Class::I8;
         let (size, _) = layout::layout(self.types, element);
         let (elements, known) = count;
-        self.for_each_index(elements, span, |lowering, at| {
+        // Measured: smaller blocks left LLVM too few pairs to compare at once.
+        let block = mir::Operand::integer(self.usize, (64 / size.max(1)).max(1));
+        let blocks = self.integer(
+            mir::IntegerOp::UnsignedDivide,
+            self.usize,
+            elements,
+            block,
+            span,
+        );
+        let full = self.integer(mir::IntegerOp::Multiply, self.usize, blocks, block, span);
+        let start = self.register_slot(self.usize, span);
+        let zero = mir::Operand::integer(self.usize, 0);
+        self.store(self.usize, mir::Place::whole(start), zero, span);
+        let [test, compare, differ, step_on, rest, done] = [(); 6].map(|()| self.new_block(span));
+        self.finish(mir::Terminator::Jump(test));
+        self.block = test;
+        let first = self.load(self.usize, mir::Place::whole(start), span);
+        let more = self.compare(mir::Comparison::UnsignedLess, self.usize, first, full, span);
+        self.finish(mir::Terminator::Branch {
+            condition: more,
+            span,
+            then: compare,
+            otherwise: rest,
+        });
+        self.block = compare;
+        let all = self.register_slot(flag, span);
+        let yes = mir::Operand::integer(flag, 1);
+        self.store(flag, mir::Place::whole(all), yes, span);
+        let pairs = (left.clone(), right.clone());
+        self.and_pairs(element, pairs, (first, block, known), all, span);
+        let block_equal = self.load(flag, mir::Place::whole(all), span);
+        self.finish(mir::Terminator::Branch {
+            condition: block_equal,
+            span,
+            then: step_on,
+            otherwise: differ,
+        });
+        self.block = differ;
+        let no = mir::Operand::integer(flag, 0);
+        self.store(flag, mir::Place::whole(result), no, span);
+        self.finish(mir::Terminator::Jump(done));
+        self.block = step_on;
+        let next = self.integer(mir::IntegerOp::Add, self.usize, first, block, span);
+        self.store(self.usize, mir::Place::whole(start), next, span);
+        self.finish(mir::Terminator::Jump(test));
+        self.block = rest;
+        let left_over = self.integer(mir::IntegerOp::Subtract, self.usize, elements, full, span);
+        self.and_pairs(
+            element,
+            (left, right),
+            (full, left_over, known),
+            result,
+            span,
+        );
+        self.finish(mir::Terminator::Jump(done));
+        self.block = done;
+    }
+
+    /// Ands into the flag `result` whether each of `count` pairs of the type
+    /// `element` from the index `first` on is equal, with no stop between
+    /// them; `known` is the array's length, if it is one.
+    fn and_pairs(
+        &mut self,
+        element: semantic_types::TypeId,
+        (left, right): (mir::Place, mir::Place),
+        (first, count, known): (mir::Operand, mir::Operand, Option<u64>),
+        result: Id<mir::Slot>,
+        span: Span,
+    ) {
+        let flag = mir::Class::I8;
+        let (size, _) = layout::layout(self.types, element);
+        self.for_each_index(count, span, |lowering, offset| {
+            let at = lowering.integer(mir::IntegerOp::Add, lowering.usize, first, offset, span);
             let step = mir::Step::Index {
                 index: at,
                 size,
