@@ -28,7 +28,7 @@ fn Maybe<T>::Empty() -> Maybe<T> {
 }
 
 #[extern("take")]
-fn take(shape: Shape); //~ error[T0043]: enums in `extern` functions are not supported
+fn take(shape: Shape); //~ error[T0043]: `Shape` parameters and results of `extern` functions are not supported
 
 fn Each(t: Twice) {
     match t {
@@ -63,10 +63,6 @@ fn main() {
     let k = d is Point; //~ error[T0004]: `Point` is not an enum case
     let l = Shape::Circle::<i32>::{ radius = 1 }; //~ error[T0043]: paths with type arguments are not supported
     // One mistake in an arm is one error: no case is then said to be missing.
-    match d {
-        Shape::Empty => {}
-        circle => {} //~ error[T0002]: unknown name `circle`
-    }
     match d {
         Shape::Empty => {}
         Shape::Circel::(r) => {} //~ error[T0002]: unknown name `Circel` in type `Shape`

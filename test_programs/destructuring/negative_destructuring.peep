@@ -19,29 +19,29 @@ fn Fields() {
     let p = Point::{ x = 1, y = 2 };
     let .{ z, y } = p; //~ error[T0010]: `Point` has no field `z`
     //~ error[T0029]: missing field `x` in `Point`
-    let .{ x, x as again, .. } = p; //~ error[T0040]: field `x` is named twice
+    let .{ x, x as again, ... } = p; //~ error[T0040]: field `x` is named twice
     let .{ x as only } = p; //~ error[T0029]: missing field `y` in `Point`
-    //~ help: name each, or end the pattern with `..`
+    //~ help: name each, or add `...` for the rest
     let .{ a } = 5; //~ error[T0001]: `i32` is not a struct
 }
 
 fn Moves() {
     let owner = Owner::{ name = .{ first = 1, last = 2 }, age = 3 };
-    let .{ name, .. } = owner;
+    let .{ name, ... } = owner;
     println(owner.age); //~ error[T0034]: `owner` is used after it was moved
 }
 
 fn OutOfAPlace(wrapper: Wrapper) {
-    let .{ name, .. } = wrapper.owner; //~ error[T0035]: cannot move a field out of its struct
-    //~ help: move the whole struct, or read only parts that copy
-    let .{ age, .. } = wrapper.owner;
+    let .{ name, ... } = wrapper.owner; //~ error[T0035]: cannot move a field out of its struct or tuple
+    //~ help: move the whole struct or tuple, or read only parts that copy
+    let .{ age, ... } = wrapper.owner;
 }
 
 fn OutOfAReference(owner: &Owner) {
     let o = owner;
-    let .{ age, .. } = o;
+    let .{ age, ... } = o;
     let copied = Point::{ x = 1, y = 2 };
-    let .{ x, .. } = &copied;
+    let .{ x, ... } = &copied;
     x.* = 3; //~ error[T0007]: cannot assign to `x.*` through shared reference `x`
 }
 
@@ -49,11 +49,11 @@ struct Drawing { shape: Shape }
 
 fn MatchAField(drawing: Drawing) {
     match drawing.shape {
-        Shape::Box::{ x, .. } => {}
+        Shape::Box::{ x, ... } => {}
         Shape::Dot => {}
     }
     match drawing.shape {
-        Shape::Box::(point) => {} //~ error[T0035]: cannot move a field out of its struct
+        Shape::Box::(point) => {} //~ error[T0035]: cannot move a field out of its struct or tuple
         Shape::Dot => {}
     }
 }
@@ -68,7 +68,7 @@ fn Loans() {
 
 fn MutableLoans() {
     let mut q = Point::{ x = 1, y = 2 };
-    let .{ x, .. } = &mut q;
+    let .{ x, ... } = &mut q;
     println(q.y); //~ error[T0037]: `q` is read while a `&mut` reference to it is still in use
     x.* = 3;
 }

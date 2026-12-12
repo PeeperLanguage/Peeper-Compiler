@@ -33,7 +33,7 @@ fn main() {
     println("result:", result.x, result.y);
     println("parameter:", geometry::Sum(geometry::Origin()));
     println("reference:", second(&line.start));
-    let points = [3]geometry::Point{ .{ x = 1, y = 2 }, .{ x = 3, y = 4 }, .{ x = 5, y = 6 } };
+    let points: [3]geometry::Point = [.{ x = 1, y = 2 }, .{ x = 3, y = 4 }, .{ x = 5, y = 6 }];
     println("slice:", count(&points));
     let mut held = geometry::Point::{ x = 4, y = 0 };
     let pointer: *geometry::Point = @held;

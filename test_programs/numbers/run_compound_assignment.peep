@@ -20,7 +20,7 @@ fn Value(values: &mut [2]i32) -> i32 {
 }
 
 fn main() {
-    let mut values = [2]i32{8, 9};
+    let mut values: [2]i32 = [8, 9];
     values[Next()] += Value(&mut values);
     println(values[0], values[1]);
     values[Next()] += 0;

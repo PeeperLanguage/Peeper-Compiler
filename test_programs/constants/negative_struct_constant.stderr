@@ -8,7 +8,7 @@
 [T0004]: index `1` is outside `[1]Point`, whose length is 1
   --> src/main.peep:7:24
   |
-6 | const Points = [1]Point{Origin};
+6 | const Points: [1]Point = [Origin];
 7 | const Outside = Points[1]; //~ error[T0004]: index `1` is outside `[1]Point`, whose length is 1
   |                        ^
 

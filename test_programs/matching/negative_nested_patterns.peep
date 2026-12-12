@@ -1,0 +1,22 @@
+// What a pattern inside another refuses: what it refuses alone.
+
+struct Point { x: i32, y: i32 }
+
+fn main() {
+    let numbers = [1, 2];
+    let [1, b] = numbers; //~ error[P0003]: `let` only takes values apart
+    //~ help: to test a value, use `match`
+    let point = Point::{ x = 1, y = 2 };
+    let .{ x as 0, ... } = point; //~ error[P0003]: `let` only takes values apart
+    let .{ y as (a, d), ... } = point; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
+    let pairs = [(1, true), (2, false)];
+    let [(e, f, g), _] = pairs; //~ error[T0001]: `(i32, bool)` has 2 parts, and this pattern names 3
+    //~ help: name fewer
+    match pairs {
+        [(_, 1), _] => {} //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+        _ => {}
+    }
+    match pairs { //~ error[T0046]: `match` does not handle every `[2](i32, bool)`
+        [(0, _), _] => {}
+    }
+}

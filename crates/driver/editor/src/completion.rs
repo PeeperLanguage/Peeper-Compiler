@@ -1,5 +1,6 @@
 //! Which names may be written at a place: what completion offers.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Write;
 use std::sync::Arc;
@@ -76,7 +77,10 @@ impl<'p> Found<'p> {
         } else {
             None
         };
-        let named = |(name, symbol)| (name, Some(editor_facts::FactKind::named(symbol)));
+        let named = |(name, symbol)| {
+            let fact = editor_facts::FactKind::named(symbol);
+            (Cow::Borrowed(name), Some(fact))
+        };
         let receiver = before.is_some_and(|token| token.kind == TokenKind::Dot);
         let field_names = self.literal_field_names(word);
         let (names, owner_type, separator) = match before.map(|token| (token.kind, token.span)) {
@@ -137,7 +141,7 @@ impl<'p> Found<'p> {
         let mut seen = HashSet::new();
         let items = names
             .into_iter()
-            .filter(|&(name, _)| seen.insert(name))
+            .filter(|(name, _)| seen.insert(name.clone()))
             .map(|(name, stands_for)| self.described(name, stands_for, site))
             .collect();
         Some(Completions { file, word, items })
@@ -149,7 +153,7 @@ impl<'p> Found<'p> {
     fn literal_field_names(
         &self,
         word: Span,
-    ) -> Option<Vec<(&'p str, Option<editor_facts::FactKind>)>> {
+    ) -> Option<Vec<(Cow<'p, str>, Option<editor_facts::FactKind>)>> {
         let tree = &self.module().ast;
         let within = |outer: Span| outer.start <= word.start && word.end <= outer.end;
         let literal = (tree.exprs.ids()).find(|&expr| {
@@ -174,14 +178,15 @@ impl<'p> Found<'p> {
         let span = tree.exprs.span(literal);
         let exprs = &self.body.exprs;
         let checked = (exprs.ids()).find(|&expr| {
-            exprs.span(expr) == span && matches!(exprs[expr].kind, thir::ExprKind::StructLiteral(_))
+            exprs.span(expr) == span && matches!(exprs[expr].kind, thir::ExprKind::RecordLiteral(_))
         })?;
         let owner = self.tables.types[exprs[checked].ty].definition()?;
         let modules = self.program.modules.as_slice();
         let fields = model::program::field_names(modules, owner).enumerate();
         let named = |(place, name)| {
             let place = place as u32;
-            (name, Some(editor_facts::FactKind::Member { owner, place }))
+            let fact = editor_facts::FactKind::Member { owner, place };
+            (Cow::Borrowed(name), Some(fact))
         };
         Some(fields.map(named).collect())
     }
@@ -190,7 +195,7 @@ impl<'p> Found<'p> {
     /// is declared, from what it `stands_for`: `None` for `len`.
     fn described(
         &mut self,
-        name: &'p str,
+        name: Cow<'p, str>,
         stands_for: Option<editor_facts::FactKind>,
         site: Option<CallSite<'p>>,
     ) -> Completion<'p> {
@@ -206,7 +211,7 @@ impl<'p> Found<'p> {
                         (NameKind::Field, Some(crate::one_line(&tree.file, declared)))
                     }
                     Some(Member::Method(method)) => {
-                        snippet = self.call_snippet(name, tree, method, site, None);
+                        snippet = self.call_snippet(&name, tree, method, site, None);
                         let head = crate::head(tree, method);
                         (NameKind::Method, Some(crate::one_line(&tree.file, head)))
                     }
@@ -235,7 +240,7 @@ impl<'p> Found<'p> {
                     };
                     let tree = &modules[function.module.index()].ast;
                     let declaration = model::program::entry(modules, function).declaration;
-                    snippet = self.call_snippet(name, tree, declaration, site, Some(function));
+                    snippet = self.call_snippet(&name, tree, declaration, site, Some(function));
                     (
                         kind,
                         Some(crate::one_line(&tree.file, crate::head(tree, declaration))),
@@ -260,7 +265,7 @@ impl<'p> Found<'p> {
                 thir::Symbol::Local(thir::Local::Variable(variable)) => {
                     let variable = &self.body.variables[variable];
                     let ty = self.known_type(variable.ty);
-                    let binding = crate::binding(variable.mutable, name, ty.as_deref());
+                    let binding = crate::binding(variable.mutable, &name, ty.as_deref());
                     (NameKind::Variable, Some(binding))
                 }
                 thir::Symbol::Local(thir::Local::Constant(constant)) => {
@@ -271,16 +276,21 @@ impl<'p> Found<'p> {
                         Some(semantic_types::CheckedConstant::PerCopy(ty)) => self.known_type(*ty),
                         None => None,
                     };
-                    let binding = crate::binding(false, name, ty.as_deref());
+                    let binding = crate::binding(false, &name, ty.as_deref());
                     (NameKind::Constant, Some(format!("const {binding}")))
                 }
                 thir::Symbol::TypeArgument { .. } => {
-                    let binding = crate::binding(false, name, Some("type"));
+                    let binding = crate::binding(false, &name, Some("type"));
                     (NameKind::TypeParameter, Some(binding))
                 }
                 thir::Symbol::Builtin(_) => (NameKind::Type, None),
             },
-            Some(_) => unreachable!("completion offers only names and members"),
+            Some(editor_facts::FactKind::Part(ty)) => {
+                let ty = self.known_type(ty);
+                let binding = crate::binding(false, &name, ty.as_deref());
+                (NameKind::Field, Some(binding))
+            }
+            Some(_) => unreachable!("completion offers only names, members and parts"),
         };
 
         Completion {
@@ -433,15 +443,23 @@ fn completion_word(
             end: declared.start + end,
         };
     }
-    let is_word = |kind: TokenKind| {
-        kind == TokenKind::Ident || token::KEYWORDS.contains(&kind) || token::NAMES.contains(&kind)
+    // A number right after `.` names a tuple's part: `t.1`.
+    let is_word = |index: usize| {
+        let kind = tokens[index].kind;
+        let part = kind == TokenKind::Number
+            && index
+                .checked_sub(1)
+                .is_some_and(|before| tokens[before].kind == TokenKind::Dot);
+        part || kind == TokenKind::Ident
+            || token::KEYWORDS.contains(&kind)
+            || token::NAMES.contains(&kind)
     };
     let ended = tokens.partition_point(|token| token.span.end <= offset);
     let last = ended.checked_sub(1).map(|index| tokens[index]);
     let word = match (last, tokens.get(ended)) {
-        (_, Some(holding)) if holding.span.start <= offset && is_word(holding.kind) => holding.span,
+        (_, Some(holding)) if holding.span.start <= offset && is_word(ended) => holding.span,
         (_, Some(holding)) if holding.span.start < offset => return None,
-        (Some(last), _) if last.span.end == offset && is_word(last.kind) => last.span,
+        (Some(last), _) if last.span.end == offset && is_word(ended - 1) => last.span,
         // No name is written inside a literal or a doc comment.
         (Some(last), _)
             if last.span.end == offset

@@ -1,0 +1,62 @@
+// What an array literal and an array pattern refuse.
+
+struct Point { x: i32, y: i32 }
+
+struct Holder { points: [2]Point }
+
+fn Nothing() {}
+
+fn Literals(s: &[]i32) {
+    let mixed = [1, true]; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+    let empty = []; //~ error[P0007]: `[]` has no values to give its type: write the type it is given, as `let values: [0]i32 = [];`
+    let over: [2]i32 = [1, 2, 3]; //~ error[T0001]: `[2]i32` needs 2 values, found 3
+    let counted = [s...]; //~ error[T0001]: a slice has a length known only when the program runs; give the array a type with its length
+    let number = [5...]; //~ error[T0001]: `...` here spreads a range, an array or a slice, found `i32`
+    let unknown = [none]; //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
+    let held = [Nothing(), Nothing()]; //~ error[T0004]: this expression has no value to hold
+}
+
+fn Counts() {
+    let numbers = [1, 2, 3];
+    let [a, b] = numbers; //~ error[T0001]: `[3]i32` has 3 elements, and this pattern names 2
+    //~ help: name each, or add `...` for the rest
+    let [p, q, r, t, ...] = numbers; //~ error[T0001]: `[3]i32` has 3 elements, and this pattern names 4
+    //~ help: name fewer
+    let [p2, q2, r2, t2] = numbers; //~ error[T0001]: `[3]i32` has 3 elements, and this pattern names 4
+    //~ help: name fewer
+    let [one, two] = [1]; //~ error[T0001]: `[1]i32` has 1 element, and this pattern names 2
+    //~ help: name fewer
+    let [k] = 5; //~ error[T0001]: `[ ]` takes apart an array, found `i32`
+    let [w] = &numbers[..]; //~ error[T0001]: `[ ]` takes apart an array, found `&[]i32`
+}
+
+fn Moves() {
+    let points = [Point::{ x = 1, y = 2 }, .{ x = 3, y = 4 }];
+    let [first, ...] = points;
+    println(points[1].x); //~ error[T0034]: `points` is used after it was moved
+}
+
+fn OutOfAPlace(holder: Holder) {
+    let [first, ...] = holder.points; //~ error[T0035]: cannot move a field out of its struct or tuple
+}
+
+fn OutOfAReference(points: &[2]Point) {
+    let [first, ...] = points;
+    first.x = 5; //~ error[T0007]: cannot assign to `first.x` through shared reference `first`
+}
+
+fn Loans() {
+    let mut numbers = [1, 2];
+    let [a, ...] = &mut numbers;
+    println(numbers[1]); //~ error[T0037]: `numbers` is read while a `&mut` reference to it is still in use
+    a.* = 3;
+}
+
+// Each copy decides what its `T` has, as for a struct pattern.
+fn Generic<T>(value: T) {
+    let [a] = value; //~ error[T0001]: `[ ]` takes apart an array, found `i32`
+}
+
+fn main() {
+    Generic::<i32>(1);
+}

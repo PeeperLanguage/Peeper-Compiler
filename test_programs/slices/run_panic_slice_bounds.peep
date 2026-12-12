@@ -9,6 +9,6 @@ fn last(view: &[]i32, at: usize) -> i32 {
 }
 
 fn main() -> i32 {
-    let values = [3]i32{7, 8, 9};
+    let values: [3]i32 = [7, 8, 9];
     return last(&values, 2);
 }

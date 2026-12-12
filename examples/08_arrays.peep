@@ -1,14 +1,15 @@
-// Arrays: `[N]T` holds `N` values of type `T`, and `.len` is `N`. An array
-// copies when assigned or passed. An index is checked against the length
-// when the program runs, and `values...` in an array literal gives each of
-// another array's values.
+// Arrays: `[N]T` holds `N` values of type `T`, and `.len` is `N`. `[1, 2]`
+// makes one, of the type it is given, else of its first value's type. An
+// array copies when assigned or passed. An index is checked against the
+// length when the program runs, `values...` in an array literal gives each
+// of another array's values, and `let [a, b, ...] = values;` takes one apart.
 // Run: peeper run examples/08_arrays.peep
 fn sum(values: [3]i32) -> i32 {     // gets a copy
     return values[0] + values[1] + values[2];
 }
 
 fn tens() -> [3]i32 {
-    let mut values = [3]i32{0, 0, 0};
+    let mut values = [0, 0, 0];
     for i in 0..values.len {
         values[i] = i as i32 * 10;
     }
@@ -22,8 +23,8 @@ fn bump(values: &mut [3]i32) {      // changes the caller's array
 }
 
 fn main() {
-    let a = [3]i32{1, 2, 3};
-    let b = [_]i64{4, 5};           // `_` counts the values
+    let a = [1, 2, 3];              // a [3]i32
+    let b: [2]i64 = [4, 5];         // the type gives the element type
     println("arrays:", a[0], b[1], a.len);
 
     let mut c = a;                  // a copy: `a` stays as it is
@@ -31,7 +32,7 @@ fn main() {
     let at: u8 = 2;                 // any integer type indexes
     println("copy:", a[0], c[0], c[at]);
 
-    let mut grid = [2][3]i32{[3]i32{1, 2, 3}, [3]i32{4, 5, 6}};
+    let mut grid = [[1, 2, 3], [4, 5, 6]];
     grid[1][0] = 40;
     println("nested:", grid[1][0], grid[1].len);
 
@@ -53,8 +54,12 @@ fn main() {
     }
     println();
 
-    let both = [_]i32{a..., 0, a...};
+    let both = [a..., 0, a...];
     println("spread:", both.len, both[3], both[4]);
-    let empty = [0]i32{};
+    let empty: [0]i32 = [];
     println("empty:", empty.len);
+
+    let [first, _, last] = a;       // `_` skips one
+    let [head, ...] = grid;         // `...` leaves out the rest
+    println("taken apart:", first, last, head[2]);
 }

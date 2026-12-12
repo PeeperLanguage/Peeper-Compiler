@@ -4,7 +4,7 @@
 mod borrows;
 mod literals;
 mod names;
-mod operators;
+pub(crate) mod operators;
 mod places;
 
 use arena::Id;
@@ -56,6 +56,20 @@ impl builder::ThirBuilder<'_, '_, '_> {
             .add(checked, self.checker.module().ast.exprs.span(expression))
     }
 
+    /// Whether `value` gives no value, as a call of a function without a
+    /// result does, or a `return`, after reporting that it has none to
+    /// `purpose`.
+    pub(crate) fn reports_no_value(&mut self, value: Id<Expr>, purpose: &str) -> bool {
+        if !self.body.exprs[value].ty.gives_no_value() {
+            return false;
+        }
+        let span = self.body.exprs.span(value);
+        let message = format!("this expression has no value to {purpose}");
+        self.checker
+            .error(diagnostics::INVALID_OPERATION, message, span);
+        true
+    }
+
     /// `expression` (`check_required`), added to the body.
     pub(crate) fn add_required(&mut self, expression: Id<ast::Expr>, ty: TypeId) -> Id<Expr> {
         let checked = self.check_required(expression, ty);
@@ -73,22 +87,12 @@ impl builder::ThirBuilder<'_, '_, '_> {
         expression: Id<ast::Expr>,
         to: TypeId,
     ) -> Result<Expr, Diagnostic> {
-        if expr.ty == TypeId::INVALID || to == TypeId::INVALID {
-            return Ok(Expr::INVALID);
-        }
-        if expr.ty == to {
-            return Ok(expr); // most values already have the type: skip the lookup
-        }
         let span = self.checker.module().ast.exprs.span(expression);
-        let found = expr.ty;
-        let conversion = self.checker.tables.types.conversion(found, to);
-        if !matches!(conversion, Conversion::NeedsCast(_))
-            && let Some(converted) = self.convert(expr, span, to, conversion)
-        {
-            return Ok(converted);
-        }
-        let (expected, actual) = self.checker.type_texts(to, found);
-        let message = format!("mismatched types: expected `{expected}`, found `{actual}`");
+        let found = match self.convert_implicitly(expr, span, to) {
+            Ok(converted) => return Ok(converted),
+            Err(found) => found,
+        };
+        let message = self.mismatch_message(to, found);
         let types = &self.checker.tables.types;
         Err(self.type_error(
             diagnostics::TYPE_MISMATCH,
@@ -103,6 +107,39 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 )
             },
         ))
+    }
+
+    /// `expr`, written at `span`, as a value of the type `to`, which its
+    /// type converts to without `as` (`Types::conversion`); else `Err` with
+    /// its type, which does not. An error already reported on either side
+    /// gives an invalid expression.
+    pub(crate) fn convert_implicitly(
+        &mut self,
+        expr: Expr,
+        span: Span,
+        to: TypeId,
+    ) -> Result<Expr, TypeId> {
+        if expr.ty == TypeId::INVALID || to == TypeId::INVALID {
+            return Ok(Expr::INVALID);
+        }
+        if expr.ty == to {
+            return Ok(expr); // most values already have the type: skip the lookup
+        }
+        let found = expr.ty;
+        let conversion = self.checker.tables.types.conversion(found, to);
+        if !matches!(conversion, Conversion::NeedsCast(_))
+            && let Some(converted) = self.convert(expr, span, to, conversion)
+        {
+            return Ok(converted);
+        }
+        Err(found)
+    }
+
+    /// The message for a value of the type `found` where one of `expected`
+    /// is needed.
+    pub(crate) fn mismatch_message(&self, expected: TypeId, found: TypeId) -> String {
+        let (expected, found) = self.checker.type_texts(expected, found);
+        format!("mismatched types: expected `{expected}`, found `{found}`")
     }
 
     /// `mismatch`, made by `coerce` for `expression` of the type `found`,
@@ -156,7 +193,19 @@ impl builder::ThirBuilder<'_, '_, '_> {
             Conversion::Undecided => ExprKind::Convert(self.body.add(expr, span)),
             Conversion::Reborrow => return Some(self.reborrow(expr, span, to)),
             Conversion::ToInterface => return Some(self.interface_conversion(expr, span, to)),
-            Conversion::Never => return None,
+            Conversion::ToOptional => {
+                let Type::Optional { value } = self.checker.tables.types[to] else {
+                    unreachable!("a value is held only by an optional")
+                };
+                let held = self.checker.tables.types.conversion(expr.ty, value);
+                let held = self.convert(expr, span, value, held)?;
+                ExprKind::Variant {
+                    case: model::layout::OPTIONAL_HOLDS,
+                    payload: Some(self.body.add(held, span)),
+                }
+            }
+            Conversion::FromNever => ExprKind::Convert(self.body.add(expr, span)),
+            Conversion::Refused => return None,
         };
         Some(Expr { ty: to, kind })
     }
@@ -262,17 +311,57 @@ impl builder::ThirBuilder<'_, '_, '_> {
         source::grow_stack(|| {
             let tree = &self.checker.module().ast;
             let span = tree.exprs.span(expression);
+            // Where a `?T` is expected, a value is a `T`, made one by
+            // `Conversion::ToOptional`; only `none` is the optional itself.
+            let mut expected = expected;
+            if !matches!(
+                tree.exprs[expression],
+                ast::Expr::None | ast::Expr::Parentheses(_)
+            ) {
+                while let Some(Type::Optional { value }) =
+                    expected.map(|ty| &self.checker.tables.types[ty])
+                {
+                    expected = Some(*value);
+                }
+            }
             match tree.exprs[expression] {
-                ast::Expr::ArrayLiteral { ty, entries } => {
-                    crate::concepts::arrays::check_array_literal(self, ty, entries, span)
+                ast::Expr::ArrayLiteral(entries) => {
+                    crate::concepts::arrays::check_array_literal(self, entries, expected, span)
+                }
+                ast::Expr::Tuple(parts) => {
+                    crate::concepts::tuples::check_tuple_literal(self, parts, expected, span)
                 }
                 ast::Expr::CaseTest { value, case } => {
                     crate::concepts::enums::check_case_test(self, value, case)
                 }
                 ast::Expr::Char { .. } => crate::concepts::chars::check_char_literal(self, span),
-                ast::Expr::OrElse { .. } => crate::concepts::optionals::check_or_else(self, span),
+                ast::Expr::OrElse { value, fallback } => {
+                    crate::concepts::optionals::check_or_else(self, value, fallback)
+                }
                 ast::Expr::Pipe { value, target } => {
                     crate::concepts::pipes::check_pipe(self, value, target, span)
+                }
+                ast::Expr::Return(value) => {
+                    crate::concepts::leaving::check_return(self, value, span)
+                }
+                ast::Expr::Panic(message) => crate::concepts::leaving::check_panic(self, message),
+                ast::Expr::Break => {
+                    crate::concepts::leaving::check_jump(self, ExprKind::Break, span)
+                }
+                ast::Expr::Continue => {
+                    crate::concepts::leaving::check_jump(self, ExprKind::Continue, span)
+                }
+                ast::Expr::Block(block) => {
+                    let block = self.check_block(block);
+                    let ty = if self.block_leaves(block) {
+                        TypeId::NEVER
+                    } else {
+                        TypeId::VOID
+                    };
+                    Expr {
+                        ty,
+                        kind: ExprKind::Block(block),
+                    }
                 }
                 ast::Expr::Print { newline, values } => {
                     crate::concepts::printing::check_print(self, newline, values, span)
@@ -409,8 +498,13 @@ impl builder::ThirBuilder<'_, '_, '_> {
         {
             return self.check_slice(mutable, value);
         }
-        // `&5` where a `&i64` is wanted lends an `i64`.
-        let target = expected.and_then(|ty| self.checker.tables.types[ty].pointee());
+        // `&5` where a `&i64` is wanted lends an `i64`, and `&[5]` where a
+        // `&[]i64` is wanted an array of `i64`s.
+        let target = expected.and_then(|ty| {
+            let types = &self.checker.tables.types;
+            let slice = matches!(types[ty], Type::Slice { .. });
+            types[ty].pointee().or(slice.then_some(ty))
+        });
         let place = self.add_expr(value, target);
         // A constant has no storage: each use is a new value, so a
         // write through the reference would not change it.

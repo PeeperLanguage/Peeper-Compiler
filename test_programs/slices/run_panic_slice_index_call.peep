@@ -9,8 +9,8 @@ fn Shorten(view: &mut &[]i32, other: &[]i32) -> usize {
 }
 
 fn main() -> i32 {
-    let long = [3]i32{ 1, 2, 3 };
-    let short = [1]i32{ 9 };
+    let long: [3]i32 = [1, 2, 3];
+    let short: [1]i32 = [9];
     let mut s: &[]i32 = &long[..];
     return s[Shorten(&mut s, &short[..])];
 }

@@ -1,0 +1,92 @@
+// Each mistake in a `match` of values is one error.
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+enum Shape {
+    Dot,
+    Size: i32,
+}
+
+fn Unlisted(n: i32) {
+    match n { //~ error[T0046]: `match` does not handle every `i32`
+        1 => {}
+    }
+}
+
+fn HalfBool(b: bool) {
+    match b { //~ error[T0046]: `match` does not handle every `bool`
+        true => {}
+    }
+}
+
+fn Twice(n: i32) {
+    match n {
+        1 => {}
+        1 => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        _ => {}
+    }
+}
+
+fn AfterAll(b: bool) {
+    match b {
+        true => {}
+        false => {}
+        _ => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+    }
+}
+
+fn WrongType(p: Point) {
+    match p {
+        1 => {} //~ error[T0001]: mismatched types: expected `Point`, found `i32`
+        _ => {}
+    }
+}
+
+fn PartPayload(s: Shape) {
+    match s { //~ error[T0046]: `match` does not handle all of `Shape::Size`
+        Shape::Size::(1) => {}
+        Shape::Dot => {}
+    }
+}
+
+fn TooBig(n: u8) {
+    match n {
+        300 => {} //~ error[L0003]: literal `300` does not fit `u8`
+        _ => {}
+    }
+}
+
+// After an error in an arm, a `const`'s name in it still names the `const`.
+const Limit: i32 = 10;
+
+fn Recovered(s: Shape) {
+    match s {
+        Shape::Nope::(Limit) => { //~ error[T0002]: unknown name `Nope` in type `Shape`
+            let b: bool = Limit; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
+        }
+        _ => {}
+    }
+}
+
+// A case is written by its type's name, not an alias's.
+type Form = Shape;
+
+fn ThroughAlias(s: Form) {
+    match s { //~ error[T0046]: `match` does not handle `Shape::Size`
+        Shape::Dot => {}
+    }
+}
+
+// `-0.0` equals `0.0`, as `==` finds.
+fn NegativeZero(f: f64) {
+    match f {
+        0.0 => {}
+        -0.0 => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        _ => {}
+    }
+}
+
+fn main() {}

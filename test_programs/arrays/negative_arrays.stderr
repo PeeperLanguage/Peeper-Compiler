@@ -1,32 +1,32 @@
-[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+[T0043]: `[2]i32` parameters and results of `extern` functions are not supported
   --> src/main.peep:3:18
   |
 2 | #[extern("takes")]
-3 | fn takes(values: [2]i32); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+3 | fn takes(values: [2]i32); //~ error[T0043]: `[2]i32` parameters and results of `extern` functions are not supported
   |                  ^^^^^^
 
 [T0001]: `[3]i32` needs 3 values, found 2
-  --> src/main.peep:6:13
+  --> src/main.peep:6:21
   |
 5 | fn main() {
-6 |     let a = [3]i32{1, 2}; //~ error[T0001]: `[3]i32` needs 3 values, found 2
-  |             ^^^^^^^^^^^^
+6 |     let a: [3]i32 = [1, 2]; //~ error[T0001]: `[3]i32` needs 3 values, found 2
+  |                     ^^^^^^
 
 [T0001]: mismatched types: expected `i32`, found `bool`
-  --> src/main.peep:7:23
+  --> src/main.peep:7:25
   |
-6 |     let a = [3]i32{1, 2}; //~ error[T0001]: `[3]i32` needs 3 values, found 2
-7 |     let b = [2]i32{1, true}; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
-  |                       ^^^^
+6 |     let a: [3]i32 = [1, 2]; //~ error[T0001]: `[3]i32` needs 3 values, found 2
+7 |     let b: [2]i32 = [1, true]; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+  |                         ^^^^
   |
   = help: add `as i32` to convert, which can change the value
   |
-7 |     let b = [2]i32{1, true as i32}; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+7 |     let b: [2]i32 = [1, true as i32]; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 
 [T0004]: index `3` is outside `[3]i32`, whose length is 3
   --> src/main.peep:9:15
   |
-8 |     let c = [3]i32{1, 2, 3};
+8 |     let c: [3]i32 = [1, 2, 3];
 9 |     let d = c[3]; //~ error[T0004]: index `3` is outside `[3]i32`, whose length is 3
   |               ^
 
@@ -62,17 +62,17 @@
    --> src/main.peep:15:13
    |
 14 |     let f = number[0]; //~ error[T0004]: `i32` cannot be indexed
-15 |     let i: [2u8]i32 = [2]i32{1, 2}; //~ error[P0011]: an array length is a whole number without a suffix
+15 |     let i: [2u8]i32 = [1, 2]; //~ error[P0011]: an array length is a whole number without a suffix
    |             ^^^
 
 [T0007]: cannot assign to `c[0]` of immutable `c`
    --> src/main.peep:16:5
    |
- 7 |     let b = [2]i32{1, true}; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
- 8 |     let c = [3]i32{1, 2, 3};
+ 7 |     let b: [2]i32 = [1, true]; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+ 8 |     let c: [3]i32 = [1, 2, 3];
    |         - declared without `mut` here
 ...
-15 |     let i: [2u8]i32 = [2]i32{1, 2}; //~ error[P0011]: an array length is a whole number without a suffix
+15 |     let i: [2u8]i32 = [1, 2]; //~ error[P0011]: an array length is a whole number without a suffix
 16 |     c[0] = 5; //~ error[T0007]: cannot assign to `c[0]` of immutable `c`
    |     ^^^^
    |

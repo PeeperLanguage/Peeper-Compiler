@@ -17,7 +17,7 @@ struct Outer { inner: Inner, cells: [3]i32 }
 struct Pair { a: [2]i32, b: [2]i32 }
 
 fn make() -> Outer {
-    return Outer::{ inner = Inner::{ x = 7, y = 8 }, cells = [3]i32{1, 2, 3} };
+    return Outer::{ inner = Inner::{ x = 7, y = 8 }, cells = [1, 2, 3] };
 }
 
 // A field of a temporary is an address inside it, so it is copied out.
@@ -45,11 +45,11 @@ fn total(outer: Outer) -> i32 {
 
 fn reset(outer: &mut Outer) {
     outer.inner = Inner::{ x = 0, y = 0 };
-    outer.cells = [3]i32{4, 5, 6};
+    outer.cells = [4, 5, 6];
 }
 
 fn replace(values: &mut [3]i32) {
-    values.* = [3]i32{30, 31, 32};
+    values.* = [30, 31, 32];
 }
 
 // Each builds its result where the caller points, which may be what `from`
@@ -73,10 +73,10 @@ fn fill(mut buffer: [65536]u8, value: u8) -> [65536]u8 {
 
 fn main() -> i32 {
     // The array is read before `bump` changes it.
-    let mut values = [3]i32{1, 2, 3};
+    let mut values: [3]i32 = [1, 2, 3];
     println("copied:", first(values, bump(&mut values)), values[0]);
 
-    let mut again = [3]i32{1, 2, 3};
+    let mut again: [3]i32 = [1, 2, 3];
     again = change(again);
     println("changed:", again[0], again[1]);
 
@@ -85,9 +85,9 @@ fn main() -> i32 {
     println("field result:", field.x, field.y);
 
     // Whole parts at an index known only now, and through references.
-    let mut grid = [2][3]i32{[3]i32{1, 2, 3}, [3]i32{4, 5, 6}};
+    let mut grid: [2][3]i32 = [[1, 2, 3], [4, 5, 6]];
     let row: usize = 1;
-    grid[row] = [3]i32{7, 8, 9};
+    grid[row] = [7, 8, 9];
     let picked = grid[row];
     grid[row][0] = 70;
     println("rows:", picked[0], grid[row][0], grid[0][2]);
@@ -95,7 +95,7 @@ fn main() -> i32 {
     reset(&mut outer);
     replace(&mut grid[0]);
     println("through:", outer.inner.x, outer.cells[2], grid[0][1]);
-    grid[1] = [3]i32{40, 41, 42};
+    grid[1] = [40, 41, 42];
     println("known index:", grid[1][2]);
 
     unsafe let memory = zeroed(1, 65536);
@@ -115,10 +115,10 @@ fn main() -> i32 {
     print("", point.x, point.y);
     point = point;
     print("", point.x, point.y);
-    let mut pair = Pair::{ a = [2]i32{1, 2}, b = [2]i32{3, 4} };
+    let mut pair = Pair::{ a = [1, 2], b = [3, 4] };
     pair.a = pair.b;
     pair.a = same(&pair.a);
-    pair.b = [2]i32{pair.a[1], pair.a[0]};
+    pair.b = [pair.a[1], pair.a[0]];
     println("", pair.a[0], pair.b[0]);
 
     let size = shapes::Square(4);

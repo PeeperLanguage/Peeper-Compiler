@@ -2,7 +2,7 @@
 //@ target: i686-linux
 
 fn main() {
-    let mut values = [2]i32{7, 10};
+    let mut values: [2]i32 = [7, 10];
     let mut address: rawptr = @values[0];
     address += size_of(i32);
     let second = address as *i32;

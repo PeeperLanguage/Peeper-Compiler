@@ -21,7 +21,7 @@ fn main() {
     let seen = &word;
     println("lengths:", word.len, seen.len, GREETING.len, "héllo".len, "".len);
     println("returned:", pick(true), pick(false));
-    let names = [3]&str{"x", "yz", ""};
+    let names: [3]&str = ["x", "yz", ""];
     println("array:", names[1], names[2].len);
     println(names[0], names[1], names[2]);
     println("through:", seen);

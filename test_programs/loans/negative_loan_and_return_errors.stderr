@@ -17,7 +17,7 @@
   |             -- reference made here
 7 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
 8 |     return r; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
-  |     ^^^^^^^^^
+  |     ^^^^^^^^
 
 [T0037]: `x` is changed while a reference to it is still in use
    --> src/main.peep:14:5
@@ -40,14 +40,14 @@
 ...
 15 |     if c {
 16 |         return r; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
-   |         ^^^^^^^^^
+   |         ^^^^^^^^
 
 [T0036]: returns a reference into `x`, which is gone once the function returns
    --> src/main.peep:25:5
    |
 24 |     let x = 1;
 25 |     return &x; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
-   |     ^^^^^^^^^^
+   |     ^^^^^^^^^
 
 [T0036]: returns a reference into `x`, which is gone once the function returns
    --> src/main.peep:36:9
@@ -58,6 +58,6 @@
 ...
 35 |     if c {
 36 |         return r; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
-   |         ^^^^^^^^^
+   |         ^^^^^^^^
 
 Compilation failed with 6 error(s)

@@ -10,7 +10,7 @@ fn Positive<T>(const n: T) -> bool {
 }
 
 fn Fill<T>(const value: T) -> [3]T {
-    return [3]T{value, value, value};
+    return [value, value, value];
 }
 
 // The type is a `const` parameter before the value.

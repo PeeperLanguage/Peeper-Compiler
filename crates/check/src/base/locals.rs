@@ -29,15 +29,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
             (Some(ty), value) => (ty, value.map(|value| self.add_required(value, ty))),
             (None, Some(value)) => {
                 let value = self.add_expr(value, None);
-                let ty = self.body.exprs[value].ty;
-                if ty == semantic_types::TypeId::VOID {
-                    let span = self.body.exprs.span(value);
-                    let message = "this expression has no value to bind";
-                    self.checker
-                        .error(diagnostics::INVALID_OPERATION, message, span);
+                if self.reports_no_value(value, "bind") {
                     (semantic_types::TypeId::INVALID, None)
                 } else {
-                    (ty, Some(value))
+                    (self.body.exprs[value].ty, Some(value))
                 }
             }
             (None, None) => {
@@ -134,7 +129,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let reported = self.checker.tables.module_checks[module].findings.len();
 
         let outer = std::mem::replace(&mut self.in_constant, true);
+        self.leave_targets.push(builder::LeaveTarget::ConstantValue);
         let checked = check(self);
+        self.leave_targets.pop();
         self.in_constant = outer;
         let by = self.checker.tables.building();
         if self.checker.tables.module_checks[module].findings[reported..]

@@ -90,8 +90,8 @@
     --> src/main.peep:122:5
     |
 120 |     let lent = &mut refs;
-121 |     lent.* = [2]&i32{ &y, &z };
-    |                       -- reference made here
+121 |     lent.* = [&y, &z];
+    |               -- reference made here
 122 |     y = 3; //~ error[T0037]: `y` is changed while a reference to it is still in use
     |     ^^^^^^ changed here
 123 |     println(refs[0].*);

@@ -1,8 +1,8 @@
-[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+[T0043]: `range[i32]` parameters and results of `extern` functions are not supported
   --> src/main.peep:6:12
   |
 5 | #[extern("walk")]
-6 | fn walk(r: range[i32]); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+6 | fn walk(r: range[i32]); //~ error[T0043]: `range[i32]` parameters and results of `extern` functions are not supported
   |            ^^^^^^^^^^
 
 [P0011]: a range's values must be integers, found `f32`
@@ -37,17 +37,17 @@
 20 |     let open = ..5; //~ error[T0043]: ranges without both ends are not supported
    |                ^^^
 
-[T0001]: a range needs constant ends and step; write the length
-   --> src/main.peep:21:25
+[T0001]: a range needs constant ends and step; give the array a type with its length
+   --> src/main.peep:21:19
    |
 20 |     let open = ..5; //~ error[T0043]: ranges without both ends are not supported
-21 |     let values = [_]i32{r...}; //~ error[T0001]: a range needs constant ends and step; write the length
-   |                         ^^^^
+21 |     let values = [r...]; //~ error[T0001]: a range needs constant ends and step; give the array a type with its length
+   |                   ^^^^
 
 [T0004]: `range[i32]` cannot be printed
    --> src/main.peep:22:13
    |
-21 |     let values = [_]i32{r...}; //~ error[T0001]: a range needs constant ends and step; write the length
+21 |     let values = [r...]; //~ error[T0001]: a range needs constant ends and step; give the array a type with its length
 22 |     println(r); //~ error[T0004]: `range[i32]` cannot be printed
    |             ^
 

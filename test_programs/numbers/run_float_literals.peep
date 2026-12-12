@@ -1,0 +1,32 @@
+//@ run
+
+// A float's fraction may be left out after its `.`: `1.` is `1.0`. A
+// second `.` still makes a range or a spread, `1..3` and `3...`, and a
+// name after the `.` still selects: a typed float is `4.0f64` or `4f64`.
+
+fn Half(x: f64) -> f64 {
+    return x / 2.;
+}
+
+fn main() {
+    let one = 1.;
+    let small: f32 = 2.;
+    let list = [1., 2.5, 3.];
+    let x = 4.0;
+    println(one, small, list[2], Half(5.), 2. * x, 1.*x);
+    println(4f64, 4.0f64, 1e3, 1.0e3, 1_000.5);
+    if x == 4. {
+        println("four");
+    }
+    match one {
+        1. => {
+            println("one");
+        }
+        _ => {}
+    }
+    const Ten = 10.;
+    println(Ten, 0.);
+    let t = ((1, 2), 3);
+    let spread = [0..3...];
+    println(t.0.1, spread.len, [1..3...][1]);
+}

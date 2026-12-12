@@ -1,10 +1,10 @@
 // `len` is an array's only field, and it cannot be set.
 fn make() -> [3]i32 {
-    return [3]i32{1, 2, 3};
+    return [1, 2, 3];
 }
 
 fn main() {
-    let mut values = [3]i32{1, 2, 3};
+    let mut values: [3]i32 = [1, 2, 3];
     values.len = 4; //~ error[T0007]: an array's `len` cannot be set
     let by_reference = &mut values.len; //~ error[T0007]: an array's `len` cannot be set
     make().len = 3; //~ error[T0007]: an array's `len` cannot be set

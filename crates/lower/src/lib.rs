@@ -6,6 +6,7 @@
 
 mod aggregates;
 mod c_abi;
+mod equality;
 mod expression;
 mod statement;
 #[cfg(test)]
@@ -568,11 +569,13 @@ impl<'t> Lowering<'t> {
     /// it does not copy, and it is not in one of lowering's temporaries,
     /// which nothing reads again.
     fn moves_out(&self, place: &mir::Place, ty: semantic_types::TypeId) -> bool {
-        let temporary = matches!(
-            place.root,
-            mir::Root::Slot(slot) if slot.index() >= self.variable_slots
-        );
-        !self.types.is_copy(ty) && !temporary
+        !self.types.is_copy(ty) && !self.in_temporary_slot(place)
+    }
+
+    /// Whether `place` is in one of lowering's temporaries, which nothing
+    /// but the expression that made it reads.
+    fn in_temporary_slot(&self, place: &mir::Place) -> bool {
+        matches!(place.root, mir::Root::Slot(slot) if slot.index() >= self.variable_slots)
     }
 
     /// `Moved` for the value of the type `ty`, which moves, just read at
@@ -910,6 +913,27 @@ impl<'t> Lowering<'t> {
                         .collect();
                 return self.debug_struct(ty, &name, &fields, depth);
             }
+            // As an enum's: its tag, then its value at the payload's place.
+            &semantic_types::Type::Optional { value } => {
+                let name = model::program::type_text(self.modules, self.types, ty);
+                let (tag, payload_offset) = layout::enum_placed(self.types, ty);
+                let fields = [
+                    ("case".to_string(), 0, tag),
+                    ("value".to_string(), payload_offset, value),
+                ];
+                return self.debug_struct(ty, &name, &fields, depth);
+            }
+            // Its parts named as `t.0` reads them.
+            semantic_types::Type::Tuple { parts } => {
+                let name = model::program::type_text(self.modules, self.types, ty);
+                let fields: Vec<(String, u64, semantic_types::TypeId)> = (0..parts.len())
+                    .map(|index| {
+                        let (offset, part) = layout::part_placed(self.types, ty, index as u64);
+                        (index.to_string(), offset, part)
+                    })
+                    .collect();
+                return self.debug_struct(ty, &name, &fields, depth);
+            }
             semantic_types::Type::Range { element } => {
                 let semantic_types::Type::Integer(integer) = self.types[*element] else {
                     unreachable!("a range is of integers")
@@ -918,7 +942,7 @@ impl<'t> Lowering<'t> {
                 let fields: Vec<(String, u64, semantic_types::TypeId)> =
                     (self.types.range_fields(*element).into_iter().enumerate())
                         .map(|(index, (field, field_type))| {
-                            let (offset, _) = layout::part_placed(self.types, ty, index);
+                            let (offset, _) = layout::part_placed(self.types, ty, index as u64);
                             (field.to_string(), offset, field_type)
                         })
                         .collect();
@@ -926,6 +950,7 @@ impl<'t> Lowering<'t> {
             }
             semantic_types::Type::Invalid
             | semantic_types::Type::Void
+            | semantic_types::Type::Never
             | semantic_types::Type::Function { .. }
             | semantic_types::Type::Named { .. }
             | semantic_types::Type::Parameter { .. }
@@ -950,7 +975,7 @@ impl<'t> Lowering<'t> {
         let members = (words.into_iter().enumerate())
             .map(|(index, (word, debug_type))| mir::DebugMember {
                 name: word.into(),
-                offset: layout::part_placed(self.types, ty, index).0,
+                offset: layout::part_placed(self.types, ty, index as u64).0,
                 ty: debug_type,
             })
             .collect();
@@ -1004,7 +1029,7 @@ impl<'t> Lowering<'t> {
         ty: semantic_types::TypeId,
         index: usize,
     ) -> (mir::Place, semantic_types::TypeId) {
-        let (offset, field) = layout::part_placed(self.types, ty, index);
+        let (offset, field) = layout::part_placed(self.types, ty, index as u64);
         (
             place.then(mir::Step::Offset(offset)),
             self.types.real(field),

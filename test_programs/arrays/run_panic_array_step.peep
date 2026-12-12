@@ -4,7 +4,7 @@
 // A step known only when the program runs is checked as in `for`: zero would
 // never reach the end.
 fn make(step: u32) -> [2]i32 {
-    return [2]i32{(0..4:step)...};
+    return [(0..4:step)...];
 }
 
 fn main() {

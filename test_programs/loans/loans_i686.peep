@@ -17,14 +17,14 @@ fn SideBySide() -> i32 {
 }
 
 fn LengthAfterChange() {
-    let mut values = [3]i32{1, 2, 3};
+    let mut values: [3]i32 = [1, 2, 3];
     let view = &mut values[..];
     values[0] = 1;
     println(view.len);
 }
 
 fn BeforeSliceStart() -> i32 {
-    let mut values = [3]i32{1, 2, 3};
+    let mut values: [3]i32 = [1, 2, 3];
     let tail = &mut values[1..];
     values[0] = 9;
     tail[0] = 4;

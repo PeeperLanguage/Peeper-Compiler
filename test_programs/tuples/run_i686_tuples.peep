@@ -1,0 +1,16 @@
+//@ run
+//@ target: i686-linux
+
+// A tuple's parts sit where a struct's fields would: on this target an `i64`
+// is aligned to 4 bytes and a `usize` is 4 bytes, so `(u8, i64, usize)`
+// puts its parts at 0, 4 and 12, and a pattern and `t.1` read them there.
+
+fn main() {
+    let wide: (u8, i64, usize) = (7, 5000000000, 4000000000);
+    let (small, big, count) = wide;
+    println(small, big, count, wide.1 + 1, wide.2 - 1);
+    let mut pairs = [(1u8, 2i64), (3, 4)];
+    pairs[1].1 = 40;
+    let [_, (three, forty)] = pairs;
+    println(three, forty);
+}

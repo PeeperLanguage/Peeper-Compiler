@@ -4,11 +4,11 @@
 // A slice longer than the literal stops the program before any element is
 // copied, so no copy goes past the array.
 fn make(s: &[]i32) -> [3]i32 {
-    return [3]i32{s...};
+    return [s...];
 }
 
 fn main() {
-    let a = [4]i32{1, 2, 3, 4};
+    let a: [4]i32 = [1, 2, 3, 4];
     let fits = make(&a[1..]);
     println("fits:", fits[0], fits[1], fits[2]);
     let never = make(&a);

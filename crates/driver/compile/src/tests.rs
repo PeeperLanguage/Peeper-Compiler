@@ -1640,14 +1640,8 @@ fn an_edited_callee_changes_the_runtime_value_of_an_aggregate_constant() {
          const Values = utils::Values();
          fn main() -> i32 { return Values[1]; }",
     );
-    let before = (
-        "app:utils",
-        "fn Values() -> [2]i32 { return [2]i32{1, 2}; }",
-    );
-    let after = (
-        "app:utils",
-        "fn Values() -> [2]i32 { return [2]i32{1, 7}; }",
-    );
+    let before = ("app:utils", "fn Values() -> [2]i32 { return [1, 2]; }");
+    let after = ("app:utils", "fn Values() -> [2]i32 { return [1, 7]; }");
     let compile_and_run = |provider, previous| {
         let program = load(&[provider, main]);
         let mut mir = None;
@@ -1692,11 +1686,11 @@ fn an_edited_const_callee_invalidates_the_table_that_built_the_generic_copy() {
     );
     let before = (
         "app:provider",
-        "fn Values(n: i32) -> [2]i32 { return [2]i32{n, 2}; }",
+        "fn Values(n: i32) -> [2]i32 { return [n, 2]; }",
     );
     let after = (
         "app:provider",
-        "fn Values(n: i32) -> [2]i32 { return [2]i32{n, 0}; }",
+        "fn Values(n: i32) -> [2]i32 { return [n, 0]; }",
     );
     let (previous, _) = recompile(&[before, generic, main], Results::reusable());
     assert_eq!(
@@ -2414,7 +2408,7 @@ fn array_elements_keep_their_own_loans() {
         // `pairs[1].second` is the fourth holder, not the second.
         "fn f() {
             let mut a = 1; let b = 2; let c = 3;
-            let mut pairs = [2]Pair{ Pair::{ first = &c, second = &b }, Pair::{ first = &b, second = &a } };
+            let mut pairs: [2]Pair = [Pair::{ first = &c, second = &b }, Pair::{ first = &b, second = &a }];
             pairs[1].second = &c;
             a = 4;
             let all = &pairs;
@@ -2422,7 +2416,7 @@ fn array_elements_keep_their_own_loans() {
         }",
         "fn f() {
             let mut a = 1; let b = 2;
-            let mut grid = [2][2]&i32{ [2]&i32{ &b, &b }, [2]&i32{ &a, &b } };
+            let mut grid: [2][2]&i32 = [[&b, &b], [&a, &b]];
             grid[1][0] = &b;
             a = 7;
             let rows = &grid;
@@ -2431,14 +2425,14 @@ fn array_elements_keep_their_own_loans() {
         // Repointing `muts[1]` ends the loan of what it pointed to.
         "fn f() {
             let mut a = 1; let mut b = 2; let mut c = 3;
-            let mut muts = [2]&mut i32{ &mut a, &mut b };
+            let mut muts: [2]&mut i32 = [&mut a, &mut b];
             let r = &muts[1].*;
             muts[1] = &mut c;
             muts[1].* = 5;
             println(r.*);
         }",
         "fn f() {
-            let mut numbers = [2]i32{ 1, 2 };
+            let mut numbers: [2]i32 = [1, 2];
             let first = &mut numbers[0];
             let second = &mut numbers[1];
             first.* = 3;
@@ -2456,7 +2450,7 @@ fn array_elements_keep_their_own_loans() {
         (
             "fn f() {
                 let mut a = 1; let mut b = 2; let mut c = 3;
-                let mut muts = [2]&mut i32{ &mut a, &mut b };
+                let mut muts: [2]&mut i32 = [&mut a, &mut b];
                 let r = &muts[1].*;
                 muts[0] = &mut c;
                 muts[1].* = 5;
@@ -2467,7 +2461,7 @@ fn array_elements_keep_their_own_loans() {
         (
             "fn f(i: usize) {
                 let mut a = 1; let b = 2; let c = 3;
-                let mut refs = [2]&i32{ &b, &c };
+                let mut refs: [2]&i32 = [&b, &c];
                 refs[i] = &a;
                 a = 5;
                 println(refs[1].*);
@@ -2477,7 +2471,7 @@ fn array_elements_keep_their_own_loans() {
         (
             "fn f(i: usize) {
                 let mut a = 1; let b = 2;
-                let refs = [2]&i32{ &a, &b };
+                let refs: [2]&i32 = [&a, &b];
                 a = 5;
                 println(refs[i].*);
             }",
@@ -2485,7 +2479,7 @@ fn array_elements_keep_their_own_loans() {
         ),
         (
             "fn f() {
-                let mut numbers = [2]i32{ 1, 2 };
+                let mut numbers: [2]i32 = [1, 2];
                 let first = &mut numbers[1];
                 let again = &mut numbers[1];
                 first.* = 3;
@@ -2494,7 +2488,7 @@ fn array_elements_keep_their_own_loans() {
         ),
         (
             "fn f(i: usize) {
-                let mut numbers = [2]i32{ 1, 2 };
+                let mut numbers: [2]i32 = [1, 2];
                 let first = &mut numbers[i];
                 let again = &mut numbers[0];
                 first.* = 3;
@@ -2860,7 +2854,7 @@ fn checked_bodies(text: &str) -> (Vec<String>, Vec<String>) {
 #[test]
 fn a_constant_index_reads_a_value_without_a_temporary() {
     let (bodies, reported) =
-        checked_bodies("fn f() { const a = [2]i32{1, 2}; const last = a[1]; let kept = last; }");
+        checked_bodies("fn f() { const a: [2]i32 = [1, 2]; const last = a[1]; let kept = last; }");
     assert!(reported.is_empty(), "{reported:?}");
     assert_eq!(bodies, ["    let kept.0 = 2:i32\n"]);
 }
@@ -2941,7 +2935,7 @@ fn a_const_call_result_field_does_not_move_from_an_enclosing_slot() {
 fn a_constant_projection_reads_only_the_selected_value() {
     let (text, mir) = main_mir(
         "struct Point { x: i32, y: i32 }
-         const Points = [2]Point{.{ x = 1, y = 2 }, .{ x = 37, y = 4 }};
+         const Points: [2]Point = [.{ x = 1, y = 2 }, .{ x = 37, y = 4 }];
          fn main() -> i32 { return Points[1].x; }",
     );
     assert_eq!(mir.slots.len(), 1, "{text}");

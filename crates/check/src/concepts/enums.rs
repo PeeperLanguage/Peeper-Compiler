@@ -16,11 +16,10 @@ use model::layout;
 use model::semantic_types;
 use model::thir;
 use source::Span;
-use std::num;
 use tree::ast;
-use tree::operators;
 
 use crate::Checker;
+use crate::destructure;
 use crate::pattern;
 
 /// An enum type at `span` that no declaration names, which no check exists
@@ -120,19 +119,39 @@ fn payloads_of<'c>(
 }
 
 /// An enum case a path names: its enum's type, its place among the enum's
-/// cases, and its payload's type, if it has one.
+/// cases, its payload's type, if it has one, and where the path is written,
+/// which messages quote.
 #[derive(Clone, Copy)]
 struct Case {
     enum_type: semantic_types::TypeId,
     place: u32,
     payload: Option<semantic_types::TypeId>,
+    written: Span,
+}
+
+impl Case {
+    /// The case as its path is written, which messages quote.
+    fn text<'m>(&self, checker: &'m Checker<'_, '_>) -> &'m str {
+        checker.module().ast.file.slice(self.written)
+    }
 }
 
 /// The case the path `path` names; `None` after reporting one that names no
 /// case, or when its enum has an error.
 fn case_named(builder: &mut builder::ThirBuilder<'_, '_, '_>, path: Id<ast::Type>) -> Option<Case> {
+    let resolved = builder.checker.resolve_value_path(path);
+    case_resolved(builder, resolved, path)
+}
+
+/// The case `resolved`, what the path `path` names, is; `None` after
+/// reporting one that names no case, or when its enum has an error.
+fn case_resolved(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    resolved: Option<(thir::Symbol, Option<semantic_types::TypeId>)>,
+    path: Id<ast::Type>,
+) -> Option<Case> {
     let span = builder.checker.module().ast.types.span(path);
-    let (symbol, owner) = builder.checker.resolve_value_path(path)?;
+    let (symbol, owner) = resolved?;
     let thir::Symbol::Case { place, .. } = symbol else {
         let text = builder.checker.module().ast.file.slice(span);
         let message = format!("`{text}` is not an enum case");
@@ -168,22 +187,8 @@ fn case_of(
         enum_type,
         place,
         payload,
+        written: span,
     })
-}
-
-/// The text of the case at `place` of the enum type `ty`: `Shape::Circle`.
-fn case_text(
-    builder: &builder::ThirBuilder<'_, '_, '_>,
-    ty: semantic_types::TypeId,
-    place: u32,
-) -> String {
-    let definition = (builder.checker.tables.types[ty].definition()).expect("an enum is declared");
-    let modules = builder.checker.modules;
-    let entry = model::program::entry(modules, definition);
-    let file = &modules[definition.module.index()].ast.file;
-    let cases = entry.cases().expect("an enum has cases");
-    let name = cases[place as usize].text(file);
-    format!("{}::{name}", builder.checker.type_text(ty))
 }
 
 /// A value of the enum `case` belongs to, of that case, with `payload`.
@@ -209,7 +214,7 @@ pub(crate) fn check_case_value(
         return thir::Expr::INVALID;
     };
     if case.payload.is_some() {
-        let text = case_text(builder, case.enum_type, case.place);
+        let text = case.text(builder.checker);
         let message = format!("`{text}` takes a payload: write `{text}::(value)`");
         builder
             .checker
@@ -258,7 +263,7 @@ fn check_payload(
         return thir::Expr::INVALID;
     };
     let Some(payload_type) = case.payload else {
-        let text = case_text(builder, case.enum_type, case.place);
+        let text = case.text(builder.checker);
         let message = format!("`{text}` has no payload: write `{text}`");
         builder
             .checker
@@ -295,45 +300,23 @@ fn enum_place(
     Some((builder.body.add(read, span), target, Some(mutable)))
 }
 
-/// Reports that `value`, written at `span`, is no enum value, unless its
-/// type, `ty`, is invalid or each copy decides it.
-fn report_not_enum(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    ty: semantic_types::TypeId,
-    what: &str,
-    span: Span,
-) {
-    let types = &builder.checker.tables.types;
-    if ty == semantic_types::TypeId::INVALID || types.is_open(ty) {
-        return;
-    }
-    let message = format!(
-        "{what} takes an enum value, found `{}`",
-        builder.checker.type_text(ty)
-    );
-    builder
-        .checker
-        .error(diagnostics::TYPE_MISMATCH, message, span);
-}
-
-/// Reports `case`, written at `span`, unless it is a case of `enum_type`.
+/// Reports `case` unless it is a case of `enum_type`.
 fn of_enum(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     case: Case,
     enum_type: semantic_types::TypeId,
-    span: Span,
 ) -> bool {
     if builder.checker.tables.types.same(case.enum_type, enum_type) {
         return true;
     }
-    let (text, found) = (
-        case_text(builder, case.enum_type, case.place),
-        builder.checker.type_text(enum_type),
+    let message = format!(
+        "`{}` is not a case of `{}`",
+        case.text(builder.checker),
+        builder.checker.type_text(enum_type)
     );
-    let message = format!("`{text}` is not a case of `{found}`");
     builder
         .checker
-        .error(diagnostics::TYPE_MISMATCH, message, span);
+        .error(diagnostics::TYPE_MISMATCH, message, case.written);
     false
 }
 
@@ -348,11 +331,20 @@ pub(crate) fn check_case_test(
     let named = case_named(builder, case);
     let Some((place, enum_type, _)) = enum_place(builder, checked) else {
         let ty = builder.body.exprs[checked].ty;
-        report_not_enum(builder, ty, "`is`", builder.body.exprs.span(checked));
+        // An invalid or open one is reported, or each copy decides it.
+        if ty != semantic_types::TypeId::INVALID && !builder.checker.tables.types.is_open(ty) {
+            let message = format!(
+                "`is` takes an enum value, found `{}`",
+                builder.checker.type_text(ty)
+            );
+            let span = builder.body.exprs.span(checked);
+            builder
+                .checker
+                .error(diagnostics::TYPE_MISMATCH, message, span);
+        }
         return thir::Expr::INVALID;
     };
-    let case_span = builder.checker.module().ast.types.span(case);
-    let Some(named) = named.filter(|&named| of_enum(builder, named, enum_type, case_span)) else {
+    let Some(named) = named.filter(|&named| of_enum(builder, named, enum_type)) else {
         return thir::Expr::INVALID;
     };
     thir::Expr {
@@ -364,291 +356,43 @@ pub(crate) fn check_case_test(
     }
 }
 
-/// What the arms of a `match` so far match of the values of one enum.
-#[derive(Clone)]
-enum Matched {
-    Nothing,
-    /// Some of its values: what each case's arms match of its payload, an
-    /// enum's, in case order.
-    Cases(Vec<Matched>),
-    All,
-}
-
-impl Matched {
-    /// Marks matched the values a pattern `matches`. Gives whether any was
-    /// not matched before.
-    fn cover(&mut self, matches: &pattern::Matches) -> bool {
-        let pattern::Matches::Case {
-            place,
-            cases,
-            payload,
-        } = matches
-        else {
-            let new = !matches!(self, Matched::All);
-            *self = Matched::All;
-            return new;
-        };
-        if let Matched::Nothing = self {
-            *self = Matched::Cases(vec![Matched::Nothing; *cases]);
-        }
-        let Matched::Cases(cases) = self else {
-            return false; // all matched before
-        };
-        let new = cases[*place as usize].cover(payload);
-        if cases.iter().all(|case| matches!(case, Matched::All)) {
-            *self = Matched::All;
-        }
-        new
-    }
-}
-
-/// One arm of a `match`, checked: what it tests, if anything, and its
-/// block, with its bindings first.
-struct Arm {
-    test: Option<Id<thir::Expr>>,
-    block: Id<thir::Block>,
-}
-
-/// `match subject { arms }`, written at `span`: the arms, in order, as
-/// tests and blocks:
-///
-/// ```text
-/// { let subject = <subject>; // unnamed, unless it is a variable
-///   if subject is A { let x = subject.A; body } else if ... else { body } }
-/// ```
-///
-/// A subject that is a variable is tested in place; one that is a field, an
-/// element or what a reference refers to is lent, `&subject`, so a payload
-/// is read where it is; any other value is moved into the unnamed variable.
-/// `match &x` and `match &mut x` give each name a reference into the
-/// payload. Every case must be matched by an arm, or by a last `_`; an arm
-/// that matches nothing new is an error. The last arm needs no test, as
-/// nothing else is left.
-pub(crate) fn check_match(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    subject: Id<ast::Expr>,
-    arms: List<ast::MatchArm>,
-    span: Span,
-) -> thir::Stmt {
-    let checked = builder.add_expr(subject, None);
-    let subject_span = builder.body.exprs.span(checked);
-    let ty = builder.body.exprs[checked].ty;
-    let holder = builder.body.add(
-        thir::Block {
-            parent: Some(builder.block),
-            statements: List::EMPTY,
-        },
-        span,
-    );
-    let outer = std::mem::replace(&mut builder.block, holder);
-    let mut statements: Vec<num::NonZeroU32> = Vec::new();
-    let subject = pattern::subject(builder, checked, &mut statements);
-    let subject = Some(subject)
-        .filter(|subject| payloads_of(builder.checker, subject.value_type, subject_span).is_some());
-    if subject.is_none() {
-        report_not_enum(builder, ty, "`match`", subject_span);
-    }
-    let checked_arms = check_arms(builder, subject, subject_span, arms);
-    // From the last arm to the first, each `else` the arms after it.
-    let mut otherwise: Option<Id<thir::Stmt>> = None;
-    for arm in checked_arms.into_iter().rev() {
-        let block_span = builder.body.blocks.span(arm.block);
-        let statement = match arm.test {
-            Some(condition) => thir::Stmt::If {
-                condition,
-                then: arm.block,
-                otherwise,
-            },
-            None => thir::Stmt::Block(arm.block),
-        };
-        otherwise = Some(builder.body.add(statement, block_span));
-    }
-    statements.extend(otherwise.map(num::NonZeroU32::from));
-    builder.block = outer;
-    builder.body.blocks[holder].statements = builder.body.children.lists.add(&statements);
-    thir::Stmt::Block(holder)
-}
-
-/// The arms `arms` of a `match` of `subject`, written at `subject_span`,
-/// checked in order, with what they match reported: an arm that matches
-/// nothing new, and the cases no arm matches, unless an arm's pattern has
-/// an error, as what it would match is not known. After an error in the
-/// subject, the arms' blocks are still checked.
-fn check_arms(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    subject: Option<pattern::Subject>,
-    subject_span: Span,
-    arms: List<ast::MatchArm>,
-) -> Vec<Arm> {
-    let tree = &builder.checker.module().ast;
-    let mut matched = Matched::Nothing;
-    let mut pattern_failed = false;
-    let mut checked = Vec::with_capacity(arms.len());
-    let cases = subject.map_or(0, |subject| {
-        payloads_of(builder.checker, subject.value_type, subject_span)
-            .map_or(0, |payloads| payloads.len())
-    });
-    for arm in tree.children.lists.items(arms) {
-        let ast::MatchArm { pattern, body } = tree.children.match_arms[arm];
-        let pattern_span = tree.patterns.span(pattern);
-        let enclosing = builder.open_block(body);
-        let visible_from = builder.body.blocks.span(builder.block).start;
-        let Some(subject) = subject else {
-            pattern::declare_unknown_names(builder, pattern, visible_from);
-            let block = builder.close_block(body, enclosing, &[]);
-            checked.push(Arm { test: None, block });
-            continue;
-        };
-        let place = subject.place(builder, pattern_span);
-        let binds = pattern::Binds {
-            lends: subject.lends,
-            visible_from,
-        };
-        let pattern = pattern::check_pattern(builder, place, pattern, binds);
-        pattern_failed |= pattern.is_none();
-        // One that failed is reported, and what it matches is not known.
-        let new = (pattern.as_ref()).is_none_or(|pattern| matched.cover(&pattern.matches));
-        if !new {
-            let message = "this arm never runs: the arms before it match all it matches";
-            builder
-                .checker
-                .error(diagnostics::UNREACHABLE_ARM, message, pattern_span);
-        }
-        let (test, bindings) = match pattern {
-            Some(pattern) => (
-                pattern.test,
-                pattern::with_whole_moved(builder, subject, pattern.bindings),
-            ),
-            None => (None, Vec::new()),
-        };
-        let block = builder.close_block(body, enclosing, &bindings);
-        checked.push(Arm { test, block });
-    }
-    let Some(subject) = subject.filter(|_| !pattern_failed) else {
-        return checked;
-    };
-    let missing = missing_cases(builder, subject.value_type, &matched, cases);
-    if !missing.is_empty() {
-        let message = format!("`match` does not handle {}", missing.join(", "));
-        builder.checker.report(
-            Diagnostic::new(diagnostics::MISSING_CASE, message)
-                .label(builder.checker.current_declaration(), subject_span, "")
-                .help("add an arm for each, or a last `_` arm", Vec::new()),
-        );
-    } else if let Some(last) = checked.last_mut() {
-        last.test = None;
-    }
-    checked
-}
-
-/// The cases of the enum `enum_type`, with `count` cases, that `matched`
-/// leaves out, as text: a case whose payload is matched in part says so.
-fn missing_cases(
-    builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    enum_type: semantic_types::TypeId,
-    matched: &Matched,
-    count: usize,
-) -> Vec<String> {
-    let parts: Vec<Matched> = match matched {
-        Matched::All => return Vec::new(),
-        Matched::Nothing => vec![Matched::Nothing; count],
-        Matched::Cases(cases) => cases.clone(),
-    };
-    (0..)
-        .zip(parts)
-        .filter_map(|(place, part)| {
-            let text = case_text(builder, enum_type, place);
-            match part {
-                Matched::All => None,
-                Matched::Nothing => Some(format!("`{text}`")),
-                Matched::Cases(_) => Some(format!("all of `{text}`")),
-            }
-        })
-        .collect()
-}
-
 /// `Enum::Case`, or `Enum::Case::(inner)`, written as `case` at `span`, of
 /// the enum value `value`, a place: whether it is of the case, and, with
 /// `inner`, the pattern `inner` of its payload (`pattern::check_pattern`).
 pub(crate) fn check_case_pattern(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
+    resolved: Option<(thir::Symbol, Option<semantic_types::TypeId>)>,
     case: Id<ast::Type>,
     inner: Option<Id<ast::Pattern>>,
-    binds: pattern::Binds,
+    binds: destructure::Binds,
     span: Span,
 ) -> Option<pattern::CheckedPattern> {
     let tree = &builder.checker.module().ast;
     let enum_type = builder.body.exprs[value].ty;
-    let named = case_named(builder, case);
-    let case_span = tree.types.span(case);
-    let Some(named) = named.filter(|&named| of_enum(builder, named, enum_type, case_span)) else {
+    let named = case_resolved(builder, resolved, case);
+    let Some(named) = named.filter(|&named| of_enum(builder, named, enum_type)) else {
         if let Some(inner) = inner {
-            pattern::declare_unknown_names(builder, inner, binds.visible_from);
+            pattern::declare_unknown_arm_names(builder, inner, binds.visible_from);
         }
         return None;
     };
-    let cases = payloads_of(builder.checker, enum_type, span).map_or(0, |payloads| payloads.len());
-    let test = builder.body.add(
-        thir::Expr {
-            ty: semantic_types::TypeId::BOOL,
-            kind: thir::ExprKind::IsCase {
-                value,
-                case: named.place,
-            },
-        },
-        span,
-    );
-    let matched = |payload| pattern::Matches::Case {
-        place: named.place,
-        cases,
-        payload: Box::new(payload),
-    };
-    let Some(inner) = inner else {
-        return Some(pattern::CheckedPattern {
-            test: Some(test),
-            bindings: Vec::new(),
-            matches: matched(pattern::Matches::Every),
-        });
-    };
-    let inner_span = tree.patterns.span(inner);
-    let Some(payload_type) = named.payload else {
-        let text = case_text(builder, named.enum_type, named.place);
-        let message = format!("`{text}` has no payload to match");
-        builder
-            .checker
-            .error(diagnostics::TYPE_MISMATCH, message, inner_span);
-        pattern::declare_unknown_names(builder, inner, binds.visible_from);
-        return None;
-    };
-    let payload = thir::Expr {
-        ty: payload_type,
-        kind: thir::ExprKind::Part {
-            value,
-            place: named.place,
-        },
-    };
-    let payload = builder.body.add(payload, inner_span);
-    let inner = pattern::check_pattern(builder, payload, inner, binds)?;
-    let test = match inner.test {
-        None => test,
-        Some(inner_test) => {
-            let both = thir::Expr {
-                ty: semantic_types::TypeId::BOOL,
-                kind: thir::ExprKind::Binary {
-                    op: operators::BinaryOp::LogicalAnd,
-                    left: test,
-                    right: inner_test,
-                },
-            };
-            builder.body.add(both, span)
+    let cases = payloads_of(builder.checker, enum_type, named.written).map_or(0, <[_]>::len);
+    let inner = match (inner, named.payload) {
+        (None, _) => None,
+        (Some(inner), Some(payload_type)) => Some((inner, payload_type)),
+        (Some(inner), None) => {
+            let text = named.text(builder.checker);
+            let message = format!("`{text}` has no payload to match");
+            let inner_span = tree.patterns.span(inner);
+            builder
+                .checker
+                .error(diagnostics::TYPE_MISMATCH, message, inner_span);
+            pattern::declare_unknown_arm_names(builder, inner, binds.visible_from);
+            return None;
         }
     };
-    Some(pattern::CheckedPattern {
-        test: Some(test),
-        bindings: inner.bindings,
-        matches: matched(inner.matches),
-    })
+    pattern::check_case(builder, value, named.place, cases, inner, binds, span)
 }
 
 #[cfg(test)]

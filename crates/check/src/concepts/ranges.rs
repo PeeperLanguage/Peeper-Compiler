@@ -79,10 +79,8 @@ pub(crate) fn check_range(
         semantic_types::Type::Range { element, .. } => Some(element),
         _ => None,
     });
-    let (start, end) = builder.check_range_ends(start, end, hint);
-    let ty = builder
-        .checker
-        .range_type(builder.body.exprs[start].ty, span);
+    let (start, end, element) = builder.check_range_ends(start, end, hint);
+    let ty = builder.checker.range_type(element, span);
     // A range of an open type has the step each copy finds.
     let types = &builder.checker.tables.types;
     let step_type = match types[ty] {

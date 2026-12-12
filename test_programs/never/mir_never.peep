@@ -1,0 +1,18 @@
+//@ dump: mir
+
+// A `return` partway through a literal: its way stores nothing, and the
+// code after it, which nothing reaches, only jumps on.
+
+struct Pair {
+    first: [2]i32,
+    second: i32,
+}
+
+fn Make() -> [2]i32 {
+    return [1, 2];
+}
+
+fn Built(o: ?i32) -> i32 {
+    let p = Pair::{ first = Make(), second = o orelse return -1 };
+    return p.second;
+}

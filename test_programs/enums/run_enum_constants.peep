@@ -15,7 +15,7 @@ const Unit: Shape = Shape::Circle::(1);
 const Nothing: Shape = Shape::Empty;
 const Square: Shape = Shape::Box::{ width = 2, height = 3 };
 const IsUnit: bool = Unit is Shape::Circle;
-const Shapes: [2]Shape = [2]Shape{ Shape::Empty, Shape::Circle::(9) };
+const Shapes: [2]Shape = [Shape::Empty, Shape::Circle::(9)];
 
 fn Area(s: Shape) -> i32 {
     match s {

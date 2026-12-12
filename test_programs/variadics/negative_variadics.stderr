@@ -63,13 +63,13 @@
    --> src/main.peep:42:24
    |
 41 |     let runtime = sum(r...); //~ error[T0001]: a range needs constant ends and step
-42 |     let other = sum(1, [2]i64{1, 2}...); //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[2]i64`
-   |                        ^^^^^^^^^^^^
+42 |     let other = sum(1, [1i64, 2]...); //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[2]i64`
+   |                        ^^^^^^^^^
 
 [T0001]: `...` here spreads a range, an array or a slice of `i32`, found `bool`
    --> src/main.peep:43:21
    |
-42 |     let other = sum(1, [2]i64{1, 2}...); //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[2]i64`
+42 |     let other = sum(1, [1i64, 2]...); //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `[2]i64`
 43 |     let wrong = sum(true...); //~ error[T0001]: `...` here spreads a range, an array or a slice of `i32`, found `bool`
    |                     ^^^^
 
@@ -124,7 +124,7 @@
 [T0034]: `points` is used after it was moved
    --> src/main.peep:61:12
    |
-59 |     let points = [2]Point{ .{ row = 1 }, .{ row = 2 } };
+59 |     let points: [2]Point = [.{ row = 1 }, .{ row = 2 }];
 60 |     rows(points...);
    |          ------ `points` is moved here
 61 |     return points[0].row; //~ error[T0034]: `points` is used after it was moved
@@ -152,19 +152,19 @@
    |
 69 | fn returned(kept: &i32) -> &i32 {
 70 |     return largest(1, 2); //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
-   |     ^^^^^^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^^^^^^
 
 [T0036]: returns a reference into a temporary value, which is gone once the function returns
    --> src/main.peep:74:5
    |
 73 | fn returned_copy(a: [2]i32, kept: &i32) -> &i32 {
 74 |     return largest(a...); //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
-   |     ^^^^^^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^^^^^^
 
 [T0037]: `a` is changed while a slice of it is still in use
    --> src/main.peep:80:5
    |
-78 |     let mut a = [2]i32{1, 2};
+78 |     let mut a: [2]i32 = [1, 2];
 79 |     let r = largest(&a...);
    |                     -- slice made here
 80 |     a[0] = 5; //~ error[T0037]: `a` is changed while a slice of it is still in use

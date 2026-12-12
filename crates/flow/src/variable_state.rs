@@ -357,10 +357,11 @@ fn moved_use(
 }
 
 /// The error for a value that moves, read by value at `span` from `place`, a
-/// part of its slot: a value cannot be moved out of its struct or array, nor
-/// out of what a reference or raw pointer points to. A `&mut` or `&mut []`
-/// there can be lent again instead, with `lent_again` after it: two guesses
-/// whose fixes write `&mut` or `&` before the place and the step after it.
+/// part of its slot: a value cannot be moved out of its struct, tuple or
+/// array, nor out of what a reference or raw pointer points to. A `&mut` or
+/// `&mut []` there can be lent again instead, with `lent_again` after it:
+/// two guesses whose fixes write `&mut` or `&` before the place and the
+/// step after it.
 fn partial_move(
     body: &mir::Body,
     span: Span,
@@ -402,11 +403,12 @@ fn partial_move(
 }
 
 /// The part of a value that `place`, not a whole slot, names last, and what
-/// holds it: "a field" of a "struct" or "an element" of an "array".
+/// holds it: "a field" of a "struct or tuple" or "an element" of an
+/// "array". A field's place is all a step tells, so a tuple's part is one.
 fn part_and_holder(place: PlaceRef) -> [&'static str; 2] {
     match place.steps.last() {
         Some(Step::Index { .. }) => ["an element", "array"],
-        _ => ["a field", "struct"],
+        _ => ["a field", "struct or tuple"],
     }
 }
 

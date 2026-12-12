@@ -219,9 +219,10 @@ impl Scanner<'_> {
 
     /// Reads a number literal: 0x, 0o and 0b numbers take letters and digits as
     /// digits (checked here against the base); a decimal number may have a
-    /// fraction, an exponent and a type suffix such as i32 or f64, and letters
-    /// or digits after those make it invalid (`1abc`, `06_x`). A single `_`
-    /// may sit between digits. The suffix is the parser's to check.
+    /// fraction (`1.5`, or `1.` alone), an exponent and a type suffix such as
+    /// i32 or f64, and letters or digits after those make it invalid (`1abc`,
+    /// `06_x`). A single `_` may sit between digits. The suffix is the
+    /// parser's to check.
     fn number(&mut self) {
         let start = self.pos;
         if self.bytes[start] == b'0'
@@ -245,7 +246,16 @@ impl Scanner<'_> {
             return;
         }
         self.digits(u8::is_ascii_digit);
-        if self.at(0) == b'.' && self.at(1).is_ascii_digit() {
+        // After `.` it names a tuple's part: `t.0.1` reads `0`, then `.1`.
+        if self.tokens.last().is_some_and(|t| t.kind == TokenKind::Dot) {
+            self.emit(TokenKind::Number, start);
+            return;
+        }
+        // A second `.` makes a range or a spread (`1..2`, `3...`), and a name
+        // a selector (`4.f64`); any other `.` starts the fraction.
+        let after = self.at(1);
+        let name = after == b'_' || after.is_ascii_alphabetic() || !after.is_ascii();
+        if self.at(0) == b'.' && after != b'.' && !name {
             self.pos += 1;
             self.digits(u8::is_ascii_digit);
         }

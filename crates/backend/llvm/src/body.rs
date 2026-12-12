@@ -26,6 +26,8 @@ use crate::text;
 
 /// The intrinsic that copies bytes from one place to another.
 const MEMCPY: &str = "llvm.memcpy.p0.p0.i64";
+/// C's, which LLVM writes as loads for a small known size.
+const MEMCMP: &str = "memcmp";
 
 /// A function the compile checked, for a worker to write.
 pub(crate) struct Defined {
@@ -817,6 +819,22 @@ impl Writer<'_, '_, '_> {
                     out,
                     "  call void @{MEMCPY}(ptr {to}, ptr {from}, i64 {size}, i1 false){location}"
                 );
+            }
+            mir::InstructionKind::CompareBytes { left, right, size } => {
+                let left = self.write_place(out, left, &format!("{name}.l"), &location);
+                let right = self.write_place(out, right, &format!("{name}.r"), &location);
+                let class = (self.body.class_of(*size)).expect("a size is a register");
+                let size_type = llvm_type(class);
+                self.module.declare(MEMCMP, || {
+                    format!("declare i32 @{MEMCMP}(ptr, ptr, {size_type})\n\n")
+                });
+                _ = writeln!(
+                    out,
+                    "  {name}.m = call i32 @{MEMCMP}(ptr {left}, ptr {right}, {}){location}",
+                    self.typed(*size)
+                );
+                _ = writeln!(out, "  {name}.c = icmp eq i32 {name}.m, 0{location}");
+                _ = writeln!(out, "  {name} = zext i1 {name}.c to i8{location}");
             }
             // With no step, the address is the root's (`write_operand`).
             mir::InstructionKind::Address { place, .. }

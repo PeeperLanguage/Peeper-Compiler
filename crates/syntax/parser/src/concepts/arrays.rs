@@ -1,10 +1,10 @@
-//! Arrays: `[N]T` and the array literals `[N]T{ ... }` and `[_]T{ ... }`.
-//! A literal's entries may spread (`values...`), which a call to a `...`
-//! parameter takes too.
+//! Arrays: `[N]T` and the array literal `[ ... ]`. A literal's entries may
+//! spread (`values...`), which a call to a `...` parameter takes too.
 
 use crate::Parser;
 use crate::Rules;
 use crate::expression;
+use crate::types;
 use arena::Id;
 use diagnostics::Diagnostic;
 use source::Span;
@@ -69,41 +69,51 @@ fn array_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
     p.add(start, ast::Type::Array { length, element })
 }
 
-/// Reads `[N]T{ entries }` or `[_]T{ entries }` (the length is the number of
-/// values they give); an entry is a value, or `values...`, which spreads an
-/// array or a range: `(0..3)...` or `0..3...`. Without `{` after it, `[N]T`
-/// is the type alone.
+/// Reads `[entries]`, an array literal whose length is the number of
+/// values they give; an entry is a value, or `values...`, which spreads an
+/// array or a range: `(0..3)...` or `0..3...`. `[N]T` is the type, as an
+/// argument that takes one (`names_a_type`).
 fn array_literal(p: &mut Parser) -> Id<ast::Expr> {
     let start = p.tok().span.start;
-    let ty = if p.ahead(1).kind == TokenKind::Underscore {
-        let open = p.next();
-        p.next();
-        p.close(TokenKind::RightBracket, open);
-        let element = p.type_expr();
-        ast::ArrayLiteralType::Counted { element }
-    } else {
+    if names_a_type(p) {
         let ty = p.type_expr();
-        // Without entries `[N]T` is the type alone, as an argument that
-        // takes one; `[_]T` needs its entries to have a length.
-        if !p.at(TokenKind::LeftBrace) {
-            return p.add(start, ast::Expr::Type(ty));
-        }
-        ast::ArrayLiteralType::Written(ty)
-    };
+        return p.add(start, ast::Expr::Type(ty));
+    }
     let entries = p.delimited(
-        TokenKind::LeftBrace,
-        TokenKind::RightBrace,
+        TokenKind::LeftBracket,
+        TokenKind::RightBracket,
         false,
         expression::starts_expression,
         expression::spreadable,
     );
-    p.add(start, ast::Expr::ArrayLiteral { ty, entries })
+    p.add(start, ast::Expr::ArrayLiteral(entries))
+}
+
+/// Whether the `[` here begins an array type, not a literal: lengths alone,
+/// `[N]` or `[]`, one after another, then a token that begins a type, as in
+/// `[3]i32`, `[2][3]u8` or `[2]?i32`. `&`, `&&` and `*` also follow a
+/// value, `[7][0] & x`, so after the lengths they are its operators.
+fn names_a_type(p: &Parser) -> bool {
+    let mut at = 0;
+    while p.ahead(at).kind == TokenKind::LeftBracket {
+        let length = usize::from(p.ahead(at + 1).kind == TokenKind::Number);
+        if p.ahead(at + 1 + length).kind != TokenKind::RightBracket {
+            return false;
+        }
+        at += 2 + length;
+    }
+    let after = p.ahead(at).kind;
+    let operator = matches!(
+        after,
+        TokenKind::Ampersand | TokenKind::AndAnd | TokenKind::Asterisk
+    );
+    types::starts_type(after) && !operator
 }
 
 #[cfg(test)]
 mod tests {
-    //! Parsing arrays: the types `[N]T`, the literals `[N]T{ ... }` and
-    //! `[_]T{ ... }`, and their errors.
+    //! Parsing arrays: the types `[N]T`, the literal `[ ... ]`, and their
+    //! errors.
 
     use crate::testing;
     use arena::Id;
@@ -122,14 +132,20 @@ mod tests {
     }
 
     /// `[N]T` is a type wherever a type goes, an array's element too, and
-    /// where a value could go when no `{` follows; `[N]T{ }` and `[_]T{ }` are
-    /// literals, whose entries may spread.
+    /// where a value could go: lengths alone, then a type. Anything else
+    /// after `[` is a literal, whose entries may spread, and which an index
+    /// may follow.
     #[test]
     fn parses_types_and_literals() {
         let text = "fn f(a: [4]u8, b: [2][3]i32, c: &[][2]u8) {
-        g([4]i32);
-        [2]i32{ 1, 2 };
-        [_]u8{ 1, (b)..., a... };
+        g([4]i32, [2][3]u8, [2]?i32);
+        [1, 2];
+        [1, (b)..., a...];
+        [[1], [x]];
+        [3][0];
+        [7][0] & x;
+        [7][0] * x;
+        [];
     }";
         let (tree, errors) = testing::parse_text(text);
         assert!(errors.is_empty(), "{errors:?}");
@@ -141,41 +157,45 @@ mod tests {
             .map(|parameter| shape(&tree, tree.children.params[parameter].ty))
             .collect();
         assert_eq!(parameters, ["[4]u8", "[2][3]i32", "&[][2]u8"]);
-        let mut literals = Vec::new();
+        let mut found = Vec::new();
         for id in tree.exprs.ids() {
             match tree.exprs[id] {
-                ast::Expr::Type(ty) => literals.push(format!("type {}", shape(&tree, ty))),
-                ast::Expr::ArrayLiteral { ty, entries } => {
-                    let ty = match ty {
-                        ast::ArrayLiteralType::Written(ty) => shape(&tree, ty),
-                        ast::ArrayLiteralType::Counted { element } => {
-                            format!("[_]{}", shape(&tree, element))
-                        }
-                    };
+                ast::Expr::Type(ty) => found.push(format!("type {}", shape(&tree, ty))),
+                ast::Expr::ArrayLiteral(entries) => {
                     let entries: Vec<&str> = (tree.children.lists.items(entries))
                         .map(|entry| match tree.exprs[entry] {
                             ast::Expr::Spread(_) => "spread",
+                            ast::Expr::ArrayLiteral(_) => "array",
                             _ => "value",
                         })
                         .collect();
-                    literals.push(format!("{ty} {}", entries.join(" ")));
+                    found.push(format!("[{}]", entries.join(" ")));
                 }
                 _ => {}
             }
         }
         assert_eq!(
-            literals,
+            found,
             [
                 "type [4]i32",
-                "[2]i32 value value",
-                "[_]u8 value spread spread"
+                "type [2][3]u8",
+                "type [2]?i32",
+                "[value value]",
+                "[value spread spread]",
+                "[value]",
+                "[value]",
+                "[array array]",
+                "[value]",
+                "[value]",
+                "[value]",
+                "[]"
             ]
         );
     }
 
     /// A `[]T` alone has no fixed size, and is read whole, so the parser stays
     /// in step and reports the next one too; an element so reported is the
-    /// one mistake.
+    /// one mistake. A type with entries after it is no literal.
     #[test]
     fn type_errors() {
         for (text, want) in [
@@ -195,34 +215,33 @@ mod tests {
                     "`[]u8` is any number of `u8`s, so it has no fixed size",
                 ],
             ),
-            ("fn f() { [x]i32{}; }", &["expected array length"]),
             (
-                "fn f() { []i32{}; }",
+                "fn f() { g([]i32); }",
                 &["`[]i32` is any number of `i32`s, so it has no fixed size"],
             ),
-            ("fn f() { [_]i32; }", &["expected `{`, found `;`"]),
+            ("fn f() { [2]i32{1, 2}; }", &["expected `;`, found `{`"]),
         ] {
             assert_eq!(testing::messages(text), want, "{text}");
         }
     }
 
-    /// A `;` for a `,` in a literal's `{ }` is repaired with one error per
-    /// list; a `;` after an unclosed literal ends the statement, so its `}` is
-    /// missing.
+    /// A missing `,` in a literal is repaired with one error per list; a
+    /// `;` in one ends the statement, as in any `[ ]` or `( )` list, so its
+    /// `]` is missing.
     #[test]
     fn separators() {
-        let text = "fn f() { let v = [2]i32{1; 2}; }";
+        let text = "fn f() { let v = [1 2]; }";
         let (_, errors) = testing::parse_text(text);
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(errors[0].message, "expected `,` between items, found `;`");
+        assert_eq!(errors[0].message, "expected `,`");
         let mut fixed = text.to_string();
         for fix in errors[0].notes[0].fixes().iter().rev() {
             fixed.replace_range(fix.at.span.range(), &fix.new_text);
         }
-        assert_eq!(fixed, "fn f() { let v = [2]i32{1, 2}; }");
+        assert_eq!(fixed, "fn f() { let v = [1, 2]; }");
         assert_eq!(
-            testing::messages("fn f() {\n    let v = [3]i32{4, 5, 6;\n    return;\n}"),
-            ["expected `}`, found `;`"]
+            testing::messages("fn f() {\n    let v = [4, 5, 6;\n    return;\n}"),
+            ["expected `]`, found `;`"]
         );
     }
 }

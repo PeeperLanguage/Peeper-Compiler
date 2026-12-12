@@ -1,0 +1,91 @@
+// What the checker refuses in optionals, `orelse` and their patterns.
+
+struct Owner { id: i32 }
+
+fn OrElseNotOptional(b: i32) -> i32 {
+    return b orelse 1; //~ error[T0001]: `orelse` takes an optional value, found `i32`
+}
+
+fn WrongFallback(a: ?i32) -> i32 {
+    return a orelse true; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+}
+
+fn StaysInBlock(a: ?i32) -> i32 {
+    return a orelse { }; //~ error[T0001]: mismatched types: expected `i32`, found `void`
+}
+
+fn ValueForReference(a: &?i32) -> &i32 {
+    return a orelse 5; //~ error[T0001]: mismatched types: expected `&i32`, found `i32`
+}
+
+fn WriteThroughShared(a: &?Owner) {
+    let held = a orelse {
+        return;
+    };
+    held.id = 2; //~ error[T0007]: cannot assign to `held.id` through shared reference `held`
+}
+
+// C has no optional: only a value in one register passes to C.
+#[extern("abs")]
+fn Abs(n: ?i32) -> i32; //~ error[T0043]: `?i32` parameters and results of `extern` functions are not supported
+
+fn Unwrapped(a: ?i32) -> i32 {
+    return a; //~ error[T0001]: mismatched types: expected `i32`, found `?i32`
+}
+
+fn TooBig() {
+    let small: ?u8 = 300; //~ error[L0003]: literal `300` does not fit `u8`
+}
+
+fn NoType() {
+    let nothing = none; //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
+}
+
+enum Wrap { Num: i32, Empty }
+
+fn NotOptional(b: i32) {
+    match b {
+        none => {} //~ error[T0001]: mismatched types: expected `i32`, found `none`
+        _ => {}
+    }
+}
+
+fn NotOptionalPayload(w: Wrap) {
+    match w {
+        Wrap::Num::(?n) => {} //~ error[T0001]: `?pattern` matches an optional value, found `i32`
+        _ => {}
+    }
+}
+
+fn MissingNone(a: ?i32) {
+    match a { //~ error[T0046]: `match` does not handle `none`
+        ?n => {}
+    }
+}
+
+fn MissingInner(a: ??i32) {
+    match a { //~ error[T0046]: `match` does not handle all of `?_`
+        ??n => {}
+        none => {}
+    }
+}
+
+fn NeverRuns(a: ?i32) {
+    match a {
+        ?n => {}
+        none => {}
+        ?m => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+    }
+}
+
+const Five: ?i32 = 5;
+
+// A `const` optional covers what the same value written out does.
+fn ConstThenValue(a: ?i32) {
+    match a {
+        Five => {}
+        ?5 => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        none => {}
+        _ => {}
+    }
+}

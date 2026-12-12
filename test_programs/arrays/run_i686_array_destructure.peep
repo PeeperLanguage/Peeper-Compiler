@@ -1,0 +1,21 @@
+//@ run
+//@ target: i686-linux
+
+// A pattern reads each element at its place, a multiple of the element's
+// size: on this target an `i64` is aligned to 4 bytes, and a `usize` is 4
+// bytes wide.
+
+struct Mixed { small: u8, wide: i64 }
+
+fn main() {
+    let values = [Mixed::{ small = 1, wide = 4294967296 }, .{ small = 2, wide = -3 }];
+    let [first, second] = values;
+    println(first.small, first.wide, second.small, second.wide);
+    let sizes: [3]usize = [4294967295, 1, 2];
+    let [big, _, two] = sizes;
+    println(big, two);
+    let wide = [[1i64, 2], [3, 9223372036854775807]];
+    let [_, row] = &wide;
+    let [_, last] = row;
+    println(last.*);
+}

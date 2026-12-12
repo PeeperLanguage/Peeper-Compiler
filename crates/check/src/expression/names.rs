@@ -9,7 +9,7 @@ use crate::base::builder;
 impl builder::ThirBuilder<'_, '_, '_> {
     /// The name or path written at `span`, which stands for `symbol`, as a
     /// value. `None` when finding the symbol reported an error.
-    pub(super) fn check_symbol_value(
+    pub(crate) fn check_symbol_value(
         &mut self,
         symbol: Option<thir::Symbol>,
         span: Span,

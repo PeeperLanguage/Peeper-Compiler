@@ -11,6 +11,7 @@ use diagnostics::Diagnostic;
 use ids::DefId;
 use model::editor_facts;
 use model::entries::Runs;
+use model::layout;
 use model::semantic_types;
 use model::thir;
 use source::Span;
@@ -498,28 +499,6 @@ impl Checker<'_, '_> {
         }
         let span = self.module().ast.types.span(ty);
         match self.tables.types[resolved] {
-            // shortcut: structs, arrays, ranges, slices and `&str` pass as
-            // LLVM values, which the C ABI does not match; allow structs and
-            // arrays when its aggregate rules are written (a range, slice or
-            // `&str` has no C type).
-            semantic_types::Type::Struct { .. }
-            | semantic_types::Type::Array { .. }
-            | semantic_types::Type::Range { .. }
-            | semantic_types::Type::Slice { .. }
-            | semantic_types::Type::Str => {
-                let what = "struct, array, range, slice and `&str` parameters and results of `extern` functions";
-                self.not_supported(span, what)
-            }
-            // No C type is a tag and a shared payload slot.
-            semantic_types::Type::Enum { .. } => {
-                self.not_supported(span, "enums in `extern` functions")
-            }
-            semantic_types::Type::InterfaceReference { .. } => {
-                self.not_supported(span, "interface references in `extern` functions")
-            }
-            semantic_types::Type::Interface { .. } => {
-                self.not_supported(span, "owned interfaces in `extern` functions")
-            }
             // C could keep what the target holds, which no loan would follow.
             semantic_types::Type::Reference { target, .. }
                 if self.tables.types.holds_loans(target).is_some() =>
@@ -539,7 +518,22 @@ impl Checker<'_, '_> {
                 );
                 self.error(diagnostics::INVALID_TYPE, message, span)
             }
-            _ => resolved,
+            semantic_types::Type::Invalid | semantic_types::Type::Void => resolved,
+            // What passes to C in one register, `c_abi` says how, on each
+            // machine. shortcut: structs and arrays need C's per-machine
+            // rules for aggregates; pass them when those are written.
+            _ if matches!(
+                self.tables.types.representation(resolved),
+                Some(layout::Representation::Register(_))
+            ) =>
+            {
+                resolved
+            }
+            _ => {
+                let text = self.type_text(resolved);
+                let what = format!("`{text}` parameters and results of `extern` functions");
+                self.not_supported(span, &what)
+            }
         }
     }
 }

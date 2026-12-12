@@ -31,9 +31,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         enclosing: (Id<Block>, usize),
         first: &[Id<Stmt>],
     ) -> Id<Block> {
-        self.loops += 1;
+        self.leave_targets.push(builder::LeaveTarget::Loop);
         let body = self.close_block(body, enclosing, first);
-        self.loops -= 1;
+        self.leave_targets.pop();
         body
     }
 

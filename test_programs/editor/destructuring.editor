@@ -26,7 +26,58 @@ tall: i32
 *in* `destructuring:main` *· line 12*
 == main.peep:16:23 definition
 src/main.peep:12:29
-== main.peep:20:23 hover
+== main.peep:19:10 hover
+```peeper
+first: u8
+```
+
+---
+
+*in* `destructuring:main` *· line 19*
+== main.peep:21:19 hover
+```peeper
+first: u8
+```
+
+---
+
+*in* `destructuring:main` *· line 19*
+== main.peep:21:19 definition
+src/main.peep:19:10
+== main.peep:24:9 hover
+```peeper
+pair: (u8, i64)
+```
+
+---
+
+*in* `destructuring:main` *· line 24*
+== main.peep:26:11 hover
+```peeper
+left: (u8, i64)
+```
+
+---
+
+*in* `destructuring:main` *· line 26*
+== main.peep:26:20 hover
+```peeper
+right: i64
+```
+
+---
+
+*in* `destructuring:main` *· line 26*
+== main.peep:29:21 hover
+```peeper
+1: i64
+```
+== main.peep:29:21 completion
+0 Field 0: u8
+1 Field 1: i64
+== main.peep:29:25 definition
+src/main.peep:26:20
+== main.peep:34:23 hover
 ```peeper
 width: i32
 ```

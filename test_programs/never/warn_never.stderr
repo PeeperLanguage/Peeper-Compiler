@@ -1,0 +1,15 @@
+[W0001]: unreachable code
+  --> src/main.peep:8:5
+  |
+7 | fn InACall() -> i32 {
+8 |     Take(1, return 2); //~ warning[W0001]: unreachable code
+  |     ^^^^^^^^^^^^^^^^^ this never runs
+
+[W0001]: unreachable code
+   --> src/main.peep:14:5
+   |
+13 | fn ALeavingLet() -> i32 {
+14 |     let g: i32 = return 3; //~ warning[W0001]: unreachable code
+   |     ^^^^^^^^^^^^^^^^^^^^^^ this never runs
+
+Compilation succeeded with 2 warning(s)

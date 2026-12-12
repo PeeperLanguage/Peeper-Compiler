@@ -18,7 +18,7 @@ fn CopiedOut() {
 
 // Past a `&mut` field the borrow of `cursor` is kept: two `&mut` to `all[0]`.
 fn TwoMutPastMutField() {
-    let mut all = [2]i32{ 1, 2 };
+    let mut all: [2]i32 = [1, 2];
     let mut cursor = Cursor::{ data = &mut all[..] };
     let lent = &mut cursor;
     let a = &mut lent.data[0];
@@ -29,7 +29,7 @@ fn TwoMutPastMutField() {
 
 // A shared view past a `&mut` field keeps `cursor` borrowed too.
 fn SharedPastMutField() {
-    let mut all = [2]i32{ 1, 2 };
+    let mut all: [2]i32 = [1, 2];
     let mut cursor = Cursor::{ data = &mut all[..] };
     let view = &cursor;
     let seen = &view.data[0];

@@ -1,11 +1,11 @@
 // What a `&str` cannot do: compare, index, add, pass to C, or stand in
 // for a `&cstr` or a `&[]u8`; and no type is named `string`.
 #[extern("puts")]
-fn puts(text: &str) -> i32; //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+fn puts(text: &str) -> i32; //~ error[T0043]: `&str` parameters and results of `extern` functions are not supported
 
 fn main() {
     let s = "ab";
-    let same = s == "ab"; //~ error[T0004]: operator `==` cannot be applied to `&str`
+    let same = s == "ab";
     let first = s[0]; //~ error[T0004]: `&str` cannot be indexed
     let joined = s + s; //~ error[T0004]: operator `+` cannot be applied to `&str`
     let size = s.size; //~ error[T0010]: `&str` has no field `size`

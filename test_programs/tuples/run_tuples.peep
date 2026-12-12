@@ -1,0 +1,124 @@
+//@ run
+
+// `(a, b)` makes a tuple: values, each of its own type, of the tuple type
+// it is given, or else of each value's own type; `(a,)` makes one of one
+// part. `t.0` reads a
+// part by its place. `let (a, b) = t;` and a `match` arm take one apart:
+// each part by its own pattern, `_` skips one, and a last `...` the rest. A
+// tuple copies when every part does.
+
+struct Point { x: i32, y: i32 }
+
+enum Response {
+    Empty,
+    Pair: (i32, bool),
+}
+
+enum Held {
+    One: (i32,),
+}
+
+fn Divide(a: i32, b: i32) -> (i32, i32) {
+    return (a / b, a % b);
+}
+
+fn Swap<T>(pair: (T, T)) -> (T, T) {
+    let (first, second) = pair;
+    return (second, first);
+}
+
+fn Parts() {
+    let pair = (1, true);
+    let typed: (u8, i64) = (250, 3);
+    let nested = ((1, 2), Point::{ x = 3, y = 4 });
+    println(pair.0, pair.1, typed.0 + 5, typed.1 * 1000000000000);
+    println(nested.0.1, nested.1.y);
+    let mut moving = (Point::{ x = 5, y = 6 }, 7);
+    moving.0.x = 50;
+    moving.1 = 70;
+    println(moving.0.x, moving.1);
+    let copied = pair;
+    println(pair.0 + copied.0);
+}
+
+fn Destructure() {
+    let (q, r) = Divide(7, 2);
+    let (a, _, c) = (1, 2, 3);
+    let (head, ...) = (4, 5, 6);
+    let (...) = (7, 8);
+    let ((x, y), point) = ((8, 9), Point::{ x = 10, y = 11 });
+    println(q, r, a + c, head, x + y, point.x);
+    let (left, right) = Swap((12, 13));
+    println(left, right);
+}
+
+fn ThroughReferences() {
+    let mut pair = (1, 2);
+    let (a, _) = &pair;
+    println(a.*);
+    let (_, b) = &mut pair;
+    b.* = 20;
+    let view = &pair;
+    println(pair.1, view.0);
+}
+
+fn Matched(pair: (i32, bool)) -> i32 {
+    match pair {
+        (0, _) => {
+            return 100;
+        }
+        (n, true) => {
+            return n;
+        }
+        (n, false) => {
+            return -n;
+        }
+        _ => {
+            return 0;
+        }
+    }
+}
+
+fn Payload(response: Response) -> i32 {
+    match response {
+        Response::Pair::((n, true)) => {
+            return n;
+        }
+        Response::Pair::(_) => {
+            return 1;
+        }
+        Response::Empty => {
+            return 0;
+        }
+    }
+}
+
+fn OnePart(one: (i32,)) -> (i32,) {
+    let (n,) = one;
+    let typed: (u8,) = (250,);
+    let grouped = (n);
+    println(one.0, n, typed.0 + 5, grouped + 1, one == (5,), one != (6,));
+    match one {
+        (5,) => {
+            println("five");
+        }
+        _ => {}
+    }
+    let flags: [2](bool,) = [(true,), (false,)];
+    match Held::One::(7,) {
+        Held::One::((m,)) => {
+            println(m, flags[1].0, size_of([3](i64,)));
+        }
+    }
+    return (n * 2,);
+}
+
+fn main() {
+    Parts();
+    Destructure();
+    ThroughReferences();
+    println(Matched((0, true)), Matched((5, true)), Matched((5, false)));
+    println(Payload(Response::Pair::(9, true)), Payload(Response::Pair::(9, false)));
+    println(Payload(Response::Empty));
+    println(OnePart((5,)).0);
+}

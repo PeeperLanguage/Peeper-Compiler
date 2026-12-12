@@ -9,12 +9,12 @@ struct Packet {
     raw: rawptr,
 }
 
-const Items = [2]i32{1, 2};
+const Items: [2]i32 = [1, 2];
 const PacketValue = Packet::{
     text = "ok",
     raw = none,
     count = 4294967295,
     flag = true,
-    nested = [2]Counter{Counter::{ value = 9 }, Counter::{ value = 12 }},
+    nested = [Counter::{ value = 9 }, Counter::{ value = 12 }],
     wide = 65536,
 };

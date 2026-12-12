@@ -1,5 +1,5 @@
-//! Arrays: the checker's file for `[N]T` and the array literals `[N]T{ ... }`
-//! and `[_]T{ ... }`, as the parser reads them. The checker gives a
+//! Arrays: the checker's file for `[N]T` and the array literal `[ ... ]`,
+//! as the parser reads them. The checker gives a
 //! `Type::Array` and an `ExprKind::ArrayLiteral`, so the phases after it know
 //! nothing of this file. A literal's entries and their `...` spreads are
 //! checked in `expression/literals.rs`, as a call to a `...` parameter checks
@@ -9,6 +9,7 @@
 
 use crate::Checker;
 use crate::base::builder;
+use crate::destructure;
 use arena::Id;
 use arena::List;
 use diagnostics::suggest::nearest_name;
@@ -41,52 +42,42 @@ pub(crate) fn resolve_array_type(
     checker.array_type(element, length, span)
 }
 
-/// `[N]T{ entries }`, written at `span`, or `[_]T{ entries }`, whose
-/// length is the number of values its entries give: each entry a `T`, or
-/// a spread of a range, an array or a slice (`count_spread`). They must
-/// give exactly its length. A slice, or a range whose count is not known
-/// now, is counted when the program runs, so its literal needs a written
-/// length, which the entries known now must not already pass.
+/// `[entries]`, written at `span`: an array of the values its entries
+/// give, each a `T`, or a spread of a range, an array or a slice
+/// (`count_spread`). `T` and the length are those of the `expected` array
+/// type, if one is expected (a slice gives only `T`); else `T` is the first
+/// entry's type, and the length the number of values they give. A slice,
+/// or a range whose count is not known now, is counted when the program
+/// runs, so its literal needs an expected length, which the entries known
+/// now must not already pass.
 pub(crate) fn check_array_literal(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
-    ty: ast::ArrayLiteralType,
     entries: List<ast::Expr>,
+    expected: Option<semantic_types::TypeId>,
     span: Span,
 ) -> thir::Expr {
-    let tree = &builder.checker.module().ast;
-    let (element, length, written) = match ty {
-        ast::ArrayLiteralType::Counted { element } => {
-            // `[_]T`, from its `[` to its element's end
-            let written = Span {
-                start: span.start,
-                end: tree.types.span(element).end,
-            };
-            (builder.checker.resolve_value_type(element), None, written)
-        }
-        ast::ArrayLiteralType::Written(written) => {
-            let span = tree.types.span(written);
-            match builder.checker.resolve_value_type(written) {
-                ty if ty == semantic_types::TypeId::INVALID => {
-                    (semantic_types::TypeId::INVALID, None, span)
-                }
-                ty => match builder.checker.tables.types[ty].elements() {
-                    Some((element, Some(length))) => (element, Some((ty, length)), span),
-                    _ => unreachable!(
-                        "an array literal's written type is an array type with its length written"
-                    ),
-                },
-            }
-        }
+    let types = &builder.checker.tables.types;
+    let given = expected
+        .map(|ty| types.real(ty))
+        .and_then(|ty| Some((ty, types[ty].elements()?)));
+    let element = given.map(|(_, (element, _))| element);
+    let length = given.and_then(|(ty, (_, length))| Some((ty, length?)));
+    let entries = builder.checker.module().ast.children.lists.items(entries);
+    let (parts, count, element) = builder.check_entries(entries, element, None, length.is_none());
+    let Some(element) = element else {
+        let message = "`[]` has no values to give its type: write the type it is \
+                       given, as `let values: [0]i32 = [];`";
+        builder
+            .checker
+            .error(diagnostics::MISSING_TYPE, message, span);
+        return thir::Expr::INVALID;
     };
-    let entries = tree.children.lists.items(entries);
-    let (parts, count) = builder.check_entries(entries, element, None, length.is_none());
     let Some(count) = count.filter(|_| element != semantic_types::TypeId::INVALID) else {
         return thir::Expr::INVALID;
     };
-    let Some(ty) = builder.array_literal_type(written, element, length, count, span) else {
+    let Some(ty) = builder.array_literal_type(element, length, count, span) else {
         return thir::Expr::INVALID;
     };
-
     thir::Expr {
         ty,
         kind: thir::ExprKind::ArrayLiteral(builder.body.children.lists.add(&parts)),
@@ -205,6 +196,64 @@ pub(crate) fn check_element(
     thir::Expr { ty: element, kind }
 }
 
+/// `[a, b, ...]`, the array pattern `pattern`, taking apart `value`, a
+/// place of an array: each element it names, read from `value`, with the
+/// pattern written for it (`destructure::placed_parts`).
+pub(crate) fn array_parts(
+    builder: &mut builder::ThirBuilder<'_, '_, '_>,
+    value: Id<thir::Expr>,
+    pattern: Id<ast::Pattern>,
+) -> destructure::ShapeParts {
+    let tree = &builder.checker.module().ast;
+    let span = tree.patterns.span(pattern);
+    let ast::Pattern::Array(items) = tree.patterns[pattern] else {
+        unreachable!("only an array pattern is taken apart here")
+    };
+    let ty = builder.body.exprs[value].ty;
+    let types = &builder.checker.tables.types;
+    let semantic_types::Type::Array { element, .. } = types[ty] else {
+        // An invalid one was reported, and each copy decides an open one.
+        if ty != semantic_types::TypeId::INVALID && !types[ty].is_decided_per_copy() {
+            let message = format!(
+                "`[ ]` takes apart an array, found `{}`",
+                builder.checker.type_text(ty)
+            );
+            builder
+                .checker
+                .error(diagnostics::TYPE_MISMATCH, message, span);
+        }
+        return destructure::ShapeParts {
+            placed: Vec::new(),
+            unplaced: vec![pattern],
+            complete: false,
+        };
+    };
+    let items: Vec<Id<ast::Pattern>> = tree.children.lists.items(items).collect();
+    let length = types[ty].elements().and_then(|(_, length)| length);
+    let Some(placed) = destructure::placed_parts(builder, &items, ty, length, "element", span)
+    else {
+        return destructure::ShapeParts {
+            placed: Vec::new(),
+            unplaced: vec![pattern],
+            complete: false,
+        };
+    };
+    let placed = (placed.into_iter())
+        .map(|(place, item)| {
+            let item_span = tree.patterns.span(item);
+            (
+                destructure::read_part(builder, value, place, element, item_span),
+                item,
+            )
+        })
+        .collect();
+    destructure::ShapeParts {
+        placed,
+        unplaced: Vec::new(),
+        complete: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Checking arrays: the literals' lengths and entries, temporaries, and
@@ -212,14 +261,17 @@ mod tests {
 
     use crate::testing;
 
-    /// `[_]T` takes its length from its entries, a spread's too; `[N]T` needs
-    /// that many.
+    /// A literal takes its element type and length from the array type it is
+    /// given; without one, its first entry's type, and the number of values
+    /// its entries give, a spread's too.
     #[test]
     fn literals() {
         let (bodies, reported) = testing::bodies(
             "fn f(a: [2]i32) {
-                let b = [_]i32{ 1, a..., 4 };
-                let c = [3]i32{ 1, 2 };
+                let b = [1, a..., 4];
+                let c: [3]i32 = [1, 2];
+                let d: [2]u8 = [1, 2];
+                let e = [1u8, 2];
             }",
         );
         assert_eq!(
@@ -227,12 +279,15 @@ mod tests {
             [(
                 "T0001",
                 "`[3]i32` needs 3 values, found 2".to_string(),
-                "[3]i32{ 1, 2 }".to_string()
+                "[1, 2]".to_string()
             )]
         );
         assert_eq!(
             bodies,
-            ["    let b.1 = [4]i32{ 1:i32, (a.0)..., 4:i32 }\n    let c.2 = invalid\n"]
+            [
+                "    let b.1 = [4]i32{ 1:i32, (a.0)..., 4:i32 }\n    let c.2 = invalid\n    \
+              let d.3 = [2]u8{ 1:u8, 2:u8 }\n    let e.4 = [2]u8{ 1:u8, 2:u8 }\n"
+            ]
         );
     }
 
@@ -242,7 +297,7 @@ mod tests {
     #[test]
     fn temporaries() {
         let (bodies, reported) = testing::bodies(
-            "fn make() -> [2]i32 { return [2]i32{1, 2}; }
+            "fn make() -> [2]i32 { return [1, 2]; }
             fn id(r: &mut i32) -> &mut i32 in r { return r; }
             fn sum(values: &[]i32) -> i32 { return values[0]; }
             fn f() {

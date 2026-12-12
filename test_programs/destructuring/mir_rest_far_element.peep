@@ -1,0 +1,18 @@
+//@ dump: mir
+
+// An item after `...` names an element counted from the end, at its full
+// index: here 4294967296, past what 32 bits hold, read at that offset in
+// `let` and in `match`.
+
+fn Last(a: &[4294967297]u8) -> u8 {
+    let [..., end] = a;
+    return end.*;
+}
+
+fn LastMatched(a: &[4294967297]u8) -> u8 {
+    match a {
+        [first, ..., end] => {
+            return end.* - first.*;
+        }
+    }
+}

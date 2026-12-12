@@ -28,6 +28,6 @@ fn main() {
     let empty = Empty::{};           // a struct may have no fields
 
     let .{ x, y as height } = point;        // a local per field
-    let .{ x as across, .. } = &point;      // `..` leaves the rest out; through
+    let .{ x as across, ... } = &point;      // `...` leaves the rest out; through
     println("apart:", x, height, across.*); // `&`, each is a reference
 }

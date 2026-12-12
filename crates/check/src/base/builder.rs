@@ -19,6 +19,18 @@ pub(crate) struct Declared<'p> {
     pub(crate) hides: Option<usize>,
 }
 
+/// What a `return`, `break` or `continue` can leave: the code being
+/// checked is in each, the innermost last.
+pub(crate) enum LeaveTarget {
+    /// A function's body: `return` leaves it, giving a `result`.
+    Function { result: TypeId },
+    /// A loop's body: `break` and `continue` leave it.
+    Loop,
+    /// A value run at compile time as a body of its own, which nothing
+    /// leaves: no `return`, `break` or `continue` reaches past it.
+    ConstantValue,
+}
+
 /// Building the THIR of one piece of code: a function's body, or a
 /// constant's value. It checks the code as it builds it.
 pub(crate) struct ThirBuilder<'a, 'c, 'p> {
@@ -35,8 +47,7 @@ pub(crate) struct ThirBuilder<'a, 'c, 'p> {
     pub(crate) block_start: usize,
     /// The current block, for the variables it declares.
     pub(crate) block: Id<Block>,
-    pub(crate) result: TypeId, // the function's result type
-    pub(crate) loops: u32,     // how many loops the code being checked is in
+    pub(crate) leave_targets: Vec<LeaveTarget>,
     /// Whether the code being checked is in an `unsafe` statement.
     pub(crate) in_unsafe: bool,
     /// Whether this expression must supply a compile-time value. Expression
@@ -45,11 +56,11 @@ pub(crate) struct ThirBuilder<'a, 'c, 'p> {
 }
 
 impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
-    /// Building code into `body` whose `return` gives `result`.
+    /// Building code into `body`, the code of `outermost`.
     pub(crate) fn new(
         checker: &'a mut Checker<'c, 'p>,
         body: &'a mut Body,
-        result: TypeId,
+        outermost: LeaveTarget,
     ) -> ThirBuilder<'a, 'c, 'p> {
         ThirBuilder {
             checker,
@@ -58,8 +69,7 @@ impl<'a, 'c, 'p> ThirBuilder<'a, 'c, 'p> {
             innermost: FxHashMap::default(),
             block_start: 0,
             block: Id::from_index(0), // the function's, added first (`Checker::check_body`)
-            result,
-            loops: 0,
+            leave_targets: vec![outermost],
             in_unsafe: false,
             in_constant: false,
         }

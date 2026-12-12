@@ -180,7 +180,7 @@ fn main() {
     println(outlives.*);
 
     // Slices in fields, read, indexed, sliced, measured and walked.
-    let bytes = [4]u8{1, 2, 3, 4};
+    let bytes: [4]u8 = [1, 2, 3, 4];
     let text = Text::{ bytes = &bytes };
     println(text.bytes.len, text.bytes[2], sum(&text));
     // A constant index here has a check, which `&&` must count.
@@ -205,7 +205,7 @@ fn main() {
     taken_value.* = taken_value.* + 1;
     println(number);
 
-    let mut cells = [3]i32{1, 2, 3};
+    let mut cells: [3]i32 = [1, 2, 3];
     let grid = Grid::{ cells = &mut cells };
     grid.cells[1] = 20;
     println(grid.cells[1], grid.cells.len);
@@ -220,12 +220,12 @@ fn main() {
     let part = &mut grid.cells[1..];
     part[0] = 5;
     let element = &grid.cells[1];
-    let spread_cells = [3]i32{&grid.cells[0..]...};
-    let spread_bytes = [4]u8{text.bytes...};
+    let spread_cells: [3]i32 = [&grid.cells[0..]...];
+    let spread_bytes: [4]u8 = [text.bytes...];
     println(element.*, spread_cells[0], spread_cells[1], spread_cells[2], spread_bytes[0], spread_bytes[1], spread_bytes[2], spread_bytes[3]);
     println(view(Text::{ bytes = &text.bytes[2..] })[0]);
     println(cells[0], cells[1], cells[2]);
-    let mut lent = [2]i32{1, 2};
+    let mut lent: [2]i32 = [1, 2];
     let mut lent_grid = Grid::{ cells = &mut lent };
     fill_through(&mut lent_grid);
     println(total_through(&lent_grid));

@@ -11,6 +11,7 @@ use diagnostics::Diagnostic;
 use source::Span;
 use token::TokenKind;
 use tree::ast::Expr;
+use tree::ast::Ident;
 use tree::ast::Type;
 use tree::operators::BinaryOp;
 use tree::operators::Precedence;
@@ -70,6 +71,7 @@ impl Rules {
 pub(crate) const fn expression_rows(rules: &mut Rules) {
     // values
     rules.prefix(TokenKind::Ident, name_or_path);
+    rules.prefix(TokenKind::LeftBrace, block_value);
     rules.prefix(TokenKind::SelfValue, self_name);
     rules.prefix(TokenKind::Number, literals::number_literal);
     rules.prefix(TokenKind::None, literals::none_literal);
@@ -193,12 +195,26 @@ fn cast(p: &mut Parser, value: Id<Expr>) -> Id<Expr> {
     p.add(p.start_of(value), Expr::Cast { value, ty })
 }
 
+/// Reads `{ statements }` where a value goes.
+fn block_value(p: &mut Parser) -> Id<Expr> {
+    let block = p.block();
+    let span = p.tree.blocks.span(block);
+    p.tree.add(Expr::Block(block), span)
+}
+
 /// Reads `( expression )`.
 fn parentheses(p: &mut Parser) -> Id<Expr> {
-    let open = p.next();
-    let inner = p.expr(Precedence::Lowest);
-    p.close(TokenKind::RightParen, open);
-    p.add(open.span.start, Expr::Parentheses(inner))
+    let start = p.tok().span.start;
+    let inner = p.parenthesized(
+        starts_expression,
+        |p| p.expr(Precedence::Lowest),
+        Expr::Tuple,
+    );
+    // A tuple's parentheses are its own, not a group's.
+    if let Expr::Tuple(_) = p.tree.exprs[inner] {
+        return inner;
+    }
+    p.add(start, Expr::Parentheses(inner))
 }
 
 /// Reads a binary operator and its right side. The right side takes only
@@ -238,6 +254,12 @@ fn call(p: &mut Parser, callee: Id<Expr>) -> Id<Expr> {
             };
         }
     }
+    call_arguments(p, callee, type_arguments)
+}
+
+/// Reads `(arguments)`, those of a call to `callee` given `type_arguments`.
+fn call_arguments(p: &mut Parser, callee: Id<Expr>, type_arguments: List<Type>) -> Id<Expr> {
+    let start = p.start_of(callee);
     let arguments = p.delimited(
         TokenKind::LeftParen,
         TokenKind::RightParen,
@@ -305,21 +327,6 @@ fn reference(p: &mut Parser) -> Id<Expr> {
     if open.kind == TokenKind::LeftBracket && p.ahead(after_mut + 1).kind == TokenKind::RightBracket
     {
         let ty = p.reference_type(start);
-        if p.at(TokenKind::LeftBrace) {
-            let written = p.tree.file.slice(p.tree.types.span(ty));
-            let fix = p.fix(Span::at(open.span.end as usize), "_");
-            p.fail(
-                Diagnostic::new(
-                    diagnostics::INVALID_EXPRESSION,
-                    format!("`{written}` is a slice type, so it takes no values"),
-                )
-                .label(&p.tree.file, p.tree.types.span(ty), "")
-                .help(
-                    "write `[_]` to lend an array's values as a slice",
-                    vec![fix],
-                ),
-            );
-        }
         return p.add(start, Expr::Type(ty));
     }
     let mutable = p.at(TokenKind::Mut);
@@ -338,15 +345,29 @@ fn index(p: &mut Parser, value: Id<Expr>) -> Id<Expr> {
     p.add(p.start_of(value), Expr::Index { value, index })
 }
 
-/// Reads `.name` or `.*` after `value`.
+/// Reads `.name`, `.0` or `.*` after `value`, or `.name::<T>(arguments)`,
+/// a call of the method `name` given type arguments.
 fn selector(p: &mut Parser, value: Id<Expr>) -> Id<Expr> {
     p.next();
     if p.at(TokenKind::Asterisk) {
         p.next();
         return p.add(p.start_of(value), Expr::Dereference(value));
     }
-    let field = p.name();
-    p.add(p.start_of(value), Expr::Selector { value, field })
+    let field = if p.at(TokenKind::Number) {
+        Ident {
+            span: p.next().span,
+        }
+    } else {
+        p.name()
+    };
+    let selector = p.add(p.start_of(value), Expr::Selector { value, field });
+    // `x.f::<T>(...)`: type arguments are given in a call only.
+    if !p.at_type_arguments() {
+        return selector;
+    }
+    p.next();
+    let type_arguments = p.type_arguments();
+    call_arguments(p, selector, type_arguments)
 }
 
 #[cfg(test)]
@@ -508,6 +529,7 @@ mod tests {
     none;
     Box::<i32>::new(1);
     Max::<f64, i32>(1);
+    p.With::<f64>(2).x;
     list::Sum::<u8>();
     sum(1, (a)..., &mut b...);
     items[n];
@@ -533,6 +555,15 @@ mod tests {
           type name f64
           type name i32
           number literal 1
+      expression statement
+        selector expression
+          call expression
+            selector expression
+              name reference p
+              field name With
+            type name f64
+            number literal 2
+          field name x
       expression statement
         call expression
           path
@@ -561,16 +592,6 @@ mod tests {
     #[test]
     fn expression_errors() {
         one_error("fn f() { a.; }", "expected `identifier`, found `;`", None);
-    }
-
-    /// Values after a slice type are an array's, lent: `&[_]i32{ 1, 2 }`.
-    #[test]
-    fn slice_type_with_values() {
-        one_error(
-            "fn f() { let s = &[]i32{ 1, 2 }; }",
-            "`&[]i32` is a slice type, so it takes no values",
-            Some("fn f() { let s = &[_]i32{ 1, 2 }; }"),
-        );
     }
 
     /// A spelling that can only be a type is read as one where a value could go,

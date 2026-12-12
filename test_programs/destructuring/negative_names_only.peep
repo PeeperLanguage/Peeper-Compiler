@@ -1,0 +1,22 @@
+// A `let` only takes a value apart: a value, a case, `none` or `?name`
+// there tests the value, which only a `match` does. One `...` stands for
+// all the parts left out.
+
+enum Shape {
+    Dot,
+    Size: i32,
+}
+
+fn main() {
+    let t = (1, 2);
+    let (1, b) = t; //~ error[P0003]: `let` only takes values apart
+    //~ help: to test a value, use `match`
+    let (Shape::Dot, c) = (Shape::Dot, 1); //~ error[P0003]: `let` only takes values apart
+    let maybe: ?i32 = 1;
+    let (?d, e) = (maybe, 1); //~ error[P0003]: `let` only takes values apart
+    let (none, f) = (maybe, 1); //~ error[P0003]: `let` only takes values apart
+    let (..., g, ...) = (1, 2, 3); //~ error[P0002]: one `...` stands for all the parts left out
+    //~ fix: remove this `...`
+    let (h, ..., i, j) = t; //~ error[T0001]: `(i32, i32)` has 2 parts, and this pattern names 3
+    //~ help: name fewer
+}

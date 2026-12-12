@@ -1,0 +1,173 @@
+//@ run
+
+// `==` and `!=` on tuples, arrays and optionals, part by part, whenever
+// every part compares: nested, with `none`, through generics and in
+// constants and `match` arms.
+
+const ORIGIN: (i32, i32) = (0, 0);
+const SAME: bool = (1, [2, 3]) == (1, [2, 3]);
+
+fn Same<T>(a: T, b: T) -> bool {
+    return a == b;
+}
+
+fn Bump(n: &mut (i32, i32)) -> (i32, i32) {
+    n.0 = n.0 + 1;
+    return n.*;
+}
+
+fn Where(point: (i32, i32)) -> i32 {
+    match point {
+        ORIGIN => {
+            return 0;
+        }
+        _ => {
+            return 1;
+        }
+    }
+}
+
+// A value arm of an optional matches what `?value` does.
+fn Held(o: ?i32) -> i32 {
+    match o {
+        5 => {
+            return 5;
+        }
+        none => {
+            return 0;
+        }
+        _ => {
+            return 1;
+        }
+    }
+}
+
+fn Twice(o: ??i32, pair: (?i32, i32)) -> i32 {
+    match o {
+        7 => {
+            return 7;
+        }
+        _ => {}
+    }
+    match pair {
+        (3, b) => {
+            return b;
+        }
+        _ => {
+            return 0;
+        }
+    }
+}
+
+struct Spot {
+    x: i32,
+}
+
+fn NoSpot() -> ?Spot {
+    return none;
+}
+
+fn SameSlices(a: &[]i32, b: &[]i32) -> bool {
+    return a == b;
+}
+
+fn SamePairs(a: &[](i32, bool), b: &[](i32, bool)) -> bool {
+    return a == b;
+}
+
+fn SameWritable(a: &mut []i32, b: &mut []i32) -> bool {
+    return a == b;
+}
+
+fn SameText(a: &str, b: &str) -> bool {
+    return a == b;
+}
+
+fn SameC(a: &cstr, b: &cstr) -> bool {
+    return a == b;
+}
+
+fn Answer(text: &str) -> i32 {
+    match text {
+        "yes" => {
+            return 1;
+        }
+        _ => {
+            return 0;
+        }
+    }
+}
+
+fn main() {
+    let a = (1, true);
+    println("tuples:", a == (1, true), a == (1, false), a != (2, true));
+
+    let wide: (u8, i64) = (1, 2);
+    println("typed by the left:", wide == (1, 2));
+
+    println("arrays:", [1, 2, 3] == [1, 2, 3], [1, 2, 3] != [1, 2, 4]);
+    let empty: [0]i32 = [];
+    println("empty:", empty == empty);
+
+    let none_one: ?i32 = none;
+    let five: ?i32 = 5;
+    println("optionals:", none_one == none, five == 5, five == none, none_one == five);
+    println("both none:", none_one == none_one, five != 6);
+
+    let mixed: ([2]?(i32, f64), bool) = ([(1, 2.5), none], true);
+    let other: ([2]?(i32, f64), bool) = ([(1, 2.5), none], true);
+    let empties: [2]?(i32, f64) = [none, none];
+    println("nested:", mixed == other, mixed.0 == empties, mixed.0[1] == empties[0]);
+
+    let nan = 0.0 / 0.0;
+    let nans: [2]f64 = [nan, 1.0];
+    let also: [2]f64 = [nan, 1.0];
+    let plain: [2]f64 = [1.0, 2.0];
+    println("nan:", (1, nan) == (1, nan), (1, 2.0) == (1, 2.0));
+    println("nan list:", nans == also, plain == plain, &nans == &also);
+    // 20 floats: two blocks of 8 and 4 left over; a difference in each.
+    let floats: [20]f64 = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 17.0, 18.0, 19.0];
+    let mut head = floats;
+    head[1] = -1.0;
+    let mut middle = floats;
+    middle[10] = -1.0;
+    let mut tail = floats;
+    tail[18] = -1.0;
+    println("float blocks:", floats == floats, head == floats, middle == floats, tail == floats);
+
+    let mut n = (1, 1);
+    println("left first:", n == Bump(&mut n), n.0);
+
+    println("generic:", Same((1, 2), (1, 2)), Same([1u8], [2u8]), Same(5, 5));
+    println("constant:", SAME, Where((0, 0)), Where((0, 1)));
+    println("held:", Held(5), Held(none), Held(6), Twice(7, (none, 1)), Twice(none, (3, 9)));
+    let empty_spot: ?Spot = none;
+    let full: ?Spot = Spot::{ x = 1 };
+    println("container:", empty_spot == none, none == empty_spot, full != none, full == none, NoSpot() == none);
+    let (ra, rb, rc) = (1, 1, 2);
+    let mut ma = (1, true);
+    let mut mb = (1, true);
+    println("references:", &ra == &rb, &ra != &rc, &mut ma == &mut mb, (&ra, 1) == (&rb, 1), Same(&ra, &rb));
+    match full {
+        ?s => {
+            println("still here:", s.x);
+        }
+        none => {}
+    }
+    let nothing: [0]i32 = [];
+    let mut left = [1, 2];
+    let mut right = [1, 2];
+    println("slices:", SameSlices(&[1, 2], &[1, 2]), SameSlices(&[1, 2], &[1, 3]), SameSlices(&[1, 2], &[1, 2, 3]), SameSlices(&nothing, &nothing));
+    println("writable:", SameWritable(&mut left, &mut right), SameWritable(&mut left[..1], &mut right), SameWritable(&mut left, &mut right));
+    println("pairs:", SamePairs(&[(1, true)], &[(1, true)]), SamePairs(&[(1, true)], &[(1, false)]));
+    println("text:", SameText("ab", "ab"), SameText("ab", "ac"), SameText("ab", "abc"), SameText("", ""), "x" != "y");
+    println("match text:", Answer("yes"), Answer("no"), Answer(""));
+    // 150 bytes: two blocks of 64 and 22 left over; a difference in each.
+    let long = "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
+    println("long text:", SameText(long, "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"), SameText(long, "01234x678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"));
+    println("long text:", SameText(long, "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789x1234567890123456789012345678901234567890123456789"), SameText(long, "01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789x123456789"));
+    let first = c"ab";
+    let second = c"ab";
+    println("cstr:", SameC(c"ab", c"ab"), SameC(c"ab", c"ac"), SameC(c"ab", c"abc"), SameC(c"abc", c"ab"), SameC(c"", c""), SameC(c"", c"a"));
+    println("cstr held:", first == second, first != second, first == c"abc");
+}

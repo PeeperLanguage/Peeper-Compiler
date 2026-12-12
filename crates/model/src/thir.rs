@@ -194,19 +194,21 @@ pub enum ExprKind {
         arguments: List<Expr>,
     },
     /// The number or `bool` converted to the type `ty`, without `as` or with
-    /// it (`Types::conversion`).
+    /// it, or a value of type `never`, which fits any (`Types::conversion`).
     Convert(Id<Expr>),
-    /// A value of the struct type `ty`, each field set once, in the order
-    /// written, which is the order the values are computed in.
-    StructLiteral(List<FieldValue>),
+    /// A value of the struct or tuple type `ty`, each field (a tuple's part)
+    /// set once, in the order written, which is the order the values are
+    /// computed in.
+    RecordLiteral(List<FieldValue>),
     /// A value of the array type `ty` from its parts, in order, which give
     /// exactly its length of elements: a part of the element type is one
     /// element, and any other a spread, an array or a slice of elements or
     /// a range of them, giving each element or value, as `Stmt::ForRange`
     /// counts a range's.
     ArrayLiteral(List<Expr>),
-    /// The field at `index`, in declaration order, of a struct value; of a
-    /// `&str`, its bytes' address (0) or its length (1).
+    /// The field at `index`, in declaration order, of a struct value; the
+    /// part at `index` of a tuple; of a `&str`, its bytes' address (0) or
+    /// its length (1).
     Field {
         value: Id<Expr>,
         index: u32,
@@ -224,13 +226,20 @@ pub enum ExprKind {
         case: u32,
     },
     /// The part at `place` of `value`, a place, read by a pattern: a
-    /// struct's field, or the payload of the enum case at `place` when the
-    /// checker has found `value` to be of that case. Itself a place, read
+    /// struct's field, a tuple's part, an array's element, or the payload of the enum case
+    /// at `place` when the checker has found `value` to be of that case. Itself a place, read
     /// without moving it: what holds the pattern moves the whole value once
     /// the pattern's names are set, as no value is left with a part moved.
     Part {
         value: Id<Expr>,
-        place: u32,
+        place: u64,
+    },
+    /// `value orelse fallback`: `holds`, a `bool` computed first, then
+    /// `value` when it is true, or else `fallback`, a value of `ty`.
+    OrElse {
+        holds: Id<Expr>,
+        value: Id<Expr>,
+        fallback: Id<Expr>,
     },
     /// `array.len`, a `usize`. For a slice, its length, read when the
     /// program runs. For an array, or a reference or raw pointer to one, only
@@ -299,8 +308,17 @@ pub enum ExprKind {
         inclusive: bool,
     },
     /// The statements of the block, run where the expression is computed;
-    /// it gives no value (`ty` is `void`).
+    /// it gives no value: `ty` is `never` when its last statement leaves,
+    /// else `void`.
     Block(Id<Block>),
+    /// `return` or `return value`, of type `never`, as the rest below.
+    Return(Option<Id<Expr>>),
+    /// `panic message`: the message is a constant `Value::Bytes`.
+    Panic(Id<Expr>),
+    /// Leaves the innermost loop.
+    Break,
+    /// Starts the innermost loop's next pass.
+    Continue,
     /// A value each copy computes its own way, in a generic declaration's
     /// own check, which never runs: an operation whose meaning depends on an
     /// open type (`Types::is_open`), as `t[0]` of a `t: T`, or a call that
@@ -311,8 +329,8 @@ pub enum ExprKind {
     Invalid,
 }
 
-/// `name = value` in a struct literal: the field by its index in declaration
-/// order.
+/// `name = value` in a struct literal, the field by its index in declaration
+/// order, or a tuple literal's part by its place.
 #[derive(Clone, Copy, Debug)]
 pub struct FieldValue {
     pub index: u32,
@@ -333,9 +351,6 @@ pub enum Stmt {
         value: Id<Expr>,
     },
     Expression(Id<Expr>),
-    Return(Option<Id<Expr>>),
-    /// `panic message`: the message is a constant `Value::Bytes`
-    Panic(Id<Expr>),
     /// the else is a `Block` or an `If`
     If {
         condition: Id<Expr>,
@@ -360,10 +375,6 @@ pub enum Stmt {
         range: Id<Expr>,
         body: Id<Block>,
     },
-    /// Leaves the innermost loop.
-    Break,
-    /// Starts the innermost loop's next pass.
-    Continue,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -551,19 +562,28 @@ impl Body {
             ExprKind::Constant(_)
             | ExprKind::Variable(_)
             | ExprKind::Block(_)
+            | ExprKind::Break
+            | ExprKind::Continue
             | ExprKind::Undecided
             | ExprKind::Invalid => false,
+            ExprKind::Return(value) => value.is_some_and(test),
             ExprKind::Binary { left, right, .. }
             | ExprKind::Index {
                 array: left,
                 index: right,
             } => test(left) || test(right),
+            ExprKind::OrElse {
+                holds,
+                value,
+                fallback,
+            } => test(holds) || test(value) || test(fallback),
             ExprKind::Unary { value, .. }
             | ExprKind::Convert(value)
             | ExprKind::Field { value, .. }
             | ExprKind::IsCase { value, .. }
             | ExprKind::Part { value, .. }
             | ExprKind::Length(value)
+            | ExprKind::Panic(value)
             | ExprKind::Dereference(value)
             | ExprKind::Borrow(value)
             | ExprKind::Address(value)
@@ -578,7 +598,7 @@ impl Body {
             ExprKind::Slice {
                 array, start, end, ..
             } => test(array) || [start, end].into_iter().flatten().any(test),
-            ExprKind::StructLiteral(fields) => (self.children.lists.items(fields))
+            ExprKind::RecordLiteral(fields) => (self.children.lists.items(fields))
                 .any(|field| test(self.children.field_values[field].value)),
             ExprKind::Call {
                 arguments: parts, ..
@@ -661,17 +681,6 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 }
                 _ => self.write_expr(value),
             },
-            Stmt::Return(value) => {
-                self.out.push_str("return");
-                if let Some(value) = value {
-                    self.out.push(' ');
-                    self.write_expr(value);
-                }
-            }
-            Stmt::Panic(message) => {
-                self.out.push_str("panic ");
-                self.write_expr(message);
-            }
             Stmt::If {
                 condition,
                 then,
@@ -714,8 +723,6 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.out.push(' ');
                 self.write_block(self.body.blocks[body].statements, depth);
             }
-            Stmt::Break => self.out.push_str("break"),
-            Stmt::Continue => self.out.push_str("continue"),
         }
     }
 
@@ -786,7 +793,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.write_exprs(*arguments);
                 _ = write!(self.out, "):{}", self.types.text(*ty, self.name_of));
             }
-            ExprKind::StructLiteral(fields) => {
+            ExprKind::RecordLiteral(fields) => {
                 _ = write!(self.out, "{}.{{", self.types.text(*ty, self.name_of));
                 for (position, field) in self.body.children.lists.items(*fields).enumerate() {
                     let FieldValue { index, value } = self.body.children.field_values[field];
@@ -847,6 +854,19 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
             ExprKind::Part { value, place } => {
                 self.write_expr(*value);
                 _ = write!(self.out, ".[{place}]");
+            }
+            ExprKind::OrElse {
+                holds,
+                value,
+                fallback,
+            } => {
+                self.out.push('(');
+                self.write_expr(*holds);
+                self.out.push_str(" then ");
+                self.write_expr(*value);
+                self.out.push_str(" orelse ");
+                self.write_expr(*fallback);
+                self.out.push(')');
             }
             ExprKind::Borrow(place) => {
                 let mutable = self.types[*ty].borrows() == Some(true);
@@ -913,9 +933,30 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.out.push_str(" by ");
                 self.write_expr(*step);
             }
-            ExprKind::Block(_) => {
-                unreachable!("a block gives no value, so only a statement holds it")
+            // On one line where a value goes, as in an `orelse` fallback.
+            ExprKind::Block(block) => {
+                self.out.push('{');
+                let statements = self.body.blocks[*block].statements;
+                for statement in self.body.children.lists.items(statements) {
+                    self.out.push(' ');
+                    self.write_statement(statement, 0);
+                    self.out.push(';');
+                }
+                self.out.push_str(" }");
             }
+            ExprKind::Return(value) => {
+                self.out.push_str("return");
+                if let Some(value) = value {
+                    self.out.push(' ');
+                    self.write_expr(*value);
+                }
+            }
+            ExprKind::Panic(message) => {
+                self.out.push_str("panic ");
+                self.write_expr(*message);
+            }
+            ExprKind::Break => self.out.push_str("break"),
+            ExprKind::Continue => self.out.push_str("continue"),
             ExprKind::Undecided => self.out.push_str("undecided"),
             ExprKind::Invalid => self.out.push_str("invalid"),
         }

@@ -12,11 +12,11 @@ fn bump(values: ...mut i32) {}
 fn rows(points: ...Point) {}
 
 fn numbers() -> [2]i32 {
-    return [2]i32{1, 2};
+    return [1, 2];
 }
 
 fn sure(a: [2]i32, s: &[]i32, w: &mut []i32) {
-    let mut held = [2]i32{1, 2};
+    let mut held: [2]i32 = [1, 2];
     bump(held); //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
     //~ fix: add `&mut` and `...` to write to it
     //~ fixed: bump(&mut held...);
@@ -53,9 +53,9 @@ fn guessed(a: [2]i32, s: &[]i32, points: [1]Point) {
     let beside = sum(1, s); //~ error[T0001]: mismatched types: expected `i32`, found `&[]i32`
     //~ help: add `...` to spread its values
     //~ fixed: let beside = sum(1, s...);
-    let in_literal = [_]i32{a}; //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
+    let in_literal = [0, a]; //~ error[T0001]: mismatched types: expected `i32`, found `[2]i32`
     //~ help: add `...` to spread its values
-    //~ fixed: let in_literal = [_]i32{a...};
+    //~ fixed: let in_literal = [0, a...];
 }
 
 fn no_fix(a: [2]i32, s: &[]i32) {

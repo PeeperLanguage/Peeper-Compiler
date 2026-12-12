@@ -1,0 +1,63 @@
+// What the checker refuses in values of the type `never`: one has no value
+// to keep, and each leaving form keeps its own rules.
+
+fn Kept() {
+    let a = panic "x"; //~ error[T0004]: this expression has no value to bind
+    let b = return; //~ error[T0004]: this expression has no value to bind
+    let c = [return]; //~ error[T0004]: this expression has no value to hold
+    let d = (1, return); //~ error[T0004]: this expression has no value to hold
+    let e = &mut (return); //~ error[T0004]: this expression has no value to borrow
+}
+
+fn Nothing() {
+}
+
+// As a call of a function without a result.
+fn Borrowed() {
+    let f = &Nothing(); //~ error[T0004]: this expression has no value to borrow
+}
+
+fn Outside(o: ?i32) -> i32 {
+    let g = o orelse break; //~ error[P0004]: `break` outside a loop
+    return g;
+}
+
+fn Wrong(o: ?i32) -> i32 {
+    let h = o orelse return "text"; //~ error[T0001]: mismatched types: expected `i32`, found `&str`
+    return h;
+}
+
+// A value worked out when compiling runs on its own, so nothing in it leaves
+// the function or loop it is written in.
+const X: i32 = return; //~ error[T0016]: `return` never produces a value
+
+fn Sized(const T: type, const N: usize) -> bool {
+    return size_of(T) == N;
+}
+
+fn Eight<T>(value: T) -> T
+where
+    T: Sized(return 8) //~ error[T0016]: `return` never produces a value
+{
+    return value;
+}
+
+fn Scaled(const factor: i64, x: i64) -> i64 {
+    return x * factor;
+}
+
+fn Constants(o: ?i64) -> i64 {
+    const Z: i32 = return 1; //~ error[T0016]: `return` never produces a value
+    for i in 0..2 {
+        const Y: i32 = break; //~ error[P0004]: `break` never produces a value
+        println(Scaled(o orelse continue, 1)); //~ error[P0004]: `continue` never produces a value
+    }
+    return Scaled(o orelse return 5, 2); //~ error[T0016]: `return` never produces a value
+}
+
+// An operand without a value is the one mistake of its operation.
+fn Operands() {
+    let s = 0..Nothing(); //~ error[P0011]: a range's values must be integers, found `void`
+    let e = Nothing() == 1; //~ error[T0004]: operator `==` cannot be applied to `void`
+    let r = (return)..3; //~ error[P0011]: a range's values must be integers, found `never`
+}

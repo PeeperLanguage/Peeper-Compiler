@@ -13,8 +13,8 @@
    --> src/main.peep:21:5
    |
 19 |     let b = 2;
-20 |     let refs = [2]&i32{ &a, &b };
-   |                         -- reference made here
+20 |     let refs: [2]&i32 = [&a, &b];
+   |                          -- reference made here
 21 |     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
    |     ^^^^^^ changed here
 22 |     println(refs[0].*);
@@ -23,7 +23,7 @@
 [T0037]: `a` is changed while a reference to it is still in use
    --> src/main.peep:32:5
    |
-30 |     let mut refs = [2]&i32{ &b, &c };
+30 |     let mut refs: [2]&i32 = [&b, &c];
 31 |     refs[i] = &a;
    |               -- reference made here
 32 |     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
@@ -35,8 +35,8 @@
    --> src/main.peep:40:5
    |
 38 |     let b = 2;
-39 |     let refs = [2]&i32{ &a, &b };
-   |                         -- reference made here
+39 |     let refs: [2]&i32 = [&a, &b];
+   |                          -- reference made here
 40 |     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
    |     ^^^^^^ changed here
 41 |     println(refs[i].*);
@@ -46,9 +46,9 @@
    --> src/main.peep:50:5
    |
 47 |     let b = 2;
-48 |     let first = [1]&i32{ &a };
-   |                          -- reference made here
-49 |     let refs = [2]&i32{ first..., &b };
+48 |     let first: [1]&i32 = [&a];
+   |                           -- reference made here
+49 |     let refs: [2]&i32 = [first..., &b];
 50 |     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
    |     ^^^^^^ changed here
 51 |     println(refs[0].*);
@@ -58,8 +58,8 @@
    --> src/main.peep:60:5
    |
 57 |     let b = 2;
-58 |     let mut refs = [1]&i32{ &a };
-   |                             -- reference made here
+58 |     let mut refs: [1]&i32 = [&a];
+   |                              -- reference made here
 59 |     if flag { refs[0] = &b; }
 60 |     a = 5; //~ error[T0037]: `a` is changed while a reference to it is still in use
    |     ^^^^^^ changed here
@@ -76,14 +76,14 @@
 [T0036]: stores a slice of `a` in what `values` points to, which outlives it
    --> src/main.peep:73:5
    |
-72 |     let a = [2]i32{1, 2};
+72 |     let a: [2]i32 = [1, 2];
 73 |     values[0] = &a[0..1]; //~ error[T0036]: stores a slice of `a` in what `values` points to, which outlives it
    |     ^^^^^^^^^^^^^^^^^^^^^
 
 [T0035]: cannot move an element out of its array
    --> src/main.peep:79:13
    |
-78 |     let muts = [1]&mut i32{ &mut x };
+78 |     let muts: [1]&mut i32 = [&mut x];
 79 |     let m = muts[0]; //~ error[T0035]: cannot move an element out of its array
    |             ^^^^^^^ this value's type moves
    |
@@ -102,14 +102,14 @@
    |                      ^^^^^^^
 
 [T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
-   --> src/main.peep:90:37
+   --> src/main.peep:90:38
    |
 89 |     let mut x = 1;
-   |                             ------ reference made here
-   |                             |
-   |                             ------  ^^^^^^ borrowed as `&mut` here
-90 |     let muts = [2]&mut i32{ &mut x, &mut x }; //~ error[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
-   |                ----------------------------- reference used later here
+   |                              ------ reference made here
+   |                              |
+   |                              ------  ^^^^^^ borrowed as `&mut` here
+90 |     let muts: [2]&mut i32 = [&mut x, &mut x]; //~ error[T0037]: `x` is borrowed as `&mut` while a `&mut` reference to it is still in use
+   |                             ---------------- reference used later here
 
 [T0043]: raw pointers to arrays holding references are not supported
    --> src/main.peep:96:20
@@ -127,7 +127,7 @@
 [T0004]: `[1]&Shape` cannot be printed
     --> src/main.peep:105:13
     |
-104 |     let shapes = [1]&Shape{ &square };
+104 |     let shapes: [1]&Shape = [&square];
 105 |     println(shapes); //~ error[T0004]: `[1]&Shape` cannot be printed
     |             ^^^^^^
 
@@ -148,7 +148,7 @@
 [T0007]: cannot mutably borrow immutable `view`
     --> src/main.peep:117:22
     |
-115 |     let numbers = [1]i32{ 1 };
+115 |     let numbers: [1]i32 = [1];
 116 |     let view: &[]i32 = &numbers;
     |         ---- declared without `mut` here
 117 |     let place = &mut view; //~ error[T0007]: cannot mutably borrow immutable `view`
@@ -159,7 +159,7 @@
 [T0037]: `numbers` is borrowed as `&mut` while a `&mut` reference to it is still in use
     --> src/main.peep:124:17
     |
-122 |     let mut numbers = [2]i32{ 1, 2 };
+122 |     let mut numbers: [2]i32 = [1, 2];
 123 |     let first = &mut numbers[1];
     |                 --------------- reference made here
 124 |     let again = &mut numbers[1]; //~ error[T0037]: `numbers` is borrowed as `&mut` while a `&mut` reference to it is still in use

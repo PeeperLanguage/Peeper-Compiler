@@ -21,7 +21,7 @@ fn other_type(p: *i32) { let q: *i64 = p; } //~ error[T0001]: mismatched types: 
 // `none` is a pointer, and takes its type from where it is used.
 fn none_number() { let x: i32 = none; } //~ error[T0001]: mismatched types: expected `i32`, found `none`
 
-fn untyped_none() { let p = none; } //~ error[P0007]: `none` needs its type from where it is used: write `let p: *T = none`
+fn untyped_none() { let p = none; } //~ error[P0007]: `none` needs its type from where it is used: write `let p: ?T = none`
 
 // No loan follows a reference behind a raw pointer.
 fn reference_target(r: &i32) { let mut s = r; let p = @s; } //~ error[T0043]: raw pointers to references are not supported

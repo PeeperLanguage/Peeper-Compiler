@@ -12,7 +12,7 @@ fn half(n: i32) -> i32 {
 
 fn main() {
     println("half of 8:", half(8));
-    let values = [3]i32{1, 2, 3};
+    let values = [1, 2, 3];
     let at: usize = 2;
     println("last:", values[at]);   // checked: an index of 3 would stop here
     println("half of 7:", half(7)); // stops: "panic: odd number given"

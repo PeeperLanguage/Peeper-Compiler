@@ -86,7 +86,8 @@ impl Checker<'_, '_> {
             };
             let tree = &checker.module().ast;
             body.clear();
-            let mut builder = builder::ThirBuilder::new(checker, body, result);
+            let outermost = builder::LeaveTarget::Function { result };
+            let mut builder = builder::ThirBuilder::new(checker, body, outermost);
             let outermost = builder.body.add(
                 Block {
                     parent: None,
@@ -271,30 +272,33 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         self.body.children.lists.add(&checked)
     }
 
-    /// Whether the checked `statement` always leaves its block: by
-    /// `return`, `panic`, `break` or `continue`, or by a block or `if`
-    /// whose every way through does.
+    /// Whether the checked `statement` always leaves its block: by a value
+    /// of type `never`, as `return`, or by a block or `if` whose every way
+    /// through does.
     fn leaves(&self, statement: Id<Stmt>) -> bool {
-        let block_leaves = |block: Id<Block>| {
-            let statements = self.body.blocks[block].statements;
-            let last = self.body.children.lists.items(statements).last();
-            last.is_some_and(|last| self.leaves(last))
-        };
         match self.body.stmts[statement] {
-            Stmt::Return(_) | Stmt::Panic(_) | Stmt::Break | Stmt::Continue => true,
-            Stmt::Block(block) => block_leaves(block),
+            Stmt::Expression(value) => self.body.exprs[value].ty == TypeId::NEVER,
+            Stmt::Block(block) => self.block_leaves(block),
             Stmt::If {
                 then,
                 otherwise: Some(otherwise),
                 ..
-            } => block_leaves(then) && self.leaves(otherwise),
+            } => self.block_leaves(then) && self.leaves(otherwise),
             _ => false,
         }
     }
 
+    /// Whether the checked `block`'s last statement always leaves it
+    /// (`leaves`).
+    pub(crate) fn block_leaves(&self, block: Id<Block>) -> bool {
+        let statements = self.body.blocks[block].statements;
+        let last = self.body.children.lists.items(statements).last();
+        last.is_some_and(|last| self.leaves(last))
+    }
+
     /// The THIR of `block`; the names it declares end with it. It is added
     /// before the blocks inside it.
-    fn check_block(&mut self, block: Id<ast::Block>) -> Id<Block> {
+    pub(crate) fn check_block(&mut self, block: Id<ast::Block>) -> Id<Block> {
         let enclosing = self.open_block(block);
         self.close_block(block, enclosing, &[])
     }
@@ -514,10 +518,8 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     self.declare(name, Local::Constant(constant), visible_after(written));
                     return None;
                 }
-                ast::Stmt::Return(value) => Stmt::Return(self.check_return_value(span, value)),
-                ast::Stmt::Panic(message) => self.check_panic(message)?,
                 ast::Stmt::Match { subject, arms } => {
-                    crate::concepts::enums::check_match(self, subject, arms, span)
+                    crate::concepts::matching::check_match(self, subject, arms, span)
                 }
                 ast::Stmt::Expression(value) => Stmt::Expression(self.add_expr(value, None)),
                 ast::Stmt::Assign { target, op, value } => self.assign(target, op, value, span)?,
@@ -560,15 +562,14 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                 // block, so the names stay visible after it.
                 ast::Stmt::Destructure { pattern, value } => {
                     let value = self.add_expr(value, None);
-                    let subject = crate::pattern::subject(self, value, checked);
+                    let subject = crate::destructure::subject(self, value, checked);
                     let place = subject.place(self, span);
-                    let binds = crate::pattern::Binds {
+                    let binds = crate::destructure::Binds {
                         lends: subject.lends,
                         visible_from: span.end,
                     };
-                    let pattern = crate::pattern::check_pattern(self, place, pattern, binds)?;
-                    let bindings =
-                        crate::pattern::with_whole_moved(self, subject, pattern.bindings);
+                    let bindings = crate::destructure::destructure(self, place, pattern, binds)?;
+                    let bindings = crate::destructure::with_whole_moved(self, subject, bindings);
                     let (&last, before) = bindings.split_last()?;
                     checked.extend(before.iter().map(|&binding| NonZeroU32::from(binding)));
                     return Some(last);
@@ -619,44 +620,9 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                         self.check_for_array(index, value, iterable, body?)?
                     }
                 }
-                ast::Stmt::Break | ast::Stmt::Continue if self.loops == 0 => {
-                    let jump = if let ast::Stmt::Break = tree.stmts[statement] {
-                        "break"
-                    } else {
-                        "continue"
-                    };
-                    let message = format!("`{jump}` outside a loop");
-                    self.checker
-                        .error(diagnostics::INVALID_STATEMENT, message, span);
-                    return None;
-                }
-                ast::Stmt::Break => Stmt::Break,
-                ast::Stmt::Continue => Stmt::Continue,
             };
             Some(self.body.add(checked_statement, span))
         })
-    }
-
-    /// `panic message;`: the message is a plain string literal.
-    fn check_panic(&mut self, message: Id<ast::Expr>) -> Option<Stmt> {
-        let tree = &self.checker.module().ast;
-        let message = tree.unparenthesized(message);
-        let span = tree.exprs.span(message);
-        // shortcut: a plain string literal only, as there are no run-time
-        // strings; take a string value once there are.
-        if !matches!(
-            tree.exprs[message],
-            ast::Expr::String(ast::StringKind::Plain)
-        ) {
-            let checked = self.add_expr(message, None);
-            if self.body.exprs[checked].ty != TypeId::INVALID {
-                let what = "`panic` messages other than string literals";
-                self.checker.not_supported(span, what);
-            }
-            return None;
-        }
-        let message = self.string_literal(span, TypeId::STR);
-        Some(Stmt::Panic(self.body.add(message, span)))
     }
 }
 

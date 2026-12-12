@@ -145,6 +145,8 @@ static RULES: Rules = {
     concepts::chars::rows(&mut rules);
     concepts::enums::rows(&mut rules);
     concepts::interfaces::rows(&mut rules);
+    concepts::leaving::rows(&mut rules);
+    concepts::matching::rows(&mut rules);
     concepts::optionals::rows(&mut rules);
     concepts::pipes::rows(&mut rules);
     concepts::printing::rows(&mut rules);
@@ -497,6 +499,31 @@ impl Parser {
         items
     }
 
+    /// Reads `( item )`, which gives the item, or `( item, ... )`, the items
+    /// of a tuple, which `tuple` makes one node of: a `,` after a lone item
+    /// makes it a tuple of one part. `( )` reads one item, which reports it
+    /// missing.
+    pub(crate) fn parenthesized<T: Node<Container = Tree>>(
+        &mut self,
+        starts_item: fn(TokenKind) -> bool,
+        mut item: impl FnMut(&mut Self) -> Id<T>,
+        tuple: fn(List<T>) -> T,
+    ) -> Id<T> {
+        let open = self.next();
+        if !starts_item(self.tok().kind) {
+            let missing = item(self);
+            self.close(TokenKind::RightParen, open);
+            return missing;
+        }
+        let items = self.items(TokenKind::RightParen, false, starts_item, &mut item);
+        let last = self.tokens[self.pos - 1].kind;
+        self.close(TokenKind::RightParen, open);
+        if items.len() > 1 || last == TokenKind::Comma {
+            return self.add(open.span.start, tuple(items));
+        }
+        (self.tree.children.lists.items(items).next()).expect("an item starts here")
+    }
+
     /// Moves the ids that `list_items` holds from `mark` on into a list.
     fn finish_list<T>(&mut self, mark: usize) -> List<T> {
         let list = self.tree.children.lists.add(&self.list_items[mark..]);
@@ -577,7 +604,9 @@ impl Parser {
 /// Whether `kind` begins a statement or declaration wherever it appears, so
 /// parsing is in step again there.
 fn starts_statement(kind: TokenKind) -> bool {
-    statement::is_statement_keyword(kind) || declaration::starts_declaration(kind)
+    statement::is_statement_keyword(kind)
+        || declaration::starts_declaration(kind)
+        || concepts::leaving::is_leaving_keyword(kind)
 }
 
 pub(crate) fn is_name(kind: TokenKind) -> bool {

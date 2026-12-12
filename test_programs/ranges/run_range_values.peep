@@ -39,7 +39,7 @@ fn count(r: range[i32]) -> i32 {
 }
 
 fn fill(r: range[i32]) -> [4]i32 {
-    return [4]i32{r...};
+    return [r...];
 }
 
 fn main() {
@@ -69,6 +69,6 @@ fn main() {
     let stepped = fill(evens(8));
     println("filled:", forward[0], forward[1], forward[2], forward[3], backward[0], backward[1], backward[2], backward[3], stepped[0], stepped[1], stepped[2], stepped[3]);
     let down: range[i32] = 9..=0:3;
-    let spread = [5]i32{100, down...};
+    let spread: [5]i32 = [100, down...];
     println("spread:", spread[0], spread[1], spread[2], spread[3], spread[4]);
 }

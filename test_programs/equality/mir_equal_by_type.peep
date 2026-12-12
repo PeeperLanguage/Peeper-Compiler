@@ -1,0 +1,34 @@
+//@ dump: mir
+
+// How `==` compares, by the type of what it holds. A tuple compares part
+// by part. Elements equal exactly when their bytes are (integers, `bool`,
+// raw pointers, and gap-free tuples and arrays of them) are compared in
+// one `compare_bytes`, whose size the backend chooses how to compare by.
+// Any other elements are compared a block of about 64 bytes at a time,
+// each pair by its own `==`, stopping after the first block that differs:
+// a float is not equal to itself when it is NaN, a gap between parts holds
+// bytes nothing writes, and a reference compares what it points to.
+
+fn Pair(a: (i32, i32), b: (i32, i32)) -> bool {
+    return a == b;
+}
+
+fn Fixed(a: [4]u16, b: [4]u16) -> bool {
+    return a == b;
+}
+
+fn Numbers(a: &[]i32, b: &[]i32) -> bool {
+    return a == b;
+}
+
+fn Text(a: &str, b: &str) -> bool {
+    return a == b;
+}
+
+fn Floats(a: &[]f64, b: &[]f64) -> bool {
+    return a == b;
+}
+
+fn Gapped(a: [2](u8, i64), b: [2](u8, i64)) -> bool {
+    return a == b;
+}

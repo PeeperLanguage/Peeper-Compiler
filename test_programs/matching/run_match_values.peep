@@ -1,0 +1,173 @@
+//@ run
+
+// `match` takes a value of any type. An arm's pattern is `_`, a name, a
+// value known when compiling (a literal or a `const`, compared as `==`
+// compares), `.{ fields }`, `none`, `?pattern`, or a case.
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+enum Shape {
+    Dot,
+    Size: i32,
+}
+
+enum Wrap<T> {
+    Full: T,
+    Empty,
+}
+
+const Limit: i32 = 10;
+
+// Each listed value, then a name for every other value.
+fn number(n: i32) -> i32 {
+    const Local: i32 = 3;
+    match n {
+        0 => {
+            return 100;
+        }
+        -1 => {
+            return 99;
+        }
+        Limit => {
+            return 10;
+        }
+        Local => {
+            return 30;
+        }
+        other => {
+            return other * 2;
+        }
+    }
+}
+
+// `true` and `false` are every `bool`: no catch-all is needed.
+fn truth(b: bool) -> i32 {
+    match b {
+        true => {
+            return 1;
+        }
+        false => {
+            return 0;
+        }
+    }
+}
+
+// A value in a case's payload.
+fn size(s: Shape) -> i32 {
+    match s {
+        Shape::Size::(1) => {
+            return 1;
+        }
+        Shape::Size::(Limit) => {
+            return -10;
+        }
+        Shape::Size::(n) => {
+            return n;
+        }
+        Shape::Dot => {
+            return 0;
+        }
+    }
+}
+
+fn origin(p: Point) -> bool {
+    match p {
+        .{ x, y } => {
+            return x == 0 && y == 0;
+        }
+    }
+}
+
+fn found(at: ?i32) -> i32 {
+    match at {
+        ?0 => {
+            return -5;
+        }
+        ?n => {
+            return n;
+        }
+        none => {
+            return -1;
+        }
+    }
+}
+
+// The highest `u8`, written as the literal it is.
+fn byte(b: u8) -> i32 {
+    match b {
+        255 => {
+            return 1;
+        }
+        _ => {
+            return 0;
+        }
+    }
+}
+
+// Compared as `==` compares: `-0.0` equals `0.0`.
+fn zero(f: f64) -> bool {
+    match f {
+        0.0 => {
+            return true;
+        }
+        _ => {
+            return false;
+        }
+    }
+}
+
+// Inside generic code, where `?T` and `Wrap<T>` are not laid out yet,
+// their cases are still known.
+fn holds<T>(x: ?T) -> i32 {
+    match x {
+        ?_ => {
+            return 1;
+        }
+        none => {
+            return 0;
+        }
+    }
+}
+
+fn full<T>(w: Wrap<T>) -> i32 {
+    match w {
+        Wrap::<T>::Full::(_) => {
+            return 1;
+        }
+        Wrap::<T>::Empty => {
+            return 0;
+        }
+    }
+}
+
+fn main() {
+    println(number(0), number(-1), number(10), number(3), number(7));
+    println(truth(true), truth(false));
+    println(size(Shape::Size::(1)), size(Shape::Size::(10)), size(Shape::Size::(9)), size(Shape::Dot));
+    println(origin(Point::{ x = 0, y = 0 }), origin(Point::{ x = 1, y = 0 }));
+    println(found(0), found(4), found(none));
+    println(byte(255), byte(3));
+    println(zero(-0.0), zero(0.5));
+    println(holds::<i32>(5), holds::<i32>(none), full(Wrap::<i32>::Full::(2)), full(Wrap::<i32>::Empty));
+    // A borrowed subject compares what it borrows.
+    let n = 10;
+    match &n {
+        Limit => {
+            println("borrowed", Limit);
+        }
+        _ => {}
+    }
+    // `none` of a raw pointer is its null.
+    let p: rawptr = none;
+    match p {
+        none => {
+            println("null");
+        }
+        _ => {
+            println("set");
+        }
+    }
+}

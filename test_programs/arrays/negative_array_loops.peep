@@ -5,7 +5,7 @@
 struct Point { x: i32, y: i32 }
 
 fn MovesElements() {
-    let points = [2]Point{Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }};
+    let points: [2]Point = [Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }];
     for point in points { //~ error[T0035]: cannot move an element out of its array
     //~ help: loop over `&points` for a reference to each element
         let x: bool = point.x; //~ error[T0001]: mismatched types: expected `bool`, found `i32`
@@ -13,7 +13,7 @@ fn MovesElements() {
 }
 
 fn ChangedWhileBorrowed() {
-    let mut values = [3]i32{1, 2, 3};
+    let mut values: [3]i32 = [1, 2, 3];
     for value in &mut values {
         values[0] = 5; //~ error[T0037]: `values` is changed while a `&mut` reference to it is still in use
         value.* = 1;
@@ -21,7 +21,7 @@ fn ChangedWhileBorrowed() {
 }
 
 fn ReadWhileChanged() {
-    let mut values = [3]i32{1, 2, 3};
+    let mut values: [3]i32 = [1, 2, 3];
     for value in &mut values {
         let first = values[0]; //~ error[T0037]: `values` is read while a `&mut` reference to it is still in use
         value.* = first;
@@ -35,7 +35,7 @@ fn NotAnArray() {
 }
 
 fn ReadOnlyElement() {
-    let values = [3]i32{1, 2, 3};
+    let values: [3]i32 = [1, 2, 3];
     for value in &values {
         value.* = 1; //~ error[T0007]: cannot assign to `value.*` through shared reference `value`
     }
@@ -68,7 +68,7 @@ fn SliceElementKept(s: &mut []i32) {
 
 // `keep` holds an element of `s` after the loop, so `s` cannot change.
 fn SliceElementOutlivesLoop(s: &mut []i32) {
-    let mut other = [1]i32{0};
+    let mut other: [1]i32 = [0];
     let mut keep = &mut other[0];
     for v in s {
         keep = v;

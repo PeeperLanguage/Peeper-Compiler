@@ -2,13 +2,13 @@
   --> src/main.peep:9:21
   |
 9 | fn BreakOutside() { break; } //~ error[P0004]: `break` outside a loop
-  |                     ^^^^^^
+  |                     ^^^^^
 
 [P0004]: `continue` outside a loop
    --> src/main.peep:11:24
    |
 11 | fn ContinueOutside() { continue; } //~ error[P0004]: `continue` outside a loop
-   |                        ^^^^^^^^^
+   |                        ^^^^^^^^
 
 [P0011]: a range's values must be integers, found `f64`
    --> src/main.peep:13:28
@@ -64,7 +64,7 @@
 44 |         r = &v;
    |             -- reference made here
 45 |         break; //~ error[T0037]: `v` is gone while a reference to it is still in use
-   |         ^^^^^^ gone here
+   |         ^^^^^ gone here
 46 |     }
 47 |     return read(r);
    |                 - reference used later here

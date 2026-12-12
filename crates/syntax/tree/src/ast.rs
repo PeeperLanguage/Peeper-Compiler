@@ -375,6 +375,8 @@ pub enum Type {
     Type,
     /// `[length]element`; `length` is the written number
     Array { length: Span, element: Id<Type> },
+    /// `(A, B, ...)` or `(A,)`: one or more types
+    Tuple(List<Type>),
     /// `enum { variants }`
     Enum { variants: List<Variant> },
     /// `iface { methods }`: `Decl::Function`s without bodies
@@ -410,9 +412,6 @@ pub enum Stmt {
     },
     /// a `Decl::Const`
     Const(Id<Decl>),
-    Return(Option<Id<Expr>>),
-    /// `panic message;`
-    Panic(Id<Expr>),
     /// `match subject { arms }`
     Match {
         subject: Id<Expr>,
@@ -426,7 +425,10 @@ pub enum Stmt {
         op: Option<BinaryOp>,
         value: Id<Expr>,
     },
-    /// `let .{ a, b as c } = value;`; the pattern is a `Pattern::Struct`
+    /// `let .{ a, b as c } = value;`, `let [a, b, ...] = value;` or
+    /// `let (a, b) = value;`; the pattern is a `Pattern::Struct`, a
+    /// `Pattern::Array`, or what `( )` holds: a `Pattern::Tuple` or one
+    /// pattern
     Destructure {
         pattern: Id<Pattern>,
         value: Id<Expr>,
@@ -452,8 +454,6 @@ pub enum Stmt {
         iterable: Id<Expr>,
         body: Option<Id<Block>>,
     },
-    Break,
-    Continue,
 }
 
 /// `pattern => { }`; the pattern is a `Pattern::Wildcard` or a `Pattern::Path`.
@@ -467,25 +467,40 @@ pub struct MatchArm {
 pub enum Pattern {
     /// `_`: a match arm's or a payload's pattern that binds nothing
     Wildcard,
-    /// `none`
+    /// `none`: an optional that holds nothing
     None,
-    /// `Path`, `Path::(pattern)` or `Path::{ fields }`: what `path` names, an
-    /// enum case, matched with `inner`, a `None`, a `Wildcard`, a `Binding`,
-    /// a `Struct` or a `Path`
+    /// `?inner`: an optional that holds a value, matched with `inner`; `??`
+    /// is two, one inside the other
+    Present(Id<Pattern>),
+    /// `Path`, `Path::(pattern)` or `Path::{ fields }`: what `path` names, a
+    /// case or a `const`, as the checker finds, with `inner` matching a
+    /// case's payload
     Path {
         path: Id<Type>,
         inner: Option<Id<Pattern>>,
     },
-    /// a name to bind; its text is its span
+    /// a name; its text is its span. In a `let`, a new name given the
+    /// value; in a `match`, a `const`'s, whose value it matches, else a new
+    /// name, as the checker finds
     Binding,
-    /// `.{ a, b as c, .. }`: `Field`s, then perhaps a `Rest`
+    /// a value written as a literal, `1`, `-1`, `'a'`, `"text"` or `true`:
+    /// what equals it
+    Value(Id<Expr>),
+    /// `.{ a, b as c, ... }`: `Field`s, and perhaps one `Rest`
     Struct(List<Pattern>),
-    /// `a`, or `a as b`; without a binding, the field's own name is bound
+    /// `[a, 1, ...]`: each element of an array in order, and perhaps one
+    /// `Rest` for the elements left out
+    Array(List<Pattern>),
+    /// `(a, 1, ...)`: each part of a tuple in order, and perhaps one `Rest`
+    /// for the parts left out
+    Tuple(List<Pattern>),
+    /// `a`, or `a as pattern`; without a pattern, the field's own name is
+    /// bound
     Field {
         field: Ident,
-        binding: Option<Ident>,
+        pattern: Option<Id<Pattern>>,
     },
-    /// the `..` that ends a struct pattern
+    /// `...` in a struct, array or tuple pattern: the parts left out
     Rest,
     /// a pattern that could not be parsed
     Invalid,
@@ -526,7 +541,7 @@ pub enum Expr {
         type_arguments: List<Type>,
         arguments: List<Expr>,
     },
-    /// `x.name`
+    /// `x.name`, or `x.0`, a tuple's part, whose number is the field's text
     Selector { value: Id<Expr>, field: Ident },
     /// `x.*`: the value a reference refers to
     Dereference(Id<Expr>),
@@ -538,24 +553,30 @@ pub enum Expr {
     /// `( expression )`
     Parentheses(Id<Expr>),
     /// a type where a value could go, written so it can only be a type
-    /// (`*T`, `rawptr`, `[N]T` with no `{` after it, `&[]T`): only an
-    /// argument that takes a type accepts it
+    /// (`*T`, `rawptr`, `[N]T`, `&[]T`): only an argument that takes a type
+    /// accepts it
     Type(Id<Type>),
-    /// `[N]T{ entries }` or `[_]T{ entries }`; each entry is a value or a
-    /// `values...` spread
-    ArrayLiteral {
-        ty: ArrayLiteralType,
-        entries: List<Expr>,
-    },
+    /// `[entries]`, each a value or a `values...` spread: an array of the
+    /// values they give
+    ArrayLiteral(List<Expr>),
+    /// `(a, b, ...)` or `(a,)`: a tuple of one or more values
+    Tuple(List<Expr>),
     /// `value is Enum::Variant`
     CaseTest { value: Id<Expr>, case: Id<Type> },
     /// `'x'`, or `b'x'` when `byte`
     Char { byte: bool },
     /// `value orelse fallback`
-    OrElse {
-        value: Id<Expr>,
-        fallback: OrElseFallback,
-    },
+    OrElse { value: Id<Expr>, fallback: Id<Expr> },
+    /// `return` or `return value`
+    Return(Option<Id<Expr>>),
+    /// `panic message`
+    Panic(Id<Expr>),
+    /// `break`: leaves the innermost loop
+    Break,
+    /// `continue`: starts the innermost loop's next pass
+    Continue,
+    /// `{ statements }` where a value goes, as `orelse { log(); return; }`
+    Block(Id<Block>),
     /// `value |> target`, as written
     Pipe { value: Id<Expr>, target: Id<Expr> },
     /// `print(values)`, or `println(values)` when `newline`
@@ -603,12 +624,18 @@ impl Expr {
             | Expr::Parentheses(_)
             | Expr::Type(_)
             | Expr::ArrayLiteral { .. }
+            | Expr::Tuple(_)
             | Expr::Char { .. }
             | Expr::Print { .. }
             | Expr::StructLiteral { .. }
             | Expr::TypedLiteral { .. }
             | Expr::PathValue { .. }
+            | Expr::Break
+            | Expr::Continue
+            | Expr::Block(_)
             | Expr::Invalid => Precedence::Call,
+            // `return` and `panic` take the longest expression after them.
+            Expr::Return(_) | Expr::Panic(_) => Precedence::Lowest,
             Expr::CaseTest { .. } => Precedence::Equality,
             Expr::OrElse { .. } => Precedence::Lowest,
             Expr::Pipe { .. } | Expr::RawAddress(_) => Precedence::Prefix,
@@ -622,20 +649,4 @@ impl Expr {
 pub struct FieldValue {
     pub name: Ident,
     pub value: Id<Expr>,
-}
-
-/// The type an array literal is written with.
-#[derive(Clone, Copy, Debug)]
-pub enum ArrayLiteralType {
-    /// `[N]T`
-    Written(Id<Type>),
-    /// `[_]T`: its length is the number of values its entries give
-    Counted { element: Id<Type> },
-}
-
-/// What `orelse` gives when its value is missing.
-#[derive(Clone, Copy, Debug)]
-pub enum OrElseFallback {
-    Value(Id<Expr>),
-    Block(Id<Block>),
 }

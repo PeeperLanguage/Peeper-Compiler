@@ -417,8 +417,8 @@ impl<'b, 'f> Interpreter<'b, 'f> {
         Ok(())
     }
 
-    /// Counts the work of `bytes` bytes copied by the instruction `id`.
-    fn count_copy(&mut self, bytes: u64, id: Id<Instruction>) -> Result<(), Halt> {
+    /// Counts the work of `bytes` bytes the instruction `id` reads or writes.
+    fn count_bytes(&mut self, bytes: u64, id: Id<Instruction>) -> Result<(), Halt> {
         let counted = self.count_steps(bytes / BYTES_PER_STEP);
         counted.map_err(|message| self.fail(message, self.span_of(id)))
     }

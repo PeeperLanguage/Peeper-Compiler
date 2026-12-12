@@ -143,6 +143,7 @@ impl Checker<'_, '_> {
             | ast::Type::Owner
             | ast::Type::Type
             | ast::Type::Array { .. }
+            | ast::Type::Tuple(_)
             | ast::Type::Optional(_)
             | ast::Type::Pointer { .. }
             | ast::Type::Invalid => {
@@ -209,8 +210,9 @@ impl Checker<'_, '_> {
     pub(crate) fn check_constant(&mut self, definition: DefId) -> Option<Constant> {
         let declaration = model::program::entry(self.modules, definition).declaration;
         let mut body = Body::default();
-        let checked = builder::ThirBuilder::new(self, &mut body, TypeId::VOID)
-            .check_const_statement(declaration);
+        let checked =
+            builder::ThirBuilder::new(self, &mut body, builder::LeaveTarget::ConstantValue)
+                .check_const_statement(declaration);
         match checked? {
             CheckedConstant::Known(constant) => Some(constant),
             CheckedConstant::PerCopy(_) => {
@@ -675,14 +677,17 @@ impl Checker<'_, '_> {
                 ast::Type::Interface { .. } => {
                     return crate::concepts::interfaces::resolve_interface_type(self, span);
                 }
-                ast::Type::Optional(_) => {
-                    return crate::concepts::optionals::resolve_optional_type(self, span);
+                ast::Type::Optional(value) => {
+                    return crate::concepts::optionals::resolve_optional_type(self, value);
                 }
                 ast::Type::Pointer { target } => {
                     return crate::concepts::raw_pointers::resolve_pointer_type(self, target, span);
                 }
                 ast::Type::Struct { .. } => {
                     return crate::concepts::structs::resolve_struct_type(self, span);
+                }
+                ast::Type::Tuple(parts) => {
+                    return crate::concepts::tuples::resolve_tuple_type(self, parts, span);
                 }
                 // `self`'s type: the owner of the function being checked, which
                 // has one (`check_function`). An owner that is not a struct

@@ -1,7 +1,7 @@
 [T0007]: an array's `len` cannot be set
   --> src/main.peep:8:5
   |
-7 |     let mut values = [3]i32{1, 2, 3};
+7 |     let mut values: [3]i32 = [1, 2, 3];
 8 |     values.len = 4; //~ error[T0007]: an array's `len` cannot be set
   |     ^^^^^^^^^^
 

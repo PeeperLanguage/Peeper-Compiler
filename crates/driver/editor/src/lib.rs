@@ -12,6 +12,7 @@ mod markdown;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -345,7 +346,9 @@ pub fn name_classes(
                 }
             }
             editor_facts::FactKind::Parameter { .. } => NameClass::Parameter,
-            editor_facts::FactKind::Literal(_) | editor_facts::FactKind::PathType(_) => {
+            editor_facts::FactKind::Literal(_)
+            | editor_facts::FactKind::PathType(_)
+            | editor_facts::FactKind::Part(_) => {
                 return None;
             }
         };
@@ -431,7 +434,9 @@ pub struct Completions<'p> {
 
 /// A name completion offers, with what it is.
 pub struct Completion<'p> {
-    pub name: &'p str,
+    /// Borrowed from the source, or made for a name none writes: a tuple's
+    /// part, `0`.
+    pub name: Cow<'p, str>,
     pub kind: NameKind,
     /// How it is declared, on one line, as Peeper text holding the name:
     /// `fn Add(a: i32) -> i32`, `mut total: i64`, `struct Spot`. `None`
@@ -633,7 +638,9 @@ impl<'p> Found<'p> {
         let mut names = (self.facts.iter()).filter(|fact| {
             !matches!(
                 fact.kind,
-                editor_facts::FactKind::Literal(_) | editor_facts::FactKind::PathType(_)
+                editor_facts::FactKind::Literal(_)
+                    | editor_facts::FactKind::PathType(_)
+                    | editor_facts::FactKind::Part(_)
             ) && holds(fact.span)
         });
         if let Some(name) = names.next() {
@@ -697,10 +704,20 @@ impl<'p> Found<'p> {
         if let Some((shown, doc)) = operators.find(|&(symbol, _)| symbol == token.kind.text()) {
             return Some(markdown::doc_hover(shown, doc));
         }
+        let fact = self.facts.iter().find(|fact| fact.span == token.span);
+        // A tuple's part, `t.0`, is written as a number but is none.
+        if let Some(&editor_facts::Fact {
+            kind: editor_facts::FactKind::Part(ty),
+            ..
+        }) = fact
+        {
+            let ty = model::program::type_text(&self.program.modules, &self.tables.types, ty);
+            let written = tree.file.slice(token.span);
+            return Some(format!("```peeper\n{written}: {ty}\n```\n"));
+        }
         let doc = token.kind.doc()?;
         // A literal shows the type its check gave it; `self`, which is a
         // variable, its binding.
-        let fact = self.facts.iter().find(|fact| fact.span == token.span);
         let text = token.kind.text();
         let shown = match fact.map(|fact| fact.kind) {
             Some(editor_facts::FactKind::Literal(ty)) => {
@@ -766,7 +783,9 @@ impl<'p> Found<'p> {
                 ))
             }
             editor_facts::FactKind::Name(thir::Symbol::Builtin(_)) => None,
-            editor_facts::FactKind::Literal(_) | editor_facts::FactKind::PathType(_) => {
+            editor_facts::FactKind::Literal(_)
+            | editor_facts::FactKind::PathType(_)
+            | editor_facts::FactKind::Part(_) => {
                 unreachable!("`name_at` gives only names")
             }
         }
@@ -863,7 +882,9 @@ impl<'p> Found<'p> {
             editor_facts::FactKind::Name(thir::Symbol::Builtin(_)) => {
                 unreachable!("`hover` answers a built-in name from its docs")
             }
-            editor_facts::FactKind::Literal(_) | editor_facts::FactKind::PathType(_) => {
+            editor_facts::FactKind::Literal(_)
+            | editor_facts::FactKind::PathType(_)
+            | editor_facts::FactKind::Part(_) => {
                 unreachable!("`name_at` gives only names")
             }
         }

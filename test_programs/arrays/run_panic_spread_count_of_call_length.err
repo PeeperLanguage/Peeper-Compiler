@@ -1,2 +1,2 @@
 panic: array literal needs exactly 3 values
-  - at src/main.peep:12:13
+  - at src/main.peep:12:23

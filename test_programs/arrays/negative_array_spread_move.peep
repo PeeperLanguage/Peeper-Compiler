@@ -3,11 +3,11 @@
 struct Point { x: i32 }
 
 fn main() {
-    let points = [_]Point{Point::{ x = 1 }};
-    let twice = [_]Point{points..., points...}; //~ error[T0034]: `points` is used after it was moved
+    let points = [Point::{ x = 1 }];
+    let twice = [points..., points...]; //~ error[T0034]: `points` is used after it was moved
 }
 
 fn viewed(view: &[]Point) {
-    let copied = [1]Point{view...}; //~ error[T0035]: cannot move an element out of a slice
+    let copied: [1]Point = [view...]; //~ error[T0035]: cannot move an element out of a slice
     //~ label: `...` copies each element of this `&[]Point`, and `Point` moves
 }

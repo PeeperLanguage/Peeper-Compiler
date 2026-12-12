@@ -22,6 +22,7 @@ use crate::base::builder;
 use crate::concepts::arrays;
 use crate::concepts::slices;
 use crate::concepts::structs;
+use crate::concepts::tuples;
 
 impl builder::ThirBuilder<'_, '_, '_> {
     /// `value.field`: a field of a struct, or of the struct a reference or
@@ -37,10 +38,14 @@ impl builder::ThirBuilder<'_, '_, '_> {
         if types[viewed].elements().is_some() || types[viewed].is_slice_shaped() {
             return arrays::check_length(self, value, viewed, field);
         }
-        if structs::has_fields(self.checker, viewed) {
+        let tuple = matches!(types[viewed], Type::Tuple { .. });
+        if tuple || structs::has_fields(self.checker, viewed) {
             let place = self.through_pointer(value, span);
             if self.body.exprs[place].ty == TypeId::INVALID {
                 return Expr::INVALID; // reported: a raw pointer it cannot go through
+            }
+            if tuple {
+                return tuples::check_tuple_part(self, place, field);
             }
             return structs::check_field(self, place, field);
         }

@@ -1,0 +1,133 @@
+//@ run
+
+// `return`, `break`, `continue` and `panic` are values of the type `never`:
+// no value ever arrives, so one fits where a value of any type goes.
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+iface Shape {
+    fn area(&self) -> i32,
+}
+
+struct Square {
+    side: i32,
+}
+
+fn Square::area(&self) -> i32 {
+    return self.side * self.side;
+}
+
+fn Find(items: &[]i32, wanted: i32) -> ?usize {
+    for i, item in items {
+        if item.* == wanted {
+            return i;
+        }
+    }
+    return none;
+}
+
+// `orelse` takes one value: here, one that leaves.
+fn Seek(items: &[]i32, wanted: i32) -> usize {
+    let at = Find(items, wanted) orelse return 100;
+    return at;
+}
+
+// A block whose last statement leaves is a value of type `never` too.
+fn Logged(o: ?i32) -> i32 {
+    let n = o orelse {
+        println("missing");
+        return 0;
+    };
+    return n;
+}
+
+fn SumUntilMissing(values: [4]?i32) -> i32 {
+    let mut total = 0;
+    for value in values {
+        let n = value orelse break;
+        total += n;
+    }
+    return total;
+}
+
+fn SumPresent(values: [4]?i32) -> i32 {
+    let mut total = 0;
+    for value in values {
+        total += value orelse continue;
+    }
+    return total;
+}
+
+// `return` takes the whole `o orelse 9`.
+fn OrNine(o: ?i32) -> i32 {
+    return o orelse 9;
+}
+
+fn Checked(ready: bool) -> i32 {
+    ready || return -1;
+    return 1;
+}
+
+fn Add(a: i32, b: i32) -> i32 {
+    return a + b;
+}
+
+fn Plus(o: ?i32) -> i32 {
+    return Add(1, o orelse return 0);
+}
+
+fn Make() -> i32 {
+    return 40;
+}
+
+// Leaving partway through a literal.
+fn Built(o: ?i32) -> i32 {
+    let p = Point::{ x = Make(), y = o orelse return -1 };
+    return p.x + p.y;
+}
+
+fn Corner(o: ?Point) -> i32 {
+    let p: Point = o orelse return -5;
+    return p.y;
+}
+
+fn Area(o: ?Square) -> i32 {
+    let s: Shape = o orelse return -1;
+    return s.area();
+}
+
+fn Parts(o: ?i32) -> (i32, i32) {
+    let t: (i32, i32) = (1, o orelse return (0, 0));
+    return t;
+}
+
+fn First(o: ?i32) -> [2]i32 {
+    return [o orelse return [9, 9], 2];
+}
+
+// Run at compile time too, by the interpreter.
+fn FirstOr(o: ?i32) -> i32 {
+    let n = o orelse return 7;
+    return n * 2;
+}
+
+fn main() {
+    let items = [3, 5, 8];
+    println(Seek(&items[..], 8), Seek(&items[..], 4));
+    println(Logged(4), Logged(none));
+    println(SumUntilMissing([1, 2, none, 4]), SumPresent([1, 2, none, 4]));
+    println(OrNine(none), OrNine(2));
+    println(Checked(true), Checked(false));
+    println(Plus(5), Plus(none));
+    println(Built(2), Built(none));
+    println(Corner(Point::{ x = 1, y = 2 }), Corner(none));
+    println(Area(Square::{ side = 3 }), Area(none));
+    println(Parts(4).1, Parts(none).1);
+    println(First(none)[0], First(1)[0]);
+    const early = FirstOr(none);
+    const late = FirstOr(3);
+    println(early, late);
+}

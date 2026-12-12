@@ -10,7 +10,7 @@ fn g() -> usize { println("g"); return 3; }
 fn h() -> usize { panic "h ran"; }
 
 fn main() {
-    let mut rows = [3][2]i32{[2]i32{0, 0}, [2]i32{0, 0}, [2]i32{0, 0}};
+    let mut rows: [3][2]i32 = [[0, 0], [0, 0], [0, 0]];
     let s = &mut rows[..];
     s[g()][h()] = f();
 }

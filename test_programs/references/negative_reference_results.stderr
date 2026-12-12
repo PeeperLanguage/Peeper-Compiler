@@ -3,21 +3,21 @@
    |
 26 |     let x = 1;
 27 |     return &x; //~ error[T0036]: returns a reference into `x`, which is gone once the function returns
-   |     ^^^^^^^^^^
+   |     ^^^^^^^^^
 
 [T0036]: returns a reference into `n`, which is gone once the function returns
    --> src/main.peep:31:5
    |
 30 | fn ValueParameter(n: i32, a: &i32) -> &i32 {
 31 |     return &n; //~ error[T0036]: returns a reference into `n`, which is gone once the function returns
-   |     ^^^^^^^^^^
+   |     ^^^^^^^^^
 
 [T0016]: returns a reference into `b`, which `in` does not name
    --> src/main.peep:35:5
    |
 34 | fn UndeclaredSource(a: &i32, b: &i32) -> &i32 in a {
 35 |     return b; //~ error[T0016]: returns a reference into `b`, which `in` does not name
-   |     ^^^^^^^^^
+   |     ^^^^^^^^
    |
    = help: add `b` to `in`
 

@@ -1,5 +1,6 @@
 //! Lowering expressions: constants, places, operators, conversions, calls,
-//! borrows, and the short-circuit `&&` and `||`.
+//! borrows, the short-circuit `&&` and `||`, and the leaving `return`,
+//! `panic`, `break` and `continue`.
 
 use arena::Id;
 use bigint::Limbs;
@@ -12,6 +13,7 @@ use runtime_abi::messages;
 use source::Span;
 use tree::operators;
 
+use crate::Loop;
 use crate::Lowering;
 use crate::Value;
 use crate::c_abi;
@@ -85,11 +87,23 @@ impl Lowering<'_> {
                     Value::Register(self.emit(compare, span))
                 }
                 thir::ExprKind::Length(value) => self.lower_length(*value, span)?,
+                thir::ExprKind::OrElse {
+                    holds,
+                    value,
+                    fallback,
+                } => self.lower_or_else(*holds, *value, *fallback, ty, span)?,
                 thir::ExprKind::Binary {
                     op: op @ (operators::BinaryOp::LogicalAnd | operators::BinaryOp::LogicalOr),
                     left,
                     right,
                 } => self.lower_short_circuit(*op, *left, *right, span)?,
+                thir::ExprKind::Binary {
+                    op: op @ (operators::BinaryOp::EqualTo | operators::BinaryOp::NotEqualTo),
+                    left,
+                    right,
+                } if !self.types[self.types.real(self.thir.exprs[*left].ty)].compares_held() => {
+                    self.lower_equal_in_memory(*op, *left, *right, span)?
+                }
                 thir::ExprKind::Binary { op, left, right } => {
                     let left_type = self.types.real(self.thir.exprs[*left].ty);
                     let right_type = self.types.real(self.thir.exprs[*right].ty);
@@ -121,7 +135,7 @@ impl Lowering<'_> {
                 }
                 thir::ExprKind::ToInterface { .. }
                 | thir::ExprKind::Variant { .. }
-                | thir::ExprKind::StructLiteral(_)
+                | thir::ExprKind::RecordLiteral(_)
                 | thir::ExprKind::ArrayLiteral(_)
                 | thir::ExprKind::Range { .. }
                 | thir::ExprKind::Borrow(_)
@@ -136,22 +150,56 @@ impl Lowering<'_> {
                     self.lower_block(*block, self.declared.len())?;
                     Value::Nothing
                 }
+                thir::ExprKind::Return(value) => {
+                    let terminator = self.lower_return(*value, span)?;
+                    self.finish_and_leave(terminator, span);
+                    Value::Nothing
+                }
+                thir::ExprKind::Panic(message) => {
+                    let thir::ExprKind::Constant(constant::Value::Bytes(text)) =
+                        &self.thir.exprs[*message].kind
+                    else {
+                        unreachable!("the checker gives a panic a constant message")
+                    };
+                    // No `Dead`s: a panic ends the program without unwinding.
+                    let message = text.clone();
+                    self.finish_and_leave(mir::Terminator::Panic { message, span }, span);
+                    Value::Nothing
+                }
+                thir::ExprKind::Break | thir::ExprKind::Continue => {
+                    let Some(&Loop {
+                        next,
+                        exit,
+                        declared,
+                    }) = self.loops.last()
+                    else {
+                        unreachable!("the checker allows a jump only in a loop")
+                    };
+                    let target = if let thir::ExprKind::Break = kind {
+                        exit
+                    } else {
+                        next
+                    };
+                    self.emit_scope_ends(declared, span);
+                    self.finish_and_leave(mir::Terminator::Jump(target), span);
+                    Value::Nothing
+                }
             })
         })
     }
 
     /// The part at `place` of `value`, of the type `ty`, read where it is
     /// and moving nothing: what holds the pattern that reads it moves the
-    /// whole value once its names are set (`pattern::with_whole_moved`).
+    /// whole value once its names are set (`destructure::with_whole_moved`).
     fn lower_part(
         &mut self,
         value: Id<thir::Expr>,
-        place: u32,
+        place: u64,
         ty: semantic_types::TypeId,
         span: Span,
     ) -> Option<Value> {
         let whole_type = self.types.real(self.thir.exprs[value].ty);
-        let (offset, _) = layout::part_placed(self.types, whole_type, place as usize);
+        let (offset, _) = layout::part_placed(self.types, whole_type, place);
         let part = self.place_of(value, true)?.then(mir::Step::Offset(offset));
         Some(match self.class(ty) {
             Some(class) => Value::Register(self.load(class, part, span)),
@@ -239,21 +287,8 @@ impl Lowering<'_> {
                 }
             }
             constant::Value::Aggregate(parts) => {
-                let elements = match self.types[ty] {
-                    semantic_types::Type::Array { element, .. } => {
-                        let element = self.types.real(element);
-                        Some((element, layout::layout(self.types, element).0))
-                    }
-                    _ => None,
-                };
                 for (index, part) in parts.iter().enumerate() {
-                    let (at, field_type) = match elements {
-                        Some((element, stride)) => (
-                            place.clone().then(mir::Step::Offset(index as u64 * stride)),
-                            element,
-                        ),
-                        None => self.field(place.clone(), ty, index),
-                    };
+                    let (at, field_type) = self.field(place.clone(), ty, index);
                     self.constant_into(part, field_type, at, span);
                 }
             }
@@ -392,13 +427,15 @@ impl Lowering<'_> {
         let mut outer = expression;
         let root = loop {
             match self.thir.exprs[outer].kind {
-                thir::ExprKind::Field { value, index }
-                | thir::ExprKind::Part {
-                    value,
-                    place: index,
-                } => {
+                thir::ExprKind::Field { value, index } => {
                     let ty = self.types.real(self.thir.exprs[value].ty);
-                    let (offset, _) = model::layout::part_placed(self.types, ty, index as usize);
+                    let (offset, _) = layout::part_placed(self.types, ty, u64::from(index));
+                    steps.push(Ok(mir::Step::Offset(offset)));
+                    outer = value;
+                }
+                thir::ExprKind::Part { value, place } => {
+                    let ty = self.types.real(self.thir.exprs[value].ty);
+                    let (offset, _) = layout::part_placed(self.types, ty, place);
                     steps.push(Ok(mir::Step::Offset(offset)));
                     outer = value;
                 }
@@ -909,6 +946,13 @@ impl Lowering<'_> {
         span: Span,
     ) -> Option<Value> {
         let from = self.types.real(self.thir.exprs[value].ty);
+        if from == semantic_types::TypeId::NEVER {
+            // No value arrives: what reads one follows in a block nothing
+            // reaches, so a slot never set stands in for it.
+            self.lower_expr(value)?;
+            let stand_in = self.temporary(to, span);
+            return Some(self.read(mir::Place::whole(stand_in), to, span));
+        }
         let operand = self.lower_expr(value)?.register();
         let converted = match (&self.types[from], &self.types[to]) {
             (&semantic_types::Type::Integer(from), &semantic_types::Type::Integer(to)) => {
@@ -964,7 +1008,7 @@ impl Lowering<'_> {
             let ty = self.types.real(*ty);
             match kind {
                 _ if ty == semantic_types::TypeId::INVALID => None,
-                thir::ExprKind::StructLiteral(fields) => {
+                thir::ExprKind::RecordLiteral(fields) => {
                     self.lower_struct_literal(*fields, ty, place)
                 }
                 thir::ExprKind::Variant { case, payload } => {
@@ -1299,6 +1343,62 @@ impl Lowering<'_> {
         self.store(self.usize, length_place, length, span);
     }
 
+    /// `value orelse fallback`, of the type `ty`: `holds`, then `value` when
+    /// it is true, or else `fallback`, run only then.
+    fn lower_or_else(
+        &mut self,
+        holds: Id<thir::Expr>,
+        value: Id<thir::Expr>,
+        fallback: Id<thir::Expr>,
+        ty: semantic_types::TypeId,
+        span: Span,
+    ) -> Option<Value> {
+        let (holds_span, value_span, fallback_span) = (
+            self.thir.exprs.span(holds),
+            self.thir.exprs.span(value),
+            self.thir.exprs.span(fallback),
+        );
+        // What `holds` stores in its temporary, `value` reads again.
+        let holds = self.lower_expr(holds)?.register();
+        let result = mir::Place::whole(self.temporary(ty, span));
+        let held_block = self.new_block(value_span);
+        let fallback_block = self.new_block(fallback_span);
+        let join = self.new_block(span);
+        self.finish(mir::Terminator::Branch {
+            condition: holds,
+            span: holds_span,
+            then: held_block,
+            otherwise: fallback_block,
+        });
+        self.block = held_block;
+        let held = self.lower_expr(value)?;
+        self.put(result.clone(), held, ty, value_span);
+        self.finish(mir::Terminator::Jump(join));
+        self.block = fallback_block;
+        // The fallback's temporaries end with it, as it may not run.
+        let temporaries = self.declared.len();
+        if let Some(fallback) = self.lower_branch(fallback)? {
+            self.put(result.clone(), fallback, ty, fallback_span);
+        }
+        self.close_scopes(temporaries, fallback_span);
+        self.finish(mir::Terminator::Jump(join));
+        self.block = join;
+        Some(self.read(result, ty, span))
+    }
+
+    /// The value of `branch`, one way of a choice; `None` inside when it
+    /// never arrives, a value of type `never` such as a `return`, which is
+    /// lowered without its conversion, so the way stores nothing.
+    fn lower_branch(&mut self, branch: Id<thir::Expr>) -> Option<Option<Value>> {
+        if let thir::ExprKind::Convert(value) = self.thir.exprs[branch].kind
+            && self.thir.exprs[value].ty == semantic_types::TypeId::NEVER
+        {
+            self.lower_expr(value)?;
+            return Some(None);
+        }
+        self.lower_expr(branch).map(Some)
+    }
+
     /// `left && right` or `left || right`: `right` runs only when `left`
     /// does not decide the result, and a hidden byte holds the result where
     /// both meet.
@@ -1335,8 +1435,10 @@ impl Lowering<'_> {
             otherwise,
         });
         self.block = right_block;
-        let right = self.lower_expr(right)?.register();
-        self.store(mir::Class::I8, mir::Place::whole(result), right, span);
+        if let Some(right) = self.lower_branch(right)? {
+            let right = right.register();
+            self.store(mir::Class::I8, mir::Place::whole(result), right, span);
+        }
         self.close_scopes(temporaries, right_span);
         self.finish(mir::Terminator::Jump(join));
         self.block = join;

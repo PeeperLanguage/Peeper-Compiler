@@ -63,6 +63,12 @@ pub enum SecondWord {
     Table,
 }
 
+/// The place of an optional's case `none`, which holds nothing.
+pub const OPTIONAL_NONE: u32 = 0;
+
+/// The place of an optional's case that holds a value.
+pub const OPTIONAL_HOLDS: u32 = 1;
+
 /// The representation of a value of `ty`, made from its parts' when it is
 /// added (`Types::intern`); `None` for a type no value has until a copy or a
 /// check decides it: a declared name not defined yet, a type parameter, an
@@ -100,7 +106,21 @@ pub(crate) fn represent(types: &Types, ty: &Type) -> Option<Representation> {
                 count: count.map(|(inner, length)| inner.saturating_mul(length)),
             }
         }
-        Type::Invalid | Type::Void | Type::Function { .. } => Representation::Nothing,
+        // An open one is laid out in each copy, where its parts are known.
+        Type::Tuple { parts } => {
+            if (parts.iter())
+                .any(|&part| types.is_open(part) || types.representation(part).is_none())
+            {
+                return None;
+            }
+            record(types, parts.clone())
+        }
+        // Cases at `OPTIONAL_NONE`, then `OPTIONAL_HOLDS`.
+        Type::Optional { value } => {
+            types.representation(*value)?;
+            variants(types, [None, Some(types.real(*value))].into())
+        }
+        Type::Invalid | Type::Void | Type::Never | Type::Function { .. } => Representation::Nothing,
         // An alias is read through to its type (`Types::representation`).
         Type::Range { .. }
         | Type::Named { .. }
@@ -224,22 +244,22 @@ pub fn layout(types: &Types, ty: TypeId) -> (u64, u64) {
     }
 }
 
-/// Part `index` of a value of the type `ty`: a record's field, one of two
-/// words, or the payload of an enum's case `index`; where it is from the
-/// value's start, in bytes, and its type. The second of two words is a
-/// `usize` length or a table's address.
-pub fn part_placed(types: &Types, ty: TypeId, index: usize) -> (u64, TypeId) {
+/// Part `index` of a value of the type `ty`: a record's field, an array's
+/// element, one of two words, or the payload of an enum's case `index`;
+/// where it is from the value's start, in bytes, and its type. The second of
+/// two words is a `usize` length or a table's address.
+pub fn part_placed(types: &Types, ty: TypeId, index: u64) -> (u64, TypeId) {
     match types.representation(ty) {
         Some(Representation::Record {
             fields, offsets, ..
-        }) => (offsets[index], fields[index]),
+        }) => (offsets[index as usize], fields[index as usize]),
         Some(Representation::Variants {
             payloads,
             payload_offset,
             ..
         }) => (
             *payload_offset,
-            payloads[index].expect("a case read for its payload has one"),
+            payloads[index as usize].expect("a case read for its payload has one"),
         ),
         Some(&Representation::TwoWords { second }) => {
             let second = match second {
@@ -247,12 +267,17 @@ pub fn part_placed(types: &Types, ty: TypeId, index: usize) -> (u64, TypeId) {
                 SecondWord::Table => TypeId::RAWPTR,
             };
             let pointer_bytes = types.target.pointer_bytes();
-            [(0, TypeId::RAWPTR), (pointer_bytes, second)][index]
+            [(0, TypeId::RAWPTR), (pointer_bytes, second)][index as usize]
         }
-        Some(
-            Representation::Register(_) | Representation::Repeat { .. } | Representation::Nothing,
-        )
-        | None => unreachable!("only a record, two words and an enum have parts"),
+        // Its base is the innermost element; a part is one level down.
+        Some(Representation::Repeat { .. }) => {
+            let (element, _) = types[ty].elements().expect("a repeat is an array");
+            let (stride, _) = layout(types, element);
+            (stride * index, element)
+        }
+        Some(Representation::Register(_) | Representation::Nothing) | None => {
+            unreachable!("only a record, an array, two words and an enum have parts")
+        }
     }
 }
 

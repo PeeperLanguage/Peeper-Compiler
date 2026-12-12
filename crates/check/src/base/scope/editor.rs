@@ -1,9 +1,12 @@
 //! Names at an editor cursor, using the same scope rules as checking.
 
+use std::borrow::Cow;
+
 use ids::DefId;
 use ids::ModuleId;
 use model::editor_facts;
 use model::entries;
+use model::semantic_types;
 use model::semantic_types::TypeId;
 use model::thir::Symbol;
 
@@ -61,7 +64,8 @@ impl<'p> Checker<'_, 'p> {
     /// The names that may follow `.` on a value of the type `ty`, of the
     /// table in use, written in `module`, with what each stands for: what
     /// `check_field` reads, `len` of an array, a slice or `&str`, which no
-    /// declaration declares, a struct's fields; then what a call with a dot
+    /// declaration declares, a tuple's parts `0`, `1`, ..., which no source
+    /// text holds, a struct's fields; then what a call with a dot
     /// finds (`method`), the functions taking `self` of the type the value
     /// is or points to, another module's only when exported, and an
     /// interface's methods. None for any other type, an open one included.
@@ -69,12 +73,19 @@ impl<'p> Checker<'_, 'p> {
         &mut self,
         ty: TypeId,
         module: ModuleId,
-    ) -> Vec<(&'p str, Option<editor_facts::FactKind>)> {
+    ) -> Vec<(Cow<'p, str>, Option<editor_facts::FactKind>)> {
         let viewed = self.tables.types[ty].pointee().unwrap_or(ty);
         if self.tables.types[viewed].elements().is_some()
             || self.tables.types[viewed].is_slice_shaped()
         {
-            return vec![("len", None)];
+            return vec![(Cow::Borrowed("len"), None)];
+        }
+        if let semantic_types::Type::Tuple { parts } = &self.tables.types[viewed] {
+            let part = |(place, &part): (usize, _)| {
+                let name = Cow::Owned(place.to_string());
+                (name, Some(editor_facts::FactKind::Part(part)))
+            };
+            return parts.iter().enumerate().map(part).collect();
         }
         let Some(owner) = self.tables.types[viewed].definition() else {
             return Vec::new();
@@ -91,7 +102,10 @@ impl<'p> Checker<'_, 'p> {
             .collect(),
             _ => Vec::new(),
         };
-        let member = |(place, name)| (name, Some(editor_facts::FactKind::Member { owner, place }));
+        let member = |(place, name)| {
+            let fact = editor_facts::FactKind::Member { owner, place };
+            (Cow::Borrowed(name), Some(fact))
+        };
         let mut names: Vec<_> = (0..).zip(members).map(member).collect();
         if let Some(declared_in) = self.functions_of(viewed) {
             let elsewhere = declared_in.module != module;
@@ -107,7 +121,12 @@ impl<'p> Checker<'_, 'p> {
                             .takes_self;
                         takes_self && (!elsewhere || model::program::is_exported(name))
                     })
-                    .map(|(name, symbol)| (name, Some(editor_facts::FactKind::Name(symbol)))),
+                    .map(|(name, symbol)| {
+                        (
+                            Cow::Borrowed(name),
+                            Some(editor_facts::FactKind::Name(symbol)),
+                        )
+                    }),
             );
         }
         names

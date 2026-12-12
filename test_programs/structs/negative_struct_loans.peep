@@ -213,16 +213,16 @@ fn MovedOutThroughReference() {
 fn MovedOut() {
     let mut n = 1;
     let c = Counter::{ value = &mut n };
-    let r = c.value; //~ error[T0035]: cannot move a field out of its struct
+    let r = c.value; //~ error[T0035]: cannot move a field out of its struct or tuple
     //~ help: lend it again with `&mut`
     //~ help: or with `&`, to only read
     r.* = 2;
 }
 
 fn SliceMovedOut() {
-    let mut cells = [1]i32{1};
+    let mut cells: [1]i32 = [1];
     let g = Grid::{ cells = &mut cells };
-    let c = g.cells; //~ error[T0035]: cannot move a field out of its struct
+    let c = g.cells; //~ error[T0035]: cannot move a field out of its struct or tuple
     //~ help: lend it again with `&mut`
     //~ help: or with `&`, to only read
     c[0] = 2;

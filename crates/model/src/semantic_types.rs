@@ -20,6 +20,14 @@ use mir::constant;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TypeId(u32);
 
+impl TypeId {
+    /// Whether no value has this type: `void`, what a function without a
+    /// result gives, or `never`, what a `return` gives.
+    pub fn gives_no_value(self) -> bool {
+        matches!(self, TypeId::VOID | TypeId::NEVER)
+    }
+}
+
 /// What one `const` parameter is given: a type for `const T: type`, else a
 /// value known when compiling, or in a generic declaration's own check one
 /// each copy gives.
@@ -68,6 +76,10 @@ pub enum Type {
     Undecided,
     /// What a function without a result gives.
     Void,
+    /// What `return`, `break`, `continue` and `panic` give, and a block
+    /// every way through which leaves: no value ever arrives, so it
+    /// converts to any type (`Conversion::FromNever`). No program writes it.
+    Never,
     Bool,
     Integer(Integer),
     Float(Float),
@@ -130,12 +142,23 @@ pub enum Type {
         definition: DefId,
         arguments: ConstArguments,
     },
+    /// `?value`: `none`, or a `value`. Laid out as an enum of two cases,
+    /// `none` without a payload and then one whose payload is the `value`
+    /// (`Types::payloads`), so it is tested, read and moved as one.
+    Optional {
+        value: TypeId,
+    },
     /// `[length]element`: `length` values of the `element` type, one after
     /// another.
     Array {
         element: TypeId,
         /// A `usize` constant.
         length: CheckedConstant,
+    },
+    /// `(A, B, ...)` or `(A,)`: one or more values of the `parts` types, in
+    /// order, laid out as a struct's fields are. Its parts are its identity.
+    Tuple {
+        parts: Box<[TypeId]>,
     },
     /// `range[element]`: the integers from a start toward an end, a step
     /// apart, up or down; its fields are `Types::range_fields`, its step's
@@ -229,12 +252,13 @@ impl Type {
             Type::Reference { mutable, .. }
             | Type::Slice { mutable, .. }
             | Type::InterfaceReference { mutable, .. } => Some(mutable),
-            // A struct, an array or an owned interface may hold loans without
+            // A struct, an array, a tuple or an owned interface may hold loans without
             // being one (`Types::holds_loans`). An open type's copies decide.
             Type::Invalid
             | Type::Parameter { .. }
             | Type::Undecided
             | Type::Void
+            | Type::Never
             | Type::Bool
             | Type::Integer(_)
             | Type::Float(_)
@@ -245,7 +269,9 @@ impl Type {
             | Type::Named { .. }
             | Type::Struct { .. }
             | Type::Enum { .. }
+            | Type::Optional { .. }
             | Type::Array { .. }
+            | Type::Tuple { .. }
             | Type::Range { .. }
             | Type::Interface { .. }
             | Type::RawPointer { .. } => None,
@@ -268,6 +294,13 @@ impl Type {
     /// Whether the type is a number: an integer or a float.
     pub fn is_number(&self) -> bool {
         matches!(self, Type::Integer(_) | Type::Float(_))
+    }
+
+    /// Whether `==` compares a value of the type as it is held: a number,
+    /// a `bool`, or a raw pointer, by its address. Any other type `==`
+    /// takes is compared by what it holds or points to.
+    pub fn compares_held(&self) -> bool {
+        self.is_number() || matches!(self, Type::Bool | Type::RawPointer { .. })
     }
 
     /// The declaration that names the type, for a type with one: a struct,
@@ -329,11 +362,16 @@ pub enum Conversion {
     /// from `bool` to an integer, and between raw pointers of other types
     /// (the same address).
     NeedsCast(mir::Cast),
+    /// A value used as a `?T` of its type, or of a type it converts to
+    /// without `as`: converted so, then held.
+    ToOptional,
     /// One type is open (`Types::is_open`): whether and how it converts,
     /// each copy decides.
     Undecided,
+    /// From `never` (`Type::Never`): no value arrives, so it fits any type.
+    FromNever,
     /// No conversion.
-    Never,
+    Refused,
 }
 
 /// What `Types::text` asks its `name_of` for: the name of a declaration,
@@ -623,9 +661,31 @@ impl Types {
         )
     }
 
+    /// The cases of the built-in type `id`, in case order, as a pattern
+    /// writes each; `None` for a type without cases of its own (a declared
+    /// type's cases are named in its declaration).
+    pub fn builtin_cases(&self, id: TypeId) -> Option<&'static [&'static str]> {
+        match self[id] {
+            // At `layout::OPTIONAL_NONE`, then `layout::OPTIONAL_HOLDS`.
+            Type::Optional { .. } => Some(&["none", "?_"]),
+            _ => None,
+        }
+    }
+
+    /// How many values a value of the type `id` can be, when they can be
+    /// listed one by one: `bool`'s two, an integer's every bit pattern.
+    /// `None` for any other type, whose values only `_` or a name covers.
+    pub fn value_count(&self, id: TypeId) -> Option<u128> {
+        match self[id] {
+            Type::Bool => Some(2),
+            Type::Integer(integer) if integer.bits < 128 => Some(1 << integer.bits),
+            _ => None,
+        }
+    }
+
     /// Whether a value of the type `id` copies when used by value: numbers,
-    /// `bool`, `&cstr`, shared references and slices, raw pointers, ranges, and arrays of values
-    /// that copy. Any other value moves, and the variable it moved from is
+    /// `bool`, `&cstr`, shared references and slices, raw pointers, ranges, and arrays and tuples
+    /// of values that copy. Any other value moves, and the variable it moved from is
     /// unusable until set again.
     #[deny(
         clippy::wildcard_enum_match_arm,
@@ -650,6 +710,8 @@ impl Types {
                 };
                 self.is_copy(base)
             }
+            Type::Optional { value } => self.is_copy(value),
+            Type::Tuple { .. } => self.parts(&self[id]).all(|part| self.is_copy(part)),
             Type::Struct { .. } | Type::Enum { .. } | Type::Interface { .. } => false,
             // No value of these is moved: an error, nothing, not yet a value,
             // or one each copy decides for.
@@ -657,6 +719,7 @@ impl Types {
             | Type::Parameter { .. }
             | Type::Undecided
             | Type::Void
+            | Type::Never
             | Type::Function { .. } => true,
             Type::Alias { .. } | Type::Named { .. } => {
                 unreachable!("indexing `Types` looks through aliases; no value is named")
@@ -776,8 +839,17 @@ impl Types {
                 let target = Some(next());
                 self.intern(Type::RawPointer { target })
             }
+            Type::Optional { .. } => {
+                let value = next();
+                self.intern(Type::Optional { value })
+            }
+            Type::Tuple { parts } => {
+                let parts = parts.iter().map(|_| next()).collect();
+                self.intern(Type::Tuple { parts })
+            }
             Type::Invalid
             | Type::Void
+            | Type::Never
             | Type::Bool
             | Type::Integer(_)
             | Type::Float(_)
@@ -947,6 +1019,7 @@ impl Types {
             | Type::Parameter { .. }
             | Type::Undecided
             | Type::Void
+            | Type::Never
             | Type::Bool
             | Type::Integer(_)
             | Type::Float(_)
@@ -960,6 +1033,7 @@ impl Types {
             | Type::Struct { arguments, .. }
             | Type::Enum { arguments, .. } => (None, &[], self.arguments(*arguments)),
             Type::Interface { methods, .. } => (None, methods, &[]),
+            Type::Tuple { parts } => (None, parts, &[]),
             Type::Alias { real: part, .. }
             | Type::Array { element: part, .. }
             | Type::Range { element: part }
@@ -968,7 +1042,8 @@ impl Types {
             | Type::InterfaceReference {
                 interface: part, ..
             }
-            | Type::RawPointer { target: Some(part) } => (Some(*part), &[], &[]),
+            | Type::RawPointer { target: Some(part) }
+            | Type::Optional { value: part } => (Some(*part), &[], &[]),
         };
         let types = arguments.iter().filter_map(|argument| match argument {
             ConstArgument::Type(part) => Some(*part),
@@ -1054,6 +1129,7 @@ impl Types {
         match &self[id] {
             Type::Invalid => out.push_str("{invalid}"),
             Type::Void => out.push_str("void"),
+            Type::Never => out.push_str("never"),
             Type::Bool | Type::Float(_) | Type::CString | Type::Str => {
                 let (text, _) = builtin::NAMED
                     .iter()
@@ -1129,12 +1205,30 @@ impl Types {
                 }
                 self.write_real_text(out, base, name_of);
             }
+            Type::Tuple { parts } => {
+                out.push('(');
+                for (index, &part) in parts.iter().enumerate() {
+                    if index > 0 {
+                        out.push_str(", ");
+                    }
+                    source::grow_stack(|| self.write_real_text(out, part, name_of));
+                }
+                // `(A)` would read as `A` grouped.
+                if parts.len() == 1 {
+                    out.push(',');
+                }
+                out.push(')');
+            }
             Type::Range { element, .. } => {
                 _ = write!(out, "{}[", builtin::RANGE);
                 self.write_real_text(out, *element, name_of);
                 out.push(']');
             }
             // References, slices and pointers nest as deep as the source does.
+            Type::Optional { value } => {
+                out.push('?');
+                self.write_real_text(out, *value, name_of);
+            }
             Type::Reference { mutable, target }
             | Type::InterfaceReference {
                 mutable,

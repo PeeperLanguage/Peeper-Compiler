@@ -120,13 +120,14 @@ tokens! {
         Ident = "identifier",
         /// A number literal.
         ///
-        /// Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+        /// Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent; the digits after the `.` may be left out, `1.`, unless a suffix follows: `4.0f64`. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
         ///
         /// `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
         ///
         /// ```peeper
         /// let count = 42;      // i32
         /// let half = 2.5;      // f64
+        /// let one = 1.;        // 1.0
         /// let byte = 0xFFu8;   // 255
         /// let small: u8 = 200; // u8
         /// let whole: f32 = 2;  // 2.0
@@ -242,15 +243,17 @@ tokens! {
         Slash = "/",
         PercentAssign = "%=",
         Percent = "%",
-        /// Spreads the values on its left into an array literal or a call, and makes a parameter take any number of arguments.
+        /// Spreads the values on its left into an array literal or a call, makes a parameter take any number of arguments, and ends an array pattern.
         ///
-        /// `a...` gives each element of the array `a`, which must hold the literal's element type, and `(0..3)...` each value of the range, as a `for` loop counts it; the parentheses may be left out. Under `[_]`, a spread range's ends and step must be known at compile time; under `[N]T`, a range known only at run time is counted then, and the program stops unless the entries give exactly `N` values.
+        /// `a...` gives each element of the array `a`, which must hold the literal's element type, and `(0..3)...` each value of the range, as a `for` loop counts it; the parentheses may be left out. Without a length from the array's type, a spread range's ends and step must be known at compile time; with `[N]T` given, a range known only at run time is counted then, and the program stops unless the entries give exactly `N` values.
         ///
-        /// A last parameter `values: ...T` is a `&[]T`, and `values: ...mut T` a `&mut []T`. A call `f(1, 2, a...)` passes a slice of a new array of those values, as `f(&[_]T{1, 2, a...})` would, so each value moves or copies into it, and a write through `...mut T` reaches that array only. `f(s...)` with a slice passes the slice itself, so writes through it reach what it views, and `f(&mut a...)` lends the array, so writes reach `a`; a slice or a reference spread must then be the only argument for the parameter. `f()` passes an empty slice.
+        /// A last parameter `values: ...T` is a `&[]T`, and `values: ...mut T` a `&mut []T`. A call `f(1, 2, a...)` passes a slice of a new array of those values, as `f(&[1, 2, a...])` would, so each value moves or copies into it, and a write through `...mut T` reaches that array only. `f(s...)` with a slice passes the slice itself, so writes through it reach what it views, and `f(&mut a...)` lends the array, so writes reach `a`; a slice or a reference spread must then be the only argument for the parameter. `f()` passes an empty slice.
+        ///
+        /// As the last item of an array or tuple pattern, `...` leaves out the elements or parts not named: `let [first, ...] = a;`.
         ///
         /// ```peeper
-        /// let a = [_]i32{1, 2};
-        /// let b = [_]i32{a..., (5..=7)..., 0}; // [1, 2, 5, 6, 7, 0]
+        /// let a = [1, 2];
+        /// let b = [a..., (5..=7)..., 0]; // [1, 2, 5, 6, 7, 0]
         ///
         /// fn sum(values: ...i32) -> i32 {
         ///     let mut total = 0;
@@ -286,14 +289,14 @@ tokens! {
         DotDot = "..",
         /// Reaches into the value on its left.
         ///
-        /// `p.x` is the field `x` of the struct `p`, or of the struct a reference `p` refers to, and `a.len` is the length of the array `a`, a `usize`. `r.*` is the value the reference or pointer `r` refers to. Before `{`, as in `.{x = 1}`, it starts a struct literal whose type its place gives. `p.sum()` calls the function `sum` of `p`'s type, with `p` as its `self`.
+        /// `p.x` is the field `x` of the struct `p`, or of the struct a reference `p` refers to; `t.0` is the first part of the tuple `t`; and `a.len` is the length of the array `a`, a `usize`. `r.*` is the value the reference or pointer `r` refers to. Before `{`, as in `.{x = 1}`, it starts a struct literal whose type its place gives. `p.sum()` calls the function `sum` of `p`'s type, with `p` as its `self`.
         ///
         /// ```peeper
         /// let p: Point = .{x = 3, y = 4};
         /// let r = &p;
         /// let a = p.x;              // 3
         /// let b = r.*.y;            // 4
-        /// let n = [2]i32{1, 2}.len; // 2
+        /// let n = [1, 2].len; // 2
         /// ```
         Dot = ".",
         /// The address of a variable's value, as a pointer.
@@ -311,17 +314,29 @@ tokens! {
         Comma = ",",
         Hash = "#",
         Semicolon = ";",
+        /// Groups, makes a tuple, takes one apart, or writes a tuple type.
+        ///
+        /// `(a + b) * c` computes `a + b` first. `(1, true)` is a tuple: values, each of its own type, of the tuple type it is given, else of each value's own type. `t.0` is its first part. `let (a, _) = t;` binds each part named, in order, and in a `match` arm each part takes any pattern: `(0, _)`. In a type, `(A, B)` is a tuple of an `A` and a `B`. A `,` after one value or type makes a tuple of one part: `(1,)`, `(A,)`. A tuple copies when every part does.
+        ///
+        /// ```peeper
+        /// let pair = (7, true);  // a (i32, bool)
+        /// let typed: (u8, i64) = (1, 2);
+        /// let first = pair.0;    // 7
+        /// let (n, flag) = pair;
+        /// ```
         LeftParen = "(",
         RightParen = ")",
         LeftBrace = "{",
         RightBrace = "}",
-        /// Indexes an array, or writes an array type.
+        /// Makes an array, indexes one, takes one apart, or writes an array type.
         ///
-        /// `a[i]` is the value at index `i`, counted from 0. An index outside the array stops the program, or is an error when it is a constant. In a type, `[N]T` is an array of `N` values of type `T`.
+        /// `[1, 4, 9]` is an array of the values written: of the element type and length it is given, else of the first value's type, as many as are written. `a[i]` is the value at index `i`, counted from 0. An index outside the array stops the program, or is an error when it is a constant. `let [a, _, c] = values;` binds each element named, in order. In a type, `[N]T` is an array of `N` values of type `T`.
         ///
         /// ```peeper
-        /// let squares = [3]i32{1, 4, 9};
+        /// let squares = [1, 4, 9]; // a [3]i32
+        /// let bytes: [2]u8 = [1, 2];
         /// let middle = squares[1]; // 4
+        /// let [first, _, last] = squares;
         /// ```
         LeftBracket = "[",
         RightBracket = "]",
@@ -329,12 +344,12 @@ tokens! {
         // In the order of their text, so the lexer finds the keywords starting
         // with each letter together.
         #[keywords]
-        /// Leaves out something the compiler works out.
+        /// Leaves out a value.
         ///
-        /// As an array literal's length, `_` is the number of values written.
+        /// In a pattern, `_` matches any value and binds no name.
         ///
         /// ```peeper
-        /// let squares = [_]i32{1, 4, 9}; // a [3]i32
+        /// let [first, _, last] = [1, 4, 9];
         /// ```
         Underscore = "_",
         /// Converts a value to another type.
@@ -348,11 +363,14 @@ tokens! {
         As = "as",
         /// Leaves the innermost loop at once.
         ///
+        /// It is a value of the type `never`, so it fits where a value of any type goes.
+        ///
         /// ```peeper
         /// for {
         ///     if done {
         ///         break;
         ///     }
+        ///     let next = read() orelse break;
         /// }
         /// ```
         Break = "break",
@@ -367,12 +385,17 @@ tokens! {
         Const = "const",
         /// Skips the rest of the loop's block and goes on with the next pass of the innermost loop.
         ///
+        /// It is a value of the type `never`, so it fits where a value of any type goes.
+        ///
         /// ```peeper
         /// for v in 0..10 {
         ///     if v == 3 {
         ///         continue;
         ///     }
         ///     println(v);
+        /// }
+        /// for maybe in values {
+        ///     total += maybe orelse continue;
         /// }
         /// ```
         Continue = "continue",
@@ -512,18 +535,28 @@ tokens! {
         /// let p: rawptr = none;
         /// ```
         None = "none",
-        /// Gives the value on its left, or the one on its right when the left one is `none`.
+        /// Gives what the optional on its left holds, or the value on its right when it is `none`.
         ///
-        /// Not supported.
+        /// The right side runs only when the left one is `none`. It may leave instead, with `return`, `break`, `continue`, `panic` or a block that ends in one.
+        ///
+        /// ```peeper
+        /// let port = configured orelse 8080;
+        /// let at = find(items, wanted) orelse return 0;
+        /// let user = lookup(id) orelse {
+        ///     println("no such user");
+        ///     return;
+        /// };
+        /// ```
         Orelse = "orelse",
         /// Stops the program.
         ///
-        /// It writes `panic:` and the message to the standard error, with where the `panic` is written, and exits with code 101. Code after it does not run.
+        /// It writes `panic:` and the message to the standard error, with where the `panic` is written, and exits with code 101. Code after it does not run. It is a value of the type `never`, so it fits where a value of any type goes.
         ///
         /// ```peeper
         /// if index >= length {
         ///     panic "index out of range";
         /// }
+        /// let first = maybe orelse panic "empty";
         /// ```
         Panic = "panic",
         /// Writes its values to the standard output, separated by spaces, with no new line after them.
@@ -551,9 +584,16 @@ tokens! {
         Rawptr = "rawptr",
         /// Ends the function. In a function with a result, it gives the value after it to the caller.
         ///
+        /// It is a value of the type `never`, so it fits where a value of any type goes.
+        ///
         /// ```peeper
         /// fn square(n: i32) -> i32 {
         ///     return n * n;
+        /// }
+        ///
+        /// fn first(maybe: ?i32) -> i32 {
+        ///     let n = maybe orelse return 0;
+        ///     return n;
         /// }
         /// ```
         Return = "return",

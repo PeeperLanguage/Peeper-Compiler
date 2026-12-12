@@ -67,6 +67,18 @@ fn tokens_and_errors() {
             &["invalid number literal 1e", "invalid number literal 0x"],
         ),
         (
+            "a fraction may be left out",
+            "1. 2.) 3.*x 4.f64 1.e3 5.. 6... 7._5 8.{ t.0.",
+            "number:1. number:2. ):) number:3. *:* identifier:x number:4 .:. identifier:f64 number:1 .:. identifier:e3 number:5 ..:.. number:6 ...:... number:7 .:. identifier:_5 number:8. {:{ identifier:t .:. number:0 .:.",
+            &[],
+        ),
+        (
+            "tuple parts",
+            "t.0.1 t.1e5",
+            "identifier:t .:. number:0 .:. number:1 identifier:t .:. number:1 identifier:e5",
+            &[],
+        ),
+        (
             "unclosed block comment",
             "x /* y",
             "identifier:x",

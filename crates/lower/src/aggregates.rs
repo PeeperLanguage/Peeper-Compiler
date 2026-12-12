@@ -357,7 +357,7 @@ impl Lowering<'_> {
 
     /// A loop running `body` with each `usize` index from 0 up to `count`,
     /// kept in a hidden slot in scope until the statement ends.
-    fn for_each_index(
+    pub(super) fn for_each_index(
         &mut self,
         count: mir::Operand,
         span: Span,

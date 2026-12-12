@@ -38,7 +38,7 @@ fn through(values: &mut [4]i32) -> i32 {
 }
 
 fn main() -> i32 {
-    let mut values = [3]i32{1, 2, 3};
+    let mut values: [3]i32 = [1, 2, 3];
     let edit: &mut []i32 = &mut values;
     double(edit);
     double(edit); // `edit` was lent, not moved
@@ -48,12 +48,12 @@ fn main() -> i32 {
     let element: &i32 = &kept[1];
     let front = first(kept);
     println(element.*, front.*, wide(kept)); // 8 4 16
-    let mut pair = [2]i32{5, 6};
+    let mut pair: [2]i32 = [5, 6];
     let both: &mut []i32 = &mut pair;
     let second = &mut both[1];
     second.* = 7;
     println(pair[1]);
-    let mut more = [4]i32{1, 1, 1, 1};
+    let mut more: [4]i32 = [1, 1, 1, 1];
     let doubled = through(&mut more); // 8
     let index: u8 = 1;
     return viewed + doubled + values[index] - 8; // 24 + 8 + 8 - 8

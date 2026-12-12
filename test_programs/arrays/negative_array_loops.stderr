@@ -1,7 +1,7 @@
 [T0035]: cannot move an element out of its array
   --> src/main.peep:9:18
   |
-8 |     let points = [2]Point{Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }};
+8 |     let points: [2]Point = [Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }];
 9 |     for point in points { //~ error[T0035]: cannot move an element out of its array
   |                  ^^^^^^ `for` takes each element of this `[2]Point`, and `Point` moves
   |
@@ -17,7 +17,7 @@
 [T0037]: `values` is changed while a `&mut` reference to it is still in use
    --> src/main.peep:18:9
    |
-16 |     let mut values = [3]i32{1, 2, 3};
+16 |     let mut values: [3]i32 = [1, 2, 3];
 17 |     for value in &mut values {
    |                  ----------- reference made here
    |                              reference used later here
@@ -27,7 +27,7 @@
 [T0037]: `values` is read while a `&mut` reference to it is still in use
    --> src/main.peep:26:21
    |
-24 |     let mut values = [3]i32{1, 2, 3};
+24 |     let mut values: [3]i32 = [1, 2, 3];
 25 |     for value in &mut values {
    |                  ----------- reference made here
    |                              reference used later here
@@ -51,7 +51,7 @@
 [T0007]: cannot assign to `value.*` through shared reference `value`
    --> src/main.peep:40:9
    |
-38 |     let values = [3]i32{1, 2, 3};
+38 |     let values: [3]i32 = [1, 2, 3];
 39 |     for value in &values {
    |         ----- declared as a shared reference here
 40 |         value.* = 1; //~ error[T0007]: cannot assign to `value.*` through shared reference `value`

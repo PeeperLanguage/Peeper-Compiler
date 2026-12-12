@@ -22,7 +22,7 @@ fn first(values: &[]i32) -> i32 {
 }
 
 fn main() {
-    let mut numbers = [6]i32{1, 2, 3, 4, 5, 6};
+    let mut numbers = [1, 2, 3, 4, 5, 6];
     let all = total(&numbers);              // `&numbers` turns into `&[]i32`: 21
 
     let middle = total(&numbers[1..3]);     // elements 1 and 2: 2 + 3 = 5
@@ -38,11 +38,12 @@ fn main() {
     let view: &[]i32 = &numbers;
     let tail = &view[4..];                  // a slice of a slice: [5, 6]
     let last = first(&tail[1..]);           // 6
-    let copied = [3]i32{tail..., 7};        // copies the elements: [5, 6, 7]
+    let copied: [3]i32 = [tail..., 7];      // copies the elements: [5, 6, 7]
 
     // `&numbers[0..7]` is an error, the array has 6 elements; with an end
     // known only at run time, the program stops: "slice out of bounds".
-    // `[3]i32{view...}` stops it too: the literal needs exactly 3 values.
+    // `let copy: [3]i32 = [view...];` stops it too: the literal needs exactly
+    // 3 values.
     println("totals:", all, middle, through, front, back, empty, after);
     println("numbers:", numbers[2], numbers[5], "last:", last, "copied:", copied[2]);
 }

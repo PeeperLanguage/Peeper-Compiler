@@ -23,15 +23,15 @@ fn rows(s: &[][3]i32) -> i32 {
     return t;
 }
 fn make() -> Holder {
-    let g = [2][3]i32{[3]i32{1, 2, 3}, [3]i32{4, 5, 6}};
+    let g: [2][3]i32 = [[1, 2, 3], [4, 5, 6]];
     let c = Cell::{ tag = 7, grid = g, wide = 9 };
-    let d = Cell::{ tag = 8, grid = [2][3]i32{[3]i32{7, 8, 9}, [3]i32{10, 11, 12}}, wide = 10 };
-    let e = [2]u8{1, 2};
-    let f = [2][2]u8{e, [2]u8{3, 4}};
-    return Holder::{ cells = [2]Cell{c, d}, cube = [2][2][2]u8{f, [2][2]u8{[2]u8{5, 6}, [2]u8{7, 8}}} };
+    let d = Cell::{ tag = 8, grid = [[7, 8, 9], [10, 11, 12]], wide = 10 };
+    let e: [2]u8 = [1, 2];
+    let f: [2][2]u8 = [e, [3u8, 4]];
+    return Holder::{ cells = [c, d], cube = [f, [[5u8, 6], [7u8, 8]]] };
 }
 fn main() {
-    let mut g = [2][3]i32{[3]i32{1, 2, 3}, [3]i32{4, 5, 6}};
+    let mut g: [2][3]i32 = [[1, 2, 3], [4, 5, 6]];
     println(g[0][0], g[0][1], g[0][2], g[1][0], g[1][1], g[1][2]); println(sum(g)); bump(&mut g, 1, 2); bump(&mut g, 0, 0); println(g[0][0], g[0][1], g[0][2], g[1][0], g[1][1], g[1][2]);
     let picked = row(&g, 1); println(picked[0], picked[1], picked[2]); println(row(&g, 0)[2]);
     let mut i = 1; let j = 2;
@@ -48,14 +48,14 @@ fn main() {
     let s = &g[0][1..3]; println(total(s));
     let whole = &g[0..2]; println(rows(whole)); println(whole.len); println(whole[1][2]);
     let inner = &whole[1][0..2]; println(total(inner));
-    let cube = [2][2][3]i64{[2][3]i64{[3]i64{1, 2, 3}, [3]i64{4, 5, 6}}, [2][3]i64{[3]i64{7, 8, 9}, [3]i64{10, 11, 12}}};
+    let cube: [2][2][3]i64 = [[[1i64, 2, 3], [4i64, 5, 6]], [[7i64, 8, 9], [10i64, 11, 12]]];
     let mut k: i64 = 0;
     for a in 0..2 { for b in 0..2 { for c in 0..3 { k = k * 3 + cube[a][b][c]; } } }
     println(k); println(cube[1][0][0], cube[1][0][1], cube[1][0][2], cube[1][1][0], cube[1][1][1], cube[1][1][2]); println(cube[1][1][0], cube[1][1][1], cube[1][1][2]); println(cube.len); println(cube[0].len); println(cube[0][1].len);
     for line in g { println(line[0]); }
-    let z = [0][3]i32{}; println(z.len); let y = [2][0]i32{[0]i32{}, [0]i32{}}; println(y.len); println(y[1].len);
-    let w = [2][2]i128{[2]i128{1, 2}, [2]i128{3, 4}}; println(w[1][0] + w[0][1]);
-    let b = [2][2]bool{[2]bool{true, false}, [2]bool{false, true}}; println(b[1][1]); println(b[0][0], b[0][1], b[1][0], b[1][1]);
-    let e = [2][2]Empty{[2]Empty{Empty::{}, Empty::{}}, [2]Empty{Empty::{}, Empty::{}}}; println(e.len);
+    let z: [0][3]i32 = []; println(z.len); let y: [2][0]i32 = [[], []]; println(y.len); println(y[1].len);
+    let w: [2][2]i128 = [[1i128, 2], [3i128, 4]]; println(w[1][0] + w[0][1]);
+    let b: [2][2]bool = [[true, false], [false, true]]; println(b[1][1]); println(b[0][0], b[0][1], b[1][0], b[1][1]);
+    let e: [2][2]Empty = [[Empty::{}, Empty::{}], [Empty::{}, Empty::{}]]; println(e.len);
     println(g[i][3 - 1]);
 }

@@ -188,21 +188,21 @@
     |
 181 |     let a = 1;
 182 |     return Pair::{ first = x, second = &a }; //~ error[T0036]: returns a reference into `a`, which is gone once the function returns
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0036]: returns a reference into `m`, which is gone once the function returns
     --> src/main.peep:186:5
     |
 185 | fn ReturnsIntoParameter(m: Mark) -> &i32 {
 186 |     return &m.count; //~ error[T0036]: returns a reference into `m`, which is gone once the function returns
-    |     ^^^^^^^^^^^^^^^^
+    |     ^^^^^^^^^^^^^^^
 
 [T0016]: returns a reference into `p`, which `in` does not name
     --> src/main.peep:191:5
     |
 190 | fn NotNamed(p: Pair, other: &i32) -> &i32 in other {
 191 |     return p.first; //~ error[T0016]: returns a reference into `p`, which `in` does not name
-    |     ^^^^^^^^^^^^^^^
+    |     ^^^^^^^^^^^^^^
     |
     = help: add `p` to `in`
 
@@ -233,35 +233,35 @@
     |
 207 |     let v = &r.value.*; //~ error[T0035]: cannot move out of a reference or pointer
 
-[T0035]: cannot move a field out of its struct
+[T0035]: cannot move a field out of its struct or tuple
     --> src/main.peep:216:13
     |
 215 |     let c = Counter::{ value = &mut n };
-216 |     let r = c.value; //~ error[T0035]: cannot move a field out of its struct
+216 |     let r = c.value; //~ error[T0035]: cannot move a field out of its struct or tuple
     |             ^^^^^^^ this value's type moves
     |
     = help: lend it again with `&mut`
     |
-216 |     let r = &mut c.value.*; //~ error[T0035]: cannot move a field out of its struct
+216 |     let r = &mut c.value.*; //~ error[T0035]: cannot move a field out of its struct or tuple
     |
     = help: or with `&`, to only read
     |
-216 |     let r = &c.value.*; //~ error[T0035]: cannot move a field out of its struct
+216 |     let r = &c.value.*; //~ error[T0035]: cannot move a field out of its struct or tuple
 
-[T0035]: cannot move a field out of its struct
+[T0035]: cannot move a field out of its struct or tuple
     --> src/main.peep:225:13
     |
 224 |     let g = Grid::{ cells = &mut cells };
-225 |     let c = g.cells; //~ error[T0035]: cannot move a field out of its struct
+225 |     let c = g.cells; //~ error[T0035]: cannot move a field out of its struct or tuple
     |             ^^^^^^^ this value's type moves
     |
     = help: lend it again with `&mut`
     |
-225 |     let c = &mut g.cells[..]; //~ error[T0035]: cannot move a field out of its struct
+225 |     let c = &mut g.cells[..]; //~ error[T0035]: cannot move a field out of its struct or tuple
     |
     = help: or with `&`, to only read
     |
-225 |     let c = &g.cells[..]; //~ error[T0035]: cannot move a field out of its struct
+225 |     let c = &g.cells[..]; //~ error[T0035]: cannot move a field out of its struct or tuple
 
 [T0035]: cannot move out of a reference or pointer
     --> src/main.peep:238:16

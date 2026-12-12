@@ -7,11 +7,11 @@
 11 |     A, //~ error[T0003]: `A` is already declared in this enum
    |     ^ declared again here
 
-[T0043]: enums in `extern` functions are not supported
+[T0043]: `Shape` parameters and results of `extern` functions are not supported
    --> src/main.peep:31:16
    |
 30 | #[extern("take")]
-31 | fn take(shape: Shape); //~ error[T0043]: enums in `extern` functions are not supported
+31 | fn take(shape: Shape); //~ error[T0043]: `Shape` parameters and results of `extern` functions are not supported
    |                ^^^^^
 
 [T0001]: `Shape::Circle` takes a payload: write `Shape::Circle::(value)`
@@ -118,57 +118,50 @@
 64 |     let l = Shape::Circle::<i32>::{ radius = 1 }; //~ error[T0043]: paths with type arguments are not supported
    |             ^^^^^^^^^^^^^^^^^^^^
 
-[T0002]: unknown name `circle`
-   --> src/main.peep:68:9
+[T0002]: unknown name `Circel` in type `Shape`
+   --> src/main.peep:68:16
    |
 67 |         Shape::Empty => {}
-68 |         circle => {} //~ error[T0002]: unknown name `circle`
-   |         ^^^^^^
-
-[T0002]: unknown name `Circel` in type `Shape`
-   --> src/main.peep:72:16
-   |
-71 |         Shape::Empty => {}
-72 |         Shape::Circel::(r) => {} //~ error[T0002]: unknown name `Circel` in type `Shape`
+68 |         Shape::Circel::(r) => {} //~ error[T0002]: unknown name `Circel` in type `Shape`
    |                ^^^^^^
    |
    = help: did you mean `Circle`?
    |
-72 |         Shape::Circle::(r) => {} //~ error[T0002]: unknown name `Circel` in type `Shape`
+68 |         Shape::Circle::(r) => {} //~ error[T0002]: unknown name `Circel` in type `Shape`
 
 [T0004]: `Point` is not an enum case
-   --> src/main.peep:76:9
+   --> src/main.peep:72:9
    |
-75 |         Shape::Empty => {}
-76 |         Point::(x) => {} //~ error[T0004]: `Point` is not an enum case
+71 |         Shape::Empty => {}
+72 |         Point::(x) => {} //~ error[T0004]: `Point` is not an enum case
    |         ^^^^^
 
 [T0001]: `i32` is not a struct
-   --> src/main.peep:80:25
+   --> src/main.peep:76:25
    |
-79 |         Shape::Empty => {}
-80 |         Shape::Circle::(.{ radius }) => {} //~ error[T0001]: `i32` is not a struct
+75 |         Shape::Empty => {}
+76 |         Shape::Circle::(.{ radius }) => {} //~ error[T0001]: `i32` is not a struct
    |                         ^^^^^^^^^^^
 
 [T0006]: `Maybe` takes 1 type argument, but 0 were given
-   --> src/main.peep:84:13
+   --> src/main.peep:80:13
    |
-83 |     // its type is; an alias gives them.
-84 |     let m = Maybe::Some::(1); //~ error[T0006]: `Maybe` takes 1 type argument, but 0 were given
+79 |     // its type is; an alias gives them.
+80 |     let m = Maybe::Some::(1); //~ error[T0006]: `Maybe` takes 1 type argument, but 0 were given
    |             ^^^^^^^^^^^
 
 [T0006]: `Maybe` takes 1 type argument, but 0 were given
-   --> src/main.peep:86:18
+   --> src/main.peep:82:18
    |
-85 |     let n = Maybe::<i32>::None;
-86 |     let o = n is Maybe::None; //~ error[T0006]: `Maybe` takes 1 type argument, but 0 were given
+81 |     let n = Maybe::<i32>::None;
+82 |     let o = n is Maybe::None; //~ error[T0006]: `Maybe` takes 1 type argument, but 0 were given
    |                  ^^^^^^^^^^^
 
 [T0006]: `Maybe` takes 1 type argument, but 0 were given
-   --> src/main.peep:88:9
+   --> src/main.peep:84:9
    |
-87 |     match n {
-88 |         Maybe::Some::(v) => {} //~ error[T0006]: `Maybe` takes 1 type argument, but 0 were given
+83 |     match n {
+84 |         Maybe::Some::(v) => {} //~ error[T0006]: `Maybe` takes 1 type argument, but 0 were given
    |         ^^^^^^^^^^^
 
-Compilation failed with 23 error(s)
+Compilation failed with 22 error(s)

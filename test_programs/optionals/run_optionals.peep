@@ -1,0 +1,194 @@
+//@ run
+
+// `?T` is a `T` or `none`: a `T` becomes one where a `?T` is expected,
+// `orelse` reads what it holds, and `match` takes it apart with `none` and
+// `?pattern`.
+
+struct Point { x: i32, y: i32 }
+
+struct Owner { name: Point }
+
+const Five: ?i32 = 5;
+const Nothing: ?i32 = none;
+const Picked: i32 = Nothing orelse Five orelse 0;
+
+fn Find(items: &[]i32, wanted: i32) -> ?usize {
+    for i in 0..items.len {
+        if items[i] == wanted {
+            return i;
+        }
+    }
+    return none;
+}
+
+fn Half(n: i32) -> ?i32 {
+    if n % 2 == 1 {
+        return none;
+    }
+    return n / 2;
+}
+
+fn Corner(near: bool) -> ?Point {
+    if near {
+        return .{ x = 1, y = 2 };
+    }
+    return none;
+}
+
+fn Larger(a: &i32, b: &i32) -> ?&i32 {
+    if a.* > b.* {
+        return a;
+    }
+    return none;
+}
+
+fn First<T>(value: ?T, other: T) -> T {
+    return value orelse other;
+}
+
+fn Depth(n: ??i32) -> i32 {
+    match n {
+        ??v => {
+            return v;
+        }
+        ?none => {
+            return -1;
+        }
+        none => {
+            return -2;
+        }
+    }
+}
+
+// A block fallback leaves the function.
+// A `const` optional matches as the value written out does: its case,
+// then what it holds, so the arms after it are judged by both.
+fn Named(n: ?i32) -> i32 {
+    match n {
+        Five => {
+            return 1;
+        }
+        none => {
+            return 2;
+        }
+        _ => {
+            return 3;
+        }
+    }
+}
+
+fn Covered(n: ?i32) -> i32 {
+    match n {
+        Nothing => {
+            return 0;
+        }
+        ?m => {
+            return m;
+        }
+    }
+}
+
+fn Seek(items: &[]i32, wanted: i32) -> usize {
+    let at = Find(items, wanted) orelse {
+        return 100;
+    };
+    return at;
+}
+
+// Through a reference, `orelse` leaves the optional in place and gives a
+// reference to what it holds.
+fn XOf(corner: &?Point) -> i32 {
+    let at = corner orelse {
+        return -1;
+    };
+    return at.x;
+}
+
+fn MoveRight(corner: &mut ?Point) {
+    let at = corner orelse {
+        return;
+    };
+    at.x += 10;
+}
+
+fn main() {
+    let numbers: [3]i32 = [4, 8, 9];
+    let at = Find(&numbers, 8) orelse 0;
+    let missing = Find(&numbers, 5) orelse 7;
+    // `orelse` groups to the right: the last fallback is a `usize`.
+    let chained = Find(&numbers, 1) orelse Find(&numbers, 4) orelse 0;
+    println(at, missing, chained, Seek(&numbers, 9), Seek(&numbers, 3));
+    println(Half(10) orelse 0, Half(3) orelse -1, Picked);
+    println("const arms:", Named(5), Named(none), Named(7), Covered(none), Covered(4));
+
+    // A literal takes its type from the `T` of an expected `?T`.
+    let small: ?u8 = 200;
+    let doubled: ??u8 = 8;
+    let negative: ?i64 = -5;
+    let made: ?Point = .{ x = 3, y = 4 };
+    println(small orelse 0, (doubled orelse none) orelse 0, negative orelse 0, (made orelse Point::{ x = 0, y = 0 }).y);
+
+    // A value that moves moves out of the optional.
+    let owner: ?Owner = Owner::{ name = .{ x = 5, y = 6 } };
+    let taken = owner orelse Owner::{ name = .{ x = 0, y = 0 } };
+    let far = Corner(false) orelse Point::{ x = 7, y = 8 };
+    println(taken.name.x, far.x, far.y);
+
+    // One that copies stays usable.
+    let count: ?i32 = 4;
+    println((count orelse 0) + (count orelse 0));
+
+    let x = 3;
+    let y = 2;
+    println((Larger(&x, &y) orelse &y).*, (Larger(&y, &x) orelse &y).*);
+
+    match Corner(true) {
+        ?.{ x, y } => {
+            println(x + y);
+        }
+        none => {
+            println(0);
+        }
+    }
+
+    // Through a reference, a name refers into the optional.
+    let mut held: ?i32 = 3;
+    match &mut held {
+        ?n => {
+            n.* = n.* * 10;
+        }
+        none => {}
+    }
+    println(held orelse 0);
+
+    let inner: ?i32 = none;
+    let wrapped: ??i32 = inner;
+    let empty: ??i32 = none;
+    println(Depth(5), Depth(wrapped), Depth(empty));
+    println(First(Half(8), 1), First::<bool>(none, true));
+
+    // A reference to the value, or to the fallback.
+    let mut corner = Corner(true);
+    let nowhere = Corner(false);
+    MoveRight(&mut corner);
+    let lent = &mut corner;
+    MoveRight(lent);
+    MoveRight(lent);
+    println(XOf(&corner), XOf(&nowhere));
+    let spare = Point::{ x = 7, y = 8 };
+    println((&nowhere orelse &spare).y);
+    let edit = &mut corner orelse {
+        return;
+    };
+    edit.y = 100;
+    let moved = corner orelse spare;
+    println(moved.x, moved.y);
+
+    // A block fallback can go to the next pass.
+    for i in 0..4 {
+        let h = Half(i) orelse {
+            continue;
+        };
+        println("half of", i, "is", h);
+    }
+}

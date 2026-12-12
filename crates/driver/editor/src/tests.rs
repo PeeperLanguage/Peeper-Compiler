@@ -188,6 +188,33 @@ fn completion_offers_a_local_once_its_statement_ends() {
     }
 }
 
+/// After `.`, a tuple offers its parts with their types: with nothing typed
+/// yet, with a part's number typed, through a reference, and in a part.
+#[test]
+fn completion_offers_a_tuples_parts() {
+    let target = Machine::named("x86_64-linux").unwrap();
+    let file = Path::new(MAIN);
+    let parts = ["0: i32", "1: bool"];
+    for (body, place) in [
+        ("let x = t.;", "t."),
+        ("let x = t.1;", "t.1"),
+        ("let r = &t;\n    let x = r.;", "r."),
+        ("let n = (t, 2u8);\n    let x = n.0.;", "n.0."),
+    ] {
+        let text = format!("fn main() {{\n    let t = (1, true);\n    {body}\n}}");
+        let program = load_any(&text, &[]);
+        let source = &program.module_of(file).unwrap().ast.file;
+        let (line, column) = source.utf16_position(text.find(place).unwrap() + place.len());
+        let names = super::completion(&[&program], file, line, column, target, false)
+            .unwrap()
+            .items;
+        let offered: Vec<_> = (names.iter())
+            .filter_map(|item| item.declared.as_deref())
+            .collect();
+        assert_eq!(offered, parts, "after `{place}` in `{body}`");
+    }
+}
+
 #[test]
 fn completion_keeps_plain_call_snippets_with_a_missing_import() {
     let text = "import \"app:missing\";

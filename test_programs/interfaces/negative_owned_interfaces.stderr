@@ -11,7 +11,7 @@
 22 |     let made: Shape = Square::{ side = 1 };
    |                       -------------------- reference made here
 23 |     return made; //~ error[T0036]: returns an interface holding a temporary value, which is gone once the function returns
-   |     ^^^^^^^^^^^^
+   |     ^^^^^^^^^^^
 
 [T0034]: `square` is used after it was moved
    --> src/main.peep:29:13
@@ -98,19 +98,19 @@
 88 | fn held() -> Holder { //~ error[T0016]: a result holding references needs a parameter that holds one
    |              ^^^^^^
 
-[T0035]: cannot move a field out of its struct
+[T0035]: cannot move a field out of its struct or tuple
    --> src/main.peep:94:13
    |
 93 |     let h = Holder::{ shape = Square::{ side = 1 } };
-94 |     println(h.shape.retire()); //~ error[T0035]: cannot move a field out of its struct
+94 |     println(h.shape.retire()); //~ error[T0035]: cannot move a field out of its struct or tuple
    |             ^^^^^^^ this value's type moves
    |
-   = help: move the whole struct, or read only parts that copy
+   = help: move the whole struct or tuple, or read only parts that copy
 
 [T0035]: cannot move an element out of its array
    --> src/main.peep:99:17
    |
-98 |     let all = [2]Shape{Square::{ side = 1 }, Square::{ side = 2 }};
+98 |     let all: [2]Shape = [Square::{ side = 1 }, Square::{ side = 2 }];
 99 |     let first = all[0]; //~ error[T0035]: cannot move an element out of its array
    |                 ^^^^^^ this value's type moves
    |

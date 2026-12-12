@@ -48,7 +48,7 @@
 [T0037]: `x` is changed while a reference to it is still in use
    --> src/main.peep:79:13
    |
-74 |     let mut items = [2]i32{ 1, 2 };
+74 |     let mut items: [2]i32 = [1, 2];
 75 |     let pair = Mixed::Pair::(.{ n = 0, r = &x });
    |                                            -- reference made here
 ...
@@ -76,8 +76,8 @@
    --> src/main.peep:98:5
    |
 96 |     let mut x = 1;
-97 |     let all = [2]Ref{ Ref::Some::(&x), Ref::Nothing };
-   |                                   -- reference made here
+97 |     let all: [2]Ref = [Ref::Some::(&x), Ref::Nothing];
+   |                                    -- reference made here
 98 |     x = 2; //~ error[T0037]: `x` is changed while a reference to it is still in use
    |     ^^^^^^ changed here
 99 |     Use(&all[0]);

@@ -1,0 +1,23 @@
+//@ library
+
+// What follows a value of the type `never` in an expression never runs.
+
+fn Take(a: i32, b: i32) {}
+
+fn InACall() -> i32 {
+    Take(1, return 2); //~ warning[W0001]: unreachable code
+    //~ label: this never runs
+}
+
+// The `let` never gets its value.
+fn ALeavingLet() -> i32 {
+    let g: i32 = return 3; //~ warning[W0001]: unreachable code
+    //~ label: this never runs
+    Take(g, 4);
+}
+
+// Silent: the value is used only on the way that does not leave.
+fn OnOneWay(o: ?i32) -> i32 {
+    let n = o orelse return 0;
+    return n;
+}

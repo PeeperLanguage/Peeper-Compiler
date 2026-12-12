@@ -1,0 +1,35 @@
+//@ run
+//@ target: i686-linux
+
+// Built for 32-bit x86, where a `usize` is 4 bytes wide and a `u64` is
+// split over two registers: each is compared whole.
+
+fn wide(n: u64) -> i32 {
+    match n {
+        4294967296 => {
+            return 1;
+        }
+        18446744073709551615 => {
+            return 2;
+        }
+        _ => {
+            return 0;
+        }
+    }
+}
+
+fn length(n: usize) -> i32 {
+    match n {
+        4294967295 => {
+            return 1;
+        }
+        _ => {
+            return 0;
+        }
+    }
+}
+
+fn main() {
+    println(wide(4294967296), wide(18446744073709551615), wide(1));
+    println(length(4294967295), length(0));
+}

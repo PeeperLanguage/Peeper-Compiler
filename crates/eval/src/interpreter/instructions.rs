@@ -110,10 +110,22 @@ impl Interpreter<'_, '_> {
             }
             mir::InstructionKind::Copy { to, from, size, .. } => {
                 let (to, from) = (self.address(to, id)?, self.address(from, id)?);
-                self.count_copy(*size, id)?;
+                self.count_bytes(*size, id)?;
                 let copied = self.memory.copy(from, to, *size);
                 copied.ok_or_else(|| self.fail(INVALID_ACCESS, self.span_of(id)))?;
                 return Ok(None);
+            }
+            mir::InstructionKind::CompareBytes { left, right, size } => {
+                let (left, right) = (self.address(left, id)?, self.address(right, id)?);
+                let size = self.operand(*size) as u64;
+                self.count_bytes(size, id)?;
+                let (Some(left), Some(right)) = (
+                    self.memory.bytes(left, size),
+                    self.memory.bytes(right, size),
+                ) else {
+                    return Err(self.fail(INVALID_ACCESS, self.span_of(id)));
+                };
+                u128::from(left == right)
             }
             mir::InstructionKind::Address { place, .. }
             | mir::InstructionKind::Borrow { place, .. } => u128::from(self.address(place, id)?),

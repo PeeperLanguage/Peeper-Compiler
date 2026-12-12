@@ -9,8 +9,8 @@ fn retarget(slot: **[1]i32, next: *[1]i32) -> usize {
 }
 
 fn main() -> i32 {
-    let mut a = [1]i32{11};
-    let mut b = [1]i32{22};
+    let mut a: [1]i32 = [11];
+    let mut b: [1]i32 = [22];
     let mut p = @a;
     unsafe return p.*[retarget(@p, @b)];
 }

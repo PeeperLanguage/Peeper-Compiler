@@ -297,7 +297,7 @@ fn values_in_memory_are_bytes() {
         assert!(text.contains(line), "{line}\n{text}");
     }
     let nested = ll(
-        "fn f() -> i32 { let g = [2][3]i32{[3]i32{1, 2, 3}, [3]i32{4, 5, 6}}; return g[1][2]; }",
+        "fn f() -> i32 { let g: [2][3]i32 = [[1, 2, 3], [4, 5, 6]]; return g[1][2]; }",
         "i686-linux",
     );
     assert!(nested.contains("alloca [24 x i8], align 4"), "{nested}");

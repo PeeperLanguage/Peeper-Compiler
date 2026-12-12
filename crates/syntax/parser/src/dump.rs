@@ -351,6 +351,11 @@ impl<'t> Dumper<'t> {
                 t.children.lists.items(fields).map(Item::Field).collect(),
             ),
             Type::Name => ("type name", None, vec![]),
+            Type::Tuple(parts) => (
+                "tuple type",
+                None,
+                t.children.lists.items(parts).map(Item::Type).collect(),
+            ),
             Type::Path(segments) => (
                 "path",
                 None,
@@ -401,12 +406,6 @@ impl<'t> Dumper<'t> {
                 nested.extend(value.map(Item::Expr));
                 ("let statement", mutable(m), nested)
             }
-            Stmt::Return(value) => (
-                "return statement",
-                None,
-                value.map(Item::Expr).into_iter().collect(),
-            ),
-            Stmt::Panic(message) => ("panic statement", None, vec![Item::Expr(message)]),
             Stmt::Match { subject, arms } => {
                 let mut nested = vec![Item::Expr(subject)];
                 nested.extend(t.children.lists.items(arms).map(Item::MatchArm));
@@ -451,8 +450,6 @@ impl<'t> Dumper<'t> {
                 ("for in statement", None, nested)
             }
             Stmt::Unsafe(statement) => ("unsafe statement", None, vec![Item::Stmt(statement)]),
-            Stmt::Break => ("break statement", None, vec![]),
-            Stmt::Continue => ("continue statement", None, vec![]),
             Stmt::Block(_) | Stmt::Const(_) => {
                 unreachable!("written as their block or declaration")
             }
@@ -469,6 +466,8 @@ impl<'t> Dumper<'t> {
         let (kind, nested) = match t.patterns[id] {
             Pattern::Wildcard => ("wildcard pattern", vec![]),
             Pattern::None => ("none pattern", vec![]),
+            Pattern::Present(inner) => ("present pattern", vec![Item::Pattern(inner)]),
+            Pattern::Value(value) => ("value pattern", vec![Item::Expr(value)]),
             Pattern::Path { path, inner } => {
                 let mut nested = vec![Item::Type(path)];
                 nested.extend(inner.map(Item::Pattern));
@@ -479,9 +478,21 @@ impl<'t> Dumper<'t> {
                 "struct pattern",
                 t.children.lists.items(fields).map(Item::Pattern).collect(),
             ),
-            Pattern::Field { field, binding } => {
+            Pattern::Array(elements) => (
+                "array pattern",
+                t.children
+                    .lists
+                    .items(elements)
+                    .map(Item::Pattern)
+                    .collect(),
+            ),
+            Pattern::Tuple(parts) => (
+                "tuple pattern",
+                t.children.lists.items(parts).map(Item::Pattern).collect(),
+            ),
+            Pattern::Field { field, pattern } => {
                 let mut nested = vec![Item::Leaf("field name", field.span)];
-                nested.extend(binding.map(declared));
+                nested.extend(pattern.map(Item::Pattern));
                 ("field pattern", nested)
             }
             Pattern::Rest => ("rest pattern", vec![]),
@@ -499,24 +510,28 @@ impl<'t> Dumper<'t> {
         let one = |e: Id<Expr>| vec![Item::Expr(e)];
         let two = |a: Id<Expr>, b: Item| vec![Item::Expr(a), b];
         let (kind, op, nested) = match t.exprs[id] {
-            Expr::ArrayLiteral { ty, entries } => {
-                let (counted, ty) = match ty {
-                    ast::ArrayLiteralType::Written(ty) => (None, ty),
-                    ast::ArrayLiteralType::Counted { element } => (Some("_"), element),
-                };
-                let mut nested = vec![Item::Type(ty)];
-                nested.extend(t.children.lists.items(entries).map(Item::Expr));
-                ("array literal", counted, nested)
+            Expr::ArrayLiteral(entries) => {
+                let nested = t.children.lists.items(entries).map(Item::Expr).collect();
+                ("array literal", None, nested)
+            }
+            Expr::Tuple(parts) => {
+                let nested = t.children.lists.items(parts).map(Item::Expr).collect();
+                ("tuple", None, nested)
             }
             Expr::CaseTest { value, case } => ("case test", None, two(value, Item::Type(case))),
             Expr::Char { .. } => ("char literal", None, vec![]),
             Expr::OrElse { value, fallback } => {
-                let fallback = match fallback {
-                    ast::OrElseFallback::Value(fallback) => Item::Expr(fallback),
-                    ast::OrElseFallback::Block(fallback) => Item::Block(fallback),
-                };
-                ("orelse expression", None, two(value, fallback))
+                ("orelse expression", None, two(value, Item::Expr(fallback)))
             }
+            Expr::Return(value) => (
+                "return expression",
+                None,
+                value.map(Item::Expr).into_iter().collect(),
+            ),
+            Expr::Panic(message) => ("panic expression", None, vec![Item::Expr(message)]),
+            Expr::Break => ("break expression", None, vec![]),
+            Expr::Continue => ("continue expression", None, vec![]),
+            Expr::Block(block) => ("block expression", None, vec![Item::Block(block)]),
             Expr::Pipe { value, target } => {
                 ("pipe expression", None, two(value, Item::Expr(target)))
             }

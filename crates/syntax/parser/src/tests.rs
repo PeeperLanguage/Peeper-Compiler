@@ -68,8 +68,9 @@ fn parses_a_program() {
           binary expression *
             name reference b
             number literal 2
-      return statement
-        name reference sum
+      expression statement
+        return expression
+          name reference sum
   function declaration
     declared name main
     block
@@ -88,7 +89,8 @@ fn parses_a_program() {
         call expression
           name reference log
           name reference x
-      return statement return;
+      expression statement
+        return expression return
 "#;
     assert!(testing::messages(PROGRAM).is_empty());
     assert_eq!(dump_of(PROGRAM), want);
@@ -102,25 +104,20 @@ fn recovers_after_a_missing_semicolon() {
         errors.len() == 1 && errors[0].contains("expected `;`"),
         "{errors:?}"
     );
-    assert!(dump_of(text).contains("return statement\n        name reference b\n"));
+    assert!(dump_of(text).contains("return expression\n          name reference b\n"));
 }
 
 #[test]
 fn underscore_binds_nothing() {
     let text = "fn f(_: i32) {
     for _, v in xs {}
-    let .{ b, .. } = s;
+    let .{ b, ... } = s;
 }";
     assert_eq!(testing::messages(text), Vec::<String>::new());
     let dump = dump_of(text);
     assert!(dump.contains("rest pattern"), "{dump}");
     assert!(!dump.contains("declared name _"), "{dump}");
-    for text in [
-        "fn f() { let _ = 1; }",
-        "const _: i32 = 2;",
-        "fn _() {}",
-        "fn f() { let .{ a as _ } = s; }",
-    ] {
+    for text in ["fn f() { let _ = 1; }", "const _: i32 = 2;", "fn _() {}"] {
         one_error(text, "expected `identifier`, found `_`", None);
     }
     for text in ["fn f() { let x = _; }", "fn f() { _ = 1; }"] {
@@ -185,8 +182,12 @@ const BROKEN_INPUTS: &[&str] = &[
     "fn f() { a[; }",
     "fn f() { a[1..=]; }",
     "fn f() { a as ; }",
-    "fn f() { [_]i32{1, 2; }",
-    "fn f() { [x]i32{}; }",
+    "fn f() { [1, 2; }",
+    "fn f() { let [a, 1] = b; }",
+    "fn f() { (1, ; }",
+    "fn f() { let (a, = b; }",
+    "fn f(a: (i32, ) {",
+    "fn f() { a.; b.0.; }",
     "fn f() { Box::<T>::; }",
     "fn f() { &mut ; }",
     "fn f() { a < b > c; }",
@@ -409,7 +410,7 @@ fn deep_nesting_does_not_overflow() {
 /// tests of a concept look at the tree, so this is the one check of the dump.
 #[test]
 fn dumps_each_concept_node() {
-    let text = "struct P { x: i32 }\nenum E { A, B: i32 }\niface I { fn f(&self) }\nfn g(p: *P, r: rawptr, o: ?i32, a: [2]u8) {\n    let l = [2]u8{ 1, 2 };\n    let m = [_]u8{ 1 };\n    let s = P::{ x = 1 };\n    let v = E::B::(1);\n    let c = 'a';\n    let d = b'a';\n    let w = o orelse 0;\n    let x = o orelse { return; };\n    let y = 1 |> h();\n    let z = 0..=10:2;\n    let q = @s;\n    let t = v is E::A;\n    println(1, 2);\n    print();\n    match v {\n        E::A => { }\n        E::B::(n) => { }\n    }\n}\n";
+    let text = "struct P { x: i32 }\nenum E { A, B: i32 }\niface I { fn f(&self) }\nfn g(p: *P, r: rawptr, o: ?i32, a: [2]u8) {\n    let l = [1, 2];\n    let [m, _, ...] = l;\n    let s = P::{ x = 1 };\n    let v = E::B::(1);\n    let c = 'a';\n    let d = b'a';\n    let w = o orelse 0;\n    let x = o orelse { return; };\n    let y = 1 |> h();\n    let z = 0..=10:2;\n    let q = @s;\n    let t = v is E::A;\n    println(1, 2);\n    print();\n    match v {\n        E::A => { }\n        E::B::(n) => { }\n    }\n}\n";
     let want = r#"module
   type declaration
     declared name P
@@ -456,16 +457,14 @@ fn dumps_each_concept_node() {
       let statement
         declared name l
         array literal
-          array type
-            array length 2
-            type name u8
           number literal 1
           number literal 2
-      let statement
-        declared name m
-        array literal _
-          type name u8
-          number literal 1
+      destructure statement
+        array pattern
+          declared name m
+          wildcard pattern _
+          rest pattern ...
+        name reference l
       let statement
         declared name s
         typed literal
@@ -496,8 +495,10 @@ fn dumps_each_concept_node() {
         declared name x
         orelse expression
           name reference o
-          block
-            return statement return;
+          block expression
+            block
+              expression statement
+                return expression return
       let statement
         declared name y
         pipe expression
@@ -545,4 +546,98 @@ fn dumps_each_concept_node() {
 "#;
     assert!(testing::messages(text).is_empty());
     assert_eq!(dump_of(text), want);
+}
+
+/// `( )` around one item only groups it; a `,` makes a tuple, of one item
+/// or more: of values, of types, of patterns, and as a case's payload.
+/// After `.`, a number names a part, so `a.1.0` reads two of them.
+#[test]
+fn parentheses_group_one_item_and_commas_make_tuples() {
+    let dump = dump_of(
+        "fn f(a: (i32, (u8, bool)), b: (i32,)) -> (i32) {
+            let (x, (_, ...), (...)) = ((1), (2, 3), (4, 5));
+            let (z,) = (6,);
+            let y = a.1.0;
+            g(Case::(1, 2), Case::(3), Case::(7,));
+        }",
+    );
+    let want = "module
+  function declaration
+    declared name f
+    parameter
+      declared name a
+      tuple type
+        type name i32
+        tuple type
+          type name u8
+          type name bool
+    parameter
+      declared name b
+      tuple type
+        type name i32
+    type name i32
+    block
+      destructure statement
+        tuple pattern
+          declared name x
+          tuple pattern
+            wildcard pattern _
+            rest pattern ...
+          tuple pattern
+            rest pattern ...
+        tuple
+          parentheses
+            number literal 1
+          tuple
+            number literal 2
+            number literal 3
+          tuple
+            number literal 4
+            number literal 5
+      destructure statement
+        tuple pattern
+          declared name z
+        tuple
+          number literal 6
+      let statement
+        declared name y
+        selector expression
+          selector expression
+            name reference a
+            field name 1
+          field name 0
+      expression statement
+        call expression
+          name reference g
+          path value
+            type name Case
+            tuple
+              number literal 1
+              number literal 2
+          path value
+            type name Case
+            number literal 3
+          path value
+            type name Case
+            tuple
+              number literal 7
+";
+    assert_eq!(dump, want);
+}
+
+/// One `...` in a tuple pattern stands for the parts left out, anywhere
+/// among them.
+#[test]
+fn tuple_errors() {
+    for text in [
+        "fn f() { let (..., a) = b; }",
+        "fn f() { let (a, ..., z) = b; }",
+    ] {
+        assert_eq!(testing::messages(text), Vec::<String>::new(), "{text}");
+    }
+    one_error(
+        "fn f() { let (..., a, ...) = b; }",
+        "one `...` stands for all the parts left out",
+        Some("fn f() { let (..., a, ) = b; }"),
+    );
 }

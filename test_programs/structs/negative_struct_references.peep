@@ -51,7 +51,7 @@ fn pointer_field(p: *Pair) {
 fn takes(p: &Pair); //~ error[T0043]: references to structs holding references in `extern` functions are not supported
 
 #[extern("gives")]
-fn gives(p: Pair); //~ error[T0043]: struct, array, range, slice and `&str` parameters and results of `extern` functions are not supported
+fn gives(p: Pair); //~ error[T0043]: `Pair` parameters and results of `extern` functions are not supported
 
 // A struct of shared references lends no `&mut`.
 fn shared_only(p: Pair) -> &mut i32 in p { //~ error[T0016]: a `&mut` result cannot borrow from `p`, which holds only shared references
