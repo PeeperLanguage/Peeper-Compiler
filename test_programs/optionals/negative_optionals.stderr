@@ -110,4 +110,11 @@
 77 |         ?m => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
    |         ^^
 
-Compilation failed with 14 error(s)
+[T0047]: this arm never runs: the arms before it match all it matches
+   --> src/main.peep:87:9
+   |
+86 |         Five => {}
+87 |         ?5 => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ^^
+
+Compilation failed with 15 error(s)

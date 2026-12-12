@@ -183,9 +183,31 @@ pub(crate) fn check_value(
             .error(diagnostics::INVALID_OPERATION, message, span);
         return None;
     };
-    let mut matches = Matches::Value {
-        value: constant.clone(),
-        of: types.value_count(held.ty),
+    // A `const` optional holds its case, then the payload of a case that
+    // has one, and matches what the same value written out does.
+    let (mut constant, mut ty) = (constant, types.real(held.ty));
+    let mut matches = loop {
+        let Some(cases) = types.builtin_cases(ty) else {
+            break Matches::Value {
+                value: constant.clone(),
+                of: types.value_count(ty),
+            };
+        };
+        let constant::Value::Aggregate(parts) = constant else {
+            unreachable!("an optional's constant is its case and payload")
+        };
+        let [constant::Value::Integer(case), payload @ ..] = &parts[..] else {
+            unreachable!("an optional's constant starts with its case")
+        };
+        let case = (bigint::to_u64(64, false, case).and_then(|case| u32::try_from(case).ok()))
+            .expect("a case fits 32 bits");
+        layers.push((case, cases.len()));
+        let [payload] = payload else {
+            break Matches::Every;
+        };
+        let payloads = types.payloads(ty).expect("an optional has payloads");
+        ty = types.real(payloads[case as usize].expect("its case has a payload"));
+        constant = payload;
     };
     for (place, cases) in layers.into_iter().rev() {
         matches = Matches::Case {

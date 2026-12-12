@@ -77,3 +77,15 @@ fn NeverRuns(a: ?i32) {
         ?m => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
     }
 }
+
+const Five: ?i32 = 5;
+
+// A `const` optional covers what the same value written out does.
+fn ConstThenValue(a: ?i32) {
+    match a {
+        Five => {}
+        ?5 => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        none => {}
+        _ => {}
+    }
+}

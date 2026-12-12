@@ -61,6 +61,33 @@ fn Depth(n: ??i32) -> i32 {
 }
 
 // A block fallback leaves the function.
+// A `const` optional matches as the value written out does: its case,
+// then what it holds, so the arms after it are judged by both.
+fn Named(n: ?i32) -> i32 {
+    match n {
+        Five => {
+            return 1;
+        }
+        none => {
+            return 2;
+        }
+        _ => {
+            return 3;
+        }
+    }
+}
+
+fn Covered(n: ?i32) -> i32 {
+    match n {
+        Nothing => {
+            return 0;
+        }
+        ?m => {
+            return m;
+        }
+    }
+}
+
 fn Seek(items: &[]i32, wanted: i32) -> usize {
     let at = Find(items, wanted) orelse {
         return 100;
@@ -92,6 +119,7 @@ fn main() {
     let chained = Find(&numbers, 1) orelse Find(&numbers, 4) orelse 0;
     println(at, missing, chained, Seek(&numbers, 9), Seek(&numbers, 3));
     println(Half(10) orelse 0, Half(3) orelse -1, Picked);
+    println("const arms:", Named(5), Named(none), Named(7), Covered(none), Covered(4));
 
     // A literal takes its type from the `T` of an expected `?T`.
     let small: ?u8 = 200;
