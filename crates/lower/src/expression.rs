@@ -158,12 +158,12 @@ impl Lowering<'_> {
     fn lower_part(
         &mut self,
         value: Id<thir::Expr>,
-        place: u32,
+        place: u64,
         ty: semantic_types::TypeId,
         span: Span,
     ) -> Option<Value> {
         let whole_type = self.types.real(self.thir.exprs[value].ty);
-        let (offset, _) = layout::part_placed(self.types, whole_type, place as usize);
+        let (offset, _) = layout::part_placed(self.types, whole_type, place);
         let part = self.place_of(value, true)?.then(mir::Step::Offset(offset));
         Some(match self.class(ty) {
             Some(class) => Value::Register(self.load(class, part, span)),
@@ -391,13 +391,15 @@ impl Lowering<'_> {
         let mut outer = expression;
         let root = loop {
             match self.thir.exprs[outer].kind {
-                thir::ExprKind::Field { value, index }
-                | thir::ExprKind::Part {
-                    value,
-                    place: index,
-                } => {
+                thir::ExprKind::Field { value, index } => {
                     let ty = self.types.real(self.thir.exprs[value].ty);
-                    let (offset, _) = model::layout::part_placed(self.types, ty, index as usize);
+                    let (offset, _) = layout::part_placed(self.types, ty, u64::from(index));
+                    steps.push(Ok(mir::Step::Offset(offset)));
+                    outer = value;
+                }
+                thir::ExprKind::Part { value, place } => {
+                    let ty = self.types.real(self.thir.exprs[value].ty);
+                    let (offset, _) = layout::part_placed(self.types, ty, place);
                     steps.push(Ok(mir::Step::Offset(offset)));
                     outer = value;
                 }
@@ -1409,7 +1411,7 @@ impl Lowering<'_> {
             semantic_types::Type::Tuple { parts } => {
                 let mut equal = mir::Operand::integer(flag, 1);
                 for index in 0..parts.len() {
-                    let (offset, part) = layout::part_placed(self.types, ty, index);
+                    let (offset, part) = layout::part_placed(self.types, ty, index as u64);
                     let step = mir::Step::Offset(offset);
                     let (left, right) = (left.clone().then(step), right.clone().then(step));
                     let part_equal = self.equal_at(part, left, right, span);

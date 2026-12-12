@@ -150,7 +150,7 @@ fn read_held(
         ty: held,
         kind: thir::ExprKind::Part {
             value: read,
-            place: layout::OPTIONAL_HOLDS,
+            place: u64::from(layout::OPTIONAL_HOLDS),
         },
     };
     let mut value = builder.body.add(payload, span);

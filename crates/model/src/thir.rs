@@ -232,7 +232,7 @@ pub enum ExprKind {
     /// the pattern's names are set, as no value is left with a part moved.
     Part {
         value: Id<Expr>,
-        place: u32,
+        place: u64,
     },
     /// `value orelse fallback`: `holds`, a `bool` computed first, then
     /// `value` when it is true, or else `fallback`: a value of `ty`, or a

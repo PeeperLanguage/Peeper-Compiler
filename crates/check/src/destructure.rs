@@ -113,7 +113,7 @@ pub(crate) fn shape_parts(
 pub(crate) fn read_part(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<thir::Expr>,
-    place: u32,
+    place: u64,
     ty: semantic_types::TypeId,
     span: Span,
 ) -> Id<thir::Expr> {
@@ -139,7 +139,7 @@ pub(crate) fn placed_parts(
     count: Option<u64>,
     what: &str,
     span: Span,
-) -> Option<Vec<(u32, Id<ast::Pattern>)>> {
+) -> Option<Vec<(u64, Id<ast::Pattern>)>> {
     let tree = &builder.checker.module().ast;
     let is_rest = |item: Id<ast::Pattern>| matches!(tree.patterns[item], ast::Pattern::Rest);
     let rest = items.iter().any(|&item| is_rest(item));
@@ -170,7 +170,7 @@ pub(crate) fn placed_parts(
     let mut past_rest = false;
     for &item in items {
         if !is_rest(item) {
-            placed.push((place as u32, item));
+            placed.push((place, item));
             place += 1;
         } else if !past_rest {
             past_rest = true;

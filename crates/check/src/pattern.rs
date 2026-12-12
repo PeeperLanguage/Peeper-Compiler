@@ -277,7 +277,8 @@ pub(crate) fn check_case(
         });
     };
     let inner_span = builder.checker.module().ast.patterns.span(inner);
-    let payload = destructure::read_part(builder, value, place, payload_type, inner_span);
+    let payload =
+        destructure::read_part(builder, value, u64::from(place), payload_type, inner_span);
     let inner = check_pattern(builder, payload, inner, binds)?;
     Some(CheckedPattern {
         test: both_tests(builder, Some(test), inner.test, span),

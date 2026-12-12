@@ -220,7 +220,7 @@ pub(crate) fn struct_parts(
             continue;
         }
         named[index] = Some(field.span);
-        let part = destructure::read_part(builder, value, index as u32, field_type, field.span);
+        let part = destructure::read_part(builder, value, index as u64, field_type, field.span);
         shape.placed.push((part, inner.unwrap_or(item)));
     }
     if !rest && let Some(message) = missing_fields(builder, definition, ty, &named) {

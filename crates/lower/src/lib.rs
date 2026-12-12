@@ -927,7 +927,7 @@ impl<'t> Lowering<'t> {
                 let name = model::program::type_text(self.modules, self.types, ty);
                 let fields: Vec<(String, u64, semantic_types::TypeId)> = (0..parts.len())
                     .map(|index| {
-                        let (offset, part) = layout::part_placed(self.types, ty, index);
+                        let (offset, part) = layout::part_placed(self.types, ty, index as u64);
                         (index.to_string(), offset, part)
                     })
                     .collect();
@@ -941,7 +941,7 @@ impl<'t> Lowering<'t> {
                 let fields: Vec<(String, u64, semantic_types::TypeId)> =
                     (self.types.range_fields(*element).into_iter().enumerate())
                         .map(|(index, (field, field_type))| {
-                            let (offset, _) = layout::part_placed(self.types, ty, index);
+                            let (offset, _) = layout::part_placed(self.types, ty, index as u64);
                             (field.to_string(), offset, field_type)
                         })
                         .collect();
@@ -973,7 +973,7 @@ impl<'t> Lowering<'t> {
         let members = (words.into_iter().enumerate())
             .map(|(index, (word, debug_type))| mir::DebugMember {
                 name: word.into(),
-                offset: layout::part_placed(self.types, ty, index).0,
+                offset: layout::part_placed(self.types, ty, index as u64).0,
                 ty: debug_type,
             })
             .collect();
@@ -1027,7 +1027,7 @@ impl<'t> Lowering<'t> {
         ty: semantic_types::TypeId,
         index: usize,
     ) -> (mir::Place, semantic_types::TypeId) {
-        let (offset, field) = layout::part_placed(self.types, ty, index);
+        let (offset, field) = layout::part_placed(self.types, ty, index as u64);
         (
             place.then(mir::Step::Offset(offset)),
             self.types.real(field),
