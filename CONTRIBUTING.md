@@ -6,7 +6,7 @@ review.
 
 ## Before starting
 
-1. Search [open issues](https://github.com/PeeperLanguage/compiler/issues) and
+1. Search [open issues](https://github.com/PeeperLanguage/peeper/issues) and
    existing pull requests for related work.
 2. Discuss substantial language, ownership, IR, ABI, or package-model changes
    before implementation.
