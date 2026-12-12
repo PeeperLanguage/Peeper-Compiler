@@ -1,0 +1,67 @@
+// What a match by parts refuses: a value no arm matches, by the case it is
+// of when it has one, and an arm whose parts the arms before it already match.
+
+enum Response {
+    Empty,
+    Pair: (i32, bool),
+}
+
+fn Crossed(p: (bool, bool)) {
+    match p { //~ error[T0046]: `match` does not handle every `(bool, bool)`
+        (true, false) => {}
+        (false, true) => {}
+    }
+}
+
+fn HalfPayload(r: Response) {
+    match r { //~ error[T0046]: `match` does not handle all of `Response::Pair`
+        Response::Pair::((n, true)) => {}
+        Response::Empty => {}
+    }
+}
+
+fn NoEmpty(r: Response) {
+    match r { //~ error[T0046]: `match` does not handle `Response::Empty`
+        Response::Pair::((n, true)) => {}
+        Response::Pair::((n, false)) => {}
+    }
+}
+
+fn Covered(p: ((bool, bool), bool)) {
+    match p {
+        ((true, _), _) => {}
+        ((false, _), true) => {}
+        ((false, true), true) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        _ => {}
+    }
+}
+
+fn Values(p: (i32, i32)) {
+    match p {
+        (0, _) => {}
+        (_, 0) => {}
+        (0, 0) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        _ => {}
+    }
+}
+
+fn Floats(x: (f64, bool)) {
+    match x {
+        (0.0, _) => {}
+        (-0.0, true) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        _ => {}
+    }
+}
+
+const PAIR: [2]bool = [true, true];
+
+fn Constant(a: [2]bool) {
+    match a {
+        [true, _] => {}
+        PAIR => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+        _ => {}
+    }
+}
+
+fn main() {
+}

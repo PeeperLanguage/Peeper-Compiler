@@ -21,83 +21,130 @@ use crate::base::builder;
 use crate::destructure;
 use crate::pattern;
 
-/// What the arms of a `match` so far match of the values of one type.
-#[derive(Clone)]
-enum Matched {
-    Nothing,
-    /// Some of its values: those an arm matched one by one, and perhaps
-    /// others no arm listed (`Matches::Unlisted`).
-    Values(FxHashSet<constant::Value>),
-    /// Some of its values: what each case's arms match of its payload, in
-    /// case order.
-    Cases(Vec<Matched>),
-    All,
+/// The pattern every value matches, for a part a pattern does not test.
+const EVERY: &pattern::Matches = &pattern::Matches::Every;
+
+/// What tells apart the values of one type that rows of patterns are
+/// split by: a case, by its place; a value; or, of a struct, array or
+/// tuple, its one shape, read part by part at these places.
+enum Split<'m> {
+    Case(u32),
+    Value(&'m constant::Value),
+    Shape(Vec<u64>),
 }
 
-impl Matched {
-    /// Marks matched the values a pattern `matches`. Gives whether any was
-    /// not matched before.
-    fn cover(&mut self, matches: &pattern::Matches) -> bool {
-        let (place, cases, payload) = match matches {
-            pattern::Matches::Every => {
-                let new = !matches!(self, Matched::All);
-                *self = Matched::All;
-                return new;
-            }
-            pattern::Matches::Value { value, of } => return self.cover_value(value, *of),
-            // Some values are matched, so the type is no longer left out
-            // whole, but which ones are not known.
-            pattern::Matches::Unlisted => {
-                let new = !matches!(self, Matched::All);
-                if let Matched::Nothing = self {
-                    *self = Matched::Values(FxHashSet::default());
+/// Whether `row`, patterns of values one after another, matches values
+/// that no row of `rows` matches: asked of each arm against the arms
+/// before it, and of `_` after the last. Each pattern is split by what it
+/// tells apart, and a part that only `_` tests in a row matches every value.
+fn matches_more(rows: &[Vec<&pattern::Matches>], row: &[&pattern::Matches]) -> bool {
+    // A part at a time: a pattern of many parts is a deep recursion.
+    source::grow_stack(|| {
+        let Some(&first) = row.first() else {
+            return rows.is_empty();
+        };
+        let firsts = || rows.iter().map(|row| row[0]);
+        let shape = |parts: &[(u64, pattern::Matches)]| {
+            let mut places: Vec<u64> = parts.iter().map(|&(place, _)| place).collect();
+            for first in firsts() {
+                if let pattern::Matches::Shape(parts) = first {
+                    places.extend(parts.iter().map(|&(place, _)| place));
                 }
-                return new;
             }
-            pattern::Matches::Case {
-                place,
-                cases,
-                payload,
-            } => (place, cases, payload),
+            places.sort_unstable();
+            places.dedup();
+            Split::Shape(places)
         };
-        if let Matched::Nothing = self {
-            *self = Matched::Cases(vec![Matched::Nothing; *cases]);
-        }
-        let Matched::Cases(cases) = self else {
-            return false; // all matched before
+        let more_in = |split: &Split<'_>| {
+            let split_rows: Vec<Vec<&pattern::Matches>> = rows
+                .iter()
+                .filter_map(|row| split_row(row, split))
+                .collect();
+            let split = split_row(row, split).expect("a row splits by what its first pattern is");
+            matches_more(&split_rows, &split)
         };
-        let new = cases[*place as usize].cover(payload);
-        if cases.iter().all(|case| matches!(case, Matched::All)) {
-            *self = Matched::All;
+        match first {
+            pattern::Matches::Case { place, .. } => more_in(&Split::Case(*place)),
+            pattern::Matches::Value { value, .. } => more_in(&Split::Value(value)),
+            pattern::Matches::Shape(parts) => more_in(&shape(parts)),
+            pattern::Matches::Every => {
+                // Every case or listed value the rows test, when they test all.
+                let mut cases = FxHashSet::default();
+                let mut values = FxHashSet::default();
+                let mut count = None;
+                for first in firsts() {
+                    match first {
+                        pattern::Matches::Shape(_) => return more_in(&shape(&[])),
+                        pattern::Matches::Case {
+                            place, cases: of, ..
+                        } => {
+                            cases.insert(*place);
+                            count = Some(*of as u128);
+                        }
+                        pattern::Matches::Value { value, of } => {
+                            values.insert(value);
+                            count = *of;
+                        }
+                        pattern::Matches::Every => {}
+                    }
+                }
+                // The rows that take any value here match each value too: when
+                // they cover the rest, no value needs a look of its own.
+                let rest: Vec<Vec<&pattern::Matches>> = (rows.iter())
+                    .filter(|row| matches!(row[0], pattern::Matches::Every))
+                    .map(|row| row[1..].to_vec())
+                    .collect();
+                if !matches_more(&rest, &row[1..]) {
+                    return false;
+                }
+                // Else, when the rows test every case or listed value, one of
+                // them must match more; when some is left, it does.
+                let tested = cases.len().max(values.len()) as u128;
+                if count.is_some_and(|count| tested == count) {
+                    return (cases.into_iter().map(Split::Case))
+                        .chain(values.into_iter().map(Split::Value))
+                        .any(|split| more_in(&split));
+                }
+                true
+            }
         }
-        new
-    }
+    })
 }
 
-impl Matched {
-    /// Marks matched `value`, one of `of` values when they can be listed:
-    /// all of them matched one by one match every value. Gives whether it
-    /// was not matched before.
-    fn cover_value(&mut self, value: &constant::Value, of: Option<u128>) -> bool {
-        if let Matched::Nothing = self {
-            *self = Matched::Values(FxHashSet::default());
-        }
-        let Matched::Values(values) = self else {
-            return false; // all matched before
-        };
-        // Kept as `==` tells values apart: `-0.0` equals `0.0`.
-        let value = match *value {
-            constant::Value::Float(bits) if f64::from_bits(bits) == 0.0 => {
-                constant::Value::Float(0)
+/// `row` with its first pattern split by `split`: in its place, what that
+/// pattern matches inside it; `None` when it matches none of it.
+fn split_row<'m>(
+    row: &[&'m pattern::Matches],
+    split: &Split<'_>,
+) -> Option<Vec<&'m pattern::Matches>> {
+    let (&first, rest) = row.split_first().expect("a row to split has patterns");
+    let mut inside: Vec<&pattern::Matches> = match (first, split) {
+        (pattern::Matches::Every, Split::Shape(places)) => vec![EVERY; places.len()],
+        (pattern::Matches::Every, Split::Case(_)) => vec![EVERY],
+        (pattern::Matches::Every, Split::Value(_)) => Vec::new(),
+        (pattern::Matches::Case { place, payload, .. }, Split::Case(split)) => {
+            if place != split {
+                return None;
             }
-            _ => value.clone(),
-        };
-        let new = values.insert(value);
-        if of.is_some_and(|of| values.len() as u128 == of) {
-            *self = Matched::All;
+            vec![&**payload]
         }
-        new
-    }
+        (pattern::Matches::Value { value, .. }, Split::Value(split)) => {
+            if value != *split {
+                return None;
+            }
+            Vec::new()
+        }
+        (pattern::Matches::Shape(parts), Split::Shape(places)) => (places.iter())
+            .map(|place| {
+                (parts.iter())
+                    .find(|&&(part, _)| part == *place)
+                    .map_or(EVERY, |(_, matches)| matches)
+            })
+            .collect(),
+        _ => unreachable!("the patterns of one value split the same way"),
+    };
+    inside.extend_from_slice(rest);
+    Some(inside)
 }
 
 /// One arm of a `match`, checked: what it tests, if anything, and its
@@ -178,7 +225,8 @@ fn check_arms(
     arms: List<ast::MatchArm>,
 ) -> Vec<Arm> {
     let tree = &builder.checker.module().ast;
-    let mut matched = Matched::Nothing;
+    // What each arm whose pattern has no error matches, in order.
+    let mut arm_matches: Vec<pattern::Matches> = Vec::new();
     let mut pattern_failed = false;
     let mut checked = Vec::with_capacity(arms.len());
     for arm in tree.children.lists.items(arms) {
@@ -200,18 +248,26 @@ fn check_arms(
         let pattern = pattern::check_pattern(builder, place, pattern, binds);
         pattern_failed |= pattern.is_none();
         // One that failed is reported, and what it matches is not known.
-        let new = (pattern.as_ref()).is_none_or(|pattern| matched.cover(&pattern.matches));
-        if !new {
-            let message = "this arm never runs: the arms before it match all it matches";
-            builder
-                .checker
-                .error(diagnostics::UNREACHABLE_ARM, message, pattern_span);
-        }
         let (test, bindings) = match pattern {
-            Some(pattern) => (
-                pattern.test,
-                destructure::with_whole_moved(builder, subject, pattern.bindings),
-            ),
+            Some(pattern::CheckedPattern {
+                test,
+                bindings,
+                matches,
+            }) => {
+                let rows: Vec<Vec<&pattern::Matches>> =
+                    arm_matches.iter().map(|matches| vec![matches]).collect();
+                if !matches_more(&rows, &[&matches]) {
+                    let message = "this arm never runs: the arms before it match all it matches";
+                    builder
+                        .checker
+                        .error(diagnostics::UNREACHABLE_ARM, message, pattern_span);
+                }
+                arm_matches.push(matches);
+                (
+                    test,
+                    destructure::with_whole_moved(builder, subject, bindings),
+                )
+            }
             None => (None, Vec::new()),
         };
         let block = builder.close_block(body, enclosing, &bindings);
@@ -220,7 +276,7 @@ fn check_arms(
     let Some(subject) = subject.filter(|_| !pattern_failed) else {
         return checked;
     };
-    let missing = missing_cases(builder.checker, subject.value_type, &matched);
+    let missing = missing_cases(builder.checker, subject.value_type, &arm_matches);
     if !missing.is_empty() {
         let message = format!("`match` does not handle {}", missing.join(", "));
         builder.checker.report(
@@ -234,21 +290,25 @@ fn check_arms(
     checked
 }
 
-/// What of the values of `ty` `matched` leaves out, as text: every value,
-/// when no arm matched a case of it or it has none; else each case left
-/// out, or matched only in part, by the name its type gives it.
+/// What of the values of `ty` the arms matching `arm_matches` leave out, as
+/// text: every value, when no arm tests a case of it or it has none; else
+/// each case left out, or matched only in part, by the name its type gives
+/// it.
 fn missing_cases(
     checker: &Checker<'_, '_>,
     ty: semantic_types::TypeId,
-    matched: &Matched,
+    arm_matches: &[pattern::Matches],
 ) -> Vec<String> {
-    let parts = match matched {
-        Matched::All => return Vec::new(),
-        Matched::Nothing | Matched::Values(_) => {
-            return vec![format!("every `{}`", checker.type_text(ty))];
-        }
-        Matched::Cases(parts) => parts,
-    };
+    let rows: Vec<Vec<&pattern::Matches>> =
+        arm_matches.iter().map(|matches| vec![matches]).collect();
+    if !matches_more(&rows, &[EVERY]) {
+        return Vec::new();
+    }
+    let tests_cases =
+        (arm_matches.iter()).any(|matches| matches!(matches, pattern::Matches::Case { .. }));
+    if !tests_cases {
+        return vec![format!("every `{}`", checker.type_text(ty))];
+    }
     // Named by the type, not an alias of it, as the user writes a case.
     let types = &checker.tables.types;
     let ty = types.real(ty);
@@ -266,11 +326,51 @@ fn missing_cases(
             .expect("a type matched by case has cases");
         cases.iter().map(ToString::to_string).collect()
     };
-    (names.into_iter().zip(parts))
-        .filter_map(|(name, part)| match part {
-            Matched::All => None,
-            Matched::Nothing => Some(format!("`{name}`")),
-            Matched::Values(_) | Matched::Cases(_) => Some(format!("all of `{name}`")),
+    (names.into_iter().zip(0..))
+        .filter_map(|(name, place)| {
+            let inside: Vec<Vec<&pattern::Matches>> = (rows.iter())
+                .filter_map(|row| split_row(row, &Split::Case(place)))
+                .collect();
+            if inside.is_empty() {
+                Some(format!("`{name}`"))
+            } else if matches_more(&inside, &[EVERY]) {
+                Some(format!("all of `{name}`"))
+            } else {
+                None
+            }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    //! Coverage by parts.
+
+    use std::fmt::Write;
+
+    use crate::testing;
+
+    /// Arms that each test one part of a wide tuple: `(true, _, ...)` and
+    /// `(false, _, ...)` cover it, so every arm after them never runs. The
+    /// check takes time linear in the parts, not one look per combination of
+    /// their values, which at 24 parts would take minutes.
+    #[test]
+    fn wide_shapes() {
+        const PARTS: usize = 24;
+        let mut arms = String::new();
+        for place in 0..PARTS {
+            for value in ["true", "false"] {
+                let mut parts = vec!["_"; PARTS];
+                parts[place] = value;
+                _ = writeln!(arms, "({}) => {{}}", parts.join(", "));
+            }
+        }
+        let tuple = vec!["bool"; PARTS].join(", ");
+        let text = format!("fn f(p: ({tuple})) {{ match p {{ {arms} }} }}");
+        let (_, reported) = testing::bodies(&text);
+        let never_runs = (reported.iter())
+            .filter(|(code, ..)| *code == "T0047")
+            .count();
+        assert_eq!((never_runs, reported.len()), (2 * PARTS - 2, 2 * PARTS - 2));
+    }
 }

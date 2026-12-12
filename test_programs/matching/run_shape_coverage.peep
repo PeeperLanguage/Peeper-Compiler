@@ -1,0 +1,153 @@
+//@ run
+
+// A match covers a value part by part: arms that each test some parts of a
+// tuple, struct or array, or of a payload, together cover every value when
+// each combination of parts is matched by one of them.
+
+enum E {
+    A,
+    B: i32,
+}
+
+enum Response {
+    Empty,
+    Pair: (i32, bool),
+}
+
+struct Light { on: bool, red: bool }
+
+fn InTuple(p: (E, bool)) -> i32 {
+    match p {
+        (E::A, true) => {
+            return 1;
+        }
+        (E::B::(n), _) => {
+            return n;
+        }
+        (E::A, false) => {
+            return 3;
+        }
+    }
+}
+
+fn InPayload(r: Response) -> i32 {
+    match r {
+        Response::Pair::((n, true)) => {
+            return n;
+        }
+        Response::Pair::((n, false)) => {
+            return -n;
+        }
+        Response::Empty => {
+            return 0;
+        }
+    }
+}
+
+fn Arrays(a: [2]bool) -> i32 {
+    match a {
+        [true, _] => {
+            return 1;
+        }
+        [false, true] => {
+            return 2;
+        }
+        [false, false] => {
+            return 3;
+        }
+    }
+}
+
+fn Order(l: Light) -> i32 {
+    match l {
+        .{ red as true, on as true } => {
+            return 1;
+        }
+        .{ on as true, red as false } => {
+            return 2;
+        }
+        .{ on as false, ... } => {
+            return 3;
+        }
+    }
+}
+
+fn Generic<T>(p: (T, bool)) -> i32 {
+    match p {
+        (x, true) => {
+            return 1;
+        }
+        (x, false) => {
+            return 2;
+        }
+    }
+}
+
+fn Nested(o: ??i32) -> i32 {
+    match o {
+        ??a => {
+            return a;
+        }
+        ?none => {
+            return -1;
+        }
+        none => {
+            return -2;
+        }
+    }
+}
+
+fn Deep(p: ((bool, bool), bool)) -> i32 {
+    match p {
+        ((true, _), _) => {
+            return 1;
+        }
+        ((false, true), x) => {
+            return 2;
+        }
+        ((false, false), true) => {
+            return 3;
+        }
+        ((false, false), false) => {
+            return 4;
+        }
+    }
+}
+
+// A `const` matches what the same value written out does, part by part.
+const ZERO: (i32, bool) = (0, true);
+const FIRST: ?(i32, bool) = (1, true);
+
+fn Constants(o: ?(i32, bool)) -> i32 {
+    match o {
+        FIRST => {
+            return 10;
+        }
+        ?(n, _) => {
+            return n;
+        }
+        none => {
+            return -1;
+        }
+    }
+}
+
+fn Zero(t: (i32, bool)) -> i32 {
+    match t {
+        ZERO => {
+            return 1;
+        }
+        (n, false) => {
+            return 2;
+        }
+        (n, true) => {
+            return 3;
+        }
+    }
+}
+
+fn main() {
+    println(InTuple((E::B::(7), false)), InPayload(Response::Pair::((4, false))), Arrays([false, false]));
+    println(Order(Light::{ on = true, red = false }), Generic((1.5, false)), Nested(none), Deep(((false, false), true)));
+    println(Constants((1, true)), Constants((5, false)), Zero((0, true)), Zero((7, true)));
+}

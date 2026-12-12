@@ -73,9 +73,6 @@ fn Matched(pair: (i32, bool)) -> i32 {
         (n, false) => {
             return -n;
         }
-        _ => {
-            return 0;
-        }
     }
 }
 
