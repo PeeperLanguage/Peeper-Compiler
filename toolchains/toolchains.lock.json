@@ -8,7 +8,7 @@
       "version": "llvm-23.1.5-refb2eb8e3272",
       "os": "darwin",
       "arch": "amd64",
-      "url": "https://github.com/PeeperLanguage/compiler/releases/download/toolchain-darwin-amd64-llvm-23.1.5-refb2eb8e3272/toolchain-darwin-amd64-llvm-23.1.5-refb2eb8e3272.tar.gz",
+      "url": "https://github.com/PeeperLanguage/peeper/releases/download/toolchain-darwin-amd64-llvm-23.1.5-refb2eb8e3272/toolchain-darwin-amd64-llvm-23.1.5-refb2eb8e3272.tar.gz",
       "size": 82836026,
       "sha256": "efb2eb8e32725a4fe07aeb7d7141057914928759d5f4b968816a2ed54bf21d5b",
       "format": "tar.gz"
@@ -19,7 +19,7 @@
       "version": "llvm-23.1.5-rc288be9e0efc",
       "os": "darwin",
       "arch": "arm64",
-      "url": "https://github.com/PeeperLanguage/compiler/releases/download/toolchain-darwin-arm64-llvm-23.1.5-rc288be9e0efc/toolchain-darwin-arm64-llvm-23.1.5-rc288be9e0efc.tar.gz",
+      "url": "https://github.com/PeeperLanguage/peeper/releases/download/toolchain-darwin-arm64-llvm-23.1.5-rc288be9e0efc/toolchain-darwin-arm64-llvm-23.1.5-rc288be9e0efc.tar.gz",
       "size": 136520623,
       "sha256": "c288be9e0efc1d2445abc75f9703990ce6bd2238f2ea99775083b89280bf9ec0",
       "format": "tar.gz"
@@ -30,7 +30,7 @@
       "version": "llvm-23.1.5-ra9984007bfc6",
       "os": "linux",
       "arch": "amd64",
-      "url": "https://github.com/PeeperLanguage/compiler/releases/download/toolchain-linux-amd64-llvm-23.1.5-ra9984007bfc6/toolchain-linux-amd64-llvm-23.1.5-ra9984007bfc6.tar.gz",
+      "url": "https://github.com/PeeperLanguage/peeper/releases/download/toolchain-linux-amd64-llvm-23.1.5-ra9984007bfc6/toolchain-linux-amd64-llvm-23.1.5-ra9984007bfc6.tar.gz",
       "size": 191015865,
       "sha256": "a9984007bfc68d5139aed0e4568e8ea88bcaf1e3b84529a770ea9306d5779ea4",
       "format": "tar.gz"
@@ -41,7 +41,7 @@
       "version": "llvm-23.1.5-rcd1188d82fbf",
       "os": "linux",
       "arch": "arm64",
-      "url": "https://github.com/PeeperLanguage/compiler/releases/download/toolchain-linux-arm64-llvm-23.1.5-rcd1188d82fbf/toolchain-linux-arm64-llvm-23.1.5-rcd1188d82fbf.tar.gz",
+      "url": "https://github.com/PeeperLanguage/peeper/releases/download/toolchain-linux-arm64-llvm-23.1.5-rcd1188d82fbf/toolchain-linux-arm64-llvm-23.1.5-rcd1188d82fbf.tar.gz",
       "size": 213764293,
       "sha256": "cd1188d82fbfb25fe137311594f09fef45a1a3b4a966fce05bf1d707e7c661ab",
       "format": "tar.gz"
@@ -52,7 +52,7 @@
       "version": "llvm-mingw-20261104-r764e1653a102",
       "os": "windows",
       "arch": "amd64",
-      "url": "https://github.com/PeeperLanguage/compiler/releases/download/toolchain-windows-amd64-llvm-mingw-20261104-r764e1653a102/toolchain-windows-amd64-llvm-mingw-20261104-r764e1653a102.tar.gz",
+      "url": "https://github.com/PeeperLanguage/peeper/releases/download/toolchain-windows-amd64-llvm-mingw-20261104-r764e1653a102/toolchain-windows-amd64-llvm-mingw-20261104-r764e1653a102.tar.gz",
       "size": 185875184,
       "sha256": "764e1653a1020b98dcf0117c747c905aa582aed4af3346580ba7200aa6ce2bea",
       "format": "tar.gz"
@@ -63,7 +63,7 @@
       "version": "llvm-mingw-20261104-r5caef6b0999e",
       "os": "windows",
       "arch": "arm64",
-      "url": "https://github.com/PeeperLanguage/compiler/releases/download/toolchain-windows-arm64-llvm-mingw-20261104-r5caef6b0999e/toolchain-windows-arm64-llvm-mingw-20261104-r5caef6b0999e.tar.gz",
+      "url": "https://github.com/PeeperLanguage/peeper/releases/download/toolchain-windows-arm64-llvm-mingw-20261104-r5caef6b0999e/toolchain-windows-arm64-llvm-mingw-20261104-r5caef6b0999e.tar.gz",
       "size": 180921738,
       "sha256": "5caef6b0999eea5e4ccb300f2a945b602a30b3cae3fd3a026f1924c00671f6b8",
       "format": "tar.gz"
