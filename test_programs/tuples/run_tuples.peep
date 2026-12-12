@@ -1,7 +1,8 @@
 //@ run
 
-// `(a, b)` makes a tuple: two or more values, each of its own type, of the
-// tuple type it is given, or else of each value's own type. `t.0` reads a
+// `(a, b)` makes a tuple: values, each of its own type, of the tuple type
+// it is given, or else of each value's own type; `(a,)` makes one of one
+// part. `t.0` reads a
 // part by its place. `let (a, b) = t;` and a `match` arm take one apart:
 // each part by its own pattern, `_` skips one, and a last `...` the rest. A
 // tuple copies when every part does.
@@ -11,6 +12,10 @@ struct Point { x: i32, y: i32 }
 enum Response {
     Empty,
     Pair: (i32, bool),
+}
+
+enum Held {
+    One: (i32,),
 }
 
 fn Divide(a: i32, b: i32) -> (i32, i32) {
@@ -88,6 +93,26 @@ fn Payload(response: Response) -> i32 {
     }
 }
 
+fn OnePart(one: (i32,)) -> (i32,) {
+    let (n,) = one;
+    let typed: (u8,) = (250,);
+    let grouped = (n);
+    println(one.0, n, typed.0 + 5, grouped + 1, one == (5,), one != (6,));
+    match one {
+        (5,) => {
+            println("five");
+        }
+        _ => {}
+    }
+    let flags: [2](bool,) = [(true,), (false,)];
+    match Held::One::(7,) {
+        Held::One::((m,)) => {
+            println(m, flags[1].0, size_of([3](i64,)));
+        }
+    }
+    return (n * 2,);
+}
+
 fn main() {
     Parts();
     Destructure();
@@ -95,4 +120,5 @@ fn main() {
     println(Matched((0, true)), Matched((5, true)), Matched((5, false)));
     println(Payload(Response::Pair::(9, true)), Payload(Response::Pair::(9, false)));
     println(Payload(Response::Empty));
+    println(OnePart((5,)).0);
 }

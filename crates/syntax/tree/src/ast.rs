@@ -375,7 +375,7 @@ pub enum Type {
     Type,
     /// `[length]element`; `length` is the written number
     Array { length: Span, element: Id<Type> },
-    /// `(A, B, ...)`: two or more types
+    /// `(A, B, ...)` or `(A,)`: one or more types
     Tuple(List<Type>),
     /// `enum { variants }`
     Enum { variants: List<Variant> },
@@ -564,7 +564,7 @@ pub enum Expr {
     /// `[entries]`, each a value or a `values...` spread: an array of the
     /// values they give
     ArrayLiteral(List<Expr>),
-    /// `(a, b, ...)`: a tuple of two or more values
+    /// `(a, b, ...)` or `(a,)`: a tuple of one or more values
     Tuple(List<Expr>),
     /// `value is Enum::Variant`
     CaseTest { value: Id<Expr>, case: Id<Type> },

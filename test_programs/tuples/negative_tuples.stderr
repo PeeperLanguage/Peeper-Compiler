@@ -62,75 +62,91 @@
    |
    = help: name fewer
 
-[T0001]: `( )` takes apart a tuple, found `i32`
+[T0001]: `(i32,)` has 1 part, and this pattern names 2
    --> src/main.peep:28:9
    |
 27 |     let (d) = 5;
-28 |     let (e, f) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
+28 |     let (k, l) = (1,); //~ error[T0001]: `(i32,)` has 1 part, and this pattern names 2
+   |         ^^^^^^
+   |
+   = help: name fewer
+
+[T0001]: mismatched types: expected `(i32,)`, found `i32`
+   --> src/main.peep:30:26
+   |
+29 |     //~ help: name fewer
+30 |     let single: (i32,) = 5; //~ error[T0001]: mismatched types: expected `(i32,)`, found `i32`
+   |                          ^
+
+[T0001]: `( )` takes apart a tuple, found `i32`
+   --> src/main.peep:31:9
+   |
+30 |     let single: (i32,) = 5; //~ error[T0001]: mismatched types: expected `(i32,)`, found `i32`
+31 |     let (e, f) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
    |         ^^^^^^
 
 [T0001]: `( )` takes apart a tuple, found `i32`
-   --> src/main.peep:29:9
+   --> src/main.peep:32:9
    |
-28 |     let (e, f) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
-29 |     let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
+31 |     let (e, f) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
+32 |     let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
    |         ^^^^^
 
 [P0003]: `let` only takes values apart
-   --> src/main.peep:30:10
+   --> src/main.peep:33:10
    |
-29 |     let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
-30 |     let (0, g) = (1, 2); //~ error[P0003]: `let` only takes values apart
+32 |     let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
+33 |     let (0, g) = (1, 2); //~ error[P0003]: `let` only takes values apart
    |          ^
    |
    = help: to test a value, use `match`
 
 [T0001]: mismatched types: expected `i32`, found `bool`
-   --> src/main.peep:33:10
+   --> src/main.peep:36:10
    |
-32 |     match t {
-33 |         (true, _) => {} //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+35 |     match t {
+36 |         (true, _) => {} //~ error[T0001]: mismatched types: expected `i32`, found `bool`
    |          ^^^^
    |
    = help: add `as i32` to convert, which can change the value
    |
-33 |         (true as i32, _) => {} //~ error[T0001]: mismatched types: expected `i32`, found `bool`
+36 |         (true as i32, _) => {} //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 
 [T0047]: this arm never runs: the arms before it match all it matches
-   --> src/main.peep:38:9
+   --> src/main.peep:41:9
    |
-37 |         (_, _) => {}
-38 |         (1, _) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+40 |         (_, _) => {}
+41 |         (1, _) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
    |         ^^^^^^
 
 [T0046]: `match` does not handle every `(i32, bool)`
-   --> src/main.peep:40:11
+   --> src/main.peep:43:11
    |
-39 |     }
-40 |     match t { //~ error[T0046]: `match` does not handle every `(i32, bool)`
+42 |     }
+43 |     match t { //~ error[T0046]: `match` does not handle every `(i32, bool)`
    |           ^
    |
    = help: add an arm for each, or a last `_` arm
 
 [T0035]: cannot move a field out of its struct or tuple
-   --> src/main.peep:48:17
+   --> src/main.peep:51:17
    |
-47 |     let moving = (Point::{ x = 1, y = 2 }, 3);
-48 |     let point = moving.0; //~ error[T0035]: cannot move a field out of its struct or tuple
+50 |     let moving = (Point::{ x = 1, y = 2 }, 3);
+51 |     let point = moving.0; //~ error[T0035]: cannot move a field out of its struct or tuple
    |                 ^^^^^^^^ this value's type moves
    |
    = help: move the whole struct or tuple, or read only parts that copy
 
 [T0034]: `pair` is used after it was moved
-   --> src/main.peep:51:17
+   --> src/main.peep:54:17
    |
-49 |     let pair = (Point::{ x = 1, y = 2 }, 3);
-50 |     let (p, n) = pair;
+52 |     let pair = (Point::{ x = 1, y = 2 }, 3);
+53 |     let (p, n) = pair;
    |          - `pair` is moved here
-51 |     let again = pair.1; //~ error[T0034]: `pair` is used after it was moved
+54 |     let again = pair.1; //~ error[T0034]: `pair` is used after it was moved
    |                 ^^^^^^ `pair` is used here
    |
    = note: a value moves when used by value, unless its type copies
    = help: set `pair` again before this use, or stop moving it
 
-Compilation failed with 16 error(s)
+Compilation failed with 18 error(s)

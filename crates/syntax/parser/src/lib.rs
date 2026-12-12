@@ -498,10 +498,10 @@ impl Parser {
         items
     }
 
-    /// Reads `( item )`, which gives the item, or `( item, item, ... )`, the
-    /// items of a tuple, which `tuple` makes one node of. A tuple has two or
-    /// more parts: a `,` after a lone item is reported, and `( )` reads one
-    /// item, which reports it missing.
+    /// Reads `( item )`, which gives the item, or `( item, ... )`, the items
+    /// of a tuple, which `tuple` makes one node of: a `,` after a lone item
+    /// makes it a tuple of one part. `( )` reads one item, which reports it
+    /// missing.
     pub(crate) fn parenthesized<T: Node<Container = Tree>>(
         &mut self,
         starts_item: fn(TokenKind) -> bool,
@@ -515,21 +515,12 @@ impl Parser {
             return missing;
         }
         let items = self.items(TokenKind::RightParen, false, starts_item, &mut item);
-        let last = self.tokens[self.pos - 1];
+        let last = self.tokens[self.pos - 1].kind;
         self.close(TokenKind::RightParen, open);
-        if items.len() > 1 {
+        if items.len() > 1 || last == TokenKind::Comma {
             return self.add(open.span.start, tuple(items));
         }
-        let only = (self.tree.children.lists.items(items).next()).expect("an item starts here");
-        if last.kind == TokenKind::Comma {
-            let fix = self.fix(last.span, "");
-            self.repair(
-                Diagnostic::new(diagnostics::EXPECTED_TOKEN, "a tuple has two or more parts")
-                    .label(&self.tree.file, last.span, "")
-                    .help("remove the `,`", vec![fix]),
-            );
-        }
-        only
+        (self.tree.children.lists.items(items).next()).expect("an item starts here")
     }
 
     /// Moves the ids that `list_items` holds from `mark` on into a list.

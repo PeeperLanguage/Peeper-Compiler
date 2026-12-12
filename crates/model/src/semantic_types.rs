@@ -143,8 +143,8 @@ pub enum Type {
         /// A `usize` constant.
         length: CheckedConstant,
     },
-    /// `(A, B, ...)`: two or more values of the `parts` types, in order, laid
-    /// out as a struct's fields are. Its parts are its identity.
+    /// `(A, B, ...)` or `(A,)`: one or more values of the `parts` types, in
+    /// order, laid out as a struct's fields are. Its parts are its identity.
     Tuple {
         parts: Box<[TypeId]>,
     },
@@ -1193,6 +1193,10 @@ impl Types {
                         out.push_str(", ");
                     }
                     source::grow_stack(|| self.write_real_text(out, part, name_of));
+                }
+                // `(A)` would read as `A` grouped.
+                if parts.len() == 1 {
+                    out.push(',');
                 }
                 out.push(')');
             }

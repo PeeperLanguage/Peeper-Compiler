@@ -25,6 +25,9 @@ fn Patterns() {
     let (h, ...) = t;
     let (i, j, ...) = t;
     let (d) = 5;
+    let (k, l) = (1,); //~ error[T0001]: `(i32,)` has 1 part, and this pattern names 2
+    //~ help: name fewer
+    let single: (i32,) = 5; //~ error[T0001]: mismatched types: expected `(i32,)`, found `i32`
     let (e, f) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
     let (...) = 5; //~ error[T0001]: `( )` takes apart a tuple, found `i32`
     let (0, g) = (1, 2); //~ error[P0003]: `let` only takes values apart

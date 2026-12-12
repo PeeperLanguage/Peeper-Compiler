@@ -315,7 +315,7 @@ tokens! {
         Semicolon = ";",
         /// Groups, makes a tuple, takes one apart, or writes a tuple type.
         ///
-        /// `(a + b) * c` computes `a + b` first. `(1, true)` is a tuple: two or more values, each of its own type, of the tuple type it is given, else of each value's own type. `t.0` is its first part. `let (a, _) = t;` binds each part named, in order, and in a `match` arm each part takes any pattern: `(0, _)`. In a type, `(A, B)` is a tuple of an `A` and a `B`. A tuple copies when every part does.
+        /// `(a + b) * c` computes `a + b` first. `(1, true)` is a tuple: values, each of its own type, of the tuple type it is given, else of each value's own type. `t.0` is its first part. `let (a, _) = t;` binds each part named, in order, and in a `match` arm each part takes any pattern: `(0, _)`. In a type, `(A, B)` is a tuple of an `A` and a `B`. A `,` after one value or type makes a tuple of one part: `(1,)`, `(A,)`. A tuple copies when every part does.
         ///
         /// ```peeper
         /// let pair = (7, true);  // a (i32, bool)

@@ -544,16 +544,17 @@ fn dumps_each_concept_node() {
     assert_eq!(dump_of(text), want);
 }
 
-/// `( )` around one item only groups it; around two or more it makes a
-/// tuple: of values, of types, of patterns, and as a case's payload. After
-/// `.`, a number names a part, so `a.1.0` reads two of them.
+/// `( )` around one item only groups it; a `,` makes a tuple, of one item
+/// or more: of values, of types, of patterns, and as a case's payload.
+/// After `.`, a number names a part, so `a.1.0` reads two of them.
 #[test]
-fn parentheses_group_one_item_and_make_tuples_of_more() {
+fn parentheses_group_one_item_and_commas_make_tuples() {
     let dump = dump_of(
-        "fn f(a: (i32, (u8, bool))) -> (i32) {
+        "fn f(a: (i32, (u8, bool)), b: (i32,)) -> (i32) {
             let (x, (_, ...), (...)) = ((1), (2, 3), (4, 5));
+            let (z,) = (6,);
             let y = a.1.0;
-            g(Case::(1, 2), Case::(3));
+            g(Case::(1, 2), Case::(3), Case::(7,));
         }",
     );
     let want = "module
@@ -566,6 +567,10 @@ fn parentheses_group_one_item_and_make_tuples_of_more() {
         tuple type
           type name u8
           type name bool
+    parameter
+      declared name b
+      tuple type
+        type name i32
     type name i32
     block
       destructure statement
@@ -585,6 +590,11 @@ fn parentheses_group_one_item_and_make_tuples_of_more() {
           tuple
             number literal 4
             number literal 5
+      destructure statement
+        tuple pattern
+          declared name z
+        tuple
+          number literal 6
       let statement
         declared name y
         selector expression
@@ -603,23 +613,18 @@ fn parentheses_group_one_item_and_make_tuples_of_more() {
           path value
             type name Case
             number literal 3
+          path value
+            type name Case
+            tuple
+              number literal 7
 ";
     assert_eq!(dump, want);
 }
 
-/// A tuple has two or more parts: a `,` after one item is reported, with a
-/// fix that removes it, in a value, a type and a pattern alike. One `...`
-/// in a tuple pattern stands for the parts left out, anywhere among them.
+/// One `...` in a tuple pattern stands for the parts left out, anywhere
+/// among them.
 #[test]
 fn tuple_errors() {
-    let one_part = "a tuple has two or more parts";
-    one_error("fn f() { g((1,)); }", one_part, Some("fn f() { g((1)); }"));
-    one_error("fn f(a: (i32, )) {}", one_part, Some("fn f(a: (i32 )) {}"));
-    one_error(
-        "fn f() { let (a,) = b; }",
-        one_part,
-        Some("fn f() { let (a) = b; }"),
-    );
     for text in [
         "fn f() { let (..., a) = b; }",
         "fn f() { let (a, ..., z) = b; }",
