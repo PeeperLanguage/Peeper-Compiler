@@ -3,10 +3,10 @@
 # archive (.github/workflows/release.yml), checks it against the release's
 # SHA256SUMS, unpacks it beside the old installation and only then swaps
 # the two, and adds ~/.peeper/bin to the PATH of the user's shell.
-#   curl -fsSL https://github.com/PeeperLanguage/compiler/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/PeeperLanguage/peeper/releases/latest/download/install.sh | sh
 set -eu
 
-base_url="https://github.com/PeeperLanguage/compiler/releases/latest/download"
+base_url="https://github.com/PeeperLanguage/peeper/releases/latest/download"
 install_root="$HOME/.peeper"
 
 fail() {
