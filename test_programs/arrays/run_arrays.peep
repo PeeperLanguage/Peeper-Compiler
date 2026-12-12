@@ -53,6 +53,9 @@ fn main() -> i32 {
     grid[1][0] = 9;
     let row: u8 = 1;
     println("nested:", grid[row][2], grid[0][0] - 1, grid[1][0]);
+    // An index of a literal is a value: the operators after it apply to it.
+    let x = 3;
+    println("indexed literal:", [7][0] & x, [7][0] * x);
 
     let mut shapes = Grid::{
         cells = [Point::{ x = 1, y = 2 }, Point::{ x = 3, y = 4 }],

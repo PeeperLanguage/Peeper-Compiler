@@ -3,6 +3,7 @@ inferred: 4 5
 written: 1 7 3
 indexes: 3 1 2 3 2
 nested: 6 0 9
+indexed literal: 3 21
 fields: 30 2 5
 copied: 9 1
 passed: 6 4
