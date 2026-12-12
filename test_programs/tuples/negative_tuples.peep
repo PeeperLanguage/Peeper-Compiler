@@ -41,7 +41,7 @@ fn Patterns() {
         (1, _) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
     }
     match t { //~ error[T0046]: `match` does not handle every `(i32, bool)`
-        (n, true) => {}
+        (1, true) => {}
         (n, false) => {}
     }
 }

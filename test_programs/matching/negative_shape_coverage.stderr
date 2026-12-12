@@ -1,0 +1,56 @@
+[T0046]: `match` does not handle every `(bool, bool)`
+   --> src/main.peep:10:11
+   |
+ 9 | fn Crossed(p: (bool, bool)) {
+10 |     match p { //~ error[T0046]: `match` does not handle every `(bool, bool)`
+   |           ^
+   |
+   = help: add an arm for each, or a last `_` arm
+
+[T0046]: `match` does not handle all of `Response::Pair`
+   --> src/main.peep:17:11
+   |
+16 | fn HalfPayload(r: Response) {
+17 |     match r { //~ error[T0046]: `match` does not handle all of `Response::Pair`
+   |           ^
+   |
+   = help: add an arm for each, or a last `_` arm
+
+[T0046]: `match` does not handle `Response::Empty`
+   --> src/main.peep:24:11
+   |
+23 | fn NoEmpty(r: Response) {
+24 |     match r { //~ error[T0046]: `match` does not handle `Response::Empty`
+   |           ^
+   |
+   = help: add an arm for each, or a last `_` arm
+
+[T0047]: this arm never runs: the arms before it match all it matches
+   --> src/main.peep:34:9
+   |
+33 |         ((false, _), true) => {}
+34 |         ((false, true), true) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ^^^^^^^^^^^^^^^^^^^^^
+
+[T0047]: this arm never runs: the arms before it match all it matches
+   --> src/main.peep:43:9
+   |
+42 |         (_, 0) => {}
+43 |         (0, 0) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ^^^^^^
+
+[T0047]: this arm never runs: the arms before it match all it matches
+   --> src/main.peep:51:9
+   |
+50 |         (0.0, _) => {}
+51 |         (-0.0, true) => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ^^^^^^^^^^^^
+
+[T0047]: this arm never runs: the arms before it match all it matches
+   --> src/main.peep:61:9
+   |
+60 |         [true, _] => {}
+61 |         PAIR => {} //~ error[T0047]: this arm never runs: the arms before it match all it matches
+   |         ^^^^
+
+Compilation failed with 7 error(s)
