@@ -81,76 +81,72 @@ fn Floats:
     branch %2, bb1, bb2
   bb1:
     %4 = udiv i64 %0, 8
-    %5 = mul i64 %4, 8
     store i64 .3, 0
-    jump bb3
+    jump bb5
   bb2:
-    %39 = load i8 .2
-    dead .6
+    %38 = load i8 .2
     dead .5
     dead .4
     dead .3
     dead .2
     dead b.1
     dead a.0
-    return %39
+    return %38
   bb3:
-    %7 = load i64 .3
-    %8 = ult i64 %7, %5
-    branch %8, bb4, bb7
+    %22 = add i64 %6, 1
+    store i64 .3, %22
+    jump bb5
   bb4:
-    store i8 .4, 1
+    %24 = mul i64 %4, 8
+    %25 = sub i64 %0, %24
     store i64 .5, 0
-    jump bb9
+    jump bb11
   bb5:
-    store i8 .2, 0
-    jump bb8
+    %6 = load i64 .3
+    %7 = ult i64 %6, %4
+    branch %7, bb6, bb7
   bb6:
-    %24 = add i64 %7, 8
-    store i64 .3, %24
-    jump bb3
-  bb7:
-    %26 = sub i64 %0, %5
-    store i64 .6, 0
-    jump bb12
-  bb8:
-    jump bb2
-  bb9:
-    %11 = load i64 .5
-    %12 = ult i64 %11, 8
-    branch %12, bb10, bb11
-  bb10:
-    %13 = add i64 %7, %11
-    %14 = load f64 a.0[*, %13 * 8]
-    %15 = load f64 b.1[*, %13 * 8]
-    %16 = eq f64 %14, %15
-    %17 = load i8 .4
-    %18 = and i8 %17, %16
-    store i8 .4, %18
-    %20 = add i64 %11, 1
-    store i64 .5, %20
-    jump bb9
-  bb11:
-    %22 = load i8 .4
-    branch %22, bb6, bb5
-  bb12:
-    %28 = load i64 .6
-    %29 = ult i64 %28, %26
-    branch %29, bb13, bb14
-  bb13:
-    %30 = add i64 %5, %28
-    %31 = load f64 a.0[*, %30 * 8]
-    %32 = load f64 b.1[*, %30 * 8]
-    %33 = eq f64 %31, %32
-    %34 = load i8 .2
-    %35 = and i8 %34, %33
-    store i8 .2, %35
-    %37 = add i64 %28, 1
-    store i64 .6, %37
-    jump bb12
-  bb14:
+    %8 = mul i64 %6, 8
+    store i64 .4, 0
     jump bb8
-  bb15:
+  bb7:
+    jump bb4
+  bb8:
+    %10 = load i64 .4
+    %11 = ult i64 %10, 8
+    branch %11, bb9, bb10
+  bb9:
+    %12 = add i64 %8, %10
+    %13 = load f64 a.0[*, %12 * 8]
+    %14 = load f64 b.1[*, %12 * 8]
+    %15 = eq f64 %13, %14
+    %16 = load i8 .2
+    %17 = and i8 %16, %15
+    store i8 .2, %17
+    %19 = add i64 %10, 1
+    store i64 .4, %19
+    jump bb8
+  bb10:
+    %21 = load i8 .2
+    branch %21, bb3, bb4
+  bb11:
+    %27 = load i64 .5
+    %28 = ult i64 %27, %25
+    branch %28, bb12, bb13
+  bb12:
+    %29 = add i64 %24, %27
+    %30 = load f64 a.0[*, %29 * 8]
+    %31 = load f64 b.1[*, %29 * 8]
+    %32 = eq f64 %30, %31
+    %33 = load i8 .2
+    %34 = and i8 %33, %32
+    store i8 .2, %34
+    %36 = add i64 %27, 1
+    store i64 .5, %36
+    jump bb11
+  bb13:
+    jump bb2
+  bb14:
     dead b.1
     dead a.0
     fall off at `}`
@@ -158,84 +154,80 @@ fn Gapped:
   bb0:
     store i8 .2, 1
     %1 = udiv i64 2, 4
-    %2 = mul i64 %1, 4
     store i64 .3, 0
-    jump bb1
+    jump bb3
   bb1:
-    %4 = load i64 .3
-    %5 = ult i64 %4, %2
-    branch %5, bb2, bb5
+    %24 = add i64 %3, 1
+    store i64 .3, %24
+    jump bb3
   bb2:
-    store i8 .4, 1
+    %26 = mul i64 %1, 4
+    %27 = sub i64 2, %26
     store i64 .5, 0
-    jump bb7
+    jump bb9
   bb3:
-    store i8 .2, 0
-    jump bb6
+    %3 = load i64 .3
+    %4 = ult i64 %3, %1
+    branch %4, bb4, bb5
   bb4:
-    %26 = add i64 %4, 4
-    store i64 .3, %26
-    jump bb1
+    %5 = mul i64 %3, 4
+    store i64 .4, 0
+    jump bb6
   bb5:
-    %28 = sub i64 2, %2
-    store i64 .6, 0
-    jump bb10
+    jump bb2
   bb6:
-    %46 = load i8 .2
-    dead .6
+    %7 = load i64 .4
+    %8 = ult i64 %7, 4
+    branch %8, bb7, bb8
+  bb7:
+    %9 = add i64 %5, %7
+    %10 = load i8 a.0[%9 * 16 of 2, +0]
+    %11 = load i8 b.1[%9 * 16 of 2, +0]
+    %12 = eq i8 %10, %11
+    %13 = and i8 1, %12
+    %14 = load i64 a.0[%9 * 16 of 2, +8]
+    %15 = load i64 b.1[%9 * 16 of 2, +8]
+    %16 = eq i64 %14, %15
+    %17 = and i8 %13, %16
+    %18 = load i8 .2
+    %19 = and i8 %18, %17
+    store i8 .2, %19
+    %21 = add i64 %7, 1
+    store i64 .4, %21
+    jump bb6
+  bb8:
+    %23 = load i8 .2
+    branch %23, bb1, bb2
+  bb9:
+    %29 = load i64 .5
+    %30 = ult i64 %29, %27
+    branch %30, bb10, bb11
+  bb10:
+    %31 = add i64 %26, %29
+    %32 = load i8 a.0[%31 * 16 of 2, +0]
+    %33 = load i8 b.1[%31 * 16 of 2, +0]
+    %34 = eq i8 %32, %33
+    %35 = and i8 1, %34
+    %36 = load i64 a.0[%31 * 16 of 2, +8]
+    %37 = load i64 b.1[%31 * 16 of 2, +8]
+    %38 = eq i64 %36, %37
+    %39 = and i8 %35, %38
+    %40 = load i8 .2
+    %41 = and i8 %40, %39
+    store i8 .2, %41
+    %43 = add i64 %29, 1
+    store i64 .5, %43
+    jump bb9
+  bb11:
+    %45 = load i8 .2
     dead .5
     dead .4
     dead .3
     dead .2
     dead b.1
     dead a.0
-    return %46
-  bb7:
-    %8 = load i64 .5
-    %9 = ult i64 %8, 4
-    branch %9, bb8, bb9
-  bb8:
-    %10 = add i64 %4, %8
-    %11 = load i8 a.0[%10 * 16 of 2, +0]
-    %12 = load i8 b.1[%10 * 16 of 2, +0]
-    %13 = eq i8 %11, %12
-    %14 = and i8 1, %13
-    %15 = load i64 a.0[%10 * 16 of 2, +8]
-    %16 = load i64 b.1[%10 * 16 of 2, +8]
-    %17 = eq i64 %15, %16
-    %18 = and i8 %14, %17
-    %19 = load i8 .4
-    %20 = and i8 %19, %18
-    store i8 .4, %20
-    %22 = add i64 %8, 1
-    store i64 .5, %22
-    jump bb7
-  bb9:
-    %24 = load i8 .4
-    branch %24, bb4, bb3
-  bb10:
-    %30 = load i64 .6
-    %31 = ult i64 %30, %28
-    branch %31, bb11, bb12
-  bb11:
-    %32 = add i64 %2, %30
-    %33 = load i8 a.0[%32 * 16 of 2, +0]
-    %34 = load i8 b.1[%32 * 16 of 2, +0]
-    %35 = eq i8 %33, %34
-    %36 = and i8 1, %35
-    %37 = load i64 a.0[%32 * 16 of 2, +8]
-    %38 = load i64 b.1[%32 * 16 of 2, +8]
-    %39 = eq i64 %37, %38
-    %40 = and i8 %36, %39
-    %41 = load i8 .2
-    %42 = and i8 %41, %40
-    store i8 .2, %42
-    %44 = add i64 %30, 1
-    store i64 .6, %44
-    jump bb10
+    return %45
   bb12:
-    jump bb6
-  bb13:
     dead b.1
     dead a.0
     fall off at `}`

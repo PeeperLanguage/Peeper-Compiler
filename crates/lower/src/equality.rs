@@ -277,7 +277,7 @@ impl Lowering<'_> {
 
     /// Writes into the flag `result`, 1 before, whether each element of the
     /// type `element` at `left` and `right` is equal (`equal_at`): as many
-    /// as the first of `count`, an array's when the second gives it, else a
+    /// as `elements`, an array's length when `known` gives it, else a
     /// slice's, read when the program runs. Pairs are compared a block of
     /// about 64 bytes at a time: inside a block every pair is compared and
     /// the answers anded, which a backend can do several at once, and a
@@ -286,13 +286,11 @@ impl Lowering<'_> {
         &mut self,
         element: semantic_types::TypeId,
         (left, right): (mir::Place, mir::Place),
-        count: (mir::Operand, Option<u64>),
+        (elements, known): (mir::Operand, Option<u64>),
         result: Id<mir::Slot>,
         span: Span,
     ) {
-        let flag = mir::Class::I8;
         let (size, _) = layout::layout(self.types, element);
-        let (elements, known) = count;
         // Measured: smaller blocks left LLVM too few pairs to compare at once.
         let block = mir::Operand::integer(self.usize, (64 / size.max(1)).max(1));
         let blocks = self.integer(
@@ -302,43 +300,25 @@ impl Lowering<'_> {
             block,
             span,
         );
-        let full = self.integer(mir::IntegerOp::Multiply, self.usize, blocks, block, span);
-        let start = self.register_slot(self.usize, span);
-        let zero = mir::Operand::integer(self.usize, 0);
-        self.store(self.usize, mir::Place::whole(start), zero, span);
-        let [test, compare, differ, step_on, rest, done] = [(); 6].map(|()| self.new_block(span));
-        self.finish(mir::Terminator::Jump(test));
-        self.block = test;
-        let first = self.load(self.usize, mir::Place::whole(start), span);
-        let more = self.compare(mir::Comparison::UnsignedLess, self.usize, first, full, span);
-        self.finish(mir::Terminator::Branch {
-            condition: more,
-            span,
-            then: compare,
-            otherwise: rest,
-        });
-        self.block = compare;
-        let all = self.register_slot(flag, span);
-        let yes = mir::Operand::integer(flag, 1);
-        self.store(flag, mir::Place::whole(all), yes, span);
+        let [next, after_blocks] = [(); 2].map(|()| self.new_block(span));
         let pairs = (left.clone(), right.clone());
-        self.and_pairs(element, pairs, (first, block, known), all, span);
-        let block_equal = self.load(flag, mir::Place::whole(all), span);
-        self.finish(mir::Terminator::Branch {
-            condition: block_equal,
-            span,
-            then: step_on,
-            otherwise: differ,
+        self.for_each_index(blocks, span, |lowering, index| {
+            let first =
+                lowering.integer(mir::IntegerOp::Multiply, lowering.usize, index, block, span);
+            lowering.and_pairs(element, pairs, (first, block, known), result, span);
+            let equal = lowering.load(mir::Class::I8, mir::Place::whole(result), span);
+            lowering.finish(mir::Terminator::Branch {
+                condition: equal,
+                span,
+                then: next,
+                otherwise: after_blocks,
+            });
+            lowering.block = next;
         });
-        self.block = differ;
-        let no = mir::Operand::integer(flag, 0);
-        self.store(flag, mir::Place::whole(result), no, span);
-        self.finish(mir::Terminator::Jump(done));
-        self.block = step_on;
-        let next = self.integer(mir::IntegerOp::Add, self.usize, first, block, span);
-        self.store(self.usize, mir::Place::whole(start), next, span);
-        self.finish(mir::Terminator::Jump(test));
-        self.block = rest;
+        self.finish(mir::Terminator::Jump(after_blocks));
+        self.block = after_blocks;
+        // Compared even after a block that differs: `result` stays 0.
+        let full = self.integer(mir::IntegerOp::Multiply, self.usize, blocks, block, span);
         let left_over = self.integer(mir::IntegerOp::Subtract, self.usize, elements, full, span);
         self.and_pairs(
             element,
@@ -347,8 +327,6 @@ impl Lowering<'_> {
             result,
             span,
         );
-        self.finish(mir::Terminator::Jump(done));
-        self.block = done;
     }
 
     /// Ands into the flag `result` whether each of `count` pairs of the type
