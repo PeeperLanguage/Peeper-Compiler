@@ -220,13 +220,14 @@ number
 
  A number literal.
 
- Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+ Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent; the digits after the `.` may be left out, `1.`, unless a suffix follows: `4.0f64`. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
 
  `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
 
  ```peeper
  let count = 42;      // i32
  let half = 2.5;      // f64
+ let one = 1.;        // 1.0
  let byte = 0xFFu8;   // 255
  let small: u8 = 200; // u8
  let whole: f32 = 2;  // 2.0
@@ -313,13 +314,14 @@ u8
 
  A number literal.
 
- Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+ Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent; the digits after the `.` may be left out, `1.`, unless a suffix follows: `4.0f64`. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
 
  `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
 
  ```peeper
  let count = 42;      // i32
  let half = 2.5;      // f64
+ let one = 1.;        // 1.0
  let byte = 0xFFu8;   // 255
  let small: u8 = 200; // u8
  let whole: f32 = 2;  // 2.0
@@ -334,13 +336,14 @@ f32
 
  A number literal.
 
- Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+ Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent; the digits after the `.` may be left out, `1.`, unless a suffix follows: `4.0f64`. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
 
  `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
 
  ```peeper
  let count = 42;      // i32
  let half = 2.5;      // f64
+ let one = 1.;        // 1.0
  let byte = 0xFFu8;   // 255
  let small: u8 = 200; // u8
  let whole: f32 = 2;  // 2.0
@@ -370,13 +373,14 @@ i8
 
  A number literal.
 
- Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+ Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent; the digits after the `.` may be left out, `1.`, unless a suffix follows: `4.0f64`. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
 
  `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
 
  ```peeper
  let count = 42;      // i32
  let half = 2.5;      // f64
+ let one = 1.;        // 1.0
  let byte = 0xFFu8;   // 255
  let small: u8 = 200; // u8
  let whole: f32 = 2;  // 2.0
@@ -422,13 +426,14 @@ u8
 
  A number literal.
 
- Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+ Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent; the digits after the `.` may be left out, `1.`, unless a suffix follows: `4.0f64`. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
 
  `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
 
  ```peeper
  let count = 42;      // i32
  let half = 2.5;      // f64
+ let one = 1.;        // 1.0
  let byte = 0xFFu8;   // 255
  let small: u8 = 200; // u8
  let whole: f32 = 2;  // 2.0
@@ -443,13 +448,14 @@ u8
 
  A number literal.
 
- Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
+ Without a suffix it takes the type its place expects, if it can: a whole number an integer type, and a base-10 number a float type; elsewhere it is `i32`, or `f64` with a `.` or an exponent; the digits after the `.` may be left out, `1.`, unless a suffix follows: `4.0f64`. A suffix names the type, as in `0xFFu8` or `7f32`. The value must fit the type, and a `-` right before the literal counts: `-128` fits `i8`.
 
  `0x`, `0o` and `0b` start a base-16, base-8 and base-2 number, and `_` may separate digits.
 
  ```peeper
  let count = 42;      // i32
  let half = 2.5;      // f64
+ let one = 1.;        // 1.0
  let byte = 0xFFu8;   // 255
  let small: u8 = 200; // u8
  let whole: f32 = 2;  // 2.0
