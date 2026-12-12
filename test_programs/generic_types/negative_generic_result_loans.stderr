@@ -3,7 +3,7 @@
    |
  8 | fn Wrong<T>(item: &T, other: &T) -> View<T> in other {
  9 |     return View::<T>::{ item = item }; //~ error[T0016]: returns a reference into `item`, which `in` does not name
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
 18 |     let b = 2;
 19 |     let wrong = Wrong(&a, &b); //~ label: in `Wrong<i32>`, the copy made here

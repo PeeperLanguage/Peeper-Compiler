@@ -326,7 +326,7 @@ fn errors_are_located() {
             "mismatched types: expected `bool`, found `i32`",
             "1",
         ),
-        ("P0004", "`break` outside a loop", "break;"),
+        ("P0004", "`break` outside a loop", "break"),
         ("S0007", "unsupported numeric literal suffix `f16`", "5f16"),
         (
             "T0001",
@@ -344,7 +344,7 @@ fn errors_are_located() {
             "`i32` is not a struct",
             ".{ first, second as renamed }",
         ),
-        ("T0016", "`return` needs a value of type `i32`", "return;"),
+        ("T0016", "`return` needs a value of type `i32`", "return"),
         (
             "T0016",
             "this function has no result, so `return` takes no value",

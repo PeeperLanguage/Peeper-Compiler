@@ -6,6 +6,7 @@ pub(crate) mod arrays;
 pub(crate) mod chars;
 pub(crate) mod enums;
 pub(crate) mod interfaces;
+pub(crate) mod leaving;
 pub(crate) mod matching;
 pub(crate) mod optionals;
 pub(crate) mod pipes;

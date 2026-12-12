@@ -3,7 +3,7 @@
    |
 13 |     let values: [3]i32 = [1, 2, 3];
 14 |     return &values; //~ error[T0036]: returns a slice of `values`, which is gone once the function returns
-   |     ^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^
 
 [T0016]: `values` is not a reference or a slice, so a result cannot borrow from it
    --> src/main.peep:17:50
@@ -16,7 +16,7 @@
    |
 21 | fn ReturnsCopiedArray(values: [3]i32, view: &[]i32) -> &[]i32 {
 22 |     return &values; //~ error[T0036]: returns a slice of `values`, which is gone once the function returns
-   |     ^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^
 
 [T0036]: returns a reference into `local`, which is gone once the function returns
    --> src/main.peep:28:5
@@ -25,14 +25,14 @@
 27 |     let slice: &[]i32 = &local; //~ label: slice made here
    |                         ------ slice made here
 28 |     return &slice[0]; //~ error[T0036]: returns a reference into `local`, which is gone once the function returns
-   |     ^^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^^
 
 [T0016]: returns a reference into `other`, which `in` does not name
    --> src/main.peep:32:5
    |
 31 | fn ElementOfUnnamed(kept: &[]i32, other: &[]i32) -> &i32 in kept {
 32 |     return &other[0]; //~ error[T0016]: returns a reference into `other`, which `in` does not name
-   |     ^^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^^
    |
    = help: add `other` to `in`
 

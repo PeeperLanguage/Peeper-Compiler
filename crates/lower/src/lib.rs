@@ -950,6 +950,7 @@ impl<'t> Lowering<'t> {
             }
             semantic_types::Type::Invalid
             | semantic_types::Type::Void
+            | semantic_types::Type::Never
             | semantic_types::Type::Function { .. }
             | semantic_types::Type::Named { .. }
             | semantic_types::Type::Parameter { .. }

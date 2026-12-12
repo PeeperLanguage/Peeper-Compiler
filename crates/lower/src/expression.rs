@@ -1,5 +1,6 @@
 //! Lowering expressions: constants, places, operators, conversions, calls,
-//! borrows, and the short-circuit `&&` and `||`.
+//! borrows, the short-circuit `&&` and `||`, and the leaving `return`,
+//! `panic`, `break` and `continue`.
 
 use arena::Id;
 use bigint::Limbs;
@@ -12,6 +13,7 @@ use runtime_abi::messages;
 use source::Span;
 use tree::operators;
 
+use crate::Loop;
 use crate::Lowering;
 use crate::Value;
 use crate::c_abi;
@@ -146,6 +148,40 @@ impl Lowering<'_> {
                 }
                 thir::ExprKind::Block(block) => {
                     self.lower_block(*block, self.declared.len())?;
+                    Value::Nothing
+                }
+                thir::ExprKind::Return(value) => {
+                    let terminator = self.lower_return(*value, span)?;
+                    self.finish_and_leave(terminator, span);
+                    Value::Nothing
+                }
+                thir::ExprKind::Panic(message) => {
+                    let thir::ExprKind::Constant(constant::Value::Bytes(text)) =
+                        &self.thir.exprs[*message].kind
+                    else {
+                        unreachable!("the checker gives a panic a constant message")
+                    };
+                    // No `Dead`s: a panic ends the program without unwinding.
+                    let message = text.clone();
+                    self.finish_and_leave(mir::Terminator::Panic { message, span }, span);
+                    Value::Nothing
+                }
+                thir::ExprKind::Break | thir::ExprKind::Continue => {
+                    let Some(&Loop {
+                        next,
+                        exit,
+                        declared,
+                    }) = self.loops.last()
+                    else {
+                        unreachable!("the checker allows a jump only in a loop")
+                    };
+                    let target = if let thir::ExprKind::Break = kind {
+                        exit
+                    } else {
+                        next
+                    };
+                    self.emit_scope_ends(declared, span);
+                    self.finish_and_leave(mir::Terminator::Jump(target), span);
                     Value::Nothing
                 }
             })
@@ -910,6 +946,13 @@ impl Lowering<'_> {
         span: Span,
     ) -> Option<Value> {
         let from = self.types.real(self.thir.exprs[value].ty);
+        if from == semantic_types::TypeId::NEVER {
+            // No value arrives: what reads one follows in a block nothing
+            // reaches, so a slot never set stands in for it.
+            self.lower_expr(value)?;
+            let stand_in = self.temporary(to, span);
+            return Some(self.read(mir::Place::whole(stand_in), to, span));
+        }
         let operand = self.lower_expr(value)?.register();
         let converted = match (&self.types[from], &self.types[to]) {
             (&semantic_types::Type::Integer(from), &semantic_types::Type::Integer(to)) => {
@@ -1334,15 +1377,26 @@ impl Lowering<'_> {
         self.block = fallback_block;
         // The fallback's temporaries end with it, as it may not run.
         let temporaries = self.declared.len();
-        let fallback = self.lower_expr(fallback)?;
-        // A block that leaves gives nothing.
-        if !matches!(fallback, Value::Nothing) {
+        if let Some(fallback) = self.lower_branch(fallback)? {
             self.put(result.clone(), fallback, ty, fallback_span);
         }
         self.close_scopes(temporaries, fallback_span);
         self.finish(mir::Terminator::Jump(join));
         self.block = join;
         Some(self.read(result, ty, span))
+    }
+
+    /// The value of `branch`, one way of a choice; `None` inside when it
+    /// never arrives, a value of type `never` such as a `return`, which is
+    /// lowered without its conversion, so the way stores nothing.
+    fn lower_branch(&mut self, branch: Id<thir::Expr>) -> Option<Option<Value>> {
+        if let thir::ExprKind::Convert(value) = self.thir.exprs[branch].kind
+            && self.thir.exprs[value].ty == semantic_types::TypeId::NEVER
+        {
+            self.lower_expr(value)?;
+            return Some(None);
+        }
+        self.lower_expr(branch).map(Some)
     }
 
     /// `left && right` or `left || right`: `right` runs only when `left`
@@ -1381,8 +1435,10 @@ impl Lowering<'_> {
             otherwise,
         });
         self.block = right_block;
-        let right = self.lower_expr(right)?.register();
-        self.store(mir::Class::I8, mir::Place::whole(result), right, span);
+        if let Some(right) = self.lower_branch(right)? {
+            let right = right.register();
+            self.store(mir::Class::I8, mir::Place::whole(result), right, span);
+        }
         self.close_scopes(temporaries, right_span);
         self.finish(mir::Terminator::Jump(join));
         self.block = join;

@@ -68,8 +68,9 @@ fn parses_a_program() {
           binary expression *
             name reference b
             number literal 2
-      return statement
-        name reference sum
+      expression statement
+        return expression
+          name reference sum
   function declaration
     declared name main
     block
@@ -88,7 +89,8 @@ fn parses_a_program() {
         call expression
           name reference log
           name reference x
-      return statement return;
+      expression statement
+        return expression return
 "#;
     assert!(testing::messages(PROGRAM).is_empty());
     assert_eq!(dump_of(PROGRAM), want);
@@ -102,7 +104,7 @@ fn recovers_after_a_missing_semicolon() {
         errors.len() == 1 && errors[0].contains("expected `;`"),
         "{errors:?}"
     );
-    assert!(dump_of(text).contains("return statement\n        name reference b\n"));
+    assert!(dump_of(text).contains("return expression\n          name reference b\n"));
 }
 
 #[test]
@@ -493,8 +495,10 @@ fn dumps_each_concept_node() {
         declared name x
         orelse expression
           name reference o
-          block
-            return statement return;
+          block expression
+            block
+              expression statement
+                return expression return
       let statement
         declared name y
         pipe expression

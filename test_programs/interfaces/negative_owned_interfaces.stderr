@@ -11,7 +11,7 @@
 22 |     let made: Shape = Square::{ side = 1 };
    |                       -------------------- reference made here
 23 |     return made; //~ error[T0036]: returns an interface holding a temporary value, which is gone once the function returns
-   |     ^^^^^^^^^^^^
+   |     ^^^^^^^^^^^
 
 [T0034]: `square` is used after it was moved
    --> src/main.peep:29:13

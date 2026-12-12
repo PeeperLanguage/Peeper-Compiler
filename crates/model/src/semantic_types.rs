@@ -20,6 +20,14 @@ use mir::constant;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TypeId(u32);
 
+impl TypeId {
+    /// Whether no value has this type: `void`, what a function without a
+    /// result gives, or `never`, what a `return` gives.
+    pub fn gives_no_value(self) -> bool {
+        matches!(self, TypeId::VOID | TypeId::NEVER)
+    }
+}
+
 /// What one `const` parameter is given: a type for `const T: type`, else a
 /// value known when compiling, or in a generic declaration's own check one
 /// each copy gives.
@@ -68,6 +76,10 @@ pub enum Type {
     Undecided,
     /// What a function without a result gives.
     Void,
+    /// What `return`, `break`, `continue` and `panic` give, and a block
+    /// every way through which leaves: no value ever arrives, so it
+    /// converts to any type (`Conversion::FromNever`). No program writes it.
+    Never,
     Bool,
     Integer(Integer),
     Float(Float),
@@ -246,6 +258,7 @@ impl Type {
             | Type::Parameter { .. }
             | Type::Undecided
             | Type::Void
+            | Type::Never
             | Type::Bool
             | Type::Integer(_)
             | Type::Float(_)
@@ -355,8 +368,10 @@ pub enum Conversion {
     /// One type is open (`Types::is_open`): whether and how it converts,
     /// each copy decides.
     Undecided,
+    /// From `never` (`Type::Never`): no value arrives, so it fits any type.
+    FromNever,
     /// No conversion.
-    Never,
+    Refused,
 }
 
 /// What `Types::text` asks its `name_of` for: the name of a declaration,
@@ -704,6 +719,7 @@ impl Types {
             | Type::Parameter { .. }
             | Type::Undecided
             | Type::Void
+            | Type::Never
             | Type::Function { .. } => true,
             Type::Alias { .. } | Type::Named { .. } => {
                 unreachable!("indexing `Types` looks through aliases; no value is named")
@@ -833,6 +849,7 @@ impl Types {
             }
             Type::Invalid
             | Type::Void
+            | Type::Never
             | Type::Bool
             | Type::Integer(_)
             | Type::Float(_)
@@ -1002,6 +1019,7 @@ impl Types {
             | Type::Parameter { .. }
             | Type::Undecided
             | Type::Void
+            | Type::Never
             | Type::Bool
             | Type::Integer(_)
             | Type::Float(_)
@@ -1111,6 +1129,7 @@ impl Types {
         match &self[id] {
             Type::Invalid => out.push_str("{invalid}"),
             Type::Void => out.push_str("void"),
+            Type::Never => out.push_str("never"),
             Type::Bool | Type::Float(_) | Type::CString | Type::Str => {
                 let (text, _) = builtin::NAMED
                     .iter()

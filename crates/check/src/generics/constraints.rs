@@ -36,7 +36,8 @@ impl Checker<'_, '_> {
             tree.children.lists.items(signature.constraints).collect();
         let span = tree.children.constraints.span(constraints[0]);
         let mut body = thir::Body::default();
-        let mut builder = builder::ThirBuilder::new(self, &mut body, semantic_types::TypeId::VOID);
+        let outermost = builder::LeaveTarget::ConstantValue;
+        let mut builder = builder::ThirBuilder::new(self, &mut body, outermost);
         let block = thir::Block {
             parent: None,
             statements: List::EMPTY,

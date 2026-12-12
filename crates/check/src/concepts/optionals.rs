@@ -26,15 +26,15 @@ pub(crate) fn resolve_optional_type(
 }
 
 /// `value orelse fallback`: what the optional `value` holds, or else
-/// `fallback`, a value of that type or a block that always leaves. The
-/// optional is read as a pattern reads it, with the case test and payload
-/// read of `?held`, kept in an unnamed variable so it is computed once.
-/// Reached through a reference, `&maybe orelse ...`, it stays where it is
-/// and the result is a reference to what it holds.
+/// `fallback`, a value of that type, such as a `return`, whose type `never`
+/// converts to any. The optional is read as a pattern reads it, with the
+/// case test and payload read of `?held`, kept in an unnamed variable so
+/// it is computed once. Reached through a reference, `&maybe orelse ...`,
+/// it stays where it is and the result is a reference to what it holds.
 pub(crate) fn check_or_else(
     builder: &mut builder::ThirBuilder<'_, '_, '_>,
     value: Id<ast::Expr>,
-    fallback: ast::OrElseFallback,
+    fallback: Id<ast::Expr>,
 ) -> thir::Expr {
     let value = builder.add_expr(value, None);
     let span = builder.body.exprs.span(value);
@@ -62,24 +62,7 @@ pub(crate) fn check_or_else(
             }),
         _ => held,
     };
-    let fallback = match fallback {
-        ast::OrElseFallback::Value(fallback) => builder.add_required(fallback, result),
-        ast::OrElseFallback::Block(block) => {
-            let block = builder.check_block(block);
-            let block_span = builder.body.blocks.span(block);
-            if !builder.block_leaves(block) {
-                let message = "an `orelse` block must leave: end it with `return`, `break`, `continue` or `panic`";
-                builder
-                    .checker
-                    .error(diagnostics::TYPE_MISMATCH, message, block_span);
-            }
-            let block = thir::Expr {
-                ty: semantic_types::TypeId::VOID,
-                kind: thir::ExprKind::Block(block),
-            };
-            builder.body.add(block, block_span)
-        }
-    };
+    let fallback = builder.add_required(fallback, result);
     if held == semantic_types::TypeId::INVALID {
         return thir::Expr::INVALID;
     }
@@ -229,7 +212,8 @@ mod tests {
     }
 
     /// `orelse` on what is no optional, a fallback of another type, and a
-    /// block that does not leave are each reported where they are written.
+    /// block that does not leave, of type `void`, are each reported where
+    /// they are written.
     #[test]
     fn or_else_errors() {
         let text = "fn f(a: ?i32, b: i32) {\n\
@@ -244,7 +228,7 @@ mod tests {
             [
                 "`orelse` takes an optional value, found `i32`",
                 "mismatched types: expected `i32`, found `bool`",
-                "an `orelse` block must leave: end it with `return`, `break`, `continue` or `panic`",
+                "mismatched types: expected `i32`, found `void`",
             ]
         );
     }

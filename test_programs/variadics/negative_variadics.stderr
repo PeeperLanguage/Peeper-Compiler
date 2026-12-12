@@ -152,14 +152,14 @@
    |
 69 | fn returned(kept: &i32) -> &i32 {
 70 |     return largest(1, 2); //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
-   |     ^^^^^^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^^^^^^
 
 [T0036]: returns a reference into a temporary value, which is gone once the function returns
    --> src/main.peep:74:5
    |
 73 | fn returned_copy(a: [2]i32, kept: &i32) -> &i32 {
 74 |     return largest(a...); //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
-   |     ^^^^^^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^^^^^^
 
 [T0037]: `a` is changed while a slice of it is still in use
    --> src/main.peep:80:5

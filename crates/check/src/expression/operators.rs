@@ -281,9 +281,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let fits = |types: &Types, ty: TypeId| operator_takes(types, op, ty);
         let left_fits = fits(&self.checker.tables.types, left);
         // `==` compares two values of one type, so its right operand is
-        // matched to the left one even when that type does not define `==`.
-        // Matching another operator's to a left one it rejects would blame
-        // the right one.
+        // matched to the left one even when that type does not define `==`,
+        // but has values. Matching another operator's to a left one it
+        // rejects would blame the right one.
         let equality = matches!(op, BinaryOp::EqualTo | BinaryOp::NotEqualTo);
         let right_is_none = matches!(
             self.checker.module().ast.exprs[right_operand],
@@ -293,7 +293,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             // `none` holds nothing to check: the left operand's error is the
             // one mistake.
             Expr::INVALID
-        } else if shift || !left_fits && !equality {
+        } else if shift || !left_fits && (!equality || left.gives_no_value()) {
             // Beside a left operand of no known type, the right one's is
             // not known either: a `none` there needs none.
             let unknown = (left == TypeId::INVALID).then_some(TypeId::INVALID);
@@ -453,7 +453,7 @@ impl builder::ThirBuilder<'_, '_, '_> {
             span,
             value,
             found,
-            |ty| types.conversion(ty, to) != Conversion::Never,
+            |ty| types.conversion(ty, to) != Conversion::Refused,
         );
         self.checker.report(diagnostic);
         Expr::INVALID

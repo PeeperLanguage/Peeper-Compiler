@@ -412,9 +412,6 @@ pub enum Stmt {
     },
     /// a `Decl::Const`
     Const(Id<Decl>),
-    Return(Option<Id<Expr>>),
-    /// `panic message;`
-    Panic(Id<Expr>),
     /// `match subject { arms }`
     Match {
         subject: Id<Expr>,
@@ -457,8 +454,6 @@ pub enum Stmt {
         iterable: Id<Expr>,
         body: Option<Id<Block>>,
     },
-    Break,
-    Continue,
 }
 
 /// `pattern => { }`; the pattern is a `Pattern::Wildcard` or a `Pattern::Path`.
@@ -571,10 +566,17 @@ pub enum Expr {
     /// `'x'`, or `b'x'` when `byte`
     Char { byte: bool },
     /// `value orelse fallback`
-    OrElse {
-        value: Id<Expr>,
-        fallback: OrElseFallback,
-    },
+    OrElse { value: Id<Expr>, fallback: Id<Expr> },
+    /// `return` or `return value`
+    Return(Option<Id<Expr>>),
+    /// `panic message`
+    Panic(Id<Expr>),
+    /// `break`: leaves the innermost loop
+    Break,
+    /// `continue`: starts the innermost loop's next pass
+    Continue,
+    /// `{ statements }` where a value goes, as `orelse { log(); return; }`
+    Block(Id<Block>),
     /// `value |> target`, as written
     Pipe { value: Id<Expr>, target: Id<Expr> },
     /// `print(values)`, or `println(values)` when `newline`
@@ -628,7 +630,12 @@ impl Expr {
             | Expr::StructLiteral { .. }
             | Expr::TypedLiteral { .. }
             | Expr::PathValue { .. }
+            | Expr::Break
+            | Expr::Continue
+            | Expr::Block(_)
             | Expr::Invalid => Precedence::Call,
+            // `return` and `panic` take the longest expression after them.
+            Expr::Return(_) | Expr::Panic(_) => Precedence::Lowest,
             Expr::CaseTest { .. } => Precedence::Equality,
             Expr::OrElse { .. } => Precedence::Lowest,
             Expr::Pipe { .. } | Expr::RawAddress(_) => Precedence::Prefix,
@@ -642,11 +649,4 @@ impl Expr {
 pub struct FieldValue {
     pub name: Ident,
     pub value: Id<Expr>,
-}
-
-/// What `orelse` gives when its value is missing.
-#[derive(Clone, Copy, Debug)]
-pub enum OrElseFallback {
-    Value(Id<Expr>),
-    Block(Id<Block>),
 }

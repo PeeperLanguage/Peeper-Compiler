@@ -138,10 +138,8 @@ mod tests {
                 "fn f() { a[1..=]; }",
                 "inclusive range requires an end bound",
             ),
-            (
-                "fn f() { for i in 0.. { } }",
-                "expected expression, found `{`",
-            ),
+            // `{ }` is read as the end, a block as a value.
+            ("fn f() { for i in 0.. { } }", "missing for body"),
         ] {
             let (_, errors) = testing::parse_text(text);
             let got: Vec<_> = errors.iter().map(|e| e.message.as_str()).collect();

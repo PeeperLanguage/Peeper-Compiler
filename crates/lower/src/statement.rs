@@ -1,14 +1,14 @@
-//! Lowering blocks and statements: scope ends, loops, `break` and
-//! `continue`, and each statement kind.
+//! Lowering blocks and statements: scope ends, loops, and each statement
+//! kind.
 
 use arena::Id;
+use model::semantic_types;
 use model::thir;
 use source::Span;
 
 use crate::Loop;
 use crate::Lowering;
 use crate::Value;
-use mir::constant;
 
 impl Lowering<'_> {
     /// Lowers the statements of `block`, whose slots start at `start` in `declared`.
@@ -31,7 +31,7 @@ impl Lowering<'_> {
 
     /// Writes the `Dead`s of the slots from `start` on in `declared`,
     /// newest first, at `span`.
-    fn emit_scope_ends(&mut self, start: usize, span: Span) {
+    pub(super) fn emit_scope_ends(&mut self, start: usize, span: Span) {
         for index in (start..self.declared.len()).rev() {
             let slot = self.declared[index];
             self.emit(mir::InstructionKind::Dead(slot), span);
@@ -110,6 +110,10 @@ impl Lowering<'_> {
             match self.thir.stmts[statement] {
                 thir::Stmt::Let { variable, value } => {
                     let declared = self.slot_of(variable);
+                    // In scope before its value, which a leave partway
+                    // through ends it with; the value's temporaries end first.
+                    self.declare(declared);
+                    let temporaries = self.declared.len();
                     match value {
                         // One store with the statement's span, as an
                         // assignment's: a warning underlines the whole `let`.
@@ -126,7 +130,6 @@ impl Lowering<'_> {
                         None => {}
                     }
                     self.close_scopes(temporaries, span);
-                    self.declare(declared);
                     return Some(());
                 }
                 thir::Stmt::Assign { target, op, value } => {
@@ -154,28 +157,15 @@ impl Lowering<'_> {
                     self.put(place, value, ty, span);
                 }
                 thir::Stmt::Expression(value) => {
+                    let ty = self.types.real(self.thir.exprs[value].ty);
                     // A variable's value used by itself still moves out.
                     if let Value::Moving(place, read) = self.lower_expr(value)? {
-                        let ty = self.types.real(self.thir.exprs[value].ty);
                         self.mark_moved(place, ty, read);
                     }
-                }
-                thir::Stmt::Return(value) => {
-                    let terminator = self.lower_return(value, span)?;
-                    self.finish_and_leave(terminator, span);
-                    // Its value's temporaries were ended above; a jump or a
-                    // panic has none.
-                    self.declared.truncate(temporaries);
-                }
-                thir::Stmt::Panic(message) => {
-                    let thir::ExprKind::Constant(constant::Value::Bytes(text)) =
-                        &self.thir.exprs[message].kind
-                    else {
-                        unreachable!("the checker gives a panic a constant message")
-                    };
-                    // No `Dead`s: a panic ends the program without unwinding.
-                    let message = text.clone();
-                    self.finish_and_leave(mir::Terminator::Panic { message, span }, span);
+                    // One that leaves ended its temporaries where it left.
+                    if ty == semantic_types::TypeId::NEVER {
+                        self.declared.truncate(temporaries);
+                    }
                 }
                 thir::Stmt::If {
                     condition,
@@ -238,23 +228,6 @@ impl Lowering<'_> {
                     self.block = exit;
                 }
                 thir::Stmt::ForRange { .. } => self.lower_for_range(statement)?,
-                thir::Stmt::Break | thir::Stmt::Continue => {
-                    let Some(&Loop {
-                        next,
-                        exit,
-                        declared,
-                    }) = self.loops.last()
-                    else {
-                        unreachable!("the checker allows a jump only in a loop")
-                    };
-                    let target = if let thir::Stmt::Break = self.thir.stmts[statement] {
-                        exit
-                    } else {
-                        next
-                    };
-                    self.emit_scope_ends(declared, span);
-                    self.finish_and_leave(mir::Terminator::Jump(target), span);
-                }
             }
             self.close_scopes(temporaries, span);
             Some(())

@@ -16,11 +16,11 @@
    |
 10 |     return a orelse true as i32; //~ error[T0001]: mismatched types: expected `i32`, found `bool`
 
-[T0001]: an `orelse` block must leave: end it with `return`, `break`, `continue` or `panic`
+[T0001]: mismatched types: expected `i32`, found `void`
    --> src/main.peep:14:21
    |
 13 | fn StaysInBlock(a: ?i32) -> i32 {
-14 |     return a orelse { }; //~ error[T0001]: an `orelse` block must leave: end it with `return`, `break`, `continue` or `panic`
+14 |     return a orelse { }; //~ error[T0001]: mismatched types: expected `i32`, found `void`
    |                     ^^^
 
 [T0001]: mismatched types: expected `&i32`, found `i32`

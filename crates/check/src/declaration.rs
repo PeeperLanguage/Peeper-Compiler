@@ -210,8 +210,9 @@ impl Checker<'_, '_> {
     pub(crate) fn check_constant(&mut self, definition: DefId) -> Option<Constant> {
         let declaration = model::program::entry(self.modules, definition).declaration;
         let mut body = Body::default();
-        let checked = builder::ThirBuilder::new(self, &mut body, TypeId::VOID)
-            .check_const_statement(declaration);
+        let checked =
+            builder::ThirBuilder::new(self, &mut body, builder::LeaveTarget::ConstantValue)
+                .check_const_statement(declaration);
         match checked? {
             CheckedConstant::Known(constant) => Some(constant),
             CheckedConstant::PerCopy(_) => {

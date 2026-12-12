@@ -3,7 +3,7 @@
    |
 32 | fn returned(a: &i32) -> &[3]i32 in a {
 33 |     return &make(); //~ error[T0036]: returns a reference into a temporary value, which is gone once the function returns
-   |     ^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^
 
 [T0035]: cannot move an element out of its array
    --> src/main.peep:37:13

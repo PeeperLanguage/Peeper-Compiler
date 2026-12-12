@@ -15,20 +15,29 @@ pub mod field {
 }
 
 impl Types {
-    /// The type `range[element]`, for the integer type `element` (an alias
+    /// Whether a range holds values of `element`: an integer type (an alias
     /// is looked through), or an open one (`is_open`), which each copy
-    /// checks. Its step's type is the unsigned integer as wide as `element`.
-    /// `None` when `element` is neither.
-    pub fn range(&mut self, element: TypeId) -> Option<TypeId> {
+    /// checks.
+    pub fn range_holds(&self, element: TypeId) -> bool {
         let element = self.real(element);
-        let Type::Integer(integer) = self[element] else {
-            return (self.is_open(element)).then(|| self.intern(Type::Range { element }));
-        };
-        // Its step's type, which `range_step` finds.
-        self.intern(Type::Integer(Integer {
-            signed: false,
-            ..integer
-        }));
+        matches!(self[element], Type::Integer(_)) || self.is_open(element)
+    }
+
+    /// The type `range[element]`, `None` when a range does not hold
+    /// `element` (`range_holds`). Its step's type is the unsigned integer as
+    /// wide as `element`.
+    pub fn range(&mut self, element: TypeId) -> Option<TypeId> {
+        if !self.range_holds(element) {
+            return None;
+        }
+        let element = self.real(element);
+        if let Type::Integer(integer) = self[element] {
+            // Its step's type, which `range_step` finds.
+            self.intern(Type::Integer(Integer {
+                signed: false,
+                ..integer
+            }));
+        }
         Some(self.intern(Type::Range { element }))
     }
 

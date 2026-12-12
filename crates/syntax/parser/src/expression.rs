@@ -71,6 +71,7 @@ impl Rules {
 pub(crate) const fn expression_rows(rules: &mut Rules) {
     // values
     rules.prefix(TokenKind::Ident, name_or_path);
+    rules.prefix(TokenKind::LeftBrace, block_value);
     rules.prefix(TokenKind::SelfValue, self_name);
     rules.prefix(TokenKind::Number, literals::number_literal);
     rules.prefix(TokenKind::None, literals::none_literal);
@@ -192,6 +193,13 @@ fn cast(p: &mut Parser, value: Id<Expr>) -> Id<Expr> {
     p.next();
     let ty = p.type_expr();
     p.add(p.start_of(value), Expr::Cast { value, ty })
+}
+
+/// Reads `{ statements }` where a value goes.
+fn block_value(p: &mut Parser) -> Id<Expr> {
+    let block = p.block();
+    let span = p.tree.blocks.span(block);
+    p.tree.add(Expr::Block(block), span)
 }
 
 /// Reads `( expression )`.

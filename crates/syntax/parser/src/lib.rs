@@ -145,6 +145,7 @@ static RULES: Rules = {
     concepts::chars::rows(&mut rules);
     concepts::enums::rows(&mut rules);
     concepts::interfaces::rows(&mut rules);
+    concepts::leaving::rows(&mut rules);
     concepts::matching::rows(&mut rules);
     concepts::optionals::rows(&mut rules);
     concepts::pipes::rows(&mut rules);
@@ -603,7 +604,9 @@ impl Parser {
 /// Whether `kind` begins a statement or declaration wherever it appears, so
 /// parsing is in step again there.
 fn starts_statement(kind: TokenKind) -> bool {
-    statement::is_statement_keyword(kind) || declaration::starts_declaration(kind)
+    statement::is_statement_keyword(kind)
+        || declaration::starts_declaration(kind)
+        || concepts::leaving::is_leaving_keyword(kind)
 }
 
 pub(crate) fn is_name(kind: TokenKind) -> bool {

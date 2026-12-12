@@ -29,16 +29,13 @@ fn doubled_optional_type(p: &mut Parser, start: u32) -> Id<ast::Type> {
     p.add(start, ast::Type::Optional(inner))
 }
 
-/// Reads `orelse fallback` or `orelse { block }` after `value`. The fallback
-/// may itself end in `orelse`: a orelse b orelse c is a orelse (b orelse c).
+/// Reads `orelse fallback` after `value`: one expression, such as `0`,
+/// `return` or `{ block }`. The fallback may itself end in `orelse`:
+/// a orelse b orelse c is a orelse (b orelse c).
 fn or_else(p: &mut Parser, value: Id<ast::Expr>) -> Id<ast::Expr> {
     p.next();
-    let fallback = if p.at(TokenKind::LeftBrace) {
-        ast::OrElseFallback::Block(p.block())
-    } else {
-        // One below OrElse: groups to the right.
-        ast::OrElseFallback::Value(p.expr(operators::Precedence::Lowest))
-    };
+    // One below OrElse: groups to the right.
+    let fallback = p.expr(operators::Precedence::Lowest);
     p.add(p.start_of(value), ast::Expr::OrElse { value, fallback })
 }
 
@@ -54,12 +51,13 @@ mod tests {
     fn grouped(tree: &ast::Tree, expr: Id<ast::Expr>) -> String {
         match tree.exprs[expr] {
             ast::Expr::OrElse { value, fallback } => {
-                let fallback = match fallback {
-                    ast::OrElseFallback::Value(fallback) => grouped(tree, fallback),
-                    ast::OrElseFallback::Block(_) => "{}".to_string(),
-                };
-                format!("({} orelse {fallback})", grouped(tree, value))
+                format!(
+                    "({} orelse {})",
+                    grouped(tree, value),
+                    grouped(tree, fallback)
+                )
             }
+            ast::Expr::Block(_) => "{}".to_string(),
             _ => tree.file.slice(tree.exprs.span(expr)).to_string(),
         }
     }

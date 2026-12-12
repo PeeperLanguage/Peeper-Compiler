@@ -406,12 +406,6 @@ impl<'t> Dumper<'t> {
                 nested.extend(value.map(Item::Expr));
                 ("let statement", mutable(m), nested)
             }
-            Stmt::Return(value) => (
-                "return statement",
-                None,
-                value.map(Item::Expr).into_iter().collect(),
-            ),
-            Stmt::Panic(message) => ("panic statement", None, vec![Item::Expr(message)]),
             Stmt::Match { subject, arms } => {
                 let mut nested = vec![Item::Expr(subject)];
                 nested.extend(t.children.lists.items(arms).map(Item::MatchArm));
@@ -456,8 +450,6 @@ impl<'t> Dumper<'t> {
                 ("for in statement", None, nested)
             }
             Stmt::Unsafe(statement) => ("unsafe statement", None, vec![Item::Stmt(statement)]),
-            Stmt::Break => ("break statement", None, vec![]),
-            Stmt::Continue => ("continue statement", None, vec![]),
             Stmt::Block(_) | Stmt::Const(_) => {
                 unreachable!("written as their block or declaration")
             }
@@ -529,12 +521,17 @@ impl<'t> Dumper<'t> {
             Expr::CaseTest { value, case } => ("case test", None, two(value, Item::Type(case))),
             Expr::Char { .. } => ("char literal", None, vec![]),
             Expr::OrElse { value, fallback } => {
-                let fallback = match fallback {
-                    ast::OrElseFallback::Value(fallback) => Item::Expr(fallback),
-                    ast::OrElseFallback::Block(fallback) => Item::Block(fallback),
-                };
-                ("orelse expression", None, two(value, fallback))
+                ("orelse expression", None, two(value, Item::Expr(fallback)))
             }
+            Expr::Return(value) => (
+                "return expression",
+                None,
+                value.map(Item::Expr).into_iter().collect(),
+            ),
+            Expr::Panic(message) => ("panic expression", None, vec![Item::Expr(message)]),
+            Expr::Break => ("break expression", None, vec![]),
+            Expr::Continue => ("continue expression", None, vec![]),
+            Expr::Block(block) => ("block expression", None, vec![Item::Block(block)]),
             Expr::Pipe { value, target } => {
                 ("pipe expression", None, two(value, Item::Expr(target)))
             }

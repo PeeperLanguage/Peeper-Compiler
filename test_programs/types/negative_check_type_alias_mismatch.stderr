@@ -14,7 +14,7 @@
   |
 5 |     length = true; //~ error[T0001]: mismatched types: expected `Meters (aka i64)`, found `bool`
 6 |     return; //~ error[T0016]: `return` needs a value of type `Meters (aka i64)`
-  |     ^^^^^^^
+  |     ^^^^^^
 
 [T0001]: mismatched types: expected `Flag (aka bool)`, found `i32`
    --> src/main.peep:10:27

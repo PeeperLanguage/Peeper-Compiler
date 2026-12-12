@@ -189,13 +189,13 @@
    |
 60 |     let a: [2]i32 = [1, 2];
 61 |     return &a[0..1]; //~ error[T0036]: returns a slice of `a`, which is gone once the function returns
-   |     ^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^
 
 [T0036]: returns a slice of `values`, which is gone once the function returns
    --> src/main.peep:66:5
    |
 65 | fn from_parameter(values: [3]i32, view: &[]i32) -> &[]i32 {
 66 |     return &values[0..1]; //~ error[T0036]: returns a slice of `values`, which is gone once the function returns
-   |     ^^^^^^^^^^^^^^^^^^^^^
+   |     ^^^^^^^^^^^^^^^^^^^^
 
 Compilation failed with 25 error(s)

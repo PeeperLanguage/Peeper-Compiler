@@ -188,21 +188,21 @@
     |
 181 |     let a = 1;
 182 |     return Pair::{ first = x, second = &a }; //~ error[T0036]: returns a reference into `a`, which is gone once the function returns
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 [T0036]: returns a reference into `m`, which is gone once the function returns
     --> src/main.peep:186:5
     |
 185 | fn ReturnsIntoParameter(m: Mark) -> &i32 {
 186 |     return &m.count; //~ error[T0036]: returns a reference into `m`, which is gone once the function returns
-    |     ^^^^^^^^^^^^^^^^
+    |     ^^^^^^^^^^^^^^^
 
 [T0016]: returns a reference into `p`, which `in` does not name
     --> src/main.peep:191:5
     |
 190 | fn NotNamed(p: Pair, other: &i32) -> &i32 in other {
 191 |     return p.first; //~ error[T0016]: returns a reference into `p`, which `in` does not name
-    |     ^^^^^^^^^^^^^^^
+    |     ^^^^^^^^^^^^^^
     |
     = help: add `p` to `in`
 

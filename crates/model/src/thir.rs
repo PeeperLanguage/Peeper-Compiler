@@ -194,7 +194,7 @@ pub enum ExprKind {
         arguments: List<Expr>,
     },
     /// The number or `bool` converted to the type `ty`, without `as` or with
-    /// it (`Types::conversion`).
+    /// it, or a value of type `never`, which fits any (`Types::conversion`).
     Convert(Id<Expr>),
     /// A value of the struct or tuple type `ty`, each field (a tuple's part)
     /// set once, in the order written, which is the order the values are
@@ -235,8 +235,7 @@ pub enum ExprKind {
         place: u64,
     },
     /// `value orelse fallback`: `holds`, a `bool` computed first, then
-    /// `value` when it is true, or else `fallback`: a value of `ty`, or a
-    /// `Block` that always leaves.
+    /// `value` when it is true, or else `fallback`, a value of `ty`.
     OrElse {
         holds: Id<Expr>,
         value: Id<Expr>,
@@ -309,8 +308,17 @@ pub enum ExprKind {
         inclusive: bool,
     },
     /// The statements of the block, run where the expression is computed;
-    /// it gives no value (`ty` is `void`).
+    /// it gives no value: `ty` is `never` when its last statement leaves,
+    /// else `void`.
     Block(Id<Block>),
+    /// `return` or `return value`, of type `never`, as the rest below.
+    Return(Option<Id<Expr>>),
+    /// `panic message`: the message is a constant `Value::Bytes`.
+    Panic(Id<Expr>),
+    /// Leaves the innermost loop.
+    Break,
+    /// Starts the innermost loop's next pass.
+    Continue,
     /// A value each copy computes its own way, in a generic declaration's
     /// own check, which never runs: an operation whose meaning depends on an
     /// open type (`Types::is_open`), as `t[0]` of a `t: T`, or a call that
@@ -343,9 +351,6 @@ pub enum Stmt {
         value: Id<Expr>,
     },
     Expression(Id<Expr>),
-    Return(Option<Id<Expr>>),
-    /// `panic message`: the message is a constant `Value::Bytes`
-    Panic(Id<Expr>),
     /// the else is a `Block` or an `If`
     If {
         condition: Id<Expr>,
@@ -370,10 +375,6 @@ pub enum Stmt {
         range: Id<Expr>,
         body: Id<Block>,
     },
-    /// Leaves the innermost loop.
-    Break,
-    /// Starts the innermost loop's next pass.
-    Continue,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -561,8 +562,11 @@ impl Body {
             ExprKind::Constant(_)
             | ExprKind::Variable(_)
             | ExprKind::Block(_)
+            | ExprKind::Break
+            | ExprKind::Continue
             | ExprKind::Undecided
             | ExprKind::Invalid => false,
+            ExprKind::Return(value) => value.is_some_and(test),
             ExprKind::Binary { left, right, .. }
             | ExprKind::Index {
                 array: left,
@@ -579,6 +583,7 @@ impl Body {
             | ExprKind::IsCase { value, .. }
             | ExprKind::Part { value, .. }
             | ExprKind::Length(value)
+            | ExprKind::Panic(value)
             | ExprKind::Dereference(value)
             | ExprKind::Borrow(value)
             | ExprKind::Address(value)
@@ -676,17 +681,6 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 }
                 _ => self.write_expr(value),
             },
-            Stmt::Return(value) => {
-                self.out.push_str("return");
-                if let Some(value) = value {
-                    self.out.push(' ');
-                    self.write_expr(value);
-                }
-            }
-            Stmt::Panic(message) => {
-                self.out.push_str("panic ");
-                self.write_expr(message);
-            }
             Stmt::If {
                 condition,
                 then,
@@ -729,8 +723,6 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.out.push(' ');
                 self.write_block(self.body.blocks[body].statements, depth);
             }
-            Stmt::Break => self.out.push_str("break"),
-            Stmt::Continue => self.out.push_str("continue"),
         }
     }
 
@@ -941,8 +933,7 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 self.out.push_str(" by ");
                 self.write_expr(*step);
             }
-            // Only an `orelse` fallback holds one in an expression: on one
-            // line, as it is short.
+            // On one line where a value goes, as in an `orelse` fallback.
             ExprKind::Block(block) => {
                 self.out.push('{');
                 let statements = self.body.blocks[*block].statements;
@@ -953,6 +944,19 @@ impl<N: Display, F: Fn(Naming) -> N + Copy> Printer<'_, F> {
                 }
                 self.out.push_str(" }");
             }
+            ExprKind::Return(value) => {
+                self.out.push_str("return");
+                if let Some(value) = value {
+                    self.out.push(' ');
+                    self.write_expr(*value);
+                }
+            }
+            ExprKind::Panic(message) => {
+                self.out.push_str("panic ");
+                self.write_expr(*message);
+            }
+            ExprKind::Break => self.out.push_str("break"),
+            ExprKind::Continue => self.out.push_str("continue"),
             ExprKind::Undecided => self.out.push_str("undecided"),
             ExprKind::Invalid => self.out.push_str("invalid"),
         }

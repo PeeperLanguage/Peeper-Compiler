@@ -555,22 +555,34 @@ impl builder::ThirBuilder<'_, '_, '_> {
 
     /// A range's or slice's ends `start` and `end`, of one type: a literal
     /// without a suffix takes the other end's type, or `hint` when both are
-    /// such literals.
+    /// such literals. Also the type the end checked first gave, which the
+    /// caller judges.
     pub(crate) fn check_range_ends(
         &mut self,
         start: Id<ast::Expr>,
         end: Id<ast::Expr>,
         hint: Option<TypeId>,
-    ) -> (Id<Expr>, Id<Expr>) {
+    ) -> (Id<Expr>, Id<Expr>, TypeId) {
         let tree = &self.checker.module().ast;
-        if unsuffixed_literal(tree, start).is_some() {
-            let end = self.add_expr(end, hint);
-            let ty = self.body.exprs[end].ty;
-            (self.add_required(start, ty), end)
+        let literal_start = unsuffixed_literal(tree, start).is_some();
+        let (first, second) = if literal_start {
+            (end, start)
         } else {
-            let start = self.add_expr(start, hint);
-            let ty = self.body.exprs[start].ty;
-            (start, self.add_required(end, ty))
+            (start, end)
+        };
+        let first = self.add_expr(first, hint);
+        let ty = self.body.exprs[first].ty;
+        // Only a type a range holds is given to the other end: matching it
+        // to one the range rejects would blame that end too.
+        let second = if self.checker.tables.types.range_holds(ty) {
+            self.add_required(second, ty)
+        } else {
+            self.add_expr(second, hint)
+        };
+        if literal_start {
+            (second, first, ty)
+        } else {
+            (first, second, ty)
         }
     }
 }

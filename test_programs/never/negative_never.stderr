@@ -1,0 +1,122 @@
+[T0004]: this expression has no value to bind
+  --> src/main.peep:5:13
+  |
+4 | fn Kept() {
+5 |     let a = panic "x"; //~ error[T0004]: this expression has no value to bind
+  |             ^^^^^^^^^
+
+[T0004]: this expression has no value to bind
+  --> src/main.peep:6:13
+  |
+5 |     let a = panic "x"; //~ error[T0004]: this expression has no value to bind
+6 |     let b = return; //~ error[T0004]: this expression has no value to bind
+  |             ^^^^^^
+
+[T0004]: this expression has no value to hold
+  --> src/main.peep:7:14
+  |
+6 |     let b = return; //~ error[T0004]: this expression has no value to bind
+7 |     let c = [return]; //~ error[T0004]: this expression has no value to hold
+  |              ^^^^^^
+
+[T0004]: this expression has no value to hold
+  --> src/main.peep:8:17
+  |
+7 |     let c = [return]; //~ error[T0004]: this expression has no value to hold
+8 |     let d = (1, return); //~ error[T0004]: this expression has no value to hold
+  |                 ^^^^^^
+
+[T0004]: this expression has no value to borrow
+  --> src/main.peep:9:18
+  |
+8 |     let d = (1, return); //~ error[T0004]: this expression has no value to hold
+9 |     let e = &mut (return); //~ error[T0004]: this expression has no value to borrow
+  |                  ^^^^^^^^
+
+[T0004]: this expression has no value to borrow
+   --> src/main.peep:17:14
+   |
+16 | fn Borrowed() {
+17 |     let f = &Nothing(); //~ error[T0004]: this expression has no value to borrow
+   |              ^^^^^^^^^
+
+[P0004]: `break` outside a loop
+   --> src/main.peep:21:22
+   |
+20 | fn Outside(o: ?i32) -> i32 {
+21 |     let g = o orelse break; //~ error[P0004]: `break` outside a loop
+   |                      ^^^^^
+
+[T0001]: mismatched types: expected `i32`, found `&str`
+   --> src/main.peep:26:29
+   |
+25 | fn Wrong(o: ?i32) -> i32 {
+26 |     let h = o orelse return "text"; //~ error[T0001]: mismatched types: expected `i32`, found `&str`
+   |                             ^^^^^^
+
+[T0016]: `return` never produces a value
+   --> src/main.peep:32:16
+   |
+31 | // the function or loop it is written in.
+32 | const X: i32 = return; //~ error[T0016]: `return` never produces a value
+   |                ^^^^^^ a compile-time value needs one
+
+[T0016]: `return` never produces a value
+   --> src/main.peep:40:14
+   |
+39 | where
+40 |     T: Sized(return 8) //~ error[T0016]: `return` never produces a value
+   |              ^^^^^^^^ a compile-time value needs one
+
+[T0016]: `return` never produces a value
+   --> src/main.peep:50:20
+   |
+49 | fn Constants(o: ?i64) -> i64 {
+50 |     const Z: i32 = return 1; //~ error[T0016]: `return` never produces a value
+   |                    ^^^^^^^^ a compile-time value needs one
+
+[P0004]: `break` never produces a value
+   --> src/main.peep:52:24
+   |
+51 |     for i in 0..2 {
+52 |         const Y: i32 = break; //~ error[P0004]: `break` never produces a value
+   |                        ^^^^^ a compile-time value needs one
+
+[P0004]: `continue` never produces a value
+   --> src/main.peep:53:33
+   |
+52 |         const Y: i32 = break; //~ error[P0004]: `break` never produces a value
+53 |         println(Scaled(o orelse continue, 1)); //~ error[P0004]: `continue` never produces a value
+   |                                 ^^^^^^^^ a compile-time value needs one
+
+[T0016]: `return` never produces a value
+   --> src/main.peep:55:28
+   |
+54 |     }
+55 |     return Scaled(o orelse return 5, 2); //~ error[T0016]: `return` never produces a value
+   |                            ^^^^^^^^ a compile-time value needs one
+
+[P0011]: a range's values must be integers, found `void`
+   --> src/main.peep:60:13
+   |
+59 | fn Operands() {
+60 |     let s = 0..Nothing(); //~ error[P0011]: a range's values must be integers, found `void`
+   |             ^^^^^^^^^^^^
+
+[T0004]: operator `==` cannot be applied to `void`
+   --> src/main.peep:61:13
+   |
+60 |     let s = 0..Nothing(); //~ error[P0011]: a range's values must be integers, found `void`
+61 |     let e = Nothing() == 1; //~ error[T0004]: operator `==` cannot be applied to `void`
+   |             ^^^^^^^^^^^^^^
+   |
+   = note: `void` does not define `==`
+
+[P0011]: a range's values must be integers, found `never`
+   --> src/main.peep:62:13
+   |
+61 |     let e = Nothing() == 1; //~ error[T0004]: operator `==` cannot be applied to `void`
+62 |     let r = (return)..3; //~ error[P0011]: a range's values must be integers, found `never`
+   |             ^^^^^^^^^^^
+
+Compilation failed with 17 error(s)

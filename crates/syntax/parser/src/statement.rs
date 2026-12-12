@@ -16,7 +16,6 @@ use crate::RULES;
 use crate::Rules;
 use crate::declaration::const_decl;
 use crate::declaration::starts_declaration;
-use crate::expression::starts_expression;
 use crate::starts_statement;
 
 /// Reads the statement the current keyword begins.
@@ -31,12 +30,8 @@ pub(crate) const fn statement_rows(rules: &mut Rules) {
         let span = p.tree.decls.span(decl);
         p.tree.add(Stmt::Const(decl), span)
     });
-    rules.statement(TokenKind::Return, return_statement);
-    rules.statement(TokenKind::Panic, panic_statement);
     rules.statement(TokenKind::If, if_statement);
     rules.statement(TokenKind::For, for_statement);
-    rules.statement(TokenKind::Break, jump_statement);
-    rules.statement(TokenKind::Continue, jump_statement);
     rules.statement(TokenKind::LeftBrace, |p| {
         let block = p.block();
         p.block_statement(block)
@@ -281,51 +276,8 @@ fn for_statement(p: &mut Parser) -> Id<Stmt> {
     p.add(start, Stmt::Loop { control, body })
 }
 
-/// Reads `break;` or `continue;`. Loop labels are not part of the language; a
-/// label is reported and skipped.
-fn jump_statement(p: &mut Parser) -> Id<Stmt> {
-    let keyword = p.next();
-    let t = p.tok();
-    if t.kind == TokenKind::Ident {
-        p.next();
-        p.repair(
-            Diagnostic::new(
-                diagnostics::INVALID_STATEMENT,
-                format!("labeled {} is not supported", keyword.kind.text()),
-            )
-            .label(&p.tree.file, t.span, ""),
-        );
-    }
-    p.end();
-    let node = if keyword.kind == TokenKind::Continue {
-        Stmt::Continue
-    } else {
-        Stmt::Break
-    };
-    p.add(keyword.span.start, node)
-}
-
-/// Reads `return value;`; the value may be left out, so a token that cannot
-/// begin one, such as the `}` after a `return` missing its `;`, ends it.
-fn return_statement(p: &mut Parser) -> Id<Stmt> {
-    let start = p.next().span.start;
-    let value = starts_expression(p.tok().kind).then(|| p.expr(Precedence::Lowest));
-    p.end();
-    p.add(start, Stmt::Return(value))
-}
-
-/// Reads `panic message;`.
-fn panic_statement(p: &mut Parser) -> Id<Stmt> {
-    let start = p.next().span.start;
-    let message = p.expr(Precedence::Lowest);
-    p.end();
-    p.add(start, Stmt::Panic(message))
-}
-
 #[cfg(test)]
 mod tests {
-    use tree::ast::Stmt;
-
     use crate::testing;
     use crate::tests::dump_of;
     use crate::tests::one_error;
@@ -403,13 +355,15 @@ mod tests {
           block { }
       loop statement
         block
-          break statement break;
+          expression statement
+            break expression break
       loop statement
         binary expression <
           name reference n
           name reference limit
         block
-          continue statement continue;
+          expression statement
+            continue expression continue
       for in statement
         declared name item
         name reference items
@@ -523,20 +477,5 @@ fn g() { }
             testing::messages("fn f() { unsafe fn g() {} }"),
             ["expected expression, found `fn`"]
         );
-    }
-
-    /// `panic` takes one expression and ends with `;`.
-    #[test]
-    fn panics() {
-        let (tree, errors) = testing::parse_text("fn f() { panic \"stop\"; panic (message); }");
-        assert!(errors.is_empty(), "{errors:?}");
-        let found: Vec<&str> = (tree.stmts.ids())
-            .filter_map(|id| match tree.stmts[id] {
-                Stmt::Panic(message) => Some(tree.file.slice(tree.exprs.span(message))),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(found, ["\"stop\"", "(message)"]);
-        assert_eq!(testing::messages("fn f() { panic ; }").len(), 1);
     }
 }

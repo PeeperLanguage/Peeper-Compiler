@@ -363,11 +363,14 @@ tokens! {
         As = "as",
         /// Leaves the innermost loop at once.
         ///
+        /// It is a value of the type `never`, so it fits where a value of any type goes.
+        ///
         /// ```peeper
         /// for {
         ///     if done {
         ///         break;
         ///     }
+        ///     let next = read() orelse break;
         /// }
         /// ```
         Break = "break",
@@ -382,12 +385,17 @@ tokens! {
         Const = "const",
         /// Skips the rest of the loop's block and goes on with the next pass of the innermost loop.
         ///
+        /// It is a value of the type `never`, so it fits where a value of any type goes.
+        ///
         /// ```peeper
         /// for v in 0..10 {
         ///     if v == 3 {
         ///         continue;
         ///     }
         ///     println(v);
+        /// }
+        /// for maybe in values {
+        ///     total += maybe orelse continue;
         /// }
         /// ```
         Continue = "continue",
@@ -527,18 +535,28 @@ tokens! {
         /// let p: rawptr = none;
         /// ```
         None = "none",
-        /// Gives the value on its left, or the one on its right when the left one is `none`.
+        /// Gives what the optional on its left holds, or the value on its right when it is `none`.
         ///
-        /// Not supported.
+        /// The right side runs only when the left one is `none`. It may leave instead, with `return`, `break`, `continue`, `panic` or a block that ends in one.
+        ///
+        /// ```peeper
+        /// let port = configured orelse 8080;
+        /// let at = find(items, wanted) orelse return 0;
+        /// let user = lookup(id) orelse {
+        ///     println("no such user");
+        ///     return;
+        /// };
+        /// ```
         Orelse = "orelse",
         /// Stops the program.
         ///
-        /// It writes `panic:` and the message to the standard error, with where the `panic` is written, and exits with code 101. Code after it does not run.
+        /// It writes `panic:` and the message to the standard error, with where the `panic` is written, and exits with code 101. Code after it does not run. It is a value of the type `never`, so it fits where a value of any type goes.
         ///
         /// ```peeper
         /// if index >= length {
         ///     panic "index out of range";
         /// }
+        /// let first = maybe orelse panic "empty";
         /// ```
         Panic = "panic",
         /// Writes its values to the standard output, separated by spaces, with no new line after them.
@@ -566,9 +584,16 @@ tokens! {
         Rawptr = "rawptr",
         /// Ends the function. In a function with a result, it gives the value after it to the caller.
         ///
+        /// It is a value of the type `never`, so it fits where a value of any type goes.
+        ///
         /// ```peeper
         /// fn square(n: i32) -> i32 {
         ///     return n * n;
+        /// }
+        ///
+        /// fn first(maybe: ?i32) -> i32 {
+        ///     let n = maybe orelse return 0;
+        ///     return n;
         /// }
         /// ```
         Return = "return",

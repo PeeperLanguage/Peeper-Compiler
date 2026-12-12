@@ -57,9 +57,10 @@ impl builder::ThirBuilder<'_, '_, '_> {
     }
 
     /// Whether `value` gives no value, as a call of a function without a
-    /// result does, after reporting that it has none to `purpose`.
+    /// result does, or a `return`, after reporting that it has none to
+    /// `purpose`.
     pub(crate) fn reports_no_value(&mut self, value: Id<Expr>, purpose: &str) -> bool {
-        if self.body.exprs[value].ty != TypeId::VOID {
+        if !self.body.exprs[value].ty.gives_no_value() {
             return false;
         }
         let span = self.body.exprs.span(value);
@@ -203,7 +204,8 @@ impl builder::ThirBuilder<'_, '_, '_> {
                     payload: Some(self.body.add(held, span)),
                 }
             }
-            Conversion::Never => return None,
+            Conversion::FromNever => ExprKind::Convert(self.body.add(expr, span)),
+            Conversion::Refused => return None,
         };
         Some(Expr { ty: to, kind })
     }
@@ -338,6 +340,28 @@ impl builder::ThirBuilder<'_, '_, '_> {
                 }
                 ast::Expr::Pipe { value, target } => {
                     crate::concepts::pipes::check_pipe(self, value, target, span)
+                }
+                ast::Expr::Return(value) => {
+                    crate::concepts::leaving::check_return(self, value, span)
+                }
+                ast::Expr::Panic(message) => crate::concepts::leaving::check_panic(self, message),
+                ast::Expr::Break => {
+                    crate::concepts::leaving::check_jump(self, ExprKind::Break, span)
+                }
+                ast::Expr::Continue => {
+                    crate::concepts::leaving::check_jump(self, ExprKind::Continue, span)
+                }
+                ast::Expr::Block(block) => {
+                    let block = self.check_block(block);
+                    let ty = if self.block_leaves(block) {
+                        TypeId::NEVER
+                    } else {
+                        TypeId::VOID
+                    };
+                    Expr {
+                        ty,
+                        kind: ExprKind::Block(block),
+                    }
                 }
                 ast::Expr::Print { newline, values } => {
                     crate::concepts::printing::check_print(self, newline, values, span)

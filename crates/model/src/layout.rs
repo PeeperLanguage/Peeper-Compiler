@@ -120,7 +120,7 @@ pub(crate) fn represent(types: &Types, ty: &Type) -> Option<Representation> {
             types.representation(*value)?;
             variants(types, [None, Some(types.real(*value))].into())
         }
-        Type::Invalid | Type::Void | Type::Function { .. } => Representation::Nothing,
+        Type::Invalid | Type::Void | Type::Never | Type::Function { .. } => Representation::Nothing,
         // An alias is read through to its type (`Types::representation`).
         Type::Range { .. }
         | Type::Named { .. }

@@ -86,7 +86,8 @@ impl Checker<'_, '_> {
             };
             let tree = &checker.module().ast;
             body.clear();
-            let mut builder = builder::ThirBuilder::new(checker, body, result);
+            let outermost = builder::LeaveTarget::Function { result };
+            let mut builder = builder::ThirBuilder::new(checker, body, outermost);
             let outermost = builder.body.add(
                 Block {
                     parent: None,
@@ -271,12 +272,12 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
         self.body.children.lists.add(&checked)
     }
 
-    /// Whether the checked `statement` always leaves its block: by
-    /// `return`, `panic`, `break` or `continue`, or by a block or `if`
-    /// whose every way through does.
+    /// Whether the checked `statement` always leaves its block: by a value
+    /// of type `never`, as `return`, or by a block or `if` whose every way
+    /// through does.
     fn leaves(&self, statement: Id<Stmt>) -> bool {
         match self.body.stmts[statement] {
-            Stmt::Return(_) | Stmt::Panic(_) | Stmt::Break | Stmt::Continue => true,
+            Stmt::Expression(value) => self.body.exprs[value].ty == TypeId::NEVER,
             Stmt::Block(block) => self.block_leaves(block),
             Stmt::If {
                 then,
@@ -517,8 +518,6 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                     self.declare(name, Local::Constant(constant), visible_after(written));
                     return None;
                 }
-                ast::Stmt::Return(value) => Stmt::Return(self.check_return_value(span, value)),
-                ast::Stmt::Panic(message) => self.check_panic(message)?,
                 ast::Stmt::Match { subject, arms } => {
                     crate::concepts::matching::check_match(self, subject, arms, span)
                 }
@@ -621,44 +620,9 @@ impl<'a, 'p> builder::ThirBuilder<'a, '_, 'p> {
                         self.check_for_array(index, value, iterable, body?)?
                     }
                 }
-                ast::Stmt::Break | ast::Stmt::Continue if self.loops == 0 => {
-                    let jump = if let ast::Stmt::Break = tree.stmts[statement] {
-                        "break"
-                    } else {
-                        "continue"
-                    };
-                    let message = format!("`{jump}` outside a loop");
-                    self.checker
-                        .error(diagnostics::INVALID_STATEMENT, message, span);
-                    return None;
-                }
-                ast::Stmt::Break => Stmt::Break,
-                ast::Stmt::Continue => Stmt::Continue,
             };
             Some(self.body.add(checked_statement, span))
         })
-    }
-
-    /// `panic message;`: the message is a plain string literal.
-    fn check_panic(&mut self, message: Id<ast::Expr>) -> Option<Stmt> {
-        let tree = &self.checker.module().ast;
-        let message = tree.unparenthesized(message);
-        let span = tree.exprs.span(message);
-        // shortcut: a plain string literal only, as there are no run-time
-        // strings; take a string value once there are.
-        if !matches!(
-            tree.exprs[message],
-            ast::Expr::String(ast::StringKind::Plain)
-        ) {
-            let checked = self.add_expr(message, None);
-            if self.body.exprs[checked].ty != TypeId::INVALID {
-                let what = "`panic` messages other than string literals";
-                self.checker.not_supported(span, what);
-            }
-            return None;
-        }
-        let message = self.string_literal(span, TypeId::STR);
-        Some(Stmt::Panic(self.body.add(message, span)))
     }
 }
 

@@ -188,23 +188,23 @@ fn conversions() {
             TypeId::U8,
             Conversion::NeedsCast(mir::Cast::ZeroExtend),
         ),
-        (TypeId::I32, TypeId::BOOL, Conversion::Never),
-        (TypeId::BOOL, TypeId::F64, Conversion::Never),
+        (TypeId::I32, TypeId::BOOL, Conversion::Refused),
+        (TypeId::BOOL, TypeId::F64, Conversion::Refused),
         (mutable, shared, Conversion::Reborrow),
-        (shared, mutable, Conversion::Never),
-        (mutable, other, Conversion::Never),
-        (shared, TypeId::I32, Conversion::Never),
+        (shared, mutable, Conversion::Refused),
+        (mutable, other, Conversion::Refused),
+        (shared, TypeId::I32, Conversion::Refused),
         (to_array, view, Conversion::Reborrow),
         (to_mutable_array, edit, Conversion::Reborrow),
         (to_mutable_array, view, Conversion::Reborrow),
         (edit, view, Conversion::Reborrow),
-        (to_array, edit, Conversion::Never),
-        (view, edit, Conversion::Never),
-        (to_array, wide_view, Conversion::Never),
-        (edit, wide_view, Conversion::Never),
-        (shared, view, Conversion::Never), // `&i32` is no array
-        (array, view, Conversion::Never),  // a slice is made only with `&`
-        (TypeId::CSTR, TypeId::I64, Conversion::Never),
+        (to_array, edit, Conversion::Refused),
+        (view, edit, Conversion::Refused),
+        (to_array, wide_view, Conversion::Refused),
+        (edit, wide_view, Conversion::Refused),
+        (shared, view, Conversion::Refused), // `&i32` is no array
+        (array, view, Conversion::Refused),  // a slice is made only with `&`
+        (TypeId::CSTR, TypeId::I64, Conversion::Refused),
         (to_i32, untyped, Conversion::Same),
         (
             untyped,
@@ -216,7 +216,7 @@ fn conversions() {
             to_i64,
             Conversion::NeedsCast(mir::Cast::PointerCast),
         ),
-        (untyped, TypeId::U64, Conversion::Never),
+        (untyped, TypeId::U64, Conversion::Refused),
     ];
     for (from, to, conversion) in cases {
         assert_eq!(types.conversion(from, to), conversion, "{from:?} to {to:?}");
@@ -291,8 +291,8 @@ fn conversions_of_open_types() {
     });
     assert!(types.could_be_same(pair, bools));
     // In none: an array is never a `bool`, and lengths do not change.
-    assert_eq!(types.conversion(pair, TypeId::BOOL), Conversion::Never);
-    assert_eq!(types.conversion(to_pair, to_triple), Conversion::Never);
+    assert_eq!(types.conversion(pair, TypeId::BOOL), Conversion::Refused);
+    assert_eq!(types.conversion(to_pair, to_triple), Conversion::Refused);
     assert!(!types.could_be_same(pair, triple));
     // Nor is a pointer to a type one to no type known (`*opaque`).
     let opaque = types.intern(Type::RawPointer { target: None });
@@ -369,15 +369,15 @@ fn interface_references() {
         (to_square, view, Conversion::ToInterface),
         (to_mutable_square, view, Conversion::ToInterface),
         (to_mutable_square, edit, Conversion::ToInterface),
-        (to_square, edit, Conversion::Never),
-        (to_number, view, Conversion::Never), // only a declared type has methods
+        (to_square, edit, Conversion::Refused),
+        (to_number, view, Conversion::Refused), // only a declared type has methods
         (edit, view, Conversion::Reborrow),
-        (view, edit, Conversion::Never),
-        (view, to_square, Conversion::Never),
+        (view, edit, Conversion::Refused),
+        (view, to_square, Conversion::Refused),
         (square, shape, Conversion::ToInterface), // moved into an owned one
-        (TypeId::F64, shape, Conversion::Never),
-        (to_square, shape, Conversion::Never),
-        (shape, view, Conversion::Never),
+        (TypeId::F64, shape, Conversion::Refused),
+        (to_square, shape, Conversion::Refused),
+        (shape, view, Conversion::Refused),
     ];
     for (from, to, conversion) in cases {
         assert_eq!(types.conversion(from, to), conversion, "{from:?} to {to:?}");

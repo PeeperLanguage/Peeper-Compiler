@@ -3,7 +3,7 @@
    |
  5 |     if n % 2 != 0 {
  6 |         panic "odd number"; //~ label: odd number
-   |         ------------------- odd number
+   |         ------------------ odd number
 ...
 28 | const A = half(3); //~ error[T0044]: this call cannot be evaluated at compile time
    |           ^^^^^^^
@@ -46,7 +46,7 @@
    |
  5 |     if n % 2 != 0 {
  6 |         panic "odd number"; //~ label: odd number
-   |         ------------------- odd number
+   |         ------------------ odd number
 ...
 31 | const D = noisy(); //~ error[T0044]: this call cannot be evaluated at compile time
 32 | const E = twice(5); //~ error[T0044]: this call cannot be evaluated at compile time

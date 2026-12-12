@@ -20,6 +20,9 @@ impl Types {
         if self.same(from, to) {
             return Conversion::Same;
         }
+        if from == TypeId::NEVER {
+            return Conversion::FromNever;
+        }
         // The same type in some copy converts as `Same` there, whatever
         // the pair needs as written.
         if self.could_be_same(from, to) {
@@ -33,7 +36,7 @@ impl Types {
             } else if self.could_be_same(a, b) {
                 Conversion::Undecided
             } else {
-                Conversion::Never
+                Conversion::Refused
             }
         };
         // A struct given an open type has no copy to hold its members, and a
@@ -46,7 +49,7 @@ impl Types {
             {
                 Conversion::Undecided
             } else {
-                Conversion::Never
+                Conversion::Refused
             }
         };
         match (&self[from], &self[to]) {
@@ -95,7 +98,7 @@ impl Types {
                 Type::Array { element: from, .. } => when_same(from, element, Conversion::Reborrow),
                 // In some copy, `T` is an array.
                 _ if self[target].is_decided_per_copy() => Conversion::Undecided,
-                _ => Conversion::Never,
+                _ => Conversion::Refused,
             },
             (
                 &Type::Slice {
@@ -132,15 +135,16 @@ impl Types {
                 Conversion::NeedsCast(mir::Cast::PointerCast)
             }
             (_, &Type::Optional { value }) => match self.conversion(from, value) {
-                Conversion::Never | Conversion::NeedsCast(_) => Conversion::Never,
+                Conversion::Refused | Conversion::NeedsCast(_) => Conversion::Refused,
                 Conversion::Undecided => Conversion::Undecided,
+                Conversion::FromNever => unreachable!("`never` converts before any pair"),
                 Conversion::Same
                 | Conversion::Implicit(_)
                 | Conversion::Reborrow
                 | Conversion::ToInterface
                 | Conversion::ToOptional => Conversion::ToOptional,
             },
-            _ => Conversion::Never,
+            _ => Conversion::Refused,
         }
     }
 }

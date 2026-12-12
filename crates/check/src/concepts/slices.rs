@@ -65,7 +65,7 @@ pub(crate) fn check_slice_ends(
     let usize = Some(builder.checker.tables.types.usize);
     let ends = match ends {
         [Some(start), Some(end)] => {
-            let (start, end) = builder.check_range_ends(start, end, usize);
+            let (start, end, _) = builder.check_range_ends(start, end, usize);
             [Some(start), Some(end)]
         }
         ends => ends.map(|end| end.map(|end| builder.add_expr(end, usize))),

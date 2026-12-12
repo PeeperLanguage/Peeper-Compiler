@@ -11,7 +11,7 @@ fn WrongFallback(a: ?i32) -> i32 {
 }
 
 fn StaysInBlock(a: ?i32) -> i32 {
-    return a orelse { }; //~ error[T0001]: an `orelse` block must leave: end it with `return`, `break`, `continue` or `panic`
+    return a orelse { }; //~ error[T0001]: mismatched types: expected `i32`, found `void`
 }
 
 fn ValueForReference(a: &?i32) -> &i32 {

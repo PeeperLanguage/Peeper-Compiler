@@ -129,7 +129,9 @@ impl builder::ThirBuilder<'_, '_, '_> {
         let reported = self.checker.tables.module_checks[module].findings.len();
 
         let outer = std::mem::replace(&mut self.in_constant, true);
+        self.leave_targets.push(builder::LeaveTarget::ConstantValue);
         let checked = check(self);
+        self.leave_targets.pop();
         self.in_constant = outer;
         let by = self.checker.tables.building();
         if self.checker.tables.module_checks[module].findings[reported..]
