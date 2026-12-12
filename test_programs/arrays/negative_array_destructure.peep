@@ -24,6 +24,8 @@ fn Counts() {
     //~ help: name fewer
     let [p2, q2, r2, t2] = numbers; //~ error[T0001]: `[3]i32` has 3 elements, and this pattern names 4
     //~ help: name fewer
+    let [one, two] = [1]; //~ error[T0001]: `[1]i32` has 1 element, and this pattern names 2
+    //~ help: name fewer
     let [k] = 5; //~ error[T0001]: `[ ]` takes apart an array, found `i32`
     let [w] = &numbers[..]; //~ error[T0001]: `[ ]` takes apart an array, found `&[]i32`
 }

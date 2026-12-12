@@ -171,7 +171,7 @@ pub(crate) fn tuple_parts(
     let parts = parts.clone();
     let items: Vec<Id<ast::Pattern>> = tree.children.lists.items(items).collect();
     let count = Some(parts.len() as u64);
-    let Some(placed) = destructure::placed_parts(builder, &items, ty, count, "parts", span) else {
+    let Some(placed) = destructure::placed_parts(builder, &items, ty, count, "part", span) else {
         return destructure::ShapeParts {
             placed: Vec::new(),
             unplaced: vec![pattern],

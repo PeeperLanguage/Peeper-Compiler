@@ -230,7 +230,7 @@ pub(crate) fn array_parts(
     };
     let items: Vec<Id<ast::Pattern>> = tree.children.lists.items(items).collect();
     let length = types[ty].elements().and_then(|(_, length)| length);
-    let Some(placed) = destructure::placed_parts(builder, &items, ty, length, "elements", span)
+    let Some(placed) = destructure::placed_parts(builder, &items, ty, length, "element", span)
     else {
         return destructure::ShapeParts {
             placed: Vec::new(),

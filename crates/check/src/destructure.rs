@@ -128,7 +128,7 @@ pub(crate) fn read_part(
 /// `span`, but its `...`, with the place of the part it names: the items
 /// before the `...` from the first part on, the ones after it up to the
 /// last. Without a `...` they name each of the `count` parts (`what`:
-/// "elements") of a value of the type `ty`; with one, at most as many.
+/// "element") of a value of the type `ty`; with one, at most as many.
 /// `None` after reporting that they do not. A count each copy decides
 /// (`None`) is checked in each copy; the own check, never lowered, places
 /// the items after a `...` as they are written.
@@ -147,8 +147,9 @@ pub(crate) fn placed_parts(
     let left_out = match count {
         Some(count) if named > count || !rest && named < count => {
             let message = format!(
-                "`{}` has {count} {what}, and this pattern names {named}",
-                builder.checker.type_text(ty)
+                "`{}` has {count} {what}{}, and this pattern names {named}",
+                builder.checker.type_text(ty),
+                if count == 1 { "" } else { "s" },
             );
             let help = if named > count {
                 "name fewer"
