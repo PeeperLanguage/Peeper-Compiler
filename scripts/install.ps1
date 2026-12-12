@@ -3,11 +3,11 @@
 # (.github/workflows/release.yml), checks it against the release's
 # SHA256SUMS, unpacks it beside the old installation and only then swaps the
 # two, and adds its bin folder to the user's PATH.
-#   irm https://github.com/PeeperLanguage/compiler/releases/latest/download/install.ps1 | iex
+#   irm https://github.com/PeeperLanguage/peeper/releases/latest/download/install.ps1 | iex
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue" # Invoke-WebRequest is slow with it
 
-$baseUrl = "https://github.com/PeeperLanguage/compiler/releases/latest/download"
+$baseUrl = "https://github.com/PeeperLanguage/peeper/releases/latest/download"
 $installRoot = Join-Path $env:LOCALAPPDATA "Peeper"
 $arch = switch ($env:PROCESSOR_ARCHITECTURE) {
     "AMD64" { "amd64" }
